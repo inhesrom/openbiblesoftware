@@ -20,6 +20,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::base::dock::{
     DockArea, DockAreaRenderer, DockLayout, DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef,
@@ -29,8 +30,8 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{Button, Placement as DockSide, TestSupportExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Render,
-    Role, SharedString, Stateful, WeakEntity, Window, div, px,
+    AnyElement, App, Axis, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use obs_engine::persist::LayoutNode;
 use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind};
@@ -537,6 +538,82 @@ pub struct HeaderState {
     pub can_back: bool,
     pub can_forward: bool,
     pub location: String,
+    /// A Resource Tab's parallel resources (#151): its Resource, and every Resource of its
+    /// type in Preferred order.
+    pub parallel: Option<Parallel>,
+}
+
+/// The Parallel resources switcher of a Resource Tab's header (#151), as the egui Shell's
+/// `parallel_resources`: ◀, a dropdown of the Resources of the Tab's Resource type in
+/// Preferred order, ▶.
+pub struct Parallel {
+    /// The Tab's Resource.
+    pub current: String,
+    /// Each Resource of its type: id, abbreviation, title.
+    pub resources: Vec<(String, String, String)>,
+    /// The type's plural, as the controls name it ("Bibles").
+    pub what: &'static str,
+}
+
+impl Parallel {
+    fn of(shell: &Shell, tab: TabId) -> Option<Self> {
+        let session = shell.session();
+        let TabKind::Resource(current) = &session.workspace.tab(tab)?.kind else {
+            return None;
+        };
+        let resources = obs_engine::parallel_resources(session, tab)
+            .iter()
+            .map(|e| {
+                (
+                    e.manifest.resource_id.clone(),
+                    e.manifest.abbreviation.clone(),
+                    e.manifest.title.clone(),
+                )
+            })
+            .collect();
+        let what = session.library.get(current).map_or("Resources", |e| {
+            obs_engine::library_search::type_plural(e.manifest.resource_type)
+        });
+        Some(Self {
+            current: current.clone(),
+            resources,
+            what,
+        })
+    }
+
+    /// Whether there is another Resource to switch to.
+    pub fn others(&self) -> bool {
+        self.resources.len() > 1
+    }
+
+    /// What the dropdown shows: the Tab's Resource's abbreviation.
+    pub fn shown(&self) -> String {
+        self.resources
+            .iter()
+            .find(|(id, ..)| *id == self.current)
+            .map_or_else(|| self.current.clone(), |(_, a, _)| a.clone())
+    }
+}
+
+/// The accessible names of the Parallel resources switcher's controls, for Resources of the
+/// plural `what` (the egui Shell's).
+pub fn parallel_labels(what: &str) -> [String; 3] {
+    [
+        format!("Previous of your {what}"),
+        format!("Show another of your {what} here"),
+        format!("Next of your {what}"),
+    ]
+}
+
+/// The link chip menu's items, as the egui Shell's `link_menu`: Not linked, then each Link set.
+pub fn link_choices() -> Vec<(Option<char>, String)> {
+    std::iter::once(None)
+        .chain(obs_engine::LINK_SETS.iter().copied().map(Some))
+        .map(|l| {
+            let label = l.map_or_else(|| "Not linked".to_string(), |c| format!("Link set {c}"));
+            (l, label)
+        })
+        .collect()
 }
 
 impl HeaderState {
@@ -550,8 +627,20 @@ impl HeaderState {
             can_back: t.history.can_go_back() || t.entry_history.can_go_back(),
             can_forward: t.history.can_go_forward() || t.entry_history.can_go_forward(),
             location: location_text(shell, tab),
+            parallel: Parallel::of(shell, tab),
         })
     }
+}
+
+/// Which of a Tab header's menus is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderMenu {
+    /// The link chip's (and the tab title's right click): Not linked, Link set A …
+    Link,
+    /// The Parallel resources dropdown.
+    Parallel,
+    /// ⋯: Close Tab, Reopen closed Tab.
+    More,
 }
 
 /// One engine Tab in the dock: its header strip and its content.
@@ -561,8 +650,11 @@ pub struct TabView {
     focus: FocusHandle,
     /// The header's reference or Key box.
     reference: Entity<InputState>,
-    /// The ⋯ menu is open.
-    menu_open: bool,
+    /// The header menu that is open.
+    menu: Option<HeaderMenu>,
+    /// The Tab's tab in its Panel's tab bar: where the keyboard goes when it is sent to the
+    /// Tab (Ctrl+1…9, the Tab switcher, F6, #215).
+    pub tab_button: FocusHandle,
 }
 
 impl TabView {
@@ -593,8 +685,28 @@ impl TabView {
             tab,
             focus: cx.focus_handle(),
             reference,
-            menu_open: false,
+            menu: None,
+            tab_button: cx.focus_handle(),
         }
+    }
+
+    /// The Tab's view has the keyboard: one of its header's controls, its content, or its tab.
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx) || self.tab_button.is_focused(window)
+    }
+
+    /// Open header menu `menu` (or close it when it is open).
+    pub fn toggle_menu(&mut self, menu: HeaderMenu) {
+        self.menu = if self.menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        };
+    }
+
+    /// The header menu that is open.
+    pub fn open_menu(&self) -> Option<HeaderMenu> {
+        self.menu
     }
 
     fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
@@ -625,6 +737,7 @@ impl TabView {
             can_back,
             can_forward,
             location,
+            parallel,
         } = state;
         // The box shows the location while it is not being typed in.
         let focused = self.reference.read(cx).focus_handle(cx).is_focused(window);
@@ -641,6 +754,9 @@ impl TabView {
             .id(("tab-header", tab.0))
             .flex()
             .flex_row()
+            // In a narrow Panel the controls that do not fit go on a second line, as in egui
+            // (#303), so every one stays reachable.
+            .flex_wrap()
             .items_center()
             .flex_none()
             .gap(px(look.pt(space::XS)))
@@ -653,16 +769,10 @@ impl TabView {
                 row.child(
                     components::button(("link-chip", tab.0), chip_text, look)
                         .accessibility_label(chip_label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            // ‹link chip›: the next Link set, then none (the egui chip's menu
-                            // comes with #386).
-                            let next = match link {
-                                None => "A",
-                                Some('A') => "B",
-                                Some('B') => "C",
-                                _ => "",
-                            };
-                            this.run(cx, "tab.link", json!({ "tab": tab.0, "set": next }));
+                        // The egui chip's menu: Not linked, Link set A … D.
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_menu(HeaderMenu::Link);
+                            cx.notify();
                         })),
                 )
             })
@@ -709,6 +819,7 @@ impl TabView {
                     .text_size(px(look.pt(text::SMALL)))
                     .child(SharedString::from(title.clone())),
             )
+            .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
             .child(
                 components::button(("aa", tab.0), "Aa", look)
                     .accessibility_label(format!("Text size and layout for {title}")),
@@ -721,41 +832,160 @@ impl TabView {
                     look,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu_open = !this.menu_open;
+                    this.toggle_menu(HeaderMenu::More);
                     cx.notify();
                 })),
             )
     }
 
-    fn more_menu(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.menu_open {
-            return None;
-        }
+    /// The Parallel resources switcher (#151): ◀, the dropdown, ▶; disabled when the library
+    /// has no other Resource of the Tab's type. The Tab is the focused one before it switches.
+    fn parallel_controls(&self, p: &Parallel, look: &Look, cx: &mut Context<Self>) -> Div {
         let tab = self.tab;
-        Some(
-            components::menu("Tab menu", look)
-                .absolute()
-                // Over the pane: a click on the menu goes to the menu only.
-                .occlude()
-                .top(px(look.pt(size::CONTROL) + look.pt(space::M)))
-                .right(px(look.pt(space::S)))
-                .child(
-                    components::menu_item(("close-tab", tab.0), "Close Tab", None, look).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.menu_open = false;
-                            this.run(cx, "tab.close", json!({ "tab": tab.0 }));
-                        }),
-                    ),
-                )
-                .child(
-                    components::menu_item(("reopen", tab.0), "Reopen closed Tab", None, look)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.menu_open = false;
-                            this.run(cx, "tab.reopen_closed", json!({}));
+        let others = p.others();
+        let [previous, choose, next] = parallel_labels(p.what);
+        let none = format!("There are no other {} in the library", p.what);
+        let step = |id: &'static str, icon: Icon, name: String, cx: &mut Context<Self>| {
+            components::icon_button((id, tab.0), icon, name, look)
+                .disabled(!others)
+                .when(!others, |b| b.opacity(0.4))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    this.run_focused(cx, id, json!({ "tab": tab.0 }));
+                }))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(look.pt(space::XXS)))
+            .child(step(
+                "tab.parallel_previous",
+                Icon::ChevronLeft,
+                if others { previous } else { none.clone() },
+                cx,
+            ))
+            .child(
+                components::button(("parallel", tab.0), p.shown(), look)
+                    .accessibility_label(if others { choose } else { none.clone() })
+                    .disabled(!others)
+                    .when(!others, |b| b.opacity(0.4))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_menu(HeaderMenu::Parallel);
+                        cx.notify();
+                    })),
+            )
+            .child(step(
+                "tab.parallel_next",
+                Icon::ChevronRight,
+                if others { next } else { none },
+                cx,
+            ))
+    }
+
+    /// Run command `id` on this Tab as the focused one, as the egui header's controls do.
+    fn run_focused(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
+        let shell = self.shell.clone();
+        let tab = self.tab;
+        cx.defer(move |cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |s, cx| {
+                    s.session_mut().workspace.user_focused(tab);
+                    s.run_in(cx, id, &params);
+                });
+            }
+        });
+    }
+
+    /// The open header menu, over the pane: a click on it goes to the menu only.
+    fn header_menu(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.menu?;
+        let shell = self.shell.upgrade()?;
+        let tab = self.tab;
+        let top = px(look.pt(size::CONTROL) + look.pt(space::M));
+        let el = match menu {
+            HeaderMenu::More => self.more_menu(look, cx),
+            HeaderMenu::Link => {
+                let current = shell.read(cx).session().workspace.tab(tab)?.link;
+                let mut m = components::menu("Link set", look)
+                    .absolute()
+                    .occlude()
+                    .top(top)
+                    .left(px(look.pt(space::S)));
+                for (l, label) in link_choices() {
+                    let set = l.map(String::from).unwrap_or_default();
+                    let id = SharedString::from(format!("link-{}-{}", tab.0, l.unwrap_or('-')));
+                    m = m.child(
+                        components::menu_item(id, label, None, look)
+                            .when(current == l, |b| b.bg(rgba(look.chrome.selection)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.menu = None;
+                                this.run(cx, "tab.link", json!({ "tab": tab.0, "set": set }));
+                            })),
+                    );
+                }
+                m.into_any_element()
+            }
+            HeaderMenu::Parallel => {
+                let p = Parallel::of(shell.read(cx), tab)?;
+                let mut m = components::menu(format!("Your {}", p.what), look)
+                    .absolute()
+                    .occlude()
+                    .top(top)
+                    .right(px(look.pt(space::XXL)));
+                for (id, abbreviation, title) in &p.resources {
+                    let label = format!("{abbreviation} — {title}");
+                    let chosen = *id == p.current;
+                    let id = id.clone();
+                    m = m.child(
+                        components::menu_item(
+                            SharedString::from(format!("parallel-{}-{id}", tab.0)),
+                            label,
+                            None,
+                            look,
+                        )
+                        .when(chosen, |b| b.bg(rgba(look.chrome.selection)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.menu = None;
+                            if !chosen {
+                                let params = json!({ "tab": tab.0, "id": id });
+                                this.run_focused(cx, "tab.parallel", params);
+                            }
+                            cx.notify();
                         })),
-                )
-                .into_any_element(),
-        )
+                    );
+                }
+                m.into_any_element()
+            }
+        };
+        Some(el)
+    }
+
+    fn more_menu(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.tab;
+        components::menu("Tab menu", look)
+            .absolute()
+            // Over the pane: a click on the menu goes to the menu only.
+            .occlude()
+            .top(px(look.pt(size::CONTROL) + look.pt(space::M)))
+            .right(px(look.pt(space::S)))
+            .child(
+                components::menu_item(("close-tab", tab.0), "Close Tab", None, look).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.menu = None;
+                        this.run(cx, "tab.close", json!({ "tab": tab.0 }));
+                    }),
+                ),
+            )
+            .child(
+                components::menu_item(("reopen", tab.0), "Reopen closed Tab", None, look).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.menu = None;
+                        this.run(cx, "tab.reopen_closed", json!({}));
+                    }),
+                ),
+            )
+            .into_any_element()
     }
 }
 
@@ -797,7 +1027,7 @@ impl Render for TabView {
             .flex_col()
             .child(header)
             .child(content)
-            .children(self.more_menu(&look, cx))
+            .children(self.header_menu(&look, cx))
             .into_any_element()
     }
 }
@@ -822,11 +1052,8 @@ pub struct TabStrip {
 }
 
 impl TabStrip {
-    fn tab_of(&self, panel: &Arc<dyn PanelView>, cx: &App) -> Option<TabId> {
-        panel
-            .as_any()
-            .downcast_ref::<Entity<TabView>>()
-            .map(|v| v.read(cx).tab)
+    fn tab_of(&self, panel: &Arc<dyn PanelView>) -> Option<Entity<TabView>> {
+        panel.as_any().downcast_ref::<Entity<TabView>>().cloned()
     }
 }
 
@@ -834,8 +1061,25 @@ impl TabGroupRenderer for TabStrip {
     fn frame(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> Stateful<Div> {
         let look = theme::look(cx);
         let ch = look.chrome;
+        // Where the Panel is laid out, for Panel motion (#225).
+        let record = self.shell.upgrade().and_then(|s| {
+            let s = s.read(cx);
+            let panel = *s.map.groups.get(&group.node())?;
+            Some((panel, Rc::clone(&s.panel_motion.drawn)))
+        });
         div()
             .id(("panel", group.node().as_u64()))
+            .relative()
+            .children(record.map(|(panel, drawn)| {
+                gpui_kit::canvas(
+                    move |bounds, _, _| {
+                        drawn.borrow_mut().insert(panel, bounds);
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            }))
             .m(px(look.pt(space::XXS)))
             .border_1()
             .border_color(rgba(ch.rule))
@@ -848,12 +1092,13 @@ impl TabGroupRenderer for TabStrip {
         let look = theme::look(cx);
         let ch = look.chrome;
         let node = group.node();
-        let titles: Vec<(usize, TabId, String)> = group
+        let titles: Vec<(usize, Entity<TabView>, TabId, String)> = group
             .panels()
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
-                let tab = self.tab_of(p, cx)?;
+                let view = self.tab_of(p)?;
+                let tab = view.read(cx).tab;
                 let title = self
                     .shell
                     .upgrade()
@@ -865,7 +1110,7 @@ impl TabGroupRenderer for TabStrip {
                             .map(|t| t.title.clone())
                     })
                     .unwrap_or_default();
-                Some((i, tab, title))
+                Some((i, view, tab, title))
             })
             .collect();
         let active = group.active_ix();
@@ -880,15 +1125,21 @@ impl TabGroupRenderer for TabStrip {
             .bg(rgba(ch.shell))
             .border_b_1()
             .border_color(rgba(ch.rule));
-        for (ix, tab, title) in titles {
+        for (ix, view, tab, title) in titles {
             let selected = ix == active;
             let label: SharedString = title.clone().into();
             let select = group.clone();
             let close = group.clone();
             let panel_id = group.panels().get(ix).map(|p| p.panel_id(cx));
             let ring = rgba(ch.lapis);
-            let mut tab_el = Button::new(("tab", tab.0))
+            let linkable = self.shell.upgrade().is_some_and(|s| {
+                (s.read(cx).session().workspace.tab(tab)).is_some_and(|t| t.kind.has_link_chip())
+            });
+            let tab_button = view.read(cx).tab_button.clone();
+            let tab_el = Button::new(("tab", tab.0))
                 .role(Role::Tab)
+                // Where the keyboard goes when it is sent to the Tab (#215).
+                .track_focus(&tab_button)
                 .accessibility_label(label.clone())
                 .px(px(look.pt(space::M)))
                 .h_full()
@@ -917,6 +1168,16 @@ impl TabGroupRenderer for TabStrip {
                         });
                     }
                 });
+            // A right click on the tab offers its Link sets, as in egui.
+            let tab_el = tab_el.when(linkable, |b| {
+                b.on_mouse_down(gpui_kit::MouseButton::Right, move |_, _, cx| {
+                    view.update(cx, |v, cx| {
+                        v.menu = Some(HeaderMenu::Link);
+                        cx.notify();
+                    });
+                })
+            });
+            let mut tab_el = tab_el;
             if draggable && let Some(drag) = group.drag_panel(ix, cx) {
                 tab_el = tab_el.on_drag(drag, |drag, _, _, cx| {
                     cx.stop_propagation();
@@ -968,8 +1229,153 @@ impl TabGroupRenderer for TabStrip {
     }
 }
 
+/// Panels settling into a new arrangement (#225), as the egui Shell's `panel_motion`: when the
+/// dock's Panels change (a Tab split off, docked or closed, a Panel dropped elsewhere), every
+/// Panel takes its new size at once, so its text is laid out once, at its final width; the
+/// change is then shown over [`tokens::motion::PANEL`]: an outline eases from each resized
+/// Panel's old bounds to its new ones, and a new Panel fades in. Nothing is drawn with motion
+/// reduced. A Panel resized by its divider, or the window, follows at once.
+#[derive(Default)]
+pub struct PanelMotion {
+    /// Each Panel's bounds as the dock last laid it out (its frame records them in prepaint).
+    pub(crate) drawn: Rc<std::cell::RefCell<HashMap<PanelId, Bounds<Pixels>>>>,
+    /// Each Panel's bounds the frame before.
+    last: HashMap<PanelId, Bounds<Pixels>>,
+    /// Panels settling into a change.
+    pub settling: HashMap<PanelId, Settling>,
+}
+
+/// A Panel settling: its outline's start and end (a new Panel has none: it fades in), and when
+/// it started.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settling {
+    pub from: Bounds<Pixels>,
+    pub to: Bounds<Pixels>,
+    pub new: bool,
+    pub start: Instant,
+}
+
+/// What changes when the Panels drawn as `last` are drawn as `now`, at time `start`: nothing
+/// unless the set of Panels changed; then each Panel whose bounds moved settles from its old
+/// bounds, and each new Panel fades in (the egui `panel_motion::changes`).
+pub fn panel_changes(
+    last: &HashMap<PanelId, Bounds<Pixels>>,
+    now: &HashMap<PanelId, Bounds<Pixels>>,
+    start: Instant,
+) -> Vec<(PanelId, Settling)> {
+    let same_panels = last.len() == now.len() && now.keys().all(|p| last.contains_key(p));
+    if last.is_empty() || same_panels {
+        return Vec::new();
+    }
+    now.iter()
+        .filter_map(|(p, to)| {
+            let (from, new) = match last.get(p) {
+                Some(old) if old == to => return None,
+                Some(old) => (*old, false),
+                None => (*to, true),
+            };
+            Some((
+                *p,
+                Settling {
+                    from,
+                    to: *to,
+                    new,
+                    start,
+                },
+            ))
+        })
+        .collect()
+}
+
+fn lerp(a: Pixels, b: Pixels, t: f32) -> Pixels {
+    a + (b - a) * t
+}
+
 /// The Workspace's side of the Shell: the dock kept in step with the engine.
 impl Shell {
+    /// Panels settling into a new arrangement (#225).
+    pub fn panel_motion(&self) -> &PanelMotion {
+        &self.panel_motion
+    }
+
+    /// Panel motion (#225) for this frame: Panels a change moved, from the bounds the dock
+    /// laid out in the last frame, start settling; those settling are drawn over the dock.
+    pub(crate) fn panel_motion_layer(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let now = Instant::now();
+        let m = &mut self.panel_motion;
+        let rects = m.drawn.borrow().clone();
+        if cx.reduce_motion() {
+            m.settling.clear();
+        } else {
+            m.settling.extend(panel_changes(&m.last, &rects, now));
+        }
+        m.last = rects;
+        let duration = std::time::Duration::from_secs_f64(tokens::motion::PANEL);
+        let last = &m.last;
+        m.settling
+            .retain(|p, s| last.contains_key(p) && now.duration_since(s.start) < duration);
+        if m.settling.is_empty() {
+            return None;
+        }
+        window.request_animation_frame();
+        let shapes: Vec<(Bounds<Pixels>, bool, f32)> = m
+            .settling
+            .values()
+            .map(|s| {
+                let t = (now.duration_since(s.start).as_secs_f64() / tokens::motion::PANEL)
+                    .clamp(0.0, 1.0) as f32;
+                let e = obs_reading::reading_tokens::motion::ease_out(t);
+                let outline = Bounds::from_corners(
+                    gpui_kit::point(
+                        lerp(s.from.origin.x, s.to.origin.x, e),
+                        lerp(s.from.origin.y, s.to.origin.y, e),
+                    ),
+                    gpui_kit::point(
+                        lerp(s.from.bottom_right().x, s.to.bottom_right().x, e),
+                        lerp(s.from.bottom_right().y, s.to.bottom_right().y, e),
+                    ),
+                );
+                (if s.new { s.to } else { outline }, s.new, 1.0 - t)
+            })
+            .collect();
+        let ch = look.chrome;
+        let radius = px(look.pt(tokens::radius::S));
+        let width = px(tokens::stroke::MEDIUM);
+        Some(
+            gpui_kit::canvas(
+                |_, _, _| (),
+                move |_, _, window, _| {
+                    for (bounds, new, fade) in shapes {
+                        let quad = if new {
+                            gpui_kit::fill(bounds, tokens::with_alpha(ch.shell, fade))
+                                .corner_radii(radius)
+                        } else {
+                            gpui_kit::quad(
+                                bounds,
+                                radius,
+                                gpui_kit::transparent_black(),
+                                width,
+                                tokens::with_alpha(ch.lapis, fade),
+                                gpui_kit::BorderStyle::default(),
+                            )
+                        };
+                        window.paint_quad(quad);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element(),
+        )
+    }
+
     /// Run a command from a control in the Workspace, then redraw (its Effects are applied
     /// by the next frame, [`Self::apply_effects`]).
     pub fn run_in(
@@ -1037,8 +1443,9 @@ impl Shell {
             if effects.is_empty() {
                 break;
             }
-            changed = true;
             for e in effects {
+                // A Link set following moves only panes: nothing to record.
+                changed |= !matches!(e, Effect::Follow { .. });
                 match e {
                     Effect::Opened { tab, placement } => {
                         if !self.panes.contains_key(&tab) {
@@ -1047,6 +1454,8 @@ impl Shell {
                         self.insert_tab(tab, placement, window, cx);
                     }
                     Effect::Navigate { tab, verse } => self.navigate_pane(tab, verse, cx),
+                    // A member of the Link set the user scrolled or jumped follows (#19).
+                    Effect::Follow { tab, verse, .. } => self.follow_pane(tab, verse, cx),
                     Effect::NavigateEntry { tab, key } => self.navigate_entry_pane(tab, &key, cx),
                     Effect::NavigateStandard { tab, verse } => {
                         self.session.workspace.navigate_standard(tab, verse);
@@ -1063,8 +1472,16 @@ impl Shell {
                     // A parallel Resource switched in, or the Resource's file replaced: the
                     // pane reads it again, at the Tab's location.
                     Effect::Switched(tab) => {
+                        let keyboard = self.pane(tab).is_some_and(|p| {
+                            p.read(cx).focus_handle().contains_focused(window, cx)
+                        });
                         self.panes.remove(&tab);
                         self.load_pane(tab, cx);
+                        // The keyboard stays in the Tab's text (Ctrl+] again goes on).
+                        if keyboard && let Some(p) = self.pane(tab) {
+                            let focus = p.read(cx).focus_handle().clone();
+                            window.focus(&focus, cx);
+                        }
                     }
                     Effect::Replaced(id) => {
                         let tabs: Vec<TabId> = self
@@ -1079,9 +1496,16 @@ impl Shell {
                             self.load_pane(tab, cx);
                         }
                     }
-                    Effect::Focus(tab) | Effect::Activate(tab) | Effect::KeyboardToTab(tab) => {
+                    Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
                     }
+                    // Ctrl+1…9, the Tab switcher, F6 (#215): the Tab shows, with the keyboard
+                    // on its tab, where the focus ring shows it.
+                    Effect::KeyboardToTab(tab) => {
+                        self.show_tab(tab, window, cx);
+                        self.keyboard_to_tab(tab, window, cx);
+                    }
+                    Effect::NextArea { forward } => self.next_area(forward, window, cx),
                     Effect::Closed(tab) => {
                         self.panes.remove(&tab);
                         self.remove_tab_view(tab, window, cx);
@@ -1303,6 +1727,18 @@ impl Shell {
         }
     }
 
+    /// The Link set of Tab `tab` moved (the user scrolled or jumped another member): its pane
+    /// follows to `verse`, in its own numbering, without laying out on the UI thread; it lands
+    /// when its block arrives from the workers, a few frames later at most (#19 rule 3).
+    fn follow_pane(&mut self, tab: TabId, verse: obs_scripture::Verse, cx: &mut Context<Self>) {
+        if let Some(ResourcePane::Reading(pane)) = self.panes.get(&tab) {
+            pane.update(cx, |p, cx| {
+                cx.notify();
+                p.follow(verse);
+            });
+        }
+    }
+
     /// The engine moved a Lexicon or Dictionary Tab (`tab.go`, the Key box, Back or Forward):
     /// its pane goes to the entry, as the egui Shell's `NavigateEntry` does.
     fn navigate_entry_pane(&mut self, tab: TabId, key: &Key, cx: &mut Context<Self>) {
@@ -1317,9 +1753,15 @@ impl Shell {
     /// Each pane's Session state (its Text settings, Page tone, Scroll speed and motion), and
     /// where each pane now is: the Tab's location, shown in its header box and where Back
     /// returns from. Only a pane drawn since the last frame is asked where it is, so a pane
-    /// not shown never lays text out here, outside a frame's budget. A Lexicon or Dictionary
-    /// the user scrolled records the entry at its top, as the egui Shell's
-    /// `user_scrolled_entry`. A Link set does not follow yet (#386).
+    /// not shown never lays text out here, outside a frame's budget. As the egui Shell's
+    /// reading pane does:
+    /// - a pane the user scrolled leads its Link set: `Workspace::user_scrolled` moves every
+    ///   other member, through each Bible's Verse map, and the followers' `Effect::Follow`s
+    ///   are applied in this same frame ([`Self::apply_effects`]);
+    /// - a pane that moved by itself (a follow settling, a new width) only updates its Tab
+    ///   (`Workspace::scrolled`), and a follow still waiting for its layout reports nothing;
+    /// - a Lexicon or Dictionary the user scrolled records the entry at its top, and its Link
+    ///   set follows (`Workspace::user_scrolled_entry`).
     pub(crate) fn sync_panes(&mut self, look: &Look, cx: &mut Context<Self>) {
         let palette = reading::palette_for(&self.session, look);
         let reduce = cx.reduce_motion();
@@ -1328,31 +1770,34 @@ impl Shell {
                 continue;
             };
             let session = &self.session;
-            let (at, entry) = pane.update(cx, |p, _| {
+            let (at, entry, moved, following) = pane.update(cx, |p, _| {
                 p.sync(session, palette, reduce);
                 let drawn = p.take_drawn();
                 let moved = p.take_user_moved();
                 let view = p.view_mut();
-                let at = if drawn && !view.is_following() {
+                let following = view.is_following();
+                let at = if drawn && !following {
                     view.current_location()
                 } else {
                     None
                 };
-                (at, moved.then(|| view.current_entry()).flatten())
+                let entry = moved.then(|| view.current_entry()).flatten();
+                (at, entry, moved, following)
             });
             let ws = &mut self.session.workspace;
-            if let Some(at) = at
-                && ws
-                    .tab(*tab)
-                    .is_some_and(|t| t.history.current() != Some(at))
-            {
-                ws.scrolled(*tab, at);
+            if let Some(key) = entry {
+                ws.user_scrolled_entry(*tab, key);
             }
-            if let Some(key) = entry
-                && let Some(t) = ws.tab_mut(*tab)
-                && t.entry_history.current().as_ref() != Some(&key)
-            {
-                t.entry_history.scrolled_to(key);
+            if let Some(at) = at {
+                if moved {
+                    ws.user_scrolled(*tab, at);
+                } else if !following
+                    && ws
+                        .tab(*tab)
+                        .is_some_and(|t| t.history.current() != Some(at))
+                {
+                    ws.scrolled(*tab, at);
+                }
             }
         }
     }
@@ -1699,6 +2144,34 @@ impl Shell {
                                 ),
                         ),
                     )
+                    .into_any_element(),
+            );
+        }
+        if let Some(sw) = &self.switcher {
+            let ws = &self.session.workspace;
+            let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
+                .min_w(px(look.pt(size::MENU_COLUMN) * 1.5))
+                .child(components::hint(crate::keyboard::SWITCHER_TITLE, look));
+            for (i, t) in sw.order.iter().enumerate() {
+                let title = ws.tab(*t).map(|t| t.title.clone()).unwrap_or_default();
+                let picked = i == sw.at;
+                list = list.child(
+                    components::menu_item(("switcher", t.0), title, None, look)
+                        .when(picked, |b| b.bg(rgba(look.chrome.selection)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.tab_switcher_pick(Some(i));
+                            cx.notify();
+                        })),
+                );
+            }
+            out.push(
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(list.occlude().test_support())
                     .into_any_element(),
             );
         }

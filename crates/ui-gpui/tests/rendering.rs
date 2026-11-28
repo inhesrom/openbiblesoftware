@@ -263,6 +263,108 @@ mod rendering {
         image
     }
 
+    /// The linked-Bibles golden (#386): TB and the Hebrew-numbered HNUM (the egui tests'
+    /// `numbered_bible`s) in Link set A, side by side; TB at Gen 31:53, then scrolled by the
+    /// wheel; HNUM followed it through its Verse map. Their layouts settled; one capture.
+    fn shoot_linked() -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-linked");
+        for r in [
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
+        ] {
+            support::add_resource(&mut session, &lab, &r);
+        }
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(
+                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+                    ),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        let tabs = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                shell.update(cx, |s, cx| {
+                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    assert!(
+                        s.run("view.reduce_motion", &json!({ "on": true }))
+                            .is_some()
+                    );
+                    let open = |s: &mut Shell, id: &str, split: bool| {
+                        s.run("resource.open", &json!({ "id": id, "split": split }))
+                            .and_then(|v| v["tab"].as_u64())
+                            .map(obs_engine::TabId)
+                            .unwrap_or_else(|| panic!("{id} did not open"))
+                    };
+                    let tb = open(s, "test-bible", false);
+                    s.run("tab.link", &json!({ "tab": tb.0, "set": "A" }));
+                    s.session_mut().workspace.user_focused(tb);
+                    let hn = open(s, "heb-num", true);
+                    s.run("tab.go", &json!({ "tab": tb.0, "text": "Gen 31:53" }));
+                    cx.notify();
+                    [tb, hn]
+                })
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let settle = |cx: &mut HeadlessAppContext| {
+            for _ in 0..400 {
+                let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                let busy = cx.update(|cx| {
+                    tabs.iter().any(|t| {
+                        shell.read(cx).pane(*t).is_none_or(|p| {
+                            let v = p.read(cx).view();
+                            v.has_pending() || v.is_following()
+                        })
+                    })
+                });
+                if !busy {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the linked panes never settled");
+        };
+        settle(&mut cx);
+        // The wheel over TB: 6 notches' worth of trackpad points.
+        let at = cx.update(|cx| {
+            let pane = shell.read(cx).pane(tabs[0]).expect("TB's pane").clone();
+            pane.read(cx).bounds().center()
+        });
+        for _ in 0..6 {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                window.pointer_move(at, cx);
+                window.dispatch_event(
+                    gpui_kit::InputEvent::to_platform_input(gpui_kit::ScrollEvent {
+                        position: at,
+                        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-40.0))),
+                        modifiers: gpui_kit::Modifiers::default(),
+                        touch_phase: gpui_kit::TouchPhase::Moved,
+                        source: Default::default(),
+                    }),
+                    cx,
+                );
+                window.frame(cx);
+            });
+        }
+        settle(&mut cx);
+        // The pointer away from the panes, so no tooltip or hover shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     fn frame(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) -> RgbaImage {
         cx.update_window(handle, |_, window, cx| window.frame(cx))
             .unwrap_or_else(|e| panic!("render_frame: {e}"));
@@ -339,6 +441,29 @@ mod rendering {
         // cantillation) and Greek, each through our layout and GPUI's glyph painter.
         for (name, panels) in READING {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_reading(panels)).collect();
+            let first = &shots[0];
+            save(first, &support::frame_dir().join(format!("{name}.png")));
+            if !support::not_blank(first) {
+                failures.push(format!("{name}: the frame is blank"));
+            }
+            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
+            if !identical {
+                failures.push(format!("{name}: the three captures differ"));
+            }
+            println!(
+                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
+                first.width(),
+                first.height()
+            );
+            if GOLDENS && let Some(failure) = check_golden(name, first) {
+                failures.push(failure);
+            }
+        }
+        // Two Bibles in one Link set after a scroll (#386): HNUM followed TB through its
+        // Verse map.
+        {
+            let name = "workspace-linked-scrolled-light-2x";
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_linked()).collect();
             let first = &shots[0];
             save(first, &support::frame_dir().join(format!("{name}.png")));
             if !support::not_blank(first) {

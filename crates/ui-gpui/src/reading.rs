@@ -238,6 +238,21 @@ impl ReadingPane {
         jumped
     }
 
+    /// Follow the rest of the Tab's Link set to `verse` (#19 rule 3), as the egui Shell's
+    /// `Effect::Follow`: without laying out on the UI thread. A block not laid out yet shows as
+    /// a placeholder, and the follow lands when a worker delivers it, at once; a block laid out
+    /// already eases into place unless motion is reduced.
+    pub fn follow(&mut self, verse: Verse) -> bool {
+        let now = self.now();
+        self.view.set_clock(now);
+        let from = self.view.shown_position();
+        let followed = self.view.follow(verse);
+        if followed && !self.reduce_motion && !self.view.is_following() {
+            self.view.glide_from(from, motion::JUMP, motion::ease_out);
+        }
+        followed
+    }
+
     /// Go to a Bible reference typed for this Resource, read in its own Versification.
     pub fn go(&mut self, text: &str) -> Result<Verse, String> {
         let doc = Arc::clone(&self.view.doc);
@@ -288,7 +303,16 @@ impl ReadingPane {
     }
 
     /// A key: Page Down, Space and Page Up move a page; the arrows a step at the Scroll speed.
-    /// They ease unless motion is reduced.
+    /// They ease unless motion is reduced. With Ctrl, Alt or Cmd held a key is a shortcut
+    /// (Ctrl+Page Down is the next chapter, Alt+← is Back, #215), never a scroll.
+    pub fn key_with(&mut self, key: &str, modifiers: &gpui_kit::Modifiers) -> bool {
+        if modifiers.control || modifiers.alt || modifiers.platform {
+            return false;
+        }
+        self.key(key)
+    }
+
+    /// [`Self::key_with`], with no modifier held.
     pub fn key(&mut self, key: &str) -> bool {
         let page = self.height * PAGE_SHARE;
         let arrow = ARROW_STEP * self.scroll_speed;
@@ -349,7 +373,7 @@ impl Render for ReadingPane {
             .overflow_hidden()
             .bg(page)
             .on_key_down(cx.listener(|pane, ev: &KeyDownEvent, _, cx| {
-                if pane.key(ev.keystroke.key.as_str()) {
+                if pane.key_with(ev.keystroke.key.as_str(), &ev.keystroke.modifiers) {
                     cx.stop_propagation();
                     cx.notify();
                 }

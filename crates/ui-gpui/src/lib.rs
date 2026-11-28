@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod catalogue;
 pub mod components;
 pub mod icons;
+pub mod keyboard;
 pub mod reading;
 pub mod theme;
 pub mod tokens;
@@ -109,6 +110,12 @@ pub struct Shell {
     shown: Vec<(obs_engine::PanelId, Vec<obs_engine::TabId>)>,
     /// The latest message for the user (a toast), until the next one.
     toast: Option<String>,
+    /// The window's own keyboard focus, for its shortcuts while no control has it.
+    focus: Option<gpui_kit::FocusHandle>,
+    /// The Tab switcher, while Ctrl+Tab's Ctrl is held (#215).
+    switcher: Option<keyboard::TabSwitcher>,
+    /// Panels settling into a new arrangement (#225).
+    pub(crate) panel_motion: workspace::PanelMotion,
     /// The + menu is open, for this dock group.
     pub(crate) plus_menu: Option<gpui_kit::base::dock::NodeId>,
     /// The Layout-name prompt: the Layout being renamed (none: saving a new one) and the box.
@@ -134,6 +141,9 @@ impl Shell {
             map: workspace::DockMap::default(),
             shown: Vec::new(),
             toast: None,
+            focus: None,
+            switcher: None,
+            panel_motion: workspace::PanelMotion::default(),
             plus_menu: None,
             layout_prompt: None,
             save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
@@ -261,9 +271,23 @@ impl Render for Shell {
         }
         let overlays = self.overlays(&look, window, cx);
         self.sync_panes(&look, cx);
+        // The Link sets the panes moved follow in this same frame (#19).
+        self.apply_effects(window, cx);
+        let motion = self.panel_motion_layer(&look, window, cx);
+        // With nothing else focused, the window itself has the keyboard, so its shortcuts
+        // still run (as in egui, where keys reach the app wherever focus is).
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
         div()
+            .track_focus(&focus)
             .relative()
             .size_full()
+            // Shortcuts and keyboard navigation (#215, #386), after the focused control's own
+            // key bindings.
+            .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
+            .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
             .flex()
             .flex_col()
             .bg(tokens::rgba(ch.shell))
@@ -285,6 +309,7 @@ impl Render for Shell {
                         .children(self.dock.clone()),
                 ),
             })
+            .children(motion)
             .children(overlays)
             .child(
                 canvas(
