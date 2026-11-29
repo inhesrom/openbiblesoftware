@@ -1612,7 +1612,7 @@ impl Render for FloatingView {
             .relative()
             .size_full()
             .capture_key_down(move |ev, window, cx| {
-                let _ = capture.update(cx, |s, cx| s.capture_key_down(ev, window, cx));
+                let _ = capture.update(cx, |s, cx| s.capture_key_down(Some(id), ev, window, cx));
             })
             .on_key_down(move |ev, window, cx| {
                 let _ = keys.update(cx, |s, cx| s.key_down_in(Some(id), ev, window, cx));

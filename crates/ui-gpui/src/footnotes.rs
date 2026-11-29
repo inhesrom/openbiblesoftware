@@ -800,12 +800,22 @@ impl Shell {
     /// pin, the Find bar): a pinned one gives the keyboard back to its marker. True when it
     /// took the key. With none on screen, a marker only waiting for its dwell in a pane drawn
     /// last frame is dismissed (the egui Shell sends Esc to any phase with a marker), and the
-    /// key goes on.
-    pub(crate) fn footnote_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((tab, f)) = self.footnotes.shown().filter(|(_, f)| f.bounds.is_some()) else {
+    /// key goes on. Only the popovers and markers of the Tabs in the window the key was
+    /// pressed in (`in_window`; none: the main one) see it, as egui reads Esc per viewport.
+    pub(crate) fn footnote_escape(
+        &mut self,
+        in_window: Option<WindowId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shown = (self.footnotes.tabs.iter()).find(|(t, f)| {
+            f.state.phase.shown() && f.bounds.is_some() && self.window_showing(**t) == in_window
+        });
+        let Some((&tab, f)) = shown else {
             let dwelling: Vec<TabId> = (self.footnotes.tabs.iter())
                 .filter(|(t, f)| {
-                    self.footnotes.drawn.contains(t)
+                    self.window_showing(**t) == in_window
+                        && self.footnotes.drawn.contains(t)
                         && matches!(f.state.phase, FootnotePhase::Dwelling { .. })
                 })
                 .map(|(t, _)| *t)

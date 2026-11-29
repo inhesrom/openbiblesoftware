@@ -2089,3 +2089,101 @@ fn a_floated_tabs_contents_filter_takes_the_keyboard_in_its_window(cx: &mut Test
     );
     close(cx, handle, shell, lab);
 }
+
+/// #383 rebase review N1: Esc is read per window, as egui reads it per viewport. A Footnote
+/// popover pinned in a floating window stays open while Esc is pressed in the main window,
+/// and the main window's own Esc goes on there: its Tab's Find bar closes. Esc in the
+/// floating window then closes the popover.
+#[gpui_kit::test]
+fn esc_in_the_main_window_leaves_a_floating_windows_footnote_popover_open(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session("float-footnote-esc");
+    support::add_resource(
+        &mut session,
+        &lab,
+        &obs_engine::testing::bibles::bsb_john_1(),
+    );
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    let main = open_tab(cx, &shell, json!({ "id": "bsb" }));
+    let floated = open_tab(cx, &shell, json!({ "id": "bsb", "split": true }));
+    for tab in [main, floated] {
+        run(
+            cx,
+            &shell,
+            "tab.go",
+            json!({ "tab": tab.0, "text": "Jn 1:1" }),
+        );
+    }
+    settle(cx, handle, &shell);
+    run(cx, &shell, "tab.float", json!({ "tab": floated.0 }));
+    frames(cx, handle, &shell, 3);
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    let at = cx.update(|cx| {
+        let pane = shell.read(cx).pane(floated).unwrap().read(cx);
+        let doc = &pane.view().doc;
+        pane.footnote_markers()
+            .iter()
+            .find(|m| {
+                doc.footnote(&m.note)
+                    .is_some_and(|n| n.text.starts_with("Or comprehended"))
+            })
+            .map(|m| m.rect.center())
+            .expect("the marker is drawn in the floating window")
+    });
+    cx.update_window(fh, |_, window, cx| {
+        window.activate_window();
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 3);
+    let pinned = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .footnotes()
+                .shown()
+                .map(|(t, f)| (t, f.state.phase.pinned()))
+        })
+    };
+    assert_eq!(
+        pinned(cx),
+        Some((floated, true)),
+        "pinned in the floating window"
+    );
+
+    // The main window's Tab: its Find bar open, its text with the keyboard.
+    run(
+        cx,
+        &shell,
+        "tab.find",
+        json!({ "tab": main.0, "text": "Word" }),
+    );
+    settle(cx, handle, &shell);
+    click_pane(cx, handle, &shell, main);
+    let find_open = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).pane(main).unwrap().read(cx).find().is_some())
+    };
+    assert!(find_open(cx), "the main Tab's Find bar is open");
+    assert_eq!(
+        pinned(cx),
+        Some((floated, true)),
+        "a click in the main window"
+    );
+    press_in(cx, handle, &shell, "escape");
+    assert_eq!(
+        pinned(cx),
+        Some((floated, true)),
+        "Esc in the main window leaves the floating window's popover"
+    );
+    assert!(!find_open(cx), "Esc in the main window closes its Find bar");
+
+    press_in(cx, fh, &shell, "escape");
+    assert!(
+        cx.update(|cx| shell.read(cx).footnotes().shown().is_none()),
+        "Esc in its window closes it"
+    );
+    close(cx, handle, shell, lab);
+}

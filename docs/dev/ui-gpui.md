@@ -344,7 +344,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   the Tab's Contents pane shows and highlights its chapter there;
   `a_floated_tabs_contents_filter_takes_the_keyboard_in_its_window`: a Contents filter box
   opened in the main window takes the keyboard in the window its Tab floats to, and Enter
-  there and, docked back, in the main window opens the first match.
+  there and, docked back, in the main window opens the first match;
+  `esc_in_the_main_window_leaves_a_floating_windows_footnote_popover_open`: Esc in the main
+  window closes its Tab's Find bar and leaves a popover pinned in a floating window open.
 - **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
@@ -741,7 +743,8 @@ its pane's flash:
     sees the key); a pinned one gives the keyboard back
     to its marker. With no popover on screen, Esc dismisses a marker still in its dwell (in a
     pane drawn last frame), as egui sends Esc to any phase with a marker, and goes on to the
-    rest.
+    rest. Esc is read per window, as egui reads it per viewport: only the popovers and
+    markers of the Tabs in the window it is pressed in see it.
   - **View → Footnote markers** (`view.footnote_markers`) hides and shows them per Tab.
   - **In a floating window** (#388): each window follows the markers of the panes it shows,
     with its own pointer and keyboard, before it draws them, and draws their popover over its
