@@ -1456,6 +1456,62 @@ fn job_events_are_applied_once_a_frame_with_the_command_box_open(cx: &mut TestAp
     close(cx, handle, shell, lab);
 }
 
+/// The Word Study case of the one poll a frame (#390): while a Word Study's header and
+/// sections wait on the job queue, each frame applies the job events once, so the jobs its
+/// Tab asked for are not cancelled and its sections arrive.
+#[gpui_kit::test]
+fn job_events_are_applied_once_a_frame_with_a_word_study_loading(cx: &mut TestAppContext) {
+    let mut resources = vec![obs_engine::testing::kjv_love()];
+    resources.extend(obs_engine::testing::starter_lexicon_excerpts());
+    let (handle, shell, lab) = open_library(cx, "chrome-one-poll-word-study", &resources, WINDOW);
+    run(
+        cx,
+        &shell,
+        "guide.word_study",
+        json!({ "strongs": "G26", "split": true }),
+    );
+    settle(cx, handle);
+    assert!(
+        cx.update(|cx| {
+            let s = shell.read(cx).session();
+            s.word_study.is_busy() || s.guides.is_busy()
+        }),
+        "the Word Study waits on its jobs"
+    );
+    for frame in 0..5 {
+        let before = obs_ui_gpui::job_polls();
+        cx.update_window(handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert_eq!(
+            obs_ui_gpui::job_polls() - before,
+            1,
+            "frame {frame} applied the job events more than once"
+        );
+    }
+    for _ in 0..200 {
+        if shown_texts(cx, handle)
+            .iter()
+            .any(|t| t == "Brief lexicon of Extended Strongs for Greek")
+        {
+            break;
+        }
+        pump(cx, handle, &shell, 1);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let shown = shown_texts(cx, handle);
+    assert!(shown.iter().any(|t| t == "Lexicon entries"), "{shown:?}");
+    assert!(
+        shown
+            .iter()
+            .any(|t| t == "Brief lexicon of Extended Strongs for Greek"),
+        "the Word Study's Lexicon entries never came: {shown:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// Run the Session's background jobs (Inline: the test runs them) and draw, `n` times.
 fn pump(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, n: usize) {
     for _ in 0..n {

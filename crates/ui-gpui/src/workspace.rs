@@ -47,7 +47,7 @@ use crate::components::WithTip;
 use crate::icons::Icon;
 use crate::reading::{self, ReadingPane};
 use crate::theme::{self, Look};
-use crate::tokens::{self, rgba, size, space, text};
+use crate::tokens::{self, rgba, size, space, stroke, text};
 use crate::tour::Spot;
 
 /// The dock id written into its own state (not used for persistence: the engine's
@@ -310,12 +310,18 @@ fn add_to_panel(node: &mut LayoutNode, id: u64, tabs: &[u64]) -> bool {
 }
 
 /// The text the Tab header's box shows: the Tab's location in its own numbering (a Verse or
-/// a Passage), or its entry Key, as the egui Shell's `location_text` (simplified: Word Study,
-/// Factbook and Topic choosers come with their Tools).
+/// a Passage), or its entry Key, as the egui Shell's `location_text`; a Word Study's chooser
+/// shows its words (simplified: the Factbook and Topic choosers come with their Tools).
 pub fn location_text(shell: &Shell, tab: TabId) -> String {
     let Some(t) = shell.session().workspace.tab(tab) else {
         return String::new();
     };
+    // The words a Word Study's chooser is showing (#390).
+    if t.header_box() == HeaderBox::Word
+        && let Some(words) = shell.session().word_study.choosing(tab)
+    {
+        return words.to_string();
+    }
     if matches!(
         t.header_box(),
         HeaderBox::Lexicon
@@ -591,6 +597,8 @@ pub struct HeaderState {
     /// A Resource Tab's parallel resources (#151): its Resource, and every Resource of its
     /// type in Preferred order.
     pub parallel: Option<Parallel>,
+    /// Word Info is pinned to a word (#390): its header's chip says so.
+    pub pinned: bool,
 }
 
 /// The Parallel resources switcher of a Resource Tab's header (#151), as the egui Shell's
@@ -728,6 +736,7 @@ impl HeaderState {
             can_forward: t.history.can_go_forward() || t.entry_history.can_go_forward(),
             location: location_text(shell, tab),
             parallel: Parallel::of(shell, tab),
+            pinned: shell.session().word_info.pinned,
         })
     }
 }
@@ -1265,6 +1274,8 @@ impl TabView {
             return false;
         }
         let unpin = session.word_info.pinned;
+        // A Word Study's chooser goes back to the number shown before (#390).
+        let stop_choosing = crate::word_study::can_stop_choosing(session, self.tab);
         let pane = shell.read(cx).pane(self.tab).cloned();
         let find_open = pane.as_ref().is_some_and(|p| {
             let p = p.read(cx);
@@ -1277,7 +1288,21 @@ impl TabView {
         if unpin {
             self.run(cx, "word_info.unpin", json!({}));
         }
-        find_open || unpin
+        if stop_choosing {
+            // Out of the box too, so it shows the number again (egui's box lets go on Esc).
+            window.focus(&self.focus, cx);
+            let (shell, tab) = (self.shell.clone(), self.tab);
+            cx.defer(move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        s.session_mut().workspace.user_focused(tab);
+                        s.session_mut().stop_choosing(tab);
+                        cx.notify();
+                    });
+                }
+            });
+        }
+        find_open || unpin || stop_choosing
     }
 
     fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
@@ -1312,7 +1337,10 @@ impl TabView {
             can_forward,
             location,
             parallel,
+            pinned,
         } = state;
+        // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
+        let follows_hover = header_box == HeaderBox::FollowsHover;
         // The box shows the location while it is not being typed in.
         let focused = self.reference.read(cx).focus_handle(cx).is_focused(window);
         if !focused && self.reference.read(cx).value().as_ref() != location {
@@ -1356,38 +1384,43 @@ impl TabView {
                 )
             })
             .children(crate::contents::contents_button(&self.shell, tab, look, cx))
-            .child(
-                components::icon_button(
-                    ("back", tab.0),
-                    Icon::Back,
-                    format!("Back in {title}"),
-                    look,
+            .when(follows_hover, |row| {
+                row.child(follows_hover_chip(tab, pinned, look, cx))
+            })
+            .when(!follows_hover, |row| {
+                row.child(
+                    components::icon_button(
+                        ("back", tab.0),
+                        Icon::Back,
+                        format!("Back in {title}"),
+                        look,
+                    )
+                    .when(!can_back, |b| b.opacity(0.4))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run(cx, "tab.back", json!({ "tab": tab.0 }));
+                    })),
                 )
-                .when(!can_back, |b| b.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.run(cx, "tab.back", json!({ "tab": tab.0 }));
-                })),
-            )
-            .child(
-                components::icon_button(
-                    ("forward", tab.0),
-                    Icon::Forward,
-                    format!("Forward in {title}"),
-                    look,
+                .child(
+                    components::icon_button(
+                        ("forward", tab.0),
+                        Icon::Forward,
+                        format!("Forward in {title}"),
+                        look,
+                    )
+                    .when(!can_forward, |b| b.opacity(0.4))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run(cx, "tab.forward", json!({ "tab": tab.0 }));
+                    })),
                 )
-                .when(!can_forward, |b| b.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.run(cx, "tab.forward", json!({ "tab": tab.0 }));
-                })),
-            )
-            .child(components::text_field(
-                ("reference", tab.0),
-                &self.reference,
-                box_label(header_box, &title),
-                look,
-                window,
-                cx,
-            ))
+                .child(components::text_field(
+                    ("reference", tab.0),
+                    &self.reference,
+                    box_label(header_box, &title),
+                    look,
+                    window,
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex_1()
@@ -1587,22 +1620,39 @@ impl TabView {
             shell.pane(tab)?;
             Some(shell.session().shortcut("tab.find").map(key_label))
         });
+        // A Guide Tab's sections and Reset arrangement (#390, the egui `guide_menu`).
+        let guide_items = self.shell.upgrade().and_then(|shell| {
+            let session = shell.read(cx).session();
+            match session.workspace.tab(tab)?.kind {
+                TabKind::Guide(g) if !g.sections().is_empty() => {
+                    Some(crate::guide::guide_menu_items(session, g))
+                }
+                _ => None,
+            }
+        });
+        let guide_len = guide_items.as_ref().map_or(0, Vec::len);
         let windows = self.shell.upgrade().map_or_else(Vec::new, |shell| {
             window_choices(&shell.read(cx).session().workspace, tab)
         });
         let finds = usize::from(find_key.is_some());
-        let first = finds + windows.len();
+        // In egui's order: Find, the Guide's items, the window items, then Close and Reopen.
+        let first = finds + guide_len + windows.len();
         self.menu_len = first + 2;
         let find = self.menu_item(0, cx);
+        let guide_focus: Vec<FocusHandle> = (0..guide_len)
+            .map(|i| self.menu_item(finds + i, cx))
+            .collect();
         let (close, reopen) = (self.menu_item(first, cx), self.menu_item(first + 1, cx));
         let window_items: Vec<Button> = windows
             .into_iter()
             .enumerate()
             .map(|(j, (label, command))| {
-                let focus = self.menu_item(finds + j, cx);
+                let focus = self.menu_item(finds + guide_len + j, cx);
                 window_item(tab, label, command, focus, look, cx)
             })
             .collect();
+        let ch = look.chrome;
+        let guide_part = guide_items.is_some();
         components::menu("Tab menu", look)
             .absolute()
             // Over the pane: a click on the menu goes to the menu only.
@@ -1617,6 +1667,54 @@ impl TabView {
                             this.close_menu(window, cx);
                             this.run(cx, "tab.find", json!({ "tab": tab.0 }));
                         })),
+                )
+            })
+            // The egui `guide_menu`'s "Sections" caption, then the items, then a rule.
+            .when(guide_part, |menu| {
+                menu.child(
+                    div()
+                        .px(px(look.pt(space::M)))
+                        .py(px(look.pt(space::XXS)))
+                        .child(crate::guide::hint_for(
+                            ("guide-menu-sections", tab.0),
+                            crate::guide::SECTIONS,
+                            look,
+                        )),
+                )
+            })
+            .children(
+                guide_items
+                    .into_iter()
+                    .flatten()
+                    .zip(guide_focus)
+                    .enumerate()
+                    .map(|(i, ((label, checked, id, params), focus))| {
+                        crate::menus::row_button(
+                            SharedString::from(format!("guide-menu-{}-{i}", tab.0)).into(),
+                            &label,
+                            None,
+                            checked,
+                            false,
+                            look,
+                        )
+                        .track_focus(&focus)
+                        .when(checked.is_none(), |b| {
+                            b.with_tip(crate::guide::RESET_ARRANGEMENT_TIP)
+                        })
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.close_menu(window, cx);
+                                this.run(cx, id, params.clone());
+                            },
+                        ))
+                    }),
+            )
+            .when(guide_part, |menu| {
+                menu.child(
+                    div()
+                        .my(px(look.pt(space::XS)))
+                        .h(px(stroke::HAIR))
+                        .bg(rgba(ch.rule)),
                 )
             })
             // Float in new window, or Move to main window (#388), as egui's Tab menu.
@@ -1676,7 +1774,11 @@ impl Render for TabView {
         let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
         let find_row = pane.and_then(|p| self.find_row(&p, &look, window, cx));
-        let content = tab_content(shell.read(cx), &self.shell, self.tab, &look, cx);
+        // Word Info and the Word Study draw with the Session at hand (#390).
+        let tab = self.tab;
+        let content = shell
+            .update(cx, |s, cx| s.tool_content(tab, &look, window, cx))
+            .unwrap_or_else(|| tab_content(shell.read(cx), &self.shell, self.tab, &look, cx));
         let content = crate::contents::beside(content, &self.shell, self.tab, &look, window, cx);
         div()
             .id(("tab-view", self.tab.0))
@@ -3284,4 +3386,44 @@ pub(crate) fn shown_groups(
         shown.push((panel, tabs));
     }
     map.groups.retain(|n, _| present.contains(n));
+}
+
+/// Word Info's header in place of a box (#390, the egui `HeaderBox::FollowsHover`): while a
+/// word is pinned, the "Pinned" chip (a click, or Esc, follows hover again); otherwise
+/// "Follows hover".
+fn follows_hover_chip(
+    tab: TabId,
+    pinned: bool,
+    look: &Look,
+    cx: &mut Context<TabView>,
+) -> AnyElement {
+    use gpui_kit::base::TestTextExt as _;
+    let ch = look.chrome;
+    let pinned_label = crate::word_info_tab::PINNED;
+    if pinned {
+        return components::button(("word-info-pinned", tab.0), "", look)
+            .accessibility_label(pinned_label)
+            .h(px(look.pt(size::CHIP)))
+            .px(px(look.pt(space::S)))
+            .gap(px(look.pt(space::XS)))
+            .rounded(px(look.pt(crate::tokens::radius::PILL)))
+            .text_size(px(look.pt(text::SMALL)))
+            .child(Icon::Pin.element(look.pt(size::ICON_SMALL), rgba(ch.ink)))
+            .child(div().child(pinned_label).test_text(pinned_label))
+            .with_tip("Pinned to the clicked word. Click (or press Esc) to follow hover again.")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run(cx, "word_info.unpin", json!({}));
+            }))
+            .into_any_element();
+    }
+    let follows = crate::word_info_tab::FOLLOWS_HOVER;
+    div()
+        .id(("word-info-follows", tab.0))
+        .role(Role::Label)
+        .aria_label(follows)
+        .text_color(rgba(ch.muted))
+        .text_size(px(look.pt(text::SMALL)))
+        .child(div().child(follows).test_text(follows))
+        .test_support()
+        .into_any_element()
 }

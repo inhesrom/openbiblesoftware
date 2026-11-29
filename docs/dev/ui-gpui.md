@@ -265,6 +265,15 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     at full strength; the other frames move it past the flash first. Their Linux goldens are
     blessed on Linux.
 
+  - Word Info and the Word Study Guide (#390) in Light, beside the egui gallery's
+    `tab-word-info`, `front-page-word-info`, `tab-word-study` and the Word Study's pane states:
+    `tab-word-info-light-2x`, `front-page-word-info-light-2x` (1000×625, the pointer resting on
+    "created"), `tab-word-study-light-2x` (G26 beside the default layout), `word-study-empty-light-2x`,
+    `word-study-loading-light-2x`, `word-study-error-light-2x`,
+    `word-study-chooser-loading-light-2x` and `word-study-chooser-error-light-2x`. Their ★ Bible
+    is a KJV Genesis 1 with Strong's numbers (the Starter subset's KJV has none), as the egui
+    gallery's is; each is drawn three times from a fresh context and must be identical.
+
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
 - **Workspace tests** (`tests/workspace.rs`, #385): on the TestPlatform, ported from the egui
@@ -364,6 +373,16 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   What the results list painted is read from `search_results::ResultsList` (`last`,
   `row_rects`) and `reading::observed::tints` (the search-hit bands); the Grid's cells and the
   Chart's bars from `search_views::observed`.
+- **Word Info and Word Study tests** (`tests/word_info_tab.rs`, `tests/word_study.rs`, #390): the
+  egui `word_info_tests.rs` tests of the Tab, `word_study_tests.rs`, and the Word Study's tests of
+  `missing_resource_tests.rs`, under the same names; the Guide arrangement of `guide_tests.rs` on
+  two Word Studies; the keyboard on Word Info's buttons, on the chooser (Cancel, Esc) and on a long
+  Word Study's page (Tab into view, Page Down, Home, End; #390 review). Jobs run
+  inline: the tests pump them (`jobs().pump`), as the egui harness's frames do. Each Tab
+  floated into a window of its own (#388) draws there; the floated Word Study gets its
+  sections with one poll a tick while both windows draw, and from the deferred poll while only
+  it draws. The Word Study case of the one poll a frame is in `tests/chrome.rs`, and the egui
+  `word_info_search_this_word_searches_its_bible` in `tests/search.rs`.
 - **Fonts:** the Shell draws its chrome in the default Interface font (egui's Ubuntu Light,
   asked for by its Light weight, so an installed Ubuntu Regular is not drawn instead) and its
   wordmark in Gentium Plus. Both are bundled, so frames are the same on every computer.
@@ -411,8 +430,8 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   another Space), so nothing waits for one. While floating windows are open, each Shell change
   is settled through the main window's handle outside its frames (`Shell::settle_soon`: the
   panes synced, the Effects applied), and each floating window's queued changes are made
-  through its own handle. The engine's job events (searches and their snippet pages, #394)
-  are applied once a tick: in each main window frame, and, while jobs run, from a floating
+  through its own handle. The engine's job events (searches and their snippet pages, #394;
+  Guide and Word Study sections, #390) are applied once a tick: in each main window frame, and, while jobs run, from a floating
   window's frame through the main window's handle when no main frame has applied them for
   `JOBS_POLLED_EVERY` (150 ms, `Shell::poll_soon`), so a search run in a floating window
   finishes and draws while the main window is hidden. The main window is not slowed while it
@@ -422,7 +441,10 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   `DockArea` to another's (`DockArea::move_panel` ignores a panel it does not own): a Tab
   floated or docked gets a new `TabView` in its new window and keeps its reading pane; a
   Search Tab gets a new `SearchTool` made with that window (its fields' focus listeners are
-  the window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). A floating window is in gpui-base's `Root`, as the main window.
+  the window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). Word
+  Info and a Word Study keep their page per Tab (`Shell::tab_pages`), drawn by whichever window
+  shows the Tab; they make no text field of their own (the chooser's words are in the Tab's
+  header box, its `TabView`'s). A floating window is in gpui-base's `Root`, as the main window.
 - **Places** are kept in desktop units, as the egui app saves them, so a Layout or Last session
   of either app restores in the other: pixels on Windows and Linux, points on macOS
   (`DesktopUnits`); a window's inside is in egui points (GPUI pixels over the Interface size).
@@ -650,7 +672,7 @@ menu do, on the same reading core:
   the pointer has rested on it 150 ms (`HOVER_DWELL`, timed on GPUI's executor clock) it is
   shown in the engine's Word Info, which keeps it when the pointer leaves (sticky). A click
   pins it (`WordInfo::pin`); Esc unpins (`word_info.unpin`). A click on a Strong's link outside
-  a Bible opens its Word Study. The Word Info Tab that draws it comes with #390.
+  a Bible opens its Word Study. The Word Info Tab draws it (#390, below).
 - **Reference previews** (`references.rs`): the pointer on a Scripture reference shows the ★
   Bible's text of its Standard targets (`cross_references::preferred_preview_cached`), laid
   out by our pipeline on the layout workers (`obs_reading::SnippetCache` on the Shell; a faint
@@ -1034,7 +1056,81 @@ goes through the engine (`search.*`), as in egui.
     `a_library_search_sizes_the_resource_clicked_into`, #292) wait for the header's Aa control
     (#432; the GPUI Aa button does nothing yet): the list's `settings_of` and the engine's
     `clicked_into` they rely on are in;
-  - the egui `word_info_search_this_word_searches_its_bible` test waits for the Word Info Tab
-    (#390); the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
+  - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
     by the windowed bench (#384).
+
+## Word Info and the Word Study Guide (#390)
+
+The egui app's `shell/word_info_tab.rs`, `shell/word_study_tab.rs`,
+`shell/word_sections_view.rs` and the Guide page of `shell/guide_tab.rs`, drawn from the same
+engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Shell for its page
+(`Shell::tool_content`), and every other Tab kind keeps `workspace::tab_content`.
+
+- **The Word Info Tab** (`word_info_tab.rs`): with no word yet, what to do. Then the word as
+  written (Resource text, headword size), its transliteration and contextual “gloss”, its
+  reference; the main Lemma card (Strong's number and gloss, the Lemma, the Morphology with its
+  code in a tooltip, or "Morphology not read"; the Lexicon's gloss, or "<abbr>: no short gloss"
+  with Open in …, which opens that Lexicon at the entry, or "No Lexicon entry"); Word Study of this
+  word and Search this word (disabled, with why on hover and as their description to a screen
+  reader, when they cannot run); Factbook: <name> for the
+  people and places the number names (#149); Copy (the cards, through `Effect::CopyText`); and
+  PARTS, a card for each prefix and suffix. The header shows "Pinned" (a pill with the pin; a
+  click or Esc unpins) or "Follows hover" in place of the box and Back and Forward
+  (`HeaderBox::FollowsHover`).
+- **The Guide page** (`guide.rs`, shared by every Guide; only the Word Study uses it yet): the
+  Guide's Key, then its sections in the Guide arrangement's order, each computed on the job queue
+  (Loading…, an error with Retry and Details, an empty state with the buttons that fill it — Get
+  Resources at its filter, Add the Starter library…, Import a file… — or its rows). A section
+  header (grip, chevron, icon, title, count) is a Button: a click, Enter or Space collapses or
+  expands the section for every Guide of the kind; dragging it moves the section (a lapis line
+  shows where it lands; Esc cancels); its × hides it, and "Show <section>" under the sections
+  brings it back. The Tab's ⋯ menu lists the sections under a "Sections" caption (checked when
+  shown) and Reset arrangement (its tooltip says what it puts back), then a rule.
+- **The Word Study** (`word_study.rs`): with no number, the hint and Show G26 (love). The header:
+  the number and part of speech, the Lemma, transliteration, “gloss” — Lexicon (or "No short
+  gloss"), and the occurrences. English words typed in the box show the chooser: the numbers the
+  tagged English Bible renders them with, most frequent first (number, Lemma, ×count, gloss); a
+  click studies one (Ctrl/Cmd-click: a new Word Study); Cancel or Esc goes back to the number
+  before; the box shows the words while choosing. The sections: Lexicon entries (in Preferred
+  order, the first expanded, each title a Button that expands or collapses it, Open in <abbr>,
+  See <numbers> as links); Translated as (each rendering a link to Search, Show all N / Show
+  fewer past 16); Occurrences (a bar per Bible book, the first 50 Verses with their preview,
+  the word highlighted, laid out inside the row's border, Show all in Search; a row opens its
+  Verse); Forms (each form toggles the
+  Occurrences filter; Clear). A Lexicon entry, a Lemma and a preview are Resource text, laid out by
+  the layout workers at the page's width measured the frame before, and painted with
+  `paint_glyph` (`reading::SnippetElement`); a faint bar shows until a worker has laid it out.
+- **Jobs:** the sections, the header, the chooser and the previews are computed on the job queue,
+  and the tick's one poll of the job events (`Shell::poll_jobs` in a main window frame, or a
+  floating window's deferred poll, #388) applies them before the Tabs ask again, and asks for
+  frames while they run on worker threads. A second poll before the Tabs ask again would cancel
+  every job no Tab had asked for since the first.
+- **Accessibility:** section headers are Buttons named "<section> section, expanded/collapsed"
+  with `aria-expanded`; a Lexicon entry's title "<title>, expanded/collapsed"; a chooser row a
+  Link "Study G26 (2 times)"; an Occurrences row a Link "Open Luke 1:30"; a form a toggle; a
+  book's bar a Label "Luke: 3"; Resource text a Label with its text; so is each line of content
+  text outside a control (a card's Strong's number, Morphology and Lexicon gloss, PARTS, the
+  header's lines, the intros and summaries, "Form: …"), with an id of its own in the Tab
+  (`guide::labelled`). Every control is in the Tab order and runs with Enter or Space.
+- **Keyboard scrolling:** Word Info's page, a Guide's sections and the chooser's list each have a
+  `ScrollHandle` (`guide::PageScroll`). With the keyboard in them (a click on them puts it there)
+  and not in a text field, Page Down and Page Up move 0.9 of the viewport, ↑ and ↓ 40 points at
+  the Scroll speed, Home and End to the top and the bottom, as the reading pane's keys. A control
+  newly focused outside the viewport (Tab to Show all in Search) is scrolled into it, with a
+  little room, as egui's `scroll_focus_into_view` (#182): each control takes its focus handle from
+  the page and notes where it is drawn while focused, and the content's last child moves the
+  offset once it is laid out.
+- **Intended differences:** a section's × has an accessible name ("Hide <section>"; egui's has
+  only its tooltip); the transliteration is drawn upright (the bundled Interface face has no
+  italic); a row's hover is its outline (egui paints the outline around it); the page has no
+  scroll bar (as Home); Esc in the box with the chooser open also takes the keyboard out of the
+  box, as egui's box lets go of it.
+- **Not yet:**
+  - the other Guides' sections (Passage, Exegetical and Topic Guides, #391; the Factbook, #392):
+    their Tabs keep the placeholder, though their ⋯ menu lists their sections;
+  - the Collection filter of a filterable section (#153: the Passage Guide's Commentaries) comes
+    with #391;
+  - Import a file… asks for a file through `Effect::PickImport`, which the GPUI Shell does not
+    apply yet (#389); the Get Resources and Starter library Tabs it opens are #389's;
+

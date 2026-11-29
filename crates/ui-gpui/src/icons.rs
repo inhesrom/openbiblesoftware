@@ -157,3 +157,29 @@ impl AssetSource for Assets {
         )
     }
 }
+
+/// A Guide section's icon, on its header (the egui `icons::for_section`).
+pub fn for_section(section: obs_engine::GuideSection) -> Icon {
+    use obs_engine::GuideSection as S;
+    match section {
+        S::Commentaries => Icon::Commentaries,
+        S::CrossReferences => Icon::CrossReferences,
+        // Parallel accounts side by side, as Text Comparison shows them (#212).
+        S::ParallelPassages => Icon::TextComparison,
+        S::KeyWords => Icon::KeyWords,
+        S::PeopleAndPlaces => Icon::People,
+        S::Related => Icon::Related,
+        S::LexiconEntries | S::LexiconSummaries => Icon::Lexicon,
+        S::TranslatedAs => Icon::TranslatedAs,
+        S::Occurrences => Icon::Occurrences,
+        S::Forms => Icon::Forms,
+        S::Summary => Icon::Summary,
+        S::KeyPassages | S::TopicPassages => Icon::KeyPassages,
+        S::DictionaryArticles | S::TopicArticles => Icon::Articles,
+        S::Map => Icon::Atlas,
+        S::WordByWord => Icon::WordStudy,
+        S::GrammaticalNotes => Icon::GrammaticalNotes,
+        S::TopicalEntries => Icon::TopicalEntries,
+        S::TopicSearch => Icon::LibrarySearch,
+    }
+}

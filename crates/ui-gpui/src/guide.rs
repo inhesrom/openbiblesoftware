@@ -1,0 +1,1316 @@
+//! Guide Tabs' page (#53, #390): the Guide's Key (a Word Study's header), then its sections in
+//! the Guide arrangement's order, as the egui Shell's `guide_page` (`shell/guide_tab.rs`).
+//! Sections come from the engine as pure data computed on the job queue
+//! ([`obs_engine::Session::guide_section`]); one still computing shows its loading state (#223)
+//! and the frame goes on; one that failed shows its error state, with Retry and Details.
+//!
+//! Section headers collapse on click (or Enter) and reorder by dragging; their × hides them;
+//! the arrangement is the engine's, per kind of Guide, so every Word Study shows the same one.
+//! The Tab's ⋯ menu shows or hides each section and resets the arrangement.
+//!
+//! Resource text (a Lemma, a Lexicon entry, an Occurrences preview) is laid out by our
+//! pipeline on the layout workers (`obs_reading::SnippetCache`) at the page's width, measured
+//! in the frame before, and painted with `paint_glyph` ([`crate::reading::SnippetElement`]): a
+//! faint bar shows where it goes until a worker has laid it out (ADR 0004).
+//!
+//! Only the Word Study's sections are drawn yet ([`crate::word_study`]); the other Guides keep
+//! their placeholder until their tickets (#391, #392).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Render,
+    Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
+};
+use obs_engine::{
+    Guide, GuideSection, MissingResource, SectionData, SectionStatus, StarterOffer, TabId, TabKind,
+    Tool,
+};
+use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
+use obs_model::Key;
+use obs_reading::TonePalette;
+use obs_scripture::StrongsNumber;
+use serde_json::{Value, json};
+
+use crate::Shell;
+use crate::components::{self, WithTip as _};
+use crate::icons::Icon;
+use crate::reading::{SnippetElement, palette_for};
+use crate::theme::Look;
+use crate::tokens::{Chrome, inset, radius, rgba, scale, size, space, stroke, text, with_alpha};
+use crate::workspace::{RETRY, command_held};
+
+/// The Starter library button's label (the egui `missing_resource::ADD_STARTER`).
+pub const ADD_STARTER: &str = "Add the Starter library…";
+/// The secondary Import link's label (the egui `missing_resource::IMPORT_FILE`).
+pub const IMPORT_FILE: &str = "Import a file…";
+/// The line "Every section is hidden." of a Guide whose sections are all hidden.
+pub const ALL_HIDDEN: &str = "Every section is hidden.";
+/// The ⋯ menu's item that puts a Guide's sections back as at first.
+pub const RESET_ARRANGEMENT: &str = "Reset arrangement";
+/// Its tooltip (the egui `guide_menu`'s).
+pub const RESET_ARRANGEMENT_TIP: &str =
+    "The default order, every section shown and expanded or collapsed as at first";
+/// The caption over a Guide Tab's ⋯ menu's sections (the egui `guide_menu`'s).
+pub const SECTIONS: &str = "Sections";
+
+/// The room kept around a control scrolled into view ([`PageScroll::follow`]), in points.
+const FOCUS_ROOM: f32 = space::M;
+
+/// Where each visible section of a Guide's page was laid out in the last frame.
+pub(crate) type SectionPlaces = Rc<RefCell<Vec<(GuideSection, Bounds<Pixels>)>>>;
+
+/// What a Word Info or Guide Tab's page keeps between frames (the egui Shell's per-Tab
+/// `lexicon_open`, `occurrence_form`, `renderings_all` and `guide_drag`).
+#[derive(Default)]
+pub struct TabPage {
+    /// The page's content width, measured in the last frame's prepaint: the width its Resource
+    /// text is laid out at.
+    pub(crate) width: Rc<Cell<f32>>,
+    /// Where each visible section was laid out in the last frame, for a dragged header's drop.
+    pub(crate) sections: SectionPlaces,
+    /// The section whose header is being dragged.
+    pub(crate) dragging: Rc<Cell<Option<GuideSection>>>,
+    /// The Strong's number the entries' and filters' state below is for: another number
+    /// starts them again.
+    pub(crate) lexicon_entries_for: Option<StrongsNumber>,
+    /// Lexicon entries expanded (true) or collapsed by the user, by `LexiconEntry::id`.
+    pub(crate) lexicon_open: HashMap<String, bool>,
+    /// The form Occurrences is filtered to.
+    pub(crate) occurrence_form: Option<String>,
+    /// Translated as shows every rendering.
+    pub(crate) renderings_all: bool,
+    /// The error states whose Details are shown, by their message.
+    pub(crate) details: BTreeSet<String>,
+    /// The page's scrolled content: the Guide's sections, or Word Info's page.
+    pub(crate) scroll: PageScroll,
+    /// The English-word chooser's list.
+    pub(crate) chooser: PageScroll,
+}
+
+/// The focus handles of a page's controls, by element id.
+type ControlFocus = HashMap<SharedString, FocusHandle>;
+/// A focused control's element id and where it was drawn.
+type FocusedControl = (SharedString, Bounds<Pixels>);
+
+/// A page's scrolled content, which the keyboard scrolls and which keeps the focused control
+/// in view (#390 review B2; the egui Shell's `scroll_focus_into_view`, #182). GPUI's div scrolls
+/// only by wheel and never brings a focused child into view, so each control in the content
+/// takes its focus handle from here ([`Self::keep`]) and notes where it is drawn while
+/// focused; after the content is laid out ([`Self::follow`]), a control newly focused outside
+/// the viewport is scrolled into it.
+#[derive(Clone, Default)]
+pub(crate) struct PageScroll {
+    pub(crate) handle: ScrollHandle,
+    /// The content's own focus: a click on the content takes the keyboard there, so the page
+    /// keys reach it, and it tells the content's controls from those above it.
+    content: Rc<RefCell<Option<FocusHandle>>>,
+    /// The focus handles of the content's controls drawn this frame and the last, by id.
+    controls: Rc<RefCell<(ControlFocus, ControlFocus)>>,
+    /// The focused control and where it was drawn this frame (window coordinates).
+    focused: Rc<RefCell<Option<FocusedControl>>>,
+    /// The focused control last brought into view: it is not brought back after a scroll.
+    shown: Rc<RefCell<Option<SharedString>>>,
+}
+
+impl PageScroll {
+    /// Start a frame: the controls not drawn in it let their focus handles go.
+    pub(crate) fn begin(&self) {
+        let mut controls = self.controls.borrow_mut();
+        let (now, last) = &mut *controls;
+        *last = std::mem::take(now);
+        self.focused.borrow_mut().take();
+    }
+
+    /// The content's focus handle, made on first use.
+    pub(crate) fn content(&self, cx: &mut App) -> FocusHandle {
+        self.content
+            .borrow_mut()
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// `button`, the content's control `id`, with its focus handle kept here and a note of
+    /// where it is drawn while it has the keyboard.
+    pub(crate) fn keep(&self, id: impl Into<SharedString>, button: Button, cx: &mut App) -> Button {
+        let id: SharedString = id.into();
+        let focus = {
+            let mut controls = self.controls.borrow_mut();
+            let (now, last) = &mut *controls;
+            match now.get(&id) {
+                Some(f) => f.clone(),
+                None => {
+                    let f = last.remove(&id).unwrap_or_else(|| cx.focus_handle());
+                    now.insert(id.clone(), f.clone());
+                    f
+                }
+            }
+        };
+        let at = Rc::clone(&self.focused);
+        let watch = focus.clone();
+        button.track_focus(&focus).relative().child(
+            canvas(
+                move |bounds, window, _| {
+                    if watch.is_focused(window) {
+                        *at.borrow_mut() = Some((id.clone(), bounds));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+
+    /// The last child of the scrolled content: once the content is laid out, a control newly
+    /// focused in it but outside the viewport is scrolled in, the least distance.
+    pub(crate) fn follow(&self) -> impl IntoElement {
+        let this = self.clone();
+        canvas(
+            move |_, window, cx| {
+                let focused = this.focused.borrow_mut().take();
+                let inside = this
+                    .content
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|c| c.contains_focused(window, cx));
+                let Some((id, b)) = focused.filter(|_| inside) else {
+                    this.shown.borrow_mut().take();
+                    return;
+                };
+                if this.shown.borrow().as_ref() == Some(&id) {
+                    return;
+                }
+                *this.shown.borrow_mut() = Some(id);
+                // The control's border and focus ring lie outside the place noted, and a
+                // little room around it shows what is next.
+                let b = b.dilate(px(FOCUS_ROOM));
+                let view = this.handle.bounds();
+                let dy = if b.top() < view.top() || b.size.height > view.size.height {
+                    view.top() - b.top()
+                } else if b.bottom() > view.bottom() {
+                    view.bottom() - b.bottom()
+                } else {
+                    return;
+                };
+                if this.scroll_to(this.handle.offset().y + dy) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_0()
+    }
+
+    /// A page key (as the reading pane's, docs/dev/ui-gpui.md): Page Down and Page Up move 0.9
+    /// of the viewport, the arrows `step` points, Home and End to the top and the bottom. With
+    /// Ctrl, Alt or Cmd held, or in a text field, a key is not the page's.
+    pub(crate) fn key(&self, e: &gpui_kit::KeyDownEvent, step: f32, window: &Window) -> bool {
+        let m = &e.keystroke.modifiers;
+        if m.control || m.alt || m.platform || crate::keyboard::typing(window) {
+            return false;
+        }
+        let y = self.handle.offset().y;
+        let page = self.handle.bounds().size.height * crate::reading::PAGE_SHARE;
+        let to = match e.keystroke.key.as_str() {
+            "pagedown" => y - page,
+            "pageup" => y + page,
+            "down" => y - px(step),
+            "up" => y + px(step),
+            "home" => px(0.0),
+            "end" => -self.handle.max_offset().y,
+            _ => return false,
+        };
+        self.scroll_to(to);
+        true
+    }
+
+    /// Scroll to offset `y` (0 at the top, more negative further down), within the content;
+    /// whether it moved.
+    fn scroll_to(&self, y: Pixels) -> bool {
+        let offset = self.handle.offset();
+        let y = y.clamp(-self.handle.max_offset().y, px(0.0));
+        if y == offset.y {
+            return false;
+        }
+        self.handle.set_offset(gpui_kit::point(offset.x, y));
+        true
+    }
+}
+
+impl Shell {
+    /// A div for a page's scrolled content, `scroll`'s: it scrolls by wheel and by the page
+    /// keys ([`PageScroll::key`]); end it with [`PageScroll::follow`]. Tests find it by `id`.
+    pub(crate) fn page_scroll(
+        &self,
+        id: impl Into<ElementId>,
+        scroll: &PageScroll,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let keys = scroll.clone();
+        div()
+            .id(id)
+            .test_support()
+            .track_focus(&scroll.content(cx))
+            .track_scroll(&scroll.handle)
+            .overflow_y_scroll()
+            .on_key_down(
+                cx.listener(move |this, e: &gpui_kit::KeyDownEvent, window, cx| {
+                    let step = crate::reading::ARROW_STEP * this.session.appearance.scroll_speed;
+                    if keys.key(e, step, window) {
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+    }
+}
+
+/// What the user did on a Guide's page (the egui `guide_tab::Action`, Word Study's part).
+#[derive(Debug, Clone)]
+pub(crate) enum Action {
+    Toggle(GuideSection),
+    Hide(GuideSection),
+    Show(GuideSection),
+    Move(GuideSection, usize),
+    /// Open a Strong's number's Word Study (a new Tab when Ctrl/Cmd is held).
+    WordStudy(StrongsNumber, bool),
+    /// A chooser row: a plain click moves this Word Study, Ctrl/Cmd-click opens a new one.
+    Choose(StrongsNumber, bool),
+    /// Close the English-word chooser.
+    StopChoosing,
+    /// An error state's Retry (#223): load what failed again.
+    Retry,
+    /// Expand (true) or collapse one Lexicon entry, by `LexiconEntry::id`.
+    ToggleEntry(String, bool),
+    /// Open a Lexicon at an entry.
+    OpenLexicon(Box<obs_engine::LexiconEntry>, bool),
+    /// Hand a query to the Search Tool; `bibles` are resource ids, comma-separated.
+    Search {
+        text: String,
+        bibles: String,
+        new_tab: bool,
+    },
+    /// Filter Occurrences by a form (`None`: every form).
+    FilterForm(Option<String>),
+    /// Translated as shows every rendering (true) or the first few.
+    ShowAllRenderings(bool),
+    /// Open an Occurrences Verse in a Bible (its own numbering).
+    OpenVerse {
+        bible: String,
+        verse: obs_scripture::Verse,
+        new_tab: bool,
+    },
+    /// An empty state's button (#135): Get Resources, the Starter library or Import.
+    Command(&'static str, Value),
+}
+
+/// A section header being dragged to another place.
+#[derive(Debug, Clone)]
+pub(crate) struct DraggedSection {
+    tab: TabId,
+    section: GuideSection,
+}
+
+/// What follows the pointer while a header is dragged: the section's title.
+struct DragGhost {
+    title: SharedString,
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = crate::theme::look(cx);
+        let ch = look.chrome;
+        div()
+            .px(px(look.pt(space::M)))
+            .py(px(look.pt(space::XS)))
+            .rounded(px(look.pt(radius::S)))
+            .bg(rgba(ch.selection))
+            .border(px(stroke::HAIR))
+            .border_color(rgba(ch.rule))
+            .text_color(rgba(ch.ink))
+            .text_size(px(look.pt(text::BODY)))
+            .child(self.title.clone())
+    }
+}
+
+/// Resource text to draw on a page (the egui Shell's `snippet`, `guide_snippet` and
+/// `highlighted_snippet`).
+pub(crate) struct SnippetAsk<'a> {
+    pub id: ElementId,
+    pub text: &'a str,
+    pub role: ColorRole,
+    pub rtl: bool,
+    pub width: f32,
+    pub settings: TextSettings,
+    /// At most this many lines (every line when `None`).
+    pub lines: Option<usize>,
+    /// Ranges painted in the Page tone's search-hit colour under the glyphs.
+    pub highlights: &'a [Range<usize>],
+    /// In the Page tone's colours, on its page (a Guide's Resource text); otherwise in the
+    /// chrome's ink (Word Info, a Word Study's Lemma).
+    pub on_page: bool,
+}
+
+impl<'a> SnippetAsk<'a> {
+    /// `text` in the Page tone's ink, on its page, every line.
+    pub fn page(id: impl Into<ElementId>, text: &'a str, rtl: bool, width: f32) -> Self {
+        Self {
+            id: id.into(),
+            text,
+            role: ColorRole::Ink,
+            rtl,
+            width,
+            settings: TextSettings::default(),
+            lines: None,
+            highlights: &[],
+            on_page: true,
+        }
+    }
+}
+
+/// Whether every text colour of `ch` reads on `ground` (the egui `theme::text_reads_on`): a
+/// Guide's page is the Page tone only when it does (#306).
+pub fn text_reads_on(ch: &Chrome, ground: obs_engine::Rgb) -> bool {
+    let needed = if ch.high_contrast {
+        obs_reading::palette::AAA_TEXT_CONTRAST
+    } else {
+        obs_reading::palette::TEXT_CONTRAST
+    };
+    [ch.ink, ch.muted, ch.lapis, ch.verdigris, ch.warn]
+        .into_iter()
+        .all(|c| obs_reading::contrast(c, ground) >= needed)
+}
+
+/// The rectangles over the clusters of bytes `range` in a laid snippet, one per line run, as
+/// `[x0, top, x1, bottom]` (the egui `compare_view::range_rects`).
+pub fn laid_range_rects(laid: &LaidBlock, range: &Range<usize>) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    if range.is_empty() {
+        return out;
+    }
+    for line in &laid.lines {
+        let mut run: Option<[f32; 4]> = None;
+        for item in &line.items {
+            for (bytes, x0, x1) in item.clusters() {
+                let inside = matches!(laid.to_unit(bytes.start),
+                    Some(UnitPos::Text(b)) if b < range.end && range.start < b + bytes.len());
+                match (&mut run, inside) {
+                    (Some(r), true) if (r[2] - x0).abs() < 0.5 || (r[0] - x1).abs() < 0.5 => {
+                        r[0] = r[0].min(x0);
+                        r[2] = r[2].max(x1);
+                    }
+                    (_, true) => {
+                        out.extend(run.take());
+                        run = Some([x0, line.top, x1, line.bottom]);
+                    }
+                    (_, false) => out.extend(run.take()),
+                }
+            }
+        }
+        out.extend(run);
+    }
+    out
+}
+
+/// Plain text in `color` at `size`, findable by tests.
+pub(crate) fn label(t: impl Into<SharedString>, color: obs_engine::Rgb, size: f32) -> Div {
+    let t: SharedString = t.into();
+    div()
+        .text_color(rgba(color))
+        .text_size(px(size))
+        .child(div().child(t.clone()).test_text(t))
+}
+
+/// A hint: muted, small (the egui `hint_text`).
+pub(crate) fn hint(t: impl Into<SharedString>, look: &Look) -> Div {
+    label(t, look.chrome.muted, look.pt(text::SMALL))
+}
+
+/// `line`, content text drawn with [`label`] or [`hint`], as a Label for screen readers named
+/// `t`, as egui exposes every `ui.label`. An AccessKit node needs an element id, so each line
+/// gets one, distinct in its Tab ("No Lexicon entry" can show twice in one Word Info). Text
+/// inside a control that is named already stays a plain [`label`].
+pub(crate) fn labelled(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    line: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_label(t.into())
+        .child(line)
+        .test_support()
+}
+
+/// [`label`] as a Label for screen readers ([`labelled`]).
+pub(crate) fn label_for(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    color: obs_engine::Rgb,
+    size: f32,
+) -> impl IntoElement {
+    let t: SharedString = t.into();
+    labelled(id, t.clone(), label(t, color, size))
+}
+
+/// [`hint`] as a Label for screen readers ([`labelled`]).
+pub(crate) fn hint_for(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    look: &Look,
+) -> impl IntoElement {
+    let t: SharedString = t.into();
+    labelled(id, t.clone(), hint(t, look))
+}
+
+/// A link: lapis text, a Link for screen readers, underlined while the pointer is on it.
+pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &Look) -> Button {
+    let ch = look.chrome;
+    let t: SharedString = t.into();
+    let ring = rgba(ch.lapis);
+    Button::new(id)
+        .role(Role::Link)
+        .accessibility_label(t.clone())
+        .px(px(look.pt(space::XXS)))
+        .rounded(px(look.pt(radius::S)))
+        .text_color(rgba(ch.lapis))
+        .border(px(look.focus_width()))
+        .border_color(gpui_kit::transparent_black())
+        .hover(|s| s.underline())
+        .focus_visible(move |s| s.border_color(ring))
+        .child(div().child(t.clone()).test_text(t))
+}
+
+/// A small button (the egui `small_button`): a button a little lower and tighter.
+pub(crate) fn small_button(
+    id: impl Into<ElementId>,
+    t: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let t: SharedString = t.into();
+    components::button_frame(Button::new(id).accessibility_label(t.clone()), look)
+        .h(px(look.pt(size::CONTROL_COMPACT)))
+        .px(px(look.pt(space::S)))
+        .text_size(px(look.pt(text::LABEL)))
+        .child(div().child(t.clone()).test_text(t))
+}
+
+/// A row of controls that wraps in a narrow Panel (the egui `horizontal_wrapped`).
+pub(crate) fn wrapped(look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(look.pt(space::S)))
+}
+
+/// Whether the command modifier is held in `e` (Ctrl/Cmd-click: a new Tab).
+pub(crate) fn new_tab(e: &ClickEvent) -> bool {
+    command_held(&e.modifiers())
+}
+
+/// A canvas the size of its parent that notes the parent's width in `width` as it is laid
+/// out, and asks for another frame when it changed (the snippets are laid out at it).
+pub(crate) fn measure(width: Rc<Cell<f32>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let w = bounds.size.width.as_f32();
+            if (width.get() - w).abs() > 0.5 {
+                width.set(w);
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// What `section` is computing, as its loading state says it.
+fn loading_text(section: GuideSection) -> String {
+    format!("Loading {}…", section.title())
+}
+
+impl Shell {
+    /// The page of a Tab whose content the Shell draws with its Session at hand (#390): Word
+    /// Info and the Word Study. `None` for every other kind of Tab. The jobs they ask for are
+    /// applied, and their frames asked for, by the one poll a tick ([`Shell::poll_jobs`] in a
+    /// main window frame, else a floating window's deferred poll): a second poll before the
+    /// Tabs ask again would cancel them.
+    pub(crate) fn tool_content(
+        &mut self,
+        tab: TabId,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let ws = &self.session.workspace;
+        self.tab_pages.retain(|t, _| ws.tab(*t).is_some());
+        let kind = ws.tab(tab)?.kind.clone();
+        match kind {
+            TabKind::Tool(Tool::WordInfo) => Some(self.word_info_content(tab, look, window, cx)),
+            TabKind::Guide(Guide::WordStudy) => {
+                Some(self.word_study_content(tab, look, window, cx))
+            }
+            _ => None,
+        }
+    }
+
+    /// `tab`'s page state, made on first use.
+    pub(crate) fn tab_page(&mut self, tab: TabId) -> &mut TabPage {
+        self.tab_pages.entry(tab).or_default()
+    }
+
+    /// The width `tab`'s page was laid out at in the last frame (0 before its first).
+    pub(crate) fn page_width(&mut self, tab: TabId) -> f32 {
+        self.tab_page(tab).width.get()
+    }
+
+    /// The page of a Guide Tab, on the Page tone as its Resource text is (#306), else on the
+    /// field (the egui `guide_page_frame`).
+    pub(crate) fn guide_frame(&self, look: &Look) -> Div {
+        let ch = look.chrome;
+        let page = palette_for(&self.session, look).page;
+        let fill = if text_reads_on(&ch, page) {
+            page
+        } else {
+            ch.field
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .size_full()
+            .px(px(look.pt(inset::PAGE.0)))
+            .py(px(look.pt(inset::PAGE.1)))
+            .bg(rgba(fill))
+            .text_color(rgba(ch.ink))
+            .text_size(px(look.pt(text::BODY)))
+    }
+
+    /// Resource text laid out by the workers at `ask.width`: painted once laid out, a faint bar
+    /// (and another frame asked for) until then. A Label for screen readers, named by its text.
+    pub(crate) fn snippet(
+        &mut self,
+        ask: SnippetAsk<'_>,
+        look: &Look,
+        window: &mut Window,
+        cx: &App,
+    ) -> AnyElement {
+        let settings = ask.settings;
+        let width = ask.width.max(size::TEXT_MIN);
+        let laid = (ask.width > 0.0)
+            .then(|| {
+                self.snippets
+                    .get(ask.text, ask.role, ask.rtl, width, &settings)
+            })
+            .flatten();
+        let Some(laid) = laid else {
+            window.request_animation_frame();
+            return placeholder_line(width, &settings, look);
+        };
+        let height = ask
+            .lines
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| laid.lines.get(i))
+            .map_or(laid.height, |l| l.bottom)
+            .min(laid.height);
+        let palette = palette_for(&self.session, look);
+        let paint = if ask.on_page {
+            palette
+        } else {
+            TonePalette {
+                ink: look.chrome.ink,
+                ..palette
+            }
+        };
+        let highlights: Vec<[f32; 4]> = ask
+            .highlights
+            .iter()
+            .flat_map(|r| laid_range_rects(&laid, r))
+            .filter(|r| r[1] < height)
+            .collect();
+        let hit = with_alpha(palette.search_hit, 1.0);
+        let text: SharedString = ask.text.to_string().into();
+        div()
+            .id(ask.id)
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .relative()
+            .flex_none()
+            .w(px(laid.width))
+            .h(px(height))
+            .when(ask.on_page, |d| d.bg(rgba(palette.page)))
+            .children(highlights.into_iter().map(|[x0, y0, x1, y1]| {
+                div()
+                    .absolute()
+                    .left(px(x0))
+                    .top(px(y0))
+                    .w(px(x1 - x0))
+                    .h(px(y1 - y0))
+                    .rounded(px(look.pt(radius::XS)))
+                    .bg(hit)
+            }))
+            .child(SnippetElement::from_laid(Arc::clone(&laid), paint, cx).within(height))
+            .test_support()
+            .test_text(text)
+            .into_any_element()
+    }
+
+    /// A Guide's page: `head` (the Guide's Key), then its sections in the Guide arrangement's
+    /// order, each computed on the job queue. Headers collapse on click, move by dragging and
+    /// hide with their ×, for every Guide of the kind.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn guide_page(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        key: &Key,
+        head: AnyElement,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let arrangement = self.session.guides.arrangement(guide);
+        let page = self.tab_page(tab);
+        let width = Rc::clone(&page.width);
+        let drawn = Rc::clone(&page.sections);
+        let scroll = page.scroll.clone();
+        drawn.borrow_mut().clear();
+        let mut body = self
+            .page_scroll(("guide-scroll", tab.0), &scroll, cx)
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col();
+        let mut any = false;
+        for place in arrangement.visible() {
+            any = true;
+            let section = place.section;
+            // Asked even when collapsed, so the header can show a count.
+            let status = self.session.guide_section(key, section);
+            let header =
+                self.section_header(tab, guide, section, place.collapsed, &status, look, cx);
+            let content = (!place.collapsed)
+                .then(|| self.section_body(tab, section, &status, key, look, window, cx));
+            let record = Rc::clone(&drawn);
+            body = body.child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(look.pt(space::XS)))
+                    .pb(px(look.pt(space::L)))
+                    .child(header)
+                    .children(content)
+                    .child(
+                        canvas(
+                            move |bounds, _, _| record.borrow_mut().push((section, bounds)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    ),
+            );
+        }
+        if !any {
+            body = body.child(label_for(
+                ("all-hidden", tab.0),
+                ALL_HIDDEN,
+                look.chrome.muted,
+                look.pt(text::BODY),
+            ));
+        }
+        let hidden: Vec<GuideSection> = arrangement
+            .sections
+            .iter()
+            .filter(|p| p.hidden)
+            .map(|p| p.section)
+            .collect();
+        if !hidden.is_empty() {
+            let mut row = wrapped(look).child(hint_for(("hidden", tab.0), "Hidden:", look));
+            for s in hidden {
+                let id = SharedString::from(format!("show-{}-{}", tab.0, s.id()));
+                let show = small_button(id.clone(), format!("Show {}", s.title()), look)
+                    .with_tip("Show this section again")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.guide_act(tab, guide, Action::Show(s), cx);
+                    }));
+                row = row.child(scroll.keep(id, show, cx));
+            }
+            body = body.child(row);
+        }
+        body = body.child(scroll.follow());
+        // Dragging a header: a line marks where it would land (the egui guide page's).
+        let line = self.drop_line(tab, look, window, cx);
+        let order: Vec<GuideSection> = arrangement.sections.iter().map(|p| p.section).collect();
+        let on_drop = {
+            let drawn = Rc::clone(&drawn);
+            cx.listener(move |this, d: &DraggedSection, window, cx| {
+                if d.tab != tab {
+                    return;
+                }
+                let y = window.mouse_position().y;
+                let to = drop_index(&drawn.borrow(), &order, d.section, y);
+                this.tab_page(tab).dragging.set(None);
+                this.guide_act(tab, guide, Action::Move(d.section, to), cx);
+            })
+        };
+        self.guide_frame(look)
+            .relative()
+            .on_drag_move::<DraggedSection>(|_, window, _| window.refresh())
+            .on_drop::<DraggedSection>(on_drop)
+            // Esc cancels a header's drag (the keyboard is on the header pressed).
+            .on_key_down(|e: &gpui_kit::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" && cx.has_active_drag() {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .gap(px(look.pt(space::XS)))
+                    .child(head)
+                    .child(body)
+                    .child(measure(width)),
+            )
+            .children(line)
+            .into_any_element()
+    }
+
+    /// The line where a dragged header of this Tab's Guide would land, from the sections'
+    /// places in the last frame and the pointer (window coordinates).
+    fn drop_line(
+        &mut self,
+        tab: TabId,
+        look: &Look,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let page = self.tab_page(tab);
+        if !cx.has_active_drag() {
+            page.dragging.set(None);
+            return None;
+        }
+        let dragging = page.dragging.get()?;
+        let drawn = page.sections.borrow().clone();
+        let y = window.mouse_position().y;
+        let others: Vec<&(GuideSection, Bounds<Pixels>)> =
+            drawn.iter().filter(|(s, _)| *s != dragging).collect();
+        let slot = others.iter().filter(|(_, b)| b.center().y < y).count();
+        let (left, right) = drawn.first().map(|(_, b)| (b.left(), b.right()))?;
+        let at = match (
+            others.get(slot),
+            slot.checked_sub(1).and_then(|i| others.get(i)),
+        ) {
+            (Some((_, b)), _) => b.top(),
+            (None, Some((_, b))) => b.bottom(),
+            (None, None) => drawn.first()?.1.top(),
+        } - px(look.pt(space::XS));
+        let line = div()
+            .w(right - left)
+            .h(px(stroke::THICK))
+            .bg(rgba(look.chrome.lapis));
+        Some(
+            gpui_kit::deferred(
+                gpui_kit::anchored()
+                    .position(gpui_kit::point(left, at))
+                    .child(line),
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// A section header: grip, chevron, the section's icon, its title and count (click or
+    /// Enter: collapse or expand; drag: move), and its × (hide), for every Guide of the kind.
+    #[allow(clippy::too_many_arguments)]
+    fn section_header(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        section: GuideSection,
+        collapsed: bool,
+        status: &SectionStatus,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ch = look.chrome;
+        let title = section.title();
+        let count = match status {
+            SectionStatus::Ready(d) if !d.is_empty() && section.counted() => Some(d.count()),
+            _ => None,
+        };
+        let name = format!(
+            "{title} section, {}",
+            if collapsed { "collapsed" } else { "expanded" }
+        );
+        let ring = rgba(ch.lapis);
+        let page = self.tab_page(tab);
+        let dragging = Rc::clone(&page.dragging);
+        let scroll = page.scroll.clone();
+        let icon = |i: Icon, s: f32, c| i.element(look.pt(s), rgba(c));
+        let toggle_id = SharedString::from(format!("section-{}-{}", tab.0, section.id()));
+        let hide_id = SharedString::from(format!("hide-{}-{}", tab.0, section.id()));
+        let toggle = Button::new(toggle_id.clone())
+            .accessibility_label(name)
+            .aria_expanded(!collapsed)
+            .flex_1()
+            .justify_start()
+            .gap(px(look.pt(space::XS)))
+            .h_full()
+            .pl(px(look.pt(space::S)))
+            .rounded(px(look.pt(radius::S)))
+            .border(px(look.focus_width()))
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(move |s| s.border_color(ring))
+            .cursor_grab()
+            .with_tip(format!(
+                "Click to collapse or expand · drag to move (every {})",
+                guide.title()
+            ))
+            .child(icon(Icon::Grip, size::ICON_SMALL, ch.muted))
+            .child(icon(
+                if collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                size::ICON,
+                ch.ink,
+            ))
+            .child(icon(
+                crate::icons::for_section(section),
+                size::ICON,
+                ch.lapis,
+            ))
+            .child(label(title, ch.ink, look.pt(text::BODY)).ml(px(look.pt(space::XS))))
+            .children(count.map(|n| {
+                label(n.to_string(), ch.muted, look.pt(text::SMALL)).ml(px(look.pt(space::S)))
+            }))
+            .on_drag(DraggedSection { tab, section }, move |d, _, _, cx| {
+                dragging.set(Some(d.section));
+                cx.new(|_| DragGhost {
+                    title: d.section.title().into(),
+                })
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.guide_act(tab, guide, Action::Toggle(section), cx);
+            }));
+        let toggle = scroll.keep(toggle_id, toggle, cx);
+        let hide = components::icon_button_with_tip(
+            hide_id.clone(),
+            Icon::Close,
+            format!("Hide {title}"),
+            format!("Hide this section in every {}", guide.title()),
+            look,
+        )
+        .h(px(look.pt(size::CONTROL_COMPACT)))
+        .w(px(look.pt(size::CONTROL_COMPACT)))
+        .bg(gpui_kit::transparent_black())
+        .border_color(gpui_kit::transparent_black())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.guide_act(tab, guide, Action::Hide(section), cx);
+        }));
+        let hide = scroll.keep(hide_id, hide, cx);
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(look.pt(size::ROW)))
+            .pr(px(look.pt(space::S)))
+            .rounded(px(look.pt(radius::S)))
+            .bg(rgba(ch.surface))
+            .hover(move |s| s.bg(rgba(ch.hover)))
+            .drag_over::<DraggedSection>(move |s, _, _, _| s.bg(rgba(ch.selection)))
+            .child(toggle)
+            .child(hide)
+            .into_any_element()
+    }
+
+    /// A section's content: loading, failed, its empty state with the buttons that would fill
+    /// it (#135), or its rows.
+    #[allow(clippy::too_many_arguments)]
+    fn section_body(
+        &mut self,
+        tab: TabId,
+        section: GuideSection,
+        status: &SectionStatus,
+        key: &Key,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let guide = Guide::WordStudy;
+        let data = match status {
+            SectionStatus::Loading => return loading(loading_text(section), look),
+            SectionStatus::Failed(e) => {
+                let message = format!("{} could not be loaded.", section.title());
+                return self.error_state(tab, &message, e, look, cx);
+            }
+            SectionStatus::Ready(data) => Arc::clone(data),
+        };
+        if data.is_empty() {
+            let empty = self.session.guide_empty_state(key, section);
+            return self.missing_resource(tab, guide, empty.message, &empty.missing, look, cx);
+        }
+        let number = match key {
+            Key::StrongsNumber(n) => Some(*n),
+            _ => None,
+        };
+        match (&*data, number) {
+            (SectionData::LexiconEntries(entries), _) => {
+                self.lexicon_entries(tab, entries, look, window, cx)
+            }
+            (SectionData::TranslatedAs(t), Some(n)) => {
+                self.translated_as_section(tab, t, n, look, cx)
+            }
+            (SectionData::Occurrences(o), Some(n)) => {
+                self.occurrences_section(tab, o, n, look, window, cx)
+            }
+            (SectionData::Forms(f), _) => self.forms_section(tab, f, look, cx),
+            // The other Guides' sections come with their tickets (#391, #392).
+            _ => hint_for(
+                SharedString::from(format!("not-yet-{}-{}", tab.0, section.id())),
+                format!("{} comes with its Guide's ticket.", section.title()),
+                look,
+            )
+            .into_any_element(),
+        }
+    }
+
+    /// The error state (#223): what failed in plain words, Retry, and Details, which shows
+    /// the error itself (the egui `error_state`).
+    pub(crate) fn error_state(
+        &mut self,
+        tab: TabId,
+        message: &str,
+        error: &str,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = self.tab_page(tab);
+        let shown = page.details.contains(message);
+        let scroll = page.scroll.clone();
+        let key = message.to_string();
+        let id = |what: &str| SharedString::from(format!("{what}-{}-{message}", tab.0));
+        let retry = components::button(id("retry"), RETRY, look).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.guide_act(tab, Guide::WordStudy, Action::Retry, cx);
+            },
+        ));
+        let retry = scroll.keep(id("retry"), retry, cx);
+        let details = link(
+            id("details"),
+            if shown {
+                crate::workspace::HIDE_DETAILS
+            } else {
+                crate::workspace::DETAILS
+            },
+            look,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let details = &mut this.tab_page(tab).details;
+            if !details.remove(&key) {
+                details.insert(key.clone());
+            }
+            cx.notify();
+        }));
+        let details = scroll.keep(id("details"), details, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(look.pt(space::S)))
+            .child(components::error_state(message.to_string(), "", look).test_support())
+            .when(shown, |d| {
+                d.child(
+                    div()
+                        .id(id("error-details"))
+                        .role(Role::Label)
+                        .aria_label(SharedString::from(error.to_string()))
+                        .child(hint(error.to_string(), look))
+                        .test_support(),
+                )
+            })
+            .child(wrapped(look).child(retry).child(details))
+            .into_any_element()
+    }
+
+    /// `message` and the buttons that would fill it (#135, the egui `missing_resource_ui`):
+    /// Get Resources at the right filter, the Starter library when it has one, and Import a
+    /// file… as a secondary link.
+    pub(crate) fn missing_resource(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        message: &str,
+        missing: &MissingResource,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = |what: &str| SharedString::from(format!("{what}-{}-{message}", tab.0));
+        let scroll = self.tab_page(tab).scroll.clone();
+        let mut row = wrapped(look);
+        if let (Some(get), Some(filter)) = (
+            missing.get_label(),
+            missing.get_resources.and_then(|f| f.id()),
+        ) {
+            let button = components::button(id("get"), get, look)
+                .with_tip("Open Get Resources: download one in a click")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let params = json!({ "type": filter });
+                    this.guide_act(
+                        tab,
+                        guide,
+                        Action::Command("library.get_resources", params),
+                        cx,
+                    );
+                }));
+            row = row.child(scroll.keep(id("get"), button, cx));
+        }
+        if missing.offers_starter() {
+            let button = components::button(id("starter"), ADD_STARTER, look)
+                .with_tip(self.starter_hover(&missing.starter))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let action = Action::Command("library.starter", json!({}));
+                    this.guide_act(tab, guide, action, cx);
+                }));
+            row = row.child(scroll.keep(id("starter"), button, cx));
+        }
+        if missing.import && self.session.is_enabled("library.import") {
+            let button = link(id("import"), IMPORT_FILE, look)
+                .text_size(px(look.pt(text::SMALL)))
+                .with_tip("Import a USFM or SWORD file you already have")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let action = Action::Command("library.import", json!({}));
+                    this.guide_act(tab, guide, action, cx);
+                }));
+            row = row.child(scroll.keep(id("import"), button, cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(look.pt(space::S)))
+            .child(
+                div()
+                    .id(id("empty"))
+                    .role(Role::Label)
+                    .aria_label(SharedString::from(message.to_string()))
+                    .child(label(
+                        message.to_string(),
+                        look.chrome.muted,
+                        look.pt(text::BODY),
+                    ))
+                    .test_support(),
+            )
+            .child(row)
+            .into_any_element()
+    }
+
+    /// What the Starter library button would add, by abbreviation.
+    fn starter_hover(&self, offer: &StarterOffer) -> String {
+        let StarterOffer::Resources(ids) = offer else {
+            return "Open the Starter library: the open Resources made for this app".into();
+        };
+        let manifest = self.session.starter.manifest();
+        let names: Vec<&str> = ids
+            .iter()
+            .map(|id| {
+                manifest
+                    .and_then(|m| m.get(id))
+                    .map(|i| i.abbreviation.as_str())
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or(id)
+            })
+            .collect();
+        format!(
+            "Open the Starter library, which has {} for this",
+            names.join(", ")
+        )
+    }
+
+    /// Apply what the user did on a Guide's page, as the egui guide page does after drawing.
+    pub(crate) fn guide_act(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) {
+        self.session.workspace.user_focused(tab);
+        let id = guide.id();
+        match action {
+            Action::Toggle(s) => {
+                self.run(
+                    "guide.collapse_section",
+                    &json!({ "guide": id, "section": s.id() }),
+                );
+            }
+            Action::Hide(s) | Action::Show(s) => {
+                let hidden = matches!(action, Action::Hide(_));
+                self.run(
+                    "guide.hide_section",
+                    &json!({ "guide": id, "section": s.id(), "hidden": hidden }),
+                );
+            }
+            Action::Move(s, to) => {
+                self.run(
+                    "guide.move_section",
+                    &json!({ "guide": id, "section": s.id(), "to": to }),
+                );
+            }
+            Action::Retry => self.session.retry_failed(),
+            Action::Command(command, params) => {
+                self.run(command, &params);
+            }
+            action => self.word_study_act(tab, action, cx),
+        }
+        cx.notify();
+    }
+}
+
+/// Where a section dropped at window height `y` goes: its index in the arrangement without it,
+/// before the first section (of those drawn, `drawn`) whose middle is below `y` (the egui
+/// guide page's).
+fn drop_index(
+    drawn: &[(GuideSection, Bounds<Pixels>)],
+    order: &[GuideSection],
+    section: GuideSection,
+    y: Pixels,
+) -> usize {
+    let others: Vec<&(GuideSection, Bounds<Pixels>)> =
+        drawn.iter().filter(|(s, _)| *s != section).collect();
+    let slot = others.iter().filter(|(_, b)| b.center().y < y).count();
+    let order: Vec<GuideSection> = order.iter().copied().filter(|s| *s != section).collect();
+    match others.get(slot) {
+        Some((s, _)) => order.iter().position(|o| o == s),
+        None => others
+            .last()
+            .and_then(|(s, _)| order.iter().position(|o| o == s))
+            .map(|i| i + 1),
+    }
+    .unwrap_or(0)
+}
+
+/// The loading state (#223): what is loading, in a hint, over faint bars of the text to come
+/// (the egui `loading_state`).
+pub(crate) fn loading(what: String, look: &Look) -> AnyElement {
+    let ch = look.chrome;
+    let line = look.pt(text::LABEL_LINE);
+    let width = look.pt(size::PROSE);
+    let mut bars = div().flex().flex_col();
+    for share in [0.92, 0.78, 0.6] {
+        bars = bars.child(
+            div().h(px(line)).flex().items_center().child(
+                div()
+                    .w(px(width * share))
+                    .h(px(line * 0.5))
+                    .rounded(px(look.pt(radius::S)))
+                    .bg(with_alpha(ch.rule, 0.6)),
+            ),
+        );
+    }
+    components::loading_state(what.clone(), None, look)
+        .text_size(px(look.pt(text::SMALL)))
+        .test_support()
+        .child(bars)
+        .into_any_element()
+}
+
+/// One line's placeholder while Resource text is laid out (the egui `text_placeholder`).
+pub(crate) fn placeholder_line(width: f32, settings: &TextSettings, look: &Look) -> AnyElement {
+    let line = settings.size * settings.line_spacing;
+    div()
+        .w(px(width))
+        .h(px(line))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .w(px(width.min(settings.size * scale::PLACEHOLDER_EMS)))
+                .h(px(line * 0.5))
+                .rounded(px(look.pt(radius::S)))
+                .bg(rgba(look.chrome.rule)),
+        )
+        .into_any_element()
+}
+
+/// A Guide with no Key yet: what to type, and a Button that shows an example (#223), on the
+/// Guide's page.
+pub(crate) fn hint_page(
+    shell: &Shell,
+    tab: TabId,
+    text_: &str,
+    action: &str,
+    run: (&'static str, Value),
+    look: &Look,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let button = components::button(
+        SharedString::from(format!("hint-{}", tab.0)),
+        action.to_string(),
+        look,
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.session_mut().workspace.user_focused(tab);
+        this.run_in(cx, run.0, &run.1);
+    }));
+    shell
+        .guide_frame(look)
+        .child(
+            components::empty_state(text_.to_string(), button, look).test_text(text_.to_string()),
+        )
+        .into_any_element()
+}
+
+/// The ⋯ menu's Guide part of a Guide Tab (the egui `guide_menu`): each section shown or
+/// hidden, then Reset arrangement; both apply to every Guide of the kind. Each item: its
+/// label, whether it is checked (`None`: an action), and the command it runs.
+pub fn guide_menu_items(
+    session: &obs_engine::Session,
+    guide: Guide,
+) -> Vec<(String, Option<bool>, &'static str, Value)> {
+    let arrangement = session.guides.arrangement(guide);
+    let mut items: Vec<(String, Option<bool>, &'static str, Value)> = arrangement
+        .sections
+        .iter()
+        .map(|p| {
+            (
+                p.section.title().to_string(),
+                Some(!p.hidden),
+                "guide.hide_section",
+                json!({ "guide": guide.id(), "section": p.section.id(), "hidden": !p.hidden }),
+            )
+        })
+        .collect();
+    items.push((
+        RESET_ARRANGEMENT.to_string(),
+        None,
+        "guide.reset_arrangement",
+        json!({ "guide": guide.id() }),
+    ));
+    items
+}

@@ -330,7 +330,8 @@ fn word_info_follows_hover_only_after_the_dwell_and_is_sticky(cx: &mut TestAppCo
 
 /// Ports `crates/ui-egui/src/word_info_tests.rs::pinning_holds_the_panel_while_hovering_elsewhere`:
 /// a click pins the word at once; hovering another word past the dwell leaves Word Info on
-/// it; Esc unpins, and Word Info follows hover again.
+/// it; Esc unpins, and Word Info follows hover again. Named for Word Info, not egui's "the
+/// panel": the GPUI Word Info is a Tab (#390), so search for either name.
 #[gpui_kit::test]
 fn pinning_holds_word_info_while_hovering_elsewhere(cx: &mut TestAppContext) {
     let o = tahot(cx, "pin");

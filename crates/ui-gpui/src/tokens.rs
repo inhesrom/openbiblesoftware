@@ -132,6 +132,14 @@ pub mod scale {
     pub const ROW_LINE: f32 = 1.2;
     /// A label drawn with Resource text, a little smaller than it (a Library hit's title).
     pub const LABEL: f32 = 0.85;
+    /// A Lemma shown large (Word Info's headword).
+    pub const HEADWORD: f32 = 1.9;
+    /// A secondary line under a headword (a transliteration, a gloss).
+    pub const SUBHEAD: f32 = 1.3;
+    /// A Lemma in a list, a little larger than the text around it.
+    pub const LEMMA: f32 = 1.15;
+    /// A placeholder bar's length in ems, when the line's length is not known.
+    pub const PLACEHOLDER_EMS: f32 = 8.0;
 }
 
 /// Fractions of the room available.
@@ -144,7 +152,8 @@ pub mod share {
 
 /// The Search Tool's results views (#146).
 pub mod chart {
-    /// A bar's inset from its row.
+    /// One row of bars (the Word Study's Occurrences by book), and a bar's inset from its row.
+    pub const ROW: f32 = 18.0;
     pub const BAR_INSET: f32 = 3.0;
     /// A Search Chart's bar row, its label column and its longest bar.
     pub const BAR: f32 = 20.0;

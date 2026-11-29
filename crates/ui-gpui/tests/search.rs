@@ -2100,3 +2100,30 @@ fn a_floated_search_tabs_fields_take_the_keyboard_in_its_window(cx: &mut TestApp
     assert!(focused.get(), "the docked query box's caret never started");
     close(cx, h);
 }
+
+/// Ports `search_tests.rs::word_info_search_this_word_searches_its_bible` (#59, #390): Word
+/// Info's Search this word searches the shown word's Bible (TAHOT) for its number: Genesis 1:1
+/// and 1:27, one highlight each (בָּרָא in 1:1, only the root of וַיִּבְרָא in 1:27).
+#[gpui_kit::test]
+fn word_info_search_this_word_searches_its_bible(cx: &mut TestAppContext) {
+    let h = harness(cx, "word-info", 3);
+    let mut part = obs_model::MorphemePart::new("H1254A".parse().unwrap());
+    part.lemma = Some("בָּרָא".into());
+    let mut word =
+        obs_engine::ShownWord::new("בָּרָ֣א", true, "Genesis 1:1 (TAHOT)".into(), &[part], |_| None)
+            .unwrap();
+    word.bible = Some("tahot".into());
+    cx.update(|cx| {
+        h.shell
+            .update(cx, |s, _| s.session_mut().word_info.pin(word))
+    });
+    run(cx, &h, "tool.word_info", json!({}));
+    settle(cx, &h);
+    click(cx, &h, "Search this word");
+    settle(cx, &h);
+    for text in ["2 verses · TAHOT 2", "Genesis 1:1", "Genesis 1:27"] {
+        assert_shows(cx, &h, text);
+    }
+    assert_eq!(tints().len(), 2, "{:?}", tints());
+    close(cx, h);
+}
