@@ -17,7 +17,7 @@ Resource Tab is focused.
 
 ## Where the margin and its cards go
 
-`crates/ui-egui/src/note_margin.rs` (pure, unit-tested; its measurements are design tokens, `tokens::note_margin`, #221):
+`crates/reading/src/note_margin.rs` in `obs-reading` (pure, unit-tested; its measurements are design tokens, `obs_reading::reading_tokens::note_margin`, re-exported by `obs_ui_egui::tokens::note_margin`, #221; #376 moved them out of `ui-egui`):
 
 - `split(room, size, column, rtl)`: the Note margin is 40% of the Reading column's own width
   (#209; at Full width, of the pane's room), between `CARD_MIN` (170 pt) and `CARD_MAX`

@@ -1,6 +1,6 @@
 [package]
 name = "obs-reading"
-description = "The reading core without egui: the reading document and view, selection, Marks, layout workers and Page tone colours."
+description = "The reading core without a UI framework: the reading document and view, selection, Marks, layout workers, Page tone colours, Find in Resource, Visual filters, reference previews, the Note margin's layout, the design tokens and motion, and the reading bench."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

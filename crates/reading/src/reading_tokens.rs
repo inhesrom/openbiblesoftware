@@ -1,8 +1,9 @@
 //! The design tokens the reading core measures with (#221, ADR 0015): the spacing scale, the
 //! motion durations and easings, the few sizes and reading-page marks the reading view uses,
-//! and the Note margin's layout. `obs_ui_egui::tokens` re-exports each of them alongside the chrome's own tokens, so
-//! there is still one place each value is written down; a test (`design_tokens_tests.rs` in
-//! `obs-ui-egui`) fails on a spacing or size literal anywhere else in this crate too.
+//! and the Note margin's layout. `obs_ui_egui::tokens` re-exports each of them alongside the
+//! chrome's own tokens, so there is still one place each value is written down; a test
+//! (`design_tokens_tests.rs` in `obs-ui-egui`) fails on a spacing or size literal anywhere
+//! else in this crate too.
 
 /// The spacing scale, in points: gaps between widgets, insets of frames, indents.
 pub mod space {
