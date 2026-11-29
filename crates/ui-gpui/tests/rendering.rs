@@ -263,9 +263,6 @@ mod rendering {
         image
     }
 
-    /// The linked-Bibles golden (#386): TB and the Hebrew-numbered HNUM (the egui tests'
-    /// `numbered_bible`s) in Link set A, side by side; TB at Gen 31:53, then scrolled by the
-    /// wheel; HNUM followed it through its Verse map. Their layouts settled; one capture.
     /// A header menu opened over the linked Panels before the capture (#386).
     #[derive(Clone, Copy)]
     enum HeaderMenu {
@@ -275,11 +272,10 @@ mod rendering {
         Parallel,
     }
 
-    fn shoot_linked() -> RgbaImage {
-        shoot_linked_with(None)
-    }
-
-    /// [`shoot_linked`], with `menu` opened by a click once the panes settle.
+    /// The linked-Bibles golden (#386): TB and the Hebrew-numbered HNUM (the egui tests'
+    /// `numbered_bible`s) in Link set A, side by side; TB at Gen 31:53, then scrolled by the
+    /// wheel; HNUM followed it through its Verse map. Their layouts settled; `menu` opened by a
+    /// click, if any; one capture.
     fn shoot_linked_with(menu: Option<HeaderMenu>) -> RgbaImage {
         let mut cx = context();
         let (mut session, lab) = support::session("render-linked");
