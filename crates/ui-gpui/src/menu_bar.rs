@@ -15,7 +15,7 @@ use gpui_kit::{
     Anchor, AnyElement, Context, FontWeight, KeyDownEvent, MouseButton, Window, WindowControlArea,
     div, px,
 };
-use obs_engine::{MENUS, PlanDate, TabKind, ToolbarPosition};
+use obs_engine::{MENUS, PlanDate, TabKind, ToolbarPosition, TourTarget};
 use serde_json::json;
 
 use crate::components;
@@ -23,6 +23,7 @@ use crate::icons::Icon;
 use crate::menus::{self, Host};
 use crate::theme::{self, Look};
 use crate::tokens::{self, rgba, size, space, text};
+use crate::tour::Spot;
 use crate::{QUIT_LABEL, Shell};
 
 /// Whether the window's menu bar is its title bar: on macOS (#297). The main window is opened
@@ -288,6 +289,8 @@ impl Shell {
             .tooltip(move |_, cx| cx.new(|_| components::Tip(home_tip.clone().into())).into())
             .child(Icon::Home.element(look.pt(size::ICON), rgba(ch.muted)))
             .child("Home")
+            // The tour's Home Coach mark points at it (#218).
+            .children(self.tour_ui.mark(Spot::Target(TourTarget::Home, true)))
             .on_click(cx.listener(|s, _, _, cx| {
                 s.run_in(cx, "home.open", &json!({}));
             }));
@@ -345,6 +348,8 @@ impl Shell {
             .bg(rgba(ch.surface))
             .border_b_1()
             .border_color(rgba(ch.rule))
+            // The tour's toolbar Coach mark rings the menu bar, with the toolbar (#218).
+            .children(self.tour_ui.mark(Spot::Target(TourTarget::Toolbar, false)))
             .child(
                 div()
                     .font_family(theme::DISPLAY_FAMILY)

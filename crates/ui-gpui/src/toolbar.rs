@@ -40,6 +40,7 @@ use crate::icons::Icon;
 use crate::menus::{self, Entry, Host, Item};
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, size, space, stroke, text};
+use crate::tour::Spot;
 
 /// The grip's accessible name.
 pub const GRIP_LABEL: &str = "Move the toolbar";
@@ -578,6 +579,8 @@ impl Shell {
                 b = b.child(div().child(title.clone()).test_text(title));
             }
         }
+        // The tour's Library and Passage Guide Coach marks ring their Launchers (#218).
+        let b = b.children(self.tour_ui.mark(Spot::Launcher(which)));
         self.launcher_pane_from(which, b, anchor, look, cx)
     }
 
@@ -737,6 +740,7 @@ impl Shell {
             .when(vertical && expanded, |d| d.w(px(look.pt(size::FIELD))))
             .when(vertical, |d| d.h_full())
             .child(strip)
+            .children(self.tour_ui.mark(Spot::ToolbarBar))
             .into_any_element()
     }
 

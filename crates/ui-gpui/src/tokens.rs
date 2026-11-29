@@ -91,6 +91,9 @@ pub mod size {
     pub const FIELD_WIDE: f32 = 280.0;
     pub const PROSE: f32 = 460.0;
     pub const POPOVER: f32 = 360.0;
+    /// A pop-up's room for its header and the window's edges (the tour's Coach marks want
+    /// twice it under or over what they point at).
+    pub const POPOVER_ROOM: f32 = 120.0;
     pub const TOAST_RISE: f32 = super::space::XXXL + super::space::XL;
     pub const DIALOG_WIDTH: f32 = 480.0;
     pub const MENU_COLUMN: f32 = 160.0;

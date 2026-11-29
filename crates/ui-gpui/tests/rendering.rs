@@ -641,13 +641,16 @@ mod rendering {
     type Setup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
 
     /// The chrome surfaces drawn (#387): golden name and what is done first.
-    const CHROME: [(&str, Setup); 6] = [
+    const CHROME: [(&str, Setup); 8] = [
         ("menu-view-open-light-2x", open_view_menu),
         ("toolbar-bottom-light-2x", toolbar_bottom),
         ("toolbar-left-light-2x", toolbar_left),
         ("toolbar-right-light-2x", toolbar_right),
         ("toolbar-left-expanded-light-2x", toolbar_left_expanded),
         ("home-light-2x", home),
+        // The First-run tour (#218), beside the egui gallery's first-run-tour.
+        ("first-run-tour-light-2x", first_launch),
+        ("tour-link-sets-light-2x", tour_link_sets),
     ];
 
     fn run_all(
@@ -729,6 +732,27 @@ mod rendering {
 
     fn home(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
         run_all(cx, shell, &[("home.open", json!({}))]);
+    }
+
+    /// The first launch with this User database: the default layout, Home over it, and the
+    /// tour's first Coach mark (the toolbar).
+    fn first_launch(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.restore_at_launch();
+                cx.notify();
+            })
+        });
+    }
+
+    /// The tour's Link sets Coach mark, on the ★ Bible's link chip.
+    fn tour_link_sets(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        first_launch(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tour.next", json!({})), ("tour.next", json!({}))],
+        );
     }
 
     /// A fresh context and Light window, motion reduced, `setup` done, its frames settled; one
@@ -852,7 +876,8 @@ mod rendering {
             }
         }
         // The chrome (#387): the menu bar (the top of the empty Light window), an open menu,
-        // the toolbar at the Bottom, Left (Collapsed and Expanded) and Right, and Home.
+        // the toolbar at the Bottom, Left (Collapsed and Expanded) and Right, Home, and the
+        // First-run tour's Coach marks (#218).
         let strips: Vec<RgbaImage> = (0..3).map(|_| menu_bar_strip(&shoot("light"))).collect();
         check_surface("menu-bar-light-2x", &strips, &mut failures);
         for (name, setup) in CHROME {
