@@ -35,7 +35,7 @@ use gpui_kit::{
     KeyDownEvent, Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use obs_engine::persist::LayoutNode;
-use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind, TourTarget};
+use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind, TourTarget, WindowId};
 use obs_model::{Key, ResourceType};
 use obs_reading::ReadingDoc;
 use obs_scripture::{Passage, RefStyle, Standard, format_passage};
@@ -666,6 +666,56 @@ pub fn link_choices() -> Vec<(Option<char>, String)> {
         .collect()
 }
 
+/// The Tab's window items (the egui Shell's `window_menu`, #388): Float in new window (unless it
+/// is alone in a floating window already) and, in a floating window, Move to main window; each
+/// with its command.
+pub fn window_choices(ws: &obs_engine::Workspace, tab: TabId) -> Vec<(&'static str, &'static str)> {
+    let window = ws.window_of(tab);
+    let alone = window.is_some_and(|w| ws.window_tabs(w).len() == 1);
+    let mut out = Vec::new();
+    if !alone {
+        out.push((FLOAT_IN_NEW_WINDOW, "tab.float"));
+    }
+    if window.is_some() {
+        out.push((MOVE_TO_MAIN_WINDOW, "tab.dock"));
+    }
+    out
+}
+
+/// The window items' labels, as the egui Shell's.
+pub const FLOAT_IN_NEW_WINDOW: &str = "Float in new window";
+pub const MOVE_TO_MAIN_WINDOW: &str = "Move to main window";
+
+/// A rule between a menu's groups of items.
+fn menu_separator(look: &Look) -> Div {
+    div()
+        .my(px(look.pt(space::XS)))
+        .h(px(tokens::stroke::HAIR))
+        .bg(rgba(look.chrome.rule))
+}
+
+/// A window item of Tab `tab`'s menus: it closes the menu and runs `command` on the Tab.
+fn window_item(
+    tab: TabId,
+    label: &'static str,
+    command: &'static str,
+    focus: FocusHandle,
+    look: &Look,
+    cx: &mut Context<TabView>,
+) -> Button {
+    components::menu_item(
+        SharedString::from(format!("{command}-{}", tab.0)),
+        label,
+        None,
+        look,
+    )
+    .track_focus(&focus)
+    .on_click(cx.listener(move |this, _, window, cx| {
+        this.close_menu(window, cx);
+        this.run(cx, command, json!({ "tab": tab.0 }));
+    }))
+}
+
 impl HeaderState {
     pub fn of(shell: &Shell, tab: TabId) -> Option<Self> {
         let t = shell.session().workspace.tab(tab)?;
@@ -685,8 +735,13 @@ impl HeaderState {
 /// Which of a Tab header's menus is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderMenu {
-    /// The link chip's (and the tab title's right click): Not linked, Link set A …
+    /// The link chip's: Not linked, Link set A …
     Link,
+    /// A linkable Tab's tab right-clicked: its Link sets, then Float in new window or Move to
+    /// main window (#388).
+    TabLink,
+    /// Another Tab's tab right-clicked: Float in new window or Move to main window (#388).
+    Window,
     /// The Parallel resources dropdown.
     Parallel,
     /// ⋯: Close Tab, Reopen closed Tab.
@@ -1439,15 +1494,26 @@ impl TabView {
         let top = px(look.pt(size::CONTROL) + look.pt(space::M));
         let m = match menu {
             HeaderMenu::More => self.more_menu(look, cx),
-            HeaderMenu::Link => {
-                let current = shell.read(cx).session().workspace.tab(tab)?.link;
-                let mut m = components::menu("Link set", look)
+            HeaderMenu::Link | HeaderMenu::TabLink | HeaderMenu::Window => {
+                let ws = &shell.read(cx).session().workspace;
+                let current = ws.tab(tab)?.link;
+                let windows = if menu == HeaderMenu::Link {
+                    Vec::new()
+                } else {
+                    window_choices(ws, tab)
+                };
+                let (name, choices) = if menu == HeaderMenu::Window {
+                    ("Window", Vec::new())
+                } else {
+                    ("Link set", link_choices())
+                };
+                let mut m = components::menu(name, look)
                     .absolute()
                     .occlude()
                     .top(top)
                     .left(px(look.pt(space::S)));
-                let choices = link_choices();
-                self.menu_len = choices.len();
+                let links = choices.len();
+                self.menu_len = links + windows.len();
                 for (i, (l, label)) in choices.into_iter().enumerate() {
                     let set = l.map(String::from).unwrap_or_default();
                     let id = SharedString::from(format!("link-{}-{}", tab.0, l.unwrap_or('-')));
@@ -1462,6 +1528,13 @@ impl TabView {
                                 this.run(cx, "tab.link", json!({ "tab": tab.0, "set": set }));
                             })),
                     );
+                }
+                if links > 0 && !windows.is_empty() {
+                    m = m.child(menu_separator(look));
+                }
+                for (j, (label, command)) in windows.into_iter().enumerate() {
+                    let focus = self.menu_item(links + j, cx);
+                    m = m.child(window_item(tab, label, command, focus, look, cx));
                 }
                 m
             }
@@ -1513,10 +1586,22 @@ impl TabView {
             shell.pane(tab)?;
             Some(shell.session().shortcut("tab.find").map(key_label))
         });
-        let first = usize::from(find_key.is_some());
+        let windows = self.shell.upgrade().map_or_else(Vec::new, |shell| {
+            window_choices(&shell.read(cx).session().workspace, tab)
+        });
+        let finds = usize::from(find_key.is_some());
+        let first = finds + windows.len();
         self.menu_len = first + 2;
         let find = self.menu_item(0, cx);
         let (close, reopen) = (self.menu_item(first, cx), self.menu_item(first + 1, cx));
+        let window_items: Vec<Button> = windows
+            .into_iter()
+            .enumerate()
+            .map(|(j, (label, command))| {
+                let focus = self.menu_item(finds + j, cx);
+                window_item(tab, label, command, focus, look, cx)
+            })
+            .collect();
         components::menu("Tab menu", look)
             .absolute()
             // Over the pane: a click on the menu goes to the menu only.
@@ -1533,6 +1618,8 @@ impl TabView {
                         })),
                 )
             })
+            // Float in new window, or Move to main window (#388), as egui's Tab menu.
+            .children(window_items)
             .child(
                 components::menu_item(("close-tab", tab.0), "Close Tab", None, look)
                     .track_focus(&close)
@@ -1614,20 +1701,24 @@ impl Render for TabView {
 /// The dock's appearance: the Workspace's tab bars and Panel frames in the current Look.
 pub struct WorkspaceSkin {
     pub shell: WeakEntity<Shell>,
+    /// The floating window the dock is in (none: the main window, #388).
+    pub window: Option<WindowId>,
 }
 
 impl DockAreaRenderer for WorkspaceSkin {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(TabStrip {
             shell: self.shell.clone(),
+            window: self.window,
         })
     }
 }
 
 /// A Panel's Tab strip: one tab per Tab (its title; drag it to another Panel, or to a Panel's
-/// edge to split), its × and the Panel's +.
+/// edge to split, or out of the window to float it), its × and the Panel's +.
 pub struct TabStrip {
     shell: WeakEntity<Shell>,
+    window: Option<WindowId>,
 }
 
 impl TabStrip {
@@ -1640,8 +1731,9 @@ impl TabGroupRenderer for TabStrip {
     fn frame(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> Stateful<Div> {
         let look = theme::look(cx);
         let ch = look.chrome;
-        // Where the Panel is laid out, for Panel motion (#225).
-        let record = self.shell.upgrade().and_then(|s| {
+        // Where the Panel is laid out, for Panel motion (#225), drawn in the main window.
+        let main = self.window.is_none();
+        let record = self.shell.upgrade().filter(|_| main).and_then(|s| {
             let s = s.read(cx);
             let panel = *s.map.groups.get(&group.node())?;
             Some((panel, Rc::clone(&s.panel_motion.drawn)))
@@ -1747,12 +1839,18 @@ impl TabGroupRenderer for TabStrip {
                         });
                     }
                 });
-            // A right click on the tab offers its Link sets, as in egui: the tab is shown
-            // first, so its menu shows under it, with the keyboard in it.
+            // A right click on the tab offers its Link sets (a linkable Tab's) and Float in new
+            // window or Move to main window, as in egui: the tab is shown first, so its menu
+            // shows under it, with the keyboard in it.
             let shown = group.clone();
             let shell = self.shell.clone();
-            let tab_el = tab_el.when(linkable, |b| {
-                b.on_mouse_down(gpui_kit::MouseButton::Right, move |_, window, cx| {
+            let menu = if linkable {
+                HeaderMenu::TabLink
+            } else {
+                HeaderMenu::Window
+            };
+            let tab_el =
+                tab_el.on_mouse_down(gpui_kit::MouseButton::Right, move |_, window, cx| {
                     shown.select_tab(ix, window, cx);
                     let shell = shell.clone();
                     cx.defer(move |cx| {
@@ -1765,15 +1863,22 @@ impl TabGroupRenderer for TabStrip {
                     window.defer(cx, move |window, cx| {
                         view.update(cx, |v, cx| {
                             let opener = v.tab_button.clone();
-                            v.open_menu_from(HeaderMenu::Link, opener, window, cx);
+                            v.open_menu_from(menu, opener, window, cx);
                         });
                     });
-                })
-            });
+                });
             let mut tab_el = tab_el;
             if draggable && let Some(drag) = group.drag_panel(ix, cx) {
-                tab_el = tab_el.on_drag(drag, |drag, _, _, cx| {
+                let (shell, from) = (self.shell.clone(), self.window);
+                tab_el = tab_el.on_drag(drag, move |drag, _, _, cx| {
                     cx.stop_propagation();
+                    // Dragged out of the window, it floats (#388).
+                    let shell = shell.clone();
+                    cx.defer(move |cx| {
+                        if let Some(shell) = shell.upgrade() {
+                            shell.update(cx, |s, cx| s.tab_drag_started(tab, from, cx));
+                        }
+                    });
                     cx.new(|_| drag.clone())
                 });
             }
@@ -1801,6 +1906,7 @@ impl TabGroupRenderer for TabStrip {
             );
         }
         let shell = self.shell.clone();
+        let window = self.window;
         bar.child(div().flex_1())
             .child(
                 components::icon_button(
@@ -1812,7 +1918,7 @@ impl TabGroupRenderer for TabStrip {
                 .on_click(move |_, _, cx| {
                     if let Some(shell) = shell.upgrade() {
                         shell.update(cx, |s, cx| {
-                            s.plus_menu = Some(node);
+                            s.open_plus_menu(window, node);
                             cx.notify();
                         });
                     }
@@ -2027,7 +2133,10 @@ impl Shell {
         }
         let shell = cx.weak_entity();
         let dock = cx.new(|cx| {
-            DockArea::new(DOCK_ID, None, window, cx).with_renderer(Rc::new(WorkspaceSkin { shell }))
+            DockArea::new(DOCK_ID, None, window, cx).with_renderer(Rc::new(WorkspaceSkin {
+                shell,
+                window: None,
+            }))
         });
         cx.subscribe(&dock, |this, _, event, cx| {
             if let gpui_kit::base::dock::DockEvent::LayoutChanged = event {
@@ -2173,22 +2282,35 @@ impl Shell {
                     Effect::CopyText(text) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
                     }
-                    // The menu bar's chrome (#387).
-                    Effect::FocusCommandBox => self.focus_command_box(false),
-                    Effect::ListCommands => self.list_commands(window, cx),
-                    Effect::OpenLauncher(which) => self.toolbar.toggle(which),
+                    // The menu bar's chrome (#387): typed into from a floating window, it
+                    // brings the main window to the front (#256, #388).
+                    Effect::FocusCommandBox => {
+                        self.raise_main_window(window);
+                        self.focus_command_box(false);
+                    }
+                    Effect::ListCommands => {
+                        self.raise_main_window(window);
+                        self.list_commands(window, cx);
+                    }
+                    Effect::OpenLauncher(which) => {
+                        self.raise_main_window(window);
+                        self.toolbar.toggle(which);
+                    }
                     // The open pane closes first, as in egui.
                     Effect::CustomizeToolbar => {
                         self.toolbar.open = None;
                         self.open_customize(window, cx);
                     }
                     Effect::Restart(exe) => self.restart_into(&exe, cx),
-                    // Floating windows come with #388: a Tab floated stays in the main
-                    // window, docked by the engine at its right, and the dock follows.
-                    Effect::Float { window: w, .. } => {
-                        self.session.workspace.dock_window(w);
-                    }
-                    Effect::Dock { .. } | Effect::DockWindow(_) => self.rebuild(window, cx),
+                    // Floating windows (#152, #388).
+                    Effect::Float {
+                        tab,
+                        window: w,
+                        placement,
+                        ..
+                    } => self.float_tab(tab, w, placement, window, cx),
+                    Effect::Dock { tab, panel } => self.dock_tab(tab, panel, window, cx),
+                    Effect::DockWindow(w) => self.dock_floating(w, window, cx),
                     // Moving views and Tools' windows come with their tickets (#380–#397).
                     _ => {}
                 }
@@ -2203,16 +2325,18 @@ impl Shell {
         }
     }
 
-    /// Put a Tab's view into the dock where the engine placed it: into Panel `p`, or as a new
-    /// Panel on its side of `beside` (or of the whole Workspace), `levels` rows and columns
-    /// out (the egui Shell's `insert_pane` and `attach_beside`).
-    fn insert_tab(
+    /// Put a Tab's view into the dock where the engine placed it (the egui Shell's
+    /// `insert_tab`), in the window holding the Panel it goes into or beside (#388).
+    pub(crate) fn insert_tab(
         &mut self,
         tab: TabId,
         placement: Placement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.insert_floating(tab, placement) {
+            return;
+        }
         let Some(dock) = self.dock.clone() else {
             return;
         };
@@ -2222,68 +2346,7 @@ impl Shell {
         }
         let shell = cx.weak_entity();
         let view = cx.new(|cx| TabView::new(shell, tab, window, cx));
-        let id = DockPanelId::from(view.entity_id());
-        self.map.views.insert(tab, view.clone());
-        self.map.tabs.insert(id, tab);
-        let (target, new_panel) = {
-            let d = dock.read(cx);
-            let tree = d.layout(DockPlacement::Center);
-            let empty = tree.is_none_or(|t| t.panels().next().is_none());
-            match placement {
-                Placement::Panel(p) => (
-                    self.map.group_of(p).map(|node| InsertTarget::Tabs {
-                        node,
-                        ix: None,
-                        activate: true,
-                    }),
-                    Some(p),
-                ),
-                Placement::NewPanel {
-                    panel,
-                    beside,
-                    side,
-                    levels,
-                } if !empty => {
-                    let root = tree.map(|t| t.root());
-                    let mut anchor = beside
-                        .and_then(|b| self.map.group_of(b))
-                        .or_else(|| root.map(|r| r.id()));
-                    if let (Some(root), Some(a)) = (root, anchor.as_mut()) {
-                        for _ in 0..levels {
-                            match parent_of(root, *a) {
-                                Some(p) => *a = p,
-                                None => break,
-                            }
-                        }
-                    }
-                    (
-                        anchor.map(|node| InsertTarget::Split {
-                            node,
-                            placement: dock_side(side),
-                            size: None,
-                        }),
-                        Some(panel),
-                    )
-                }
-                Placement::NewPanel { panel, .. } => (None, Some(panel)),
-            }
-        };
-        dock.update(cx, |d, cx| {
-            d.add_panel(view.clone(), DockPlacement::Center, None, window, cx);
-            if let Some(target) = target {
-                d.move_panel(id, target, window, cx);
-            }
-            d.select_panel(id, window, cx);
-        });
-        // The group the Tab landed in is the engine's Panel when it is new.
-        if let Some(panel) = new_panel
-            && let Some(node) = dock
-                .read(cx)
-                .layout(DockPlacement::Center)
-                .and_then(|t| t.find_panel_node(id))
-        {
-            self.map.groups.entry(node).or_insert(panel);
-        }
+        insert_view(&dock, &mut self.map, tab, view, placement, window, cx);
     }
 
     /// Read a Resource Tab's Resource into its pane (the egui Shell's `load`): the Tab learns
@@ -2631,13 +2694,24 @@ impl Shell {
 
     /// Show a Tab in its group.
     fn show_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floating_show(tab, false) {
+            return;
+        }
         if let (Some(dock), Some(id)) = (self.dock.clone(), self.map.dock_panel(tab)) {
             dock.update(cx, |d, cx| d.select_panel(id, window, cx));
         }
     }
 
-    /// Take a closed Tab's view out of the dock.
-    fn remove_tab_view(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Take a Tab's view out of the dock of the window showing it.
+    pub(crate) fn remove_tab_view(
+        &mut self,
+        tab: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.take_floating_view(tab) {
+            return;
+        }
         let Some(view) = self.map.views.remove(&tab) else {
             return;
         };
@@ -2649,48 +2723,69 @@ impl Shell {
 
     /// A Tab was shown in its group by the user (a click on its tab): it is the focused Tab.
     pub(crate) fn tab_shown(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        if self.session.workspace.focused() != Some(tab) && self.map.views.contains_key(&tab) {
+        if self.session.workspace.focused() != Some(tab) && self.tab_view(tab).is_some() {
             self.session.workspace.user_focused(tab);
             cx.notify();
         }
     }
 
-    /// Rebuild the dock from the engine's Workspace (a Layout or the Last session restored).
+    /// Rebuild the docks from the engine's Workspace (a Layout or the Last session restored):
+    /// the main window's, and a window for each floating window (#388).
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dock) = self.dock.clone() else {
+        if self.dock.is_none() {
             return;
-        };
-        self.map.clear();
-        self.shown.clear();
-        // Floating windows come with #388: until then the engine docks them at the right of
-        // the main window, so their Tabs are shown, not closed by the next sync.
-        let windows: Vec<_> = self
-            .session
-            .workspace
-            .floating
-            .iter()
-            .map(|w| w.id)
-            .collect();
-        for w in windows {
-            self.session.workspace.dock_window(w);
         }
-        let ids: Vec<TabId> = self.session.workspace.tabs().map(|t| t.id).collect();
-        let shell = cx.weak_entity();
+        self.close_floating_windows(cx);
         // The restored Tabs may reuse the ids of those they replace: every pane is read again,
         // at its Tab's location, as the egui Shell's `rebuild` does.
         self.panes.clear();
         self.parked.clear();
+        let ids: Vec<TabId> = self.session.workspace.tabs().map(|t| t.id).collect();
         for t in ids {
-            let view = cx.new(|cx| TabView::new(shell.clone(), t, window, cx));
-            self.map.tabs.insert(DockPanelId::from(view.entity_id()), t);
-            self.map.views.insert(t, view);
             self.load_pane(t, cx);
         }
+        self.build_main_dock(false, window, cx);
+        self.open_floating_from_engine(window, cx);
+    }
+
+    /// Build the main window's dock from the engine's arrangement of it, with every Tab of
+    /// the Panels no floating window shows. With `keep_views`, a Tab it shows already keeps
+    /// its view (what is half typed in its header, an open header menu, the keyboard there):
+    /// only the Tabs new to it get one. A restored Workspace's Tabs may reuse the ids of those
+    /// they replace, so they get new views.
+    pub(crate) fn build_main_dock(
+        &mut self,
+        keep_views: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dock) = self.dock.clone() else {
+            return;
+        };
+        let mut kept = if keep_views {
+            std::mem::take(&mut self.map.views)
+        } else {
+            HashMap::new()
+        };
+        self.map.clear();
+        self.shown.clear();
+        let floating = self.floating_panels();
         let ws = &self.session.workspace;
         let panels: Vec<(PanelId, Vec<TabId>, Option<TabId>)> = ws
             .panels()
+            .filter(|(p, _)| !floating.contains(p))
             .map(|(p, tabs)| (p, tabs.to_vec(), ws.active_in(p)))
             .collect();
+        let shell = cx.weak_entity();
+        for t in panels.iter().flat_map(|(_, tabs, _)| tabs) {
+            let view = kept
+                .remove(t)
+                .unwrap_or_else(|| cx.new(|cx| TabView::new(shell.clone(), *t, window, cx)));
+            self.map
+                .tabs
+                .insert(DockPanelId::from(view.entity_id()), *t);
+            self.map.views.insert(*t, view);
+        }
         let arrangement = with_every_tab(ws.arrangement.clone(), &panels);
         let viewport = window.viewport_size();
         let extent = (f32::from(viewport.width), f32::from(viewport.height));
@@ -2730,7 +2825,9 @@ impl Shell {
                 self.map.groups.insert(node, p);
             }
         }
-        if let Some(f) = self.session.workspace.focused() {
+        if let Some(f) = self.session.workspace.focused()
+            && self.map.views.contains_key(&f)
+        {
             self.show_tab(f, window, cx);
         }
     }
@@ -2768,37 +2865,28 @@ impl Shell {
         let Some(dock) = self.dock.clone() else {
             return;
         };
-        let d = dock.read(cx);
-        let Some(tree) = d.layout(DockPlacement::Center) else {
+        // A floating window with changes still to make in its next frame shows them only
+        // then: until it has, the engine is told nothing (#388).
+        if self.floating_pending() {
             return;
-        };
-        let groups = groups_below(tree.root());
-        let ws = &mut self.session.workspace;
-        let mut shown = Vec::new();
-        let mut present = Vec::new();
-        for (node, panels, _) in groups {
-            let tabs: Vec<TabId> = panels
-                .iter()
-                .filter_map(|p| self.map.tabs.get(p).copied())
-                .collect();
-            if tabs.is_empty() {
-                continue;
-            }
-            present.push(node);
-            let mut panel = *self
-                .map
-                .groups
-                .entry(node)
-                .or_insert_with(|| ws.new_panel_id());
-            // Two groups are never one Panel: `sync_panels` would keep one group's Tabs.
-            if shown.iter().any(|(p, _)| *p == panel) {
-                panel = ws.new_panel_id();
-                self.map.groups.insert(node, panel);
-            }
-            shown.push((panel, tabs));
         }
-        self.map.groups.retain(|n, _| present.contains(n));
+        let mut shown = Vec::new();
+        let arrangement = {
+            let d = dock.read(cx);
+            let Some(tree) = d.layout(DockPlacement::Center) else {
+                return;
+            };
+            shown_groups(
+                tree.root(),
+                &mut self.map,
+                &mut self.session.workspace,
+                &mut shown,
+            );
+            layout_node(tree.root(), &self.map)
+        };
+        self.floating_shown(&mut shown, cx);
         shown.sort();
+        let ws = &mut self.session.workspace;
         if shown != self.shown {
             ws.sync_panels(shown.clone());
             self.shown = shown;
@@ -2807,13 +2895,115 @@ impl Shell {
             self.panes.retain(|t, _| live.contains(t));
             self.map.tabs.retain(|_, t| live.contains(t));
         }
-        ws.arrangement = layout_node(tree.root(), &self.map);
-        // The main window is all the dock shows until Floating windows come (#388).
-        ws.floating.clear();
+        ws.arrangement = arrangement;
+        // Each floating window's arrangement and place; one left with no Tabs closes.
+        self.record_floating(cx);
+        self.save_last_session(cx);
+    }
+
+    /// Write the Last session, when the Workspace is saved as it changes
+    /// ([`Shell::set_save_session`]).
+    pub(crate) fn save_last_session(&mut self, cx: &mut Context<Self>) {
         if self.save_session
             && let Err(e) = self.session.save_last_session()
         {
             self.show_toast(format!("Could not save the session: {e}"), cx);
+        }
+    }
+
+    /// The Panel's + menu open in window `window_id` (none: the main window): Open each
+    /// Resource, or the Library, in that Panel.
+    pub(crate) fn plus_menu_overlay(
+        &mut self,
+        window_id: Option<obs_engine::WindowId>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (node, map) = match window_id {
+            None => (self.plus_menu?, &self.map),
+            Some(w) => {
+                let d = self.windows.docks.iter().find(|d| d.id == w)?;
+                (d.plus_menu?, &d.map)
+            }
+        };
+        let panel = map.groups.get(&node).map(|p| p.0);
+        // Under the menu bar in the main window; under the tab bar in a floating one.
+        let top = if window_id.is_none() {
+            look.pt(tokens::TITLE_BAR_HEIGHT)
+        } else {
+            0.0
+        };
+        let mut menu = components::menu("Open in this Panel", look)
+            .absolute()
+            .occlude()
+            .top(px(top + look.pt(size::ROW)))
+            .right(px(look.pt(space::L)));
+        let entries: Vec<(String, String)> = self
+            .session
+            .library
+            .entries()
+            .iter()
+            .map(|e| (e.manifest.resource_id.clone(), e.manifest.title.clone()))
+            .collect();
+        for (id, title) in entries {
+            let id2 = id.clone();
+            menu = menu.child(
+                components::menu_item(
+                    SharedString::from(format!("open-{id}")),
+                    format!("Open {title}"),
+                    None,
+                    look,
+                )
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    s.close_plus_menu(window_id);
+                    s.run_in(cx, "resource.open", &json!({ "id": id2, "panel": panel }));
+                })),
+            );
+        }
+        menu = menu
+            .child(
+                components::menu_item("open-library", "Open the Library", None, look).on_click(
+                    cx.listener(move |s, _, _, cx| {
+                        s.close_plus_menu(window_id);
+                        s.run_in(cx, "library.open", &json!({ "panel": panel }));
+                    }),
+                ),
+            )
+            .child(
+                components::menu_item("plus-cancel", "Cancel", None, look).on_click(cx.listener(
+                    move |s, _, _, cx| {
+                        s.close_plus_menu(window_id);
+                        cx.notify();
+                    },
+                )),
+            );
+        Some(menu.into_any_element())
+    }
+
+    /// Open the + menu of dock group `node` in window `window_id` (none: the main window).
+    pub(crate) fn open_plus_menu(
+        &mut self,
+        window_id: Option<obs_engine::WindowId>,
+        node: gpui_kit::base::dock::NodeId,
+    ) {
+        match window_id {
+            None => self.plus_menu = Some(node),
+            Some(w) => {
+                if let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == w) {
+                    d.plus_menu = Some(node);
+                }
+            }
+        }
+    }
+
+    fn close_plus_menu(&mut self, window_id: Option<obs_engine::WindowId>) {
+        match window_id {
+            None => self.plus_menu = None,
+            Some(w) => {
+                if let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == w) {
+                    d.plus_menu = None;
+                }
+            }
         }
     }
 
@@ -2825,56 +3015,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        out.extend(self.reference_preview_popover(look, window, cx));
-        out.extend(self.context_menu_overlay(look, window, cx));
-        if let Some(node) = self.plus_menu {
-            let panel = self.map.groups.get(&node).map(|p| p.0);
-            let mut menu = components::menu("Open in this Panel", look)
-                .absolute()
-                .occlude()
-                .top(px(look.pt(tokens::TITLE_BAR_HEIGHT) + look.pt(size::ROW)))
-                .right(px(look.pt(space::L)));
-            let entries: Vec<(String, String)> = self
-                .session
-                .library
-                .entries()
-                .iter()
-                .map(|e| (e.manifest.resource_id.clone(), e.manifest.title.clone()))
-                .collect();
-            for (id, title) in entries {
-                let id2 = id.clone();
-                menu = menu.child(
-                    components::menu_item(
-                        SharedString::from(format!("open-{id}")),
-                        format!("Open {title}"),
-                        None,
-                        look,
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.plus_menu = None;
-                        s.run_in(cx, "resource.open", &json!({ "id": id2, "panel": panel }));
-                    })),
-                );
-            }
-            menu = menu
-                .child(
-                    components::menu_item("open-library", "Open the Library", None, look).on_click(
-                        cx.listener(move |s, _, _, cx| {
-                            s.plus_menu = None;
-                            s.run_in(cx, "library.open", &json!({ "panel": panel }));
-                        }),
-                    ),
-                )
-                .child(
-                    components::menu_item("plus-cancel", "Cancel", None, look).on_click(
-                        cx.listener(|s, _, _, cx| {
-                            s.plus_menu = None;
-                            cx.notify();
-                        }),
-                    ),
-                );
-            out.push(menu.into_any_element());
+        // The right-click menu and the reference preview of a Tab in a floating window are
+        // drawn in that window (#388).
+        let floating = |s: &Self, tab: TabId| s.window_showing(tab).is_some();
+        if !(self.reference_preview.as_ref()).is_some_and(|p| floating(self, p.tab)) {
+            out.extend(self.reference_preview_popover(look, window, cx));
         }
+        if !(self.context_menu.as_ref()).is_some_and(|m| floating(self, m.tab)) {
+            out.extend(self.context_menu_overlay(look, window, cx));
+        }
+        out.extend(self.plus_menu_overlay(None, look, cx));
         if let Some((rename, state)) = self.layout_prompt.clone() {
             let title = if rename.is_some() {
                 "Rename Layout"
@@ -2973,4 +3123,110 @@ impl Shell {
         }
         out
     }
+}
+
+/// Put Tab `tab`'s `view` into `dock`, whose groups and panels `map` knows, where the engine
+/// placed it: into Panel `p`, or as a new Panel on its side of `beside` (or of the whole
+/// dock), `levels` rows and columns out (the egui Shell's `insert_pane` and `attach_beside`).
+pub(crate) fn insert_view(
+    dock: &Entity<DockArea>,
+    map: &mut DockMap,
+    tab: TabId,
+    view: Entity<TabView>,
+    placement: Placement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = DockPanelId::from(view.entity_id());
+    map.views.insert(tab, view.clone());
+    map.tabs.insert(id, tab);
+    let (target, new_panel) = {
+        let d = dock.read(cx);
+        let tree = d.layout(DockPlacement::Center);
+        let empty = tree.is_none_or(|t| t.panels().next().is_none());
+        match placement {
+            Placement::Panel(p) => (
+                map.group_of(p).map(|node| InsertTarget::Tabs {
+                    node,
+                    ix: None,
+                    activate: true,
+                }),
+                Some(p),
+            ),
+            Placement::NewPanel {
+                panel,
+                beside,
+                side,
+                levels,
+            } if !empty => {
+                let root = tree.map(|t| t.root());
+                let mut anchor = beside
+                    .and_then(|b| map.group_of(b))
+                    .or_else(|| root.map(|r| r.id()));
+                if let (Some(root), Some(a)) = (root, anchor.as_mut()) {
+                    for _ in 0..levels {
+                        match parent_of(root, *a) {
+                            Some(p) => *a = p,
+                            None => break,
+                        }
+                    }
+                }
+                (
+                    anchor.map(|node| InsertTarget::Split {
+                        node,
+                        placement: dock_side(side),
+                        size: None,
+                    }),
+                    Some(panel),
+                )
+            }
+            Placement::NewPanel { panel, .. } => (None, Some(panel)),
+        }
+    };
+    dock.update(cx, |d, cx| {
+        d.add_panel(view.clone(), DockPlacement::Center, None, window, cx);
+        if let Some(target) = target {
+            d.move_panel(id, target, window, cx);
+        }
+        d.select_panel(id, window, cx);
+    });
+    // The group the Tab landed in is the engine's Panel when it is new.
+    if let Some(panel) = new_panel
+        && let Some(node) = dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|t| t.find_panel_node(id))
+    {
+        map.groups.entry(node).or_insert(panel);
+    }
+}
+
+/// The tab groups below `root` as engine Panels and their Tabs, added to `shown` (for
+/// `Workspace::sync_panels`): a group the map does not know yet becomes a new Panel, and two
+/// groups are never one Panel. Groups gone are forgotten.
+pub(crate) fn shown_groups(
+    root: &PaneNode,
+    map: &mut DockMap,
+    ws: &mut obs_engine::Workspace,
+    shown: &mut Vec<(PanelId, Vec<TabId>)>,
+) {
+    let mut present = Vec::new();
+    for (node, panels, _) in groups_below(root) {
+        let tabs: Vec<TabId> = panels
+            .iter()
+            .filter_map(|p| map.tabs.get(p).copied())
+            .collect();
+        if tabs.is_empty() {
+            continue;
+        }
+        present.push(node);
+        let mut panel = *map.groups.entry(node).or_insert_with(|| ws.new_panel_id());
+        // Two groups are never one Panel: `sync_panels` would keep one group's Tabs.
+        if shown.iter().any(|(p, _)| *p == panel) {
+            panel = ws.new_panel_id();
+            map.groups.insert(node, panel);
+        }
+        shown.push((panel, tabs));
+    }
+    map.groups.retain(|n, _| present.contains(n));
 }

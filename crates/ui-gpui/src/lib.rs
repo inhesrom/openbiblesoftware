@@ -26,6 +26,7 @@ pub mod command_box;
 pub mod components;
 pub mod context_menu;
 pub mod find;
+pub mod floating;
 pub mod home;
 pub mod icons;
 pub mod keyboard;
@@ -181,6 +182,11 @@ pub struct Shell {
     slow_frame_pending: bool,
     /// Each Search Tab's controls and results list (#394).
     searches: std::collections::BTreeMap<obs_engine::TabId, Entity<search::SearchTool>>,
+    /// The floating windows (#152, #388), the displays and each window's last focused Tab.
+    pub(crate) windows: floating::Windows,
+    /// The main window, through which the Shell's changes are made outside its frames while
+    /// floating windows are open (#388).
+    main_window: Option<AnyWindowHandle>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -226,6 +232,8 @@ impl Shell {
             tour_ui: tour::TourUi::default(),
             slow_frame_pending: false,
             searches: std::collections::BTreeMap::new(),
+            windows: floating::Windows::default(),
+            main_window: None,
         }
     }
 
@@ -368,6 +376,16 @@ impl Shell {
         }
     }
 
+    /// The app is quitting, or the Shell is released with the main window: the Last session
+    /// is written, when the Workspace is saved as it changes ([`Self::set_save_session`]).
+    fn save_at_quit(&mut self) {
+        if self.save_session
+            && let Err(e) = self.session.save_last_session()
+        {
+            log::warn!("could not save the session at quit: {e}");
+        }
+    }
+
     /// Whether the Quit button has been pressed.
     pub fn quit_requested(&self) -> bool {
         self.quit_requested
@@ -430,6 +448,7 @@ impl Render for Shell {
             // applied.
             self.poll_jobs(window, cx);
             self.ensure_dock(window, cx);
+            self.floating_main_frame(window, cx);
             self.apply_effects(window, cx);
         }
         self.forget_closed_panes();
@@ -536,6 +555,8 @@ impl Render for Shell {
             .children(bottom)
             .children(motion)
             .children(overlays)
+            // A Tab dragged out of the window floats (#388).
+            .child(Self::drag_out_watcher(cx.weak_entity(), None))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -571,6 +592,9 @@ pub fn main_window_options(bounds: Option<Bounds<gpui_kit::Pixels>>, cx: &App) -
             traffic_light_position: menu_bar::UNIFIED_TITLE_BAR
                 .then(|| menu_bar::traffic_light_position(tokens::TITLE_BAR_HEIGHT)),
         }),
+        // Not slowed while a floating window has the keyboard (#388): a Link set led there
+        // follows here at the display's rate.
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }
@@ -601,14 +625,29 @@ fn open_shell(
                 .detach();
             // The Tab switcher closes when the window loses the keyboard: Ctrl let go of
             // elsewhere never reaches it (#215).
+            // Back in front (a click, Alt-Tab), its Tab is the focused one again (#388).
+            // Quitting writes the Last session (as egui saves it on close): a floating window
+            // moved just before is saved where it is (#388). Cmd+Q quits with the main window
+            // open; closing the main window (the usual quit) releases the Shell first, before
+            // the quit's shutdown, so its release writes it too.
+            cx.on_app_quit(|s: &mut Shell, _| {
+                s.save_at_quit();
+                async {}
+            })
+            .detach();
+            cx.on_release(|s: &mut Shell, _| s.save_at_quit()).detach();
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
                 if !window.is_window_active() && s.switcher.take().is_some() {
                     cx.notify();
+                }
+                if window.is_window_active() {
+                    s.window_gained_keyboard(None, window, cx);
                 }
             })
             .detach();
             Shell {
                 catalogue,
+                main_window: Some(window.window_handle()),
                 ..Shell::new(session)
             }
         })
@@ -688,9 +727,11 @@ pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
                 }
             }
             let painted = shell.read(cx).painted.clone();
-            // Closing the last window quits the app.
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            // Closing the main window (or the last window) quits the app: its floating
+            // windows go with it (#388).
+            let main = handle.window_id();
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main || cx.windows().is_empty() {
                     cx.quit();
                 }
             })

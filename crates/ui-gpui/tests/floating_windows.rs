@@ -1,0 +1,1797 @@
+//! Floating windows on GPUI (#152, #388): a Tab floats into a GPUI window of its own and docks
+//! back; its window is kept on a connected display and restored with Layouts and the Last
+//! session. Driven headlessly on GPUI's TestPlatform, which opens a second window as it opens
+//! the main one (a `TestWindow`); every test draws a frame of each window in turn, as the
+//! platform does. Each test is named after the egui `floating_windows_tests` test it ports.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod support;
+
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers, MouseButton,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+};
+use obs_engine::{ScreenRect, TabId, WindowId, WindowPlacement};
+use obs_scripture::{Book, Verse};
+use obs_ui_gpui::Shell;
+use obs_ui_gpui::floating::{DesktopUnits, DisplayPlace, WindowOrigins, screens_of};
+use obs_ui_gpui::workspace::{FLOAT_IN_NEW_WINDOW, MOVE_TO_MAIN_WINDOW};
+use serde_json::json;
+use support::Driver;
+
+/// The main window's place on the desktop, in GPUI pixels.
+fn main_bounds(origin: Point<Pixels>) -> Bounds<Pixels> {
+    Bounds {
+        origin,
+        size: size(
+            px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+            px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+        ),
+    }
+}
+
+/// The app's main window over `session`, at `origin`, places measured in points (so the
+/// numbers are the same on every platform; a test of another platform's units sets them),
+/// from the desktop's corner as the TestPlatform measures them.
+fn open_session(
+    cx: &mut TestAppContext,
+    session: obs_engine::Session,
+    origin: Point<Pixels>,
+    restore: bool,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let (handle, shell) = cx.update(|cx| {
+        obs_ui_gpui::install(cx);
+        let options = obs_ui_gpui::main_window_options(Some(main_bounds(origin)), cx);
+        obs_ui_gpui::open_main_window(session, options, cx).unwrap()
+    });
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.set_desktop_units(DesktopUnits::Points);
+            s.set_window_origins(WindowOrigins::Global);
+            if restore {
+                s.restore_at_launch();
+            }
+        })
+    });
+    (handle, shell)
+}
+
+/// The fixtures' Session with the egui tests' Bibles: TB (`test-bible`), HNUM (`heb-num`,
+/// Hebrew-numbered), HEB (`heb-test`), motion reduced.
+fn session(name: &str) -> (obs_engine::Session, support::Lab) {
+    let (mut session, lab) = support::session(name);
+    for r in [
+        support::numbered_bible("test-bible", "Test Bible", "TB", false),
+        support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
+        support::numbered_bible("heb-test", "Hebrew test Bible", "HEB", false),
+    ] {
+        support::add_resource(&mut session, &lab, &r);
+    }
+    session.appearance.reduce_motion = true;
+    (session, lab)
+}
+
+fn open(cx: &mut TestAppContext, name: &str) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
+    let (session, lab) = session(name);
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    (handle, shell, lab)
+}
+
+fn close(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: Entity<Shell>,
+    lab: support::Lab,
+) {
+    let floating = floating_handles(cx, &shell);
+    drop(shell);
+    for h in floating {
+        let _ = cx.update_window(h, |_, window, _| window.remove_window());
+    }
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    drop(lab);
+}
+
+fn floating_handles(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<AnyWindowHandle> {
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        s.floating_windows()
+            .into_iter()
+            .filter_map(|w| s.floating_window(w))
+            .collect()
+    })
+}
+
+/// One frame of every window: the main one, then each floating one (as each window draws its
+/// own frames on the desktop).
+fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    cx.update_window(handle, |_, window, cx| window.frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    for h in floating_handles(cx, shell) {
+        let _ = cx.update_window(h, |_, window, cx| window.frame(cx));
+        cx.run_until_parked();
+    }
+}
+
+fn frames(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, n: usize) {
+    for _ in 0..n {
+        frame(cx, handle, shell);
+    }
+}
+
+/// A frame a frame's time after the last (the egui harness's `paced_frame`).
+fn paced_frame(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    std::thread::sleep(std::time::Duration::from_millis(8));
+    frame(cx, handle, shell);
+}
+
+/// Frames until every pane's workers are done (the egui tests' `settle_all`).
+fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    for _ in 0..400 {
+        frame(cx, handle, shell);
+        let busy = cx.update(|cx| {
+            let s = shell.read(cx);
+            s.session().workspace.tabs().any(|t| {
+                s.pane(t.id).is_some_and(|p| {
+                    let v = p.read(cx).view();
+                    v.has_pending() || v.is_following() || v.is_gliding()
+                })
+            })
+        });
+        if !busy {
+            frame(cx, handle, shell);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the panes never settled");
+}
+
+fn run(cx: &mut TestAppContext, shell: &Entity<Shell>, id: &str, params: serde_json::Value) {
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.run(id, &params)
+                .unwrap_or_else(|| panic!("{id} {params} failed"));
+            cx.notify();
+        })
+    });
+}
+
+fn open_tab(cx: &mut TestAppContext, shell: &Entity<Shell>, params: serde_json::Value) -> TabId {
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            cx.notify();
+            s.run("resource.open", &params)
+        })
+    })
+    .and_then(|v| v["tab"].as_u64())
+    .map(TabId)
+    .unwrap_or_else(|| panic!("{params} did not open"))
+}
+
+fn ge(c: u16, v: u16) -> Option<Verse> {
+    Some(Verse::new(Book::Genesis, c, v))
+}
+
+fn location(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> Option<Verse> {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).expect("the Tab's pane").clone();
+        pane.update(cx, |p, _| p.view_mut().current_location())
+    })
+}
+
+fn settled(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> bool {
+    cx.update(|cx| {
+        shell
+            .read(cx)
+            .pane(tab)
+            .is_some_and(|p| !p.read(cx).view().is_following())
+    })
+}
+
+fn title(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> String {
+    cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .tab(tab)
+            .unwrap()
+            .title
+            .clone()
+    })
+}
+
+/// The Tab titles in each floating window, oldest window first (the egui tests' `floating`).
+fn floating(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Vec<String>> {
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        let ws = &s.session().workspace;
+        s.floating_windows()
+            .into_iter()
+            .map(|w| {
+                ws.window_tabs(w)
+                    .into_iter()
+                    .filter_map(|t| ws.tab(t).map(|t| t.title.clone()))
+                    .collect()
+            })
+            .collect()
+    })
+}
+
+/// Each Panel the main window's dock shows, as its Tabs' titles, in order.
+fn main_panels(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Vec<String>> {
+    use gpui_kit::base::dock::DockPlacement;
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        let ws = &s.session().workspace;
+        let dock = s.dock().unwrap().read(cx);
+        let tree = dock.layout(DockPlacement::Center).unwrap();
+        obs_ui_gpui::workspace::groups_below(tree.root())
+            .into_iter()
+            .map(|(_, panels, _)| {
+                panels
+                    .iter()
+                    .filter_map(|p| s.dock_map().tabs.get(p))
+                    .filter_map(|t| ws.tab(*t).map(|t| t.title.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|g| !g.is_empty())
+            .collect()
+    })
+}
+
+/// Each tab group of every window's dock (the main one, then each floating one) as its Tabs,
+/// sorted (the egui tests' dock/engine agreement, over every window).
+fn dock_groups(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Vec<TabId>> {
+    use gpui_kit::base::dock::{DockArea, DockPlacement};
+    use obs_ui_gpui::workspace::DockMap;
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        let mut docks: Vec<(&Entity<DockArea>, &DockMap)> = vec![(s.dock().unwrap(), s.dock_map())];
+        for w in s.floating_windows() {
+            docks.push((s.floating_dock(w).unwrap(), s.floating_dock_map(w).unwrap()));
+        }
+        let mut groups: Vec<Vec<TabId>> = docks
+            .into_iter()
+            .flat_map(|(dock, map)| {
+                let tree = dock.read(cx).layout(DockPlacement::Center).unwrap();
+                obs_ui_gpui::workspace::groups_below(tree.root())
+                    .into_iter()
+                    .map(|(_, panels, _)| {
+                        panels
+                            .iter()
+                            .filter_map(|p| map.tabs.get(p).copied())
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|g| !g.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        groups.sort();
+        groups
+    })
+}
+
+/// The engine's Panels as their Tabs, sorted.
+fn engine_groups(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<Vec<TabId>> {
+    let mut groups: Vec<Vec<TabId>> = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .panels()
+            .map(|(_, t)| t.to_vec())
+            .collect()
+    });
+    groups.sort();
+    groups
+}
+
+fn main_titles(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<String> {
+    main_panels(cx, shell).into_iter().flatten().collect()
+}
+
+fn window_id(cx: &mut TestAppContext, shell: &Entity<Shell>, i: usize) -> WindowId {
+    cx.update(|cx| shell.read(cx).floating_windows()[i])
+}
+
+fn window_handle(cx: &mut TestAppContext, shell: &Entity<Shell>, w: WindowId) -> AnyWindowHandle {
+    cx.update(|cx| shell.read(cx).floating_window(w))
+        .expect("the floating window is open")
+}
+
+/// The oldest floating window's GPUI window.
+fn first_window(cx: &mut TestAppContext, shell: &Entity<Shell>) -> AnyWindowHandle {
+    let w = window_id(cx, shell, 0);
+    window_handle(cx, shell, w)
+}
+
+/// Right-click the tab titled `title` in window `handle`, then draw (its menu opens once the
+/// press is over).
+fn right_click_tab(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    title: &str,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let tab = window
+            .find_all_by_role(gpui_kit::Role::Tab)
+            .into_iter()
+            .find(|e| e.label() == Some(title))
+            .unwrap_or_else(|| panic!("{title}'s tab"));
+        let at = tab.bounds().center();
+        window.pointer_move(at, cx);
+        let modifiers = Modifiers::default();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    frame(cx, handle, shell);
+    let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+}
+
+fn click_label(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) {
+    cx.update_window(handle, |_, window, cx| window.click_label(label, cx))
+        .unwrap();
+}
+
+/// Where the tab titled `title` is drawn in window `handle`.
+fn tab_at(cx: &mut TestAppContext, handle: AnyWindowHandle, title: &str) -> Point<Pixels> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        window
+            .find_all_by_role(gpui_kit::Role::Tab)
+            .into_iter()
+            .find(|e| e.label() == Some(title))
+            .unwrap_or_else(|| panic!("{title}'s tab"))
+            .bounds()
+            .center()
+    })
+    .unwrap()
+}
+
+/// Press the primary button at `from` and move, held, to `to` in steps (a drag begins).
+fn drag_to(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(from, cx);
+        window.pointer_down(from, cx);
+        for i in 1..=20 {
+            let t = i as f32 / 20.0;
+            let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: at,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        }
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn release_at(cx: &mut TestAppContext, handle: AnyWindowHandle, at: Point<Pixels>) {
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+fn second_screen() -> ScreenRect {
+    ScreenRect {
+        x: 1920.0,
+        y: 0.0,
+        width: 1440.0,
+        height: 900.0,
+        scale: 1.0,
+    }
+}
+
+fn main_screen() -> ScreenRect {
+    ScreenRect {
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        scale: 1.0,
+    }
+}
+
+/// Right of the main screen, a screen at twice its scale: 1440 × 900 points, 2880 × 1800
+/// pixels, on a desktop measured in pixels.
+fn retina_screen() -> ScreenRect {
+    ScreenRect {
+        x: 1920.0,
+        y: 0.0,
+        width: 2880.0,
+        height: 1800.0,
+        scale: 2.0,
+    }
+}
+
+/// The egui `shell_tests::linked_harness`: TB in Link set A, and HNUM opened from it in a new
+/// Panel, in the same Link set.
+fn linked(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (AnyWindowHandle, Entity<Shell>, support::Lab, TabId, TabId) {
+    let (handle, shell, lab) = open(cx, name);
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    run(cx, &shell, "tab.link", json!({ "tab": tb.0, "set": "A" }));
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tb)));
+    let hn = open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    settle(cx, handle, &shell);
+    (handle, shell, lab, tb, hn)
+}
+
+#[gpui_kit::test]
+fn float_in_new_window_keeps_a_bible_following_its_link_set(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, hn) = linked(cx, "float-link");
+    // Right-click the HNUM Tab: the menu floats it.
+    right_click_tab(cx, handle, &shell, "HNUM");
+    click_label(cx, handle, FLOAT_IN_NEW_WINDOW);
+    frames(cx, handle, &shell, 3);
+    assert_eq!(floating(cx, &shell), [vec!["HNUM".to_string()]]);
+    assert!(!main_titles(cx, &shell).contains(&"HNUM".into()));
+    assert!(cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .command_log()
+            .contains(&"tab.float")
+    }));
+    // Its window is titled after it.
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    let mut vcx = VisualTestContext::from_window(fh, cx);
+    assert_eq!(
+        vcx.window_title().as_deref(),
+        Some("HNUM — Open Bible Software")
+    );
+    // TB jumps in the main window; the floating HNUM follows in its own numbering.
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 31:55" }),
+    );
+    let mut n = 0;
+    while !(location(cx, &shell, hn) == ge(32, 1) && settled(cx, &shell, hn)) {
+        paced_frame(cx, handle, &shell);
+        n += 1;
+        assert!(n <= 3, "HNUM at {:?}", location(cx, &shell, hn));
+    }
+    // And the other way: HNUM jumps in its window, TB follows in the main one.
+    run(cx, &shell, "tab.go", json!({ "tab": hn.0, "text": "33:3" }));
+    frames(cx, handle, &shell, 3);
+    assert_eq!(location(cx, &shell, tb), ge(33, 3));
+    // Move to main window, from its tab's menu in its window, brings it back as a Panel of its
+    // own, and its window closes.
+    right_click_tab(cx, fh, &shell, "HNUM");
+    click_label(cx, fh, MOVE_TO_MAIN_WINDOW);
+    frames(cx, handle, &shell, 3);
+    assert!(floating(cx, &shell).is_empty());
+    assert!(main_titles(cx, &shell).contains(&"HNUM".into()));
+    assert!(
+        cx.update(|cx| !cx.windows().contains(&fh)),
+        "its window closed"
+    );
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn dragging_a_tab_out_of_the_main_window_floats_it(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-drag");
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    frames(cx, handle, &shell, 3);
+    assert_eq!(main_panels(cx, &shell)[0], ["TB", "HEB"]);
+    let from = tab_at(cx, handle, "HEB");
+    // Past the window's right edge.
+    let out = point(px(obs_ui_gpui::tokens::WINDOW_WIDTH + 100.0), px(300.0));
+    drag_to(cx, handle, from, out);
+    release_at(cx, handle, out);
+    frames(cx, handle, &shell, 3);
+    assert_eq!(floating(cx, &shell), [vec!["HEB".to_string()]]);
+    assert_eq!(main_panels(cx, &shell)[0], ["TB"]);
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        assert!(ws.window_of(heb).is_some());
+        assert_eq!(ws.focused(), Some(heb));
+    });
+    // A drag that ends inside the window still docks as before.
+    let panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(tb).unwrap());
+    open_tab(cx, &shell, json!({ "id": "heb-num", "panel": panel.0 }));
+    frames(cx, handle, &shell, 3);
+    let from = tab_at(cx, handle, "HNUM");
+    let inside = point(px(300.0), px(obs_ui_gpui::tokens::WINDOW_HEIGHT - 60.0));
+    drag_to(cx, handle, from, inside);
+    release_at(cx, handle, inside);
+    frames(cx, handle, &shell, 3);
+    assert_eq!(floating(cx, &shell).len(), 1);
+    assert!(main_titles(cx, &shell).contains(&"HNUM".into()));
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn closing_a_floating_window_docks_its_tabs_back_in_the_main_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-close");
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    frames(cx, handle, &shell, 2);
+    // A second Tab opened from the floating one joins its Panel there.
+    let panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(heb).unwrap());
+    open_tab(cx, &shell, json!({ "id": "heb-num", "panel": panel.0 }));
+    frames(cx, handle, &shell, 3);
+    assert_eq!(
+        floating(cx, &shell),
+        [vec!["HEB".to_string(), "HNUM".to_string()]]
+    );
+    assert_eq!(dock_groups(cx, &shell), engine_groups(cx, &shell));
+    // The user closes the window: its Panel comes back whole, at the right.
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    let mut vcx = VisualTestContext::from_window(fh, cx);
+    if vcx.simulate_close() {
+        cx.update_window(fh, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    frames(cx, handle, &shell, 2);
+    assert!(floating(cx, &shell).is_empty());
+    assert!(cx.update(|cx| shell.read(cx).session().workspace.floating.is_empty()));
+    let panels = main_panels(cx, &shell);
+    assert_eq!(panels.last().unwrap(), &["HEB", "HNUM"], "{panels:?}");
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        assert_eq!(ws.panel_of(heb), Some(panel), "the same Panel");
+        assert!(ws.tab(heb).is_some(), "nothing was closed");
+    });
+    close(cx, handle, shell, lab);
+}
+
+/// The header box of the Tab titled `title` in window `handle`: its value and whether it has
+/// the keyboard.
+fn header_box(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    title: &str,
+) -> (Option<String>, Option<bool>) {
+    let label = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Reference, title);
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let e = window
+            .find_all_by_role(gpui_kit::Role::TextInput)
+            .into_iter()
+            .find(|e| e.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("{label:?}"));
+        (e.value().map(str::to_string), e.focused())
+    })
+    .unwrap()
+}
+
+/// #388 review N2: a floating window closing docks its Panels into the main window without
+/// making the main window's Tabs again (egui inserts only the docked Panels): what is half
+/// typed into a main window Tab's header box stays, with the keyboard.
+#[gpui_kit::test]
+fn closing_a_floating_window_keeps_what_is_half_typed_in_a_main_window_tab(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-close-typing");
+    let label = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Reference, "TB");
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    click_label(cx, handle, &label);
+    cx.update_window(handle, |_, window, cx| window.type_text("Exo", cx))
+        .unwrap();
+    cx.run_until_parked();
+    let typed = header_box(cx, handle, "TB");
+    assert_eq!(typed.1, Some(true), "the box has the keyboard");
+    assert!(
+        typed.0.as_deref().is_some_and(|v| v.contains("Exo")),
+        "{typed:?}"
+    );
+    let mut vcx = VisualTestContext::from_window(fh, cx);
+    if vcx.simulate_close() {
+        cx.update_window(fh, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    frames(cx, handle, &shell, 2);
+    assert!(floating(cx, &shell).is_empty());
+    assert!(main_titles(cx, &shell).contains(&"HEB".to_string()));
+    assert!(cx.update(|cx| shell.read(cx).session().workspace.tab(heb).is_some()));
+    assert_eq!(header_box(cx, handle, "TB"), typed);
+    close(cx, handle, shell, lab);
+}
+
+/// The Panels as titles, every Tab's title, location and Link set, and the focused Tab (the
+/// egui tests' `workspace_state`).
+type WorkspaceState = (
+    Vec<Vec<String>>,
+    Vec<(String, Option<Verse>, Option<char>)>,
+    Option<String>,
+);
+
+fn workspace_state(cx: &mut TestAppContext, shell: &Entity<Shell>) -> WorkspaceState {
+    let panels = main_panels(cx, shell);
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        let mut tabs: Vec<_> = ws
+            .tabs()
+            .map(|t| (t.title.clone(), t.history.current(), t.link))
+            .collect();
+        tabs.sort_by(|a, b| a.0.cmp(&b.0));
+        let focused = ws
+            .focused()
+            .and_then(|f| ws.tab(f))
+            .map(|t| t.title.clone());
+        (panels, tabs, focused)
+    })
+}
+
+fn loc_of(cx: &mut TestAppContext, shell: &Entity<Shell>, title: &str) -> Option<Verse> {
+    let tab = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs().find(|t| t.title == title).map(|t| t.id).unwrap()
+    });
+    location(cx, shell, tab)
+}
+
+fn placement(cx: &mut TestAppContext, shell: &Entity<Shell>, i: usize) -> Option<WindowPlacement> {
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        s.floating_placement(s.floating_windows()[i])
+    })
+}
+
+/// Relaunch over `lab`'s User database: the Last session restored, the displays told.
+fn relaunch(
+    cx: &mut TestAppContext,
+    lab: &support::Lab,
+    screens: Vec<ScreenRect>,
+    units: DesktopUnits,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let mut session = support::reopen(lab);
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), true);
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.set_desktop_units(units);
+            s.set_screens(screens);
+        })
+    });
+    (handle, shell)
+}
+
+/// The app's windows close, the Last session left as the app wrote it.
+fn quit(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: Entity<Shell>) {
+    let floating = floating_handles(cx, &shell);
+    drop(shell);
+    for h in floating {
+        let _ = cx.update_window(h, |_, window, _| window.remove_window());
+    }
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_layout_and_the_last_session_restore_the_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, hn) = linked(cx, "float-layout");
+    save_session(cx, &shell);
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.set_screens(vec![main_screen(), second_screen()])
+        })
+    });
+    let at = WindowPlacement {
+        x: 2000.0,
+        y: 80.0,
+        width: 700.0,
+        height: 800.0,
+        screen: Some(second_screen()),
+    };
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.session_mut().workspace.float(hn, Some(at));
+            cx.notify();
+        })
+    });
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 31:20" }),
+    );
+    settle(cx, handle, &shell);
+    run(cx, &shell, "layout.save", json!({ "name": "Two screens" }));
+    let saved = workspace_state(cx, &shell);
+    let saved_windows = floating(cx, &shell);
+    assert_eq!(saved_windows, [vec!["HNUM".to_string()]]);
+    assert_eq!(placement(cx, &shell, 0), Some(at), "where it was put");
+    // Change everything, then load the Layout.
+    run(cx, &shell, "layout.reset", json!({}));
+    settle(cx, handle, &shell);
+    assert!(floating(cx, &shell).is_empty());
+    run(
+        cx,
+        &shell,
+        "layout.restore",
+        json!({ "name": "Two screens" }),
+    );
+    settle(cx, handle, &shell);
+    assert_eq!(floating(cx, &shell), saved_windows);
+    assert_eq!(workspace_state(cx, &shell), saved);
+    assert_eq!(placement(cx, &shell, 0), Some(at), "where it was");
+    assert_eq!(loc_of(cx, &shell, "HNUM"), ge(31, 20));
+    // Quit and relaunch: the Last session brings the window back too.
+    quit(cx, handle, shell);
+    let (handle, shell) = relaunch(
+        cx,
+        &lab,
+        vec![main_screen(), second_screen()],
+        DesktopUnits::Points,
+    );
+    settle(cx, handle, &shell);
+    assert_eq!(floating(cx, &shell), saved_windows);
+    assert_eq!(placement(cx, &shell, 0), Some(at));
+    // Its Link set still works across the windows.
+    let tb = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs().find(|t| t.title == "TB").map(|t| t.id).unwrap()
+    });
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 33:2" }),
+    );
+    settle(cx, handle, &shell);
+    assert_eq!(loc_of(cx, &shell, "HNUM"), ge(33, 2));
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn a_floating_window_whose_screen_is_gone_is_moved_on_screen_at_restore(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-screen");
+    save_session(cx, &shell);
+    frame(cx, handle, &shell);
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.set_screens(vec![main_screen(), second_screen()])
+        })
+    });
+    let at = WindowPlacement {
+        x: 2000.0,
+        y: 80.0,
+        width: 700.0,
+        height: 800.0,
+        screen: Some(second_screen()),
+    };
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.session_mut().workspace.float(heb, Some(at));
+            cx.notify();
+        })
+    });
+    frames(cx, handle, &shell, 2);
+    quit(cx, handle, shell);
+    // Relaunch with only the main screen connected.
+    let (handle, shell) = relaunch(cx, &lab, vec![main_screen()], DesktopUnits::Points);
+    frames(cx, handle, &shell, 2);
+    let placed = placement(cx, &shell, 0).unwrap();
+    assert_eq!((placed.x, placed.y), (80.0, 80.0), "{placed:?}");
+    assert_eq!(placed.screen, Some(main_screen()));
+    assert_eq!(floating(cx, &shell), [vec!["HEB".to_string()]]);
+    // Its window opened there.
+    let fh = first_window(cx, &shell);
+    let origin = cx
+        .update_window(fh, |_, window, _| window.bounds().origin)
+        .unwrap();
+    assert_eq!(origin, point(px(80.0), px(80.0)));
+    close(cx, handle, shell, lab);
+}
+
+/// The app writes the Last session as the Workspace changes (off in tests unless asked for,
+/// as in the app unless `OBS_GPUI_SAVE_SESSION=1`).
+fn save_session(cx: &mut TestAppContext, shell: &Entity<Shell>) {
+    cx.update(|cx| shell.update(cx, |s, _| s.set_save_session(true)));
+}
+
+/// HEB floated into a window of its own, the Last session written as it changes.
+fn floated_and_saving(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (
+    AnyWindowHandle,
+    Entity<Shell>,
+    support::Lab,
+    AnyWindowHandle,
+) {
+    let (handle, shell, lab) = open(cx, name);
+    save_session(cx, &shell);
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    (handle, shell, lab, fh)
+}
+
+fn resize(cx: &mut TestAppContext, fh: AnyWindowHandle, width: f32, height: f32) {
+    VisualTestContext::from_window(fh, cx).simulate_resize(size(px(width), px(height)));
+}
+
+fn size_of(cx: &mut TestAppContext, shell: &Entity<Shell>) -> (f32, f32) {
+    let p = placement(cx, shell, 0).expect("the floating window's place");
+    (p.width, p.height)
+}
+
+/// #388 review B3: a floating window moved or resized is saved to the Last session with
+/// nothing else done (as egui saves it, at most once a second): quit and relaunch, and it
+/// comes back at its new size.
+#[gpui_kit::test]
+fn a_resized_floating_window_is_saved_with_nothing_else_done(cx: &mut TestAppContext) {
+    let (handle, shell, lab, fh) = floated_and_saving(cx, "float-resized");
+    assert_ne!(size_of(cx, &shell), (900.0, 600.0));
+    resize(cx, fh, 900.0, 600.0);
+    frames(cx, handle, &shell, 2);
+    assert_eq!(size_of(cx, &shell), (900.0, 600.0));
+    // Resized again within the second: saved when the second is up.
+    resize(cx, fh, 1000.0, 700.0);
+    frames(cx, handle, &shell, 2);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    // Saved before the app quits (closing the main window saves it too).
+    let mut saved = support::reopen(&lab);
+    assert!(saved.restore_last_session());
+    let p = saved.workspace.floating[0].placement.unwrap();
+    assert_eq!((p.width, p.height), (1000.0, 700.0));
+    drop(saved);
+    quit(cx, handle, shell);
+    let (handle, shell) = relaunch(cx, &lab, vec![main_screen()], DesktopUnits::Points);
+    frames(cx, handle, &shell, 2);
+    assert_eq!(floating(cx, &shell), [vec!["HEB".to_string()]]);
+    assert_eq!(size_of(cx, &shell), (1000.0, 700.0));
+    let fh = first_window(cx, &shell);
+    let opened = cx
+        .update_window(fh, |_, window, _| window.viewport_size())
+        .unwrap();
+    assert_eq!(opened, size(px(1000.0), px(700.0)));
+    close(cx, handle, shell, lab);
+}
+
+/// #388 review B3: the app quitting saves the Last session (as egui saves it on close), so a
+/// floating window resized just before is saved where it is.
+#[gpui_kit::test]
+fn quitting_saves_a_floating_window_resized_just_before(cx: &mut TestAppContext) {
+    let (handle, shell, lab, fh) = floated_and_saving(cx, "float-resized-quit");
+    resize(cx, fh, 900.0, 600.0);
+    frames(cx, handle, &shell, 2);
+    // Within the second: not saved yet.
+    resize(cx, fh, 1000.0, 700.0);
+    frames(cx, handle, &shell, 2);
+    cx.quit();
+    let mut session = support::reopen(&lab);
+    assert!(session.restore_last_session());
+    let p = session.workspace.floating[0].placement.unwrap();
+    assert_eq!((p.width, p.height), (1000.0, 700.0));
+    drop(shell);
+    drop(lab);
+}
+
+/// #388 review round 2 (P1): closing the main window (how the app quits on Windows and Linux,
+/// and on macOS too) saves the Last session before the app quits, so a floating window
+/// resized just before is saved where it is.
+#[gpui_kit::test]
+fn closing_the_main_window_saves_a_floating_window_resized_just_before(cx: &mut TestAppContext) {
+    let (handle, shell, lab, fh) = floated_and_saving(cx, "float-resized-close");
+    resize(cx, fh, 900.0, 600.0);
+    frames(cx, handle, &shell, 2);
+    // Within the second: not saved yet.
+    resize(cx, fh, 1000.0, 700.0);
+    frames(cx, handle, &shell, 2);
+    // Only the main window holds the Shell, as in the app.
+    drop(shell);
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    let mut session = support::reopen(&lab);
+    assert!(session.restore_last_session());
+    let p = session.workspace.floating[0].placement.unwrap();
+    assert_eq!((p.width, p.height), (1000.0, 700.0));
+    let _ = cx.update_window(fh, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    drop(lab);
+}
+
+/// Layouts made by every Tab's reading view so far (the egui tests' `text_work`, without the
+/// glyph atlas's rasters: GPUI's own).
+fn text_work(cx: &mut TestAppContext, shell: &Entity<Shell>) -> u64 {
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        s.session()
+            .workspace
+            .tabs()
+            .filter_map(|t| s.pane(t.id))
+            .map(|p| p.read(cx).view().layouts)
+            .sum()
+    })
+}
+
+/// #388 review round 2 (P2): with no floating window open, the main window's frames do not
+/// look up the display it is on (GPUI lists every display to find it).
+#[gpui_kit::test]
+fn the_main_window_looks_up_no_display_per_frame_with_no_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, hn) = linked(cx, "float-display-lookups");
+    settle(cx, handle, &shell);
+    let before = obs_ui_gpui::floating::display_lookups();
+    frames(cx, handle, &shell, 30);
+    assert_eq!(obs_ui_gpui::floating::display_lookups(), before);
+    // Floated: the displays are looked up (for where the new window opens, and each frame
+    // while a floating window is open).
+    run(cx, &shell, "tab.float", json!({ "tab": hn.0 }));
+    settle(cx, handle, &shell);
+    let before = obs_ui_gpui::floating::display_lookups();
+    frames(cx, handle, &shell, 3);
+    assert!(obs_ui_gpui::floating::display_lookups() > before);
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn a_floating_window_adds_no_text_work_to_the_main_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, hn) = linked(cx, "float-work");
+    settle(cx, handle, &shell);
+    // With no floating window, idle frames lay out nothing.
+    let before = text_work(cx, &shell);
+    frames(cx, handle, &shell, 30);
+    assert_eq!(text_work(cx, &shell), before);
+    run(cx, &shell, "tab.float", json!({ "tab": hn.0 }));
+    settle(cx, handle, &shell);
+    // Floated: still nothing per idle frame, in either window.
+    let before = text_work(cx, &shell);
+    frames(cx, handle, &shell, 30);
+    assert_eq!(text_work(cx, &shell), before);
+    assert_eq!(floating(cx, &shell).len(), 1);
+    close(cx, handle, shell, lab);
+}
+
+/// HEB floated into a window of its own, TB in the main window (the egui tests' `native_heb`).
+fn native_heb(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (
+    AnyWindowHandle,
+    Entity<Shell>,
+    support::Lab,
+    TabId,
+    TabId,
+    AnyWindowHandle,
+) {
+    let (handle, shell, lab) = open(cx, name);
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    (handle, shell, lab, tb, heb, fh)
+}
+
+/// A click in the middle of Tab `tab`'s pane, in window `handle`, that window brought to the
+/// front first.
+fn click_pane(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, tab: TabId) {
+    let at = cx.update(|cx| shell.read(cx).pane(tab).unwrap().read(cx).bounds().center());
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    frames(cx, handle, shell, 2);
+}
+
+/// A click on the tab titled `title` in window `handle`, that window brought to the front
+/// first.
+fn click_tab(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, title: &str) {
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let at = tab_at(cx, handle, title);
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    frames(cx, handle, shell, 2);
+}
+
+/// The egui test clicks each Tab's pane; here each Tab's tab is clicked instead, because on
+/// GPUI a click in a Tab's text does not yet focus the Tab (#385's gap: no pane `mouse_down`
+/// calls `user_focused`). When that gap is closed, click the panes again (`click_pane`), as
+/// egui does.
+#[gpui_kit::test]
+fn keys_typed_in_a_window_act_on_that_windows_tab(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-keys");
+    // The main window keeps a Tab when TB closes (the egui harness's Library and Word Info),
+    // opened beside TB.
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tb)));
+    open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    settle(cx, handle, &shell);
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    // The user clicks TB in the main window, then HEB in the floating one (on GPUI a click on
+    // a Tab's tab focuses it; a click in its text gives it the keyboard).
+    click_tab(cx, handle, &shell, "TB");
+    assert_eq!(focused(cx), Some(tb));
+    click_tab(cx, fh, &shell, "HEB");
+    assert_eq!(focused(cx), Some(heb));
+    // Alt-Tab back to the main window, no click: Ctrl+W there closes TB, not HEB.
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    frame(cx, handle, &shell);
+    assert_eq!(
+        focused(cx),
+        Some(tb),
+        "the main window's Tab is focused again"
+    );
+    cx.update_window(handle, |_, window, cx| window.press("secondary-w", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        assert!(ws.tab(tb).is_none(), "TB closed");
+        assert!(ws.tab(heb).is_some(), "HEB stays");
+    });
+    assert_eq!(floating(cx, &shell), [vec!["HEB".to_string()]]);
+    // Even with the focus left in the main window, Ctrl+W typed in the floating window
+    // closes its HEB (and its window, left empty).
+    assert_ne!(focused(cx), Some(heb));
+    cx.update_window(fh, |_, window, cx| window.press("secondary-w", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(
+        cx.update(|cx| shell.read(cx).session().workspace.tab(heb).is_none()),
+        "HEB closed"
+    );
+    assert!(floating(cx, &shell).is_empty());
+    close(cx, handle, shell, lab);
+}
+
+fn floating_pending(cx: &mut TestAppContext, shell: &Entity<Shell>) -> bool {
+    cx.update(|cx| shell.read(cx).floating_pending())
+}
+
+/// #388 review B1: macOS draws no frames in a hidden window (covered, minimized, on another
+/// Space). Ctrl/Cmd+W typed in a floating window while no window draws a frame (the test
+/// platform draws every window that changed, so none draws here) still closes its Tab, and
+/// its window, left empty, closes: the Shell's Effects are applied through the main window's
+/// handle, and the floating window's changes through its own, not in their frames. (A key
+/// reaches a window through its last frame's dispatch tree, which an undrawn frame empties:
+/// the command Ctrl/Cmd+W runs there is run as the key runs it, `tab.close` on the window's
+/// Tab and the Shell notified; `keys_typed_in_a_window_act_on_that_windows_tab` presses it.)
+#[gpui_kit::test]
+fn a_command_typed_in_a_floating_window_works_while_no_window_draws(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-no-frames");
+    let w = window_id(cx, &shell, 0);
+    assert_eq!(cx.update(|cx| shell.read(cx).focus_in(Some(w))), Some(heb));
+    cx.skip_drawing();
+    run(cx, &shell, "tab.close", json!({ "tab": heb.0 }));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        assert!(ws.tab(heb).is_none(), "HEB closed");
+        assert!(ws.tab(tb).is_some(), "TB stays");
+        assert!(ws.floating.is_empty(), "{:?}", ws.floating);
+    });
+    assert!(cx.update(|cx| shell.read(cx).floating_windows().is_empty()));
+    assert!(!floating_pending(cx, &shell));
+    assert!(
+        cx.update(|cx| !cx.windows().contains(&fh)),
+        "its window closed"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// #388 review B1: a floating window that draws no frames (hidden) still makes the changes
+/// queued for it, so the engine is told what every dock shows (and the Last session saved).
+#[gpui_kit::test]
+fn a_floating_windows_queued_changes_are_made_while_no_window_draws(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, heb, _fh) = native_heb(cx, "float-no-frames-queued");
+    let w = window_id(cx, &shell, 0);
+    let panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(heb).unwrap());
+    cx.skip_drawing();
+    let hnum = open_tab(cx, &shell, json!({ "id": "heb-num", "panel": panel.0 }));
+    cx.run_until_parked();
+    assert!(!floating_pending(cx, &shell));
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        let ws = &s.session().workspace;
+        assert_eq!(ws.window_tabs(w), [heb, hnum]);
+        assert_eq!(ws.panel_of(hnum), Some(panel));
+        assert!(s.floating_dock_map(w).unwrap().views.contains_key(&hnum));
+    });
+    assert_eq!(dock_groups(cx, &shell), engine_groups(cx, &shell));
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn a_tab_dragged_out_as_the_pointer_leaves_the_window_floats_where_it_left(
+    cx: &mut TestAppContext,
+) {
+    let (session, lab) = session("float-leave");
+    // The main window's corner is 100 × 50 points into the desktop.
+    let (handle, shell) = open_session(cx, session, point(px(100.), px(50.)), false);
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    frames(cx, handle, &shell, 3);
+    let from = tab_at(cx, handle, "HEB");
+    let edge = point(px(obs_ui_gpui::tokens::WINDOW_WIDTH - 10.0), px(300.0));
+    drag_to(cx, handle, from, edge);
+    // The pointer leaves the window still dragging: where it left goes with it.
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            MouseExitEvent {
+                position: edge,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 3);
+    assert_eq!(floating(cx, &shell), [vec!["HEB".to_string()]]);
+    let p = placement(cx, &shell, 0).unwrap();
+    // Where it left (1370 × 350 on the desktop), on the new window's title bar.
+    assert_eq!(
+        (p.x, p.y),
+        (
+            100.0 + f32::from(edge.x) - p.width.min(160.0) / 2.0,
+            50.0 + 300.0 - 12.0
+        )
+    );
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn a_window_on_a_screen_of_another_scale_is_placed_and_restored_in_desktop_units(
+    cx: &mut TestAppContext,
+) {
+    let (session, lab) = session("float-mixed-scale");
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    save_session(cx, &shell);
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.set_desktop_units(DesktopUnits::Pixels);
+            s.set_screens(vec![main_screen(), retina_screen()]);
+        })
+    });
+    frame(cx, handle, &shell);
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    // 240 × 50 points into the 2× screen: 2400 × 100 pixels.
+    let at = WindowPlacement {
+        x: 2400.0,
+        y: 100.0,
+        width: 700.0,
+        height: 800.0,
+        screen: Some(retina_screen()),
+    };
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.session_mut().workspace.float(heb, Some(at));
+            cx.notify();
+        })
+    });
+    frames(cx, handle, &shell, 3);
+    // The window is made in the 2× screen's points (GPUI's pixels there): 1200 × 50.
+    let fh = first_window(cx, &shell);
+    let bounds = cx
+        .update_window(fh, |_, window, _| window.bounds())
+        .unwrap();
+    assert_eq!(bounds.origin, point(px(1200.0), px(50.0)));
+    assert_eq!(bounds.size, size(px(700.0), px(800.0)));
+    // Its place, read back from the window at its own scale (the TestPlatform's windows are
+    // all 2×), is the same desktop place on the same screen.
+    assert_eq!(placement(cx, &shell, 0), Some(at));
+    // Saved, then restored with only the main screen: 240 × 50 points into it, its size kept.
+    quit(cx, handle, shell);
+    let (handle, shell) = relaunch(cx, &lab, vec![main_screen()], DesktopUnits::Pixels);
+    frame(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    let bounds = cx
+        .update_window(fh, |_, window, _| window.bounds())
+        .unwrap();
+    assert_eq!(bounds.origin, point(px(240.0), px(50.0)));
+    assert_eq!(bounds.size, size(px(700.0), px(800.0)));
+    close(cx, handle, shell, lab);
+}
+
+#[test]
+fn monitors_are_listed_in_the_desktops_own_units() {
+    // A display as GPUI lists it, in its pixels (the system's points): 1440 × 900 at 1440 × 0.
+    let display = Bounds {
+        origin: point(px(1440.0), px(0.0)),
+        size: size(px(1440.0), px(900.0)),
+    };
+    // Windows and Linux: pixels, the same on every monitor; a 2× monitor is 2 pixels a point.
+    assert_eq!(
+        DesktopUnits::Pixels.screen(display, 2.0, 1.0),
+        ScreenRect {
+            x: 2880.0,
+            y: 0.0,
+            width: 2880.0,
+            height: 1800.0,
+            scale: 2.0
+        }
+    );
+    // macOS: points.
+    assert_eq!(
+        DesktopUnits::Points.screen(display, 2.0, 1.0),
+        ScreenRect {
+            x: 1440.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+            scale: 1.0
+        }
+    );
+    // A window at 2 pixels a point and Interface size 1.5 (egui's 3 pixels a point).
+    assert_eq!(DesktopUnits::Pixels.per_point(2.0, 1.5), 3.0);
+    assert_eq!(DesktopUnits::Points.per_point(2.0, 1.5), 1.5);
+    // A place goes to GPUI's pixels at its screen's scale and back unchanged.
+    let at = WindowPlacement {
+        x: 2400.0,
+        y: 100.0,
+        width: 700.0,
+        height: 800.0,
+        screen: Some(retina_screen()),
+    };
+    let bounds = obs_ui_gpui::floating::bounds_of(&at, 1.0, 1.0);
+    assert_eq!(bounds.origin, point(px(1200.0), px(50.0)));
+    let back = obs_ui_gpui::floating::placement_of(
+        bounds.origin,
+        bounds.size,
+        2.0,
+        1.0,
+        DesktopUnits::Pixels,
+        &[main_screen(), retina_screen()],
+    );
+    assert_eq!(back, at);
+}
+
+/// #388 review N1: the main window is not slowed to GPUI's rate for inactive windows (about
+/// 30 a second) while a floating window has the keyboard, so what is done there (a Link set
+/// it leads) shows in the main window at once.
+#[gpui_kit::test]
+fn the_main_window_is_not_slowed_while_a_floating_window_has_the_keyboard(cx: &mut TestAppContext) {
+    let options =
+        cx.update(|cx| obs_ui_gpui::main_window_options(Some(main_bounds(Point::default())), cx));
+    assert_eq!(options.inactive_frame_interval, None);
+}
+
+/// #388 review B2: the main display and, right of it, a second display of the same size, as
+/// macOS has them: GPUI lists both at 0,0 (a display's bounds are its own), and
+/// `CGDisplayBounds` gives where each is on the desktop.
+fn two_monitors() -> Vec<DisplayPlace> {
+    let own = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(1920.), px(1080.)),
+    };
+    vec![
+        DisplayPlace::new(1, own, Some(point(px(0.), px(0.)))),
+        DisplayPlace::new(2, own, Some(point(px(1920.), px(0.)))),
+    ]
+}
+
+/// The second of [`two_monitors`], as a screen in desktop units (points).
+fn second_monitor() -> ScreenRect {
+    ScreenRect {
+        x: 1920.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        scale: 1.0,
+    }
+}
+
+#[test]
+fn per_monitor_window_places_are_turned_into_desktop_places_and_back() {
+    let displays = two_monitors();
+    let mac = WindowOrigins::PerDisplay;
+    // macOS: a window 80 × 100 into monitor 2 reports 80 × 100; on the desktop it is at
+    // 2000 × 100.
+    let on_its_monitor = point(px(80.), px(100.));
+    let on_the_desktop = point(px(2000.), px(100.));
+    assert_eq!(
+        mac.to_desktop(on_its_monitor, Some(2), &displays),
+        on_the_desktop
+    );
+    assert_eq!(
+        mac.to_desktop(on_its_monitor, Some(1), &displays),
+        on_its_monitor
+    );
+    // It opens on monitor 2, at 80 × 100 into it.
+    assert_eq!(
+        mac.to_open(on_the_desktop, &displays),
+        (Some(2), on_its_monitor)
+    );
+    // A place on no display: the system's choice of display (its primary one, at the
+    // desktop's corner), the place as it is.
+    let nowhere = point(px(-5000.), px(0.));
+    assert_eq!(mac.to_open(nowhere, &displays), (None, nowhere));
+    // Windows, X11 and the TestPlatform: GPUI's places are on the desktop already, and so are
+    // its displays' bounds.
+    let global = vec![
+        DisplayPlace::new(1, main_bounds(point(px(0.), px(0.))), None),
+        DisplayPlace::new(
+            2,
+            Bounds {
+                origin: point(px(1920.), px(0.)),
+                size: size(px(1920.), px(1080.)),
+            },
+            None,
+        ),
+    ];
+    let others = WindowOrigins::Global;
+    assert_eq!(
+        others.to_desktop(on_the_desktop, Some(2), &global),
+        on_the_desktop
+    );
+    assert_eq!(
+        others.to_open(on_the_desktop, &global),
+        (Some(2), on_the_desktop)
+    );
+}
+
+#[test]
+fn two_monitors_of_one_size_are_two_screens() {
+    let screens = screens_of(&two_monitors(), DesktopUnits::Points, 2.0, 1.0);
+    assert_eq!(screens, [main_screen(), second_monitor()]);
+}
+
+#[test]
+fn an_egui_place_on_a_second_monitor_opens_there_and_reads_back_the_same() {
+    let displays = two_monitors();
+    let screens = screens_of(&displays, DesktopUnits::Points, 2.0, 1.0);
+    // As the egui app saves it: desktop points, the screen it is on at 1920.
+    let at = WindowPlacement {
+        x: 2000.0,
+        y: 80.0,
+        width: 700.0,
+        height: 800.0,
+        screen: Some(second_monitor()),
+    };
+    // Monitor 2 is connected: it stays there.
+    assert_eq!(at.on_screen(&screens), at);
+    let bounds = obs_ui_gpui::floating::bounds_of(&at, 1.0, 1.0);
+    let mac = WindowOrigins::PerDisplay;
+    let (display, corner) = mac.to_open(bounds.origin, &displays);
+    assert_eq!((display, corner), (Some(2), point(px(80.), px(80.))));
+    // Opened there, the window reports its corner on its own monitor: the same place back.
+    let back = obs_ui_gpui::floating::placement_of(
+        mac.to_desktop(corner, display, &displays),
+        bounds.size,
+        2.0,
+        1.0,
+        DesktopUnits::Points,
+        &screens,
+    );
+    assert_eq!(back, at);
+}
+
+/// #293 acceptance: a Floating window scrolls at the Scroll speed too: a mouse-wheel step
+/// (lines) and a trackpad swipe (points) go half and twice as far at 0.5× and 2×, with Reduce
+/// motion on and off.
+#[gpui_kit::test]
+fn scroll_speed_scales_wheel_and_trackpad_in_a_floating_window(cx: &mut TestAppContext) {
+    for reduce in [true, false] {
+        let (handle, shell, lab) = open(cx, &format!("float-wheel-{reduce}"));
+        cx.update(|cx| {
+            shell.update(cx, |s, _| s.session_mut().appearance.reduce_motion = reduce);
+        });
+        frame(cx, handle, &shell);
+        let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+        run(cx, &shell, "tab.float", json!({ "tab": tb.0 }));
+        settle(cx, handle, &shell);
+        let fh = first_window(cx, &shell);
+        let position = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let pane = shell.read(cx).pane(tb).unwrap().clone();
+                pane.update(cx, |p, _| p.view_mut().position().0)
+            })
+        };
+        let wheeled = |cx: &mut TestAppContext, delta: ScrollDelta| {
+            let before = position(cx);
+            let at = cx.update(|cx| shell.read(cx).pane(tb).unwrap().read(cx).bounds().center());
+            cx.update_window(fh, |_, window, cx| {
+                window.pointer_move(at, cx);
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: at,
+                        delta,
+                        modifiers: Modifiers::default(),
+                        touch_phase: TouchPhase::Moved,
+                        source: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            settle(cx, handle, &shell);
+            position(cx) - before
+        };
+        for delta in [
+            ScrollDelta::Lines(point(0.0, -3.0)),
+            ScrollDelta::Pixels(point(px(0.0), px(-90.0))),
+        ] {
+            run(cx, &shell, "view.scroll_speed", json!({ "value": 1.0 }));
+            let one = wheeled(cx, delta);
+            assert!(one > 50.0, "reduce {reduce}, {delta:?}: {one}");
+            for speed in [0.5, 2.0] {
+                run(cx, &shell, "view.scroll_speed", json!({ "value": speed }));
+                let moved = wheeled(cx, delta);
+                assert!(
+                    (moved - one * speed).abs() < 0.5,
+                    "reduce {reduce}, {delta:?} at {speed}×: {moved}, at 1×: {one}"
+                );
+            }
+        }
+        close(cx, handle, shell, lab);
+    }
+}
+
+/// GPUI (#388, replacing #385's stop-gap): a floating window of a Last session or Layout opens
+/// as a window of its own, each Tab shown once, in the window the engine has it in; a Tab
+/// floated while running leaves the main window for its own.
+#[gpui_kit::test]
+fn a_restored_floating_window_shows_its_tabs_in_its_own_window(cx: &mut TestAppContext) {
+    let (mut session, lab) = session("float-restored");
+    let a = TabId(
+        session
+            .run("resource.open", &json!({ "id": "test-bible" }))
+            .unwrap()["tab"]
+            .as_u64()
+            .unwrap(),
+    );
+    let b = TabId(
+        session
+            .run("resource.open", &json!({ "id": "heb-num", "split": true }))
+            .unwrap()["tab"]
+            .as_u64()
+            .unwrap(),
+    );
+    assert!(session.workspace.float(b, None).is_some());
+    let _ = session.workspace.take_effects();
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    frames(cx, handle, &shell, 3);
+    assert_eq!(main_panels(cx, &shell), [vec!["TB".to_string()]]);
+    assert_eq!(floating(cx, &shell), [vec!["HNUM".to_string()]]);
+    let w = window_id(cx, &shell, 0);
+    let shown = cx.update(|cx| {
+        let map = shell.read(cx).floating_dock_map(w).unwrap();
+        map.views.keys().copied().collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [b]);
+    // The docks, all windows together, show the engine's Panels (#388 review N3).
+    assert_eq!(dock_groups(cx, &shell), engine_groups(cx, &shell));
+    // Floated while running: it leaves the main window.
+    run(cx, &shell, "tab.float", json!({ "tab": a.0 }));
+    frames(cx, handle, &shell, 3);
+    assert!(main_titles(cx, &shell).is_empty());
+    assert_eq!(
+        floating(cx, &shell),
+        [vec!["HNUM".to_string()], vec!["TB".to_string()]]
+    );
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        assert!(ws.tab(a).is_some() && ws.tab(b).is_some(), "nothing closed");
+    });
+    assert_eq!(title(cx, &shell, a), "TB");
+    assert_eq!(dock_groups(cx, &shell), engine_groups(cx, &shell));
+    close(cx, handle, shell, lab);
+}
+
+/// GPUI (#386's Not yet, #388): F6 goes round the Panels of every window, and the keyboard
+/// lands on the floating window's Tab, in that window.
+#[gpui_kit::test]
+fn f6_reaches_a_panel_in_a_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-f6");
+    click_pane(cx, handle, &shell, tb);
+    let mut at_heb = false;
+    for _ in 0..3 {
+        cx.update_window(handle, |_, window, cx| window.press("f6", cx))
+            .unwrap();
+        frames(cx, handle, &shell, 2);
+        let on = cx
+            .update_window(fh, |_, window, cx| {
+                let s = shell.read(cx);
+                let map = s.floating_dock_map(s.floating_windows()[0]).unwrap();
+                map.views[&heb].read(cx).tab_button.is_focused(window)
+            })
+            .unwrap();
+        if on {
+            at_heb = true;
+            break;
+        }
+    }
+    assert!(at_heb, "F6 never reached the floating window's Tab");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().workspace.focused()),
+        Some(heb)
+    );
+    close(cx, handle, shell, lab);
+}
+
+fn active_window(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
+    cx.update(|cx| cx.active_window())
+}
+
+fn press_in(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, key: &str) {
+    cx.update_window(handle, |_, window, cx| window.press(key, cx))
+        .unwrap();
+    cx.run_until_parked();
+    frames(cx, handle, shell, 2);
+}
+
+/// TB and HNUM side by side in the main window, HEB floated into a window of its own.
+fn three_panels(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (
+    AnyWindowHandle,
+    Entity<Shell>,
+    support::Lab,
+    [TabId; 3],
+    AnyWindowHandle,
+) {
+    let (handle, shell, lab) = open(cx, name);
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let hnum = open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tb)));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    (handle, shell, lab, [tb, hnum, heb], fh)
+}
+
+/// egui `keyboard_navigation_tests`: Ctrl+1…9 to a Panel in a floating window brings that
+/// window to the front, so the keys typed next reach it, and back again to the main window.
+#[gpui_kit::test]
+fn ctrl_digit_to_a_panel_in_another_os_window_brings_that_window_to_the_front(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, [tb, _, heb], fh) = three_panels(cx, "float-ctrl-digit");
+    let w = window_id(cx, &shell, 0);
+    let order = cx.update(|cx| shell.read(cx).session().workspace.panels_in_order());
+    assert_eq!(order.len(), 3);
+    let heb_panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(heb));
+    assert_eq!(heb_panel, Some(order[2]));
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    // In the main window, on TB.
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    press_in(cx, handle, &shell, "secondary-1");
+    assert_eq!(focused(cx), Some(tb));
+    assert_eq!(
+        active_window(cx),
+        Some(handle),
+        "the floating window stays behind"
+    );
+    // Ctrl+3: HEB's Panel, in the floating window, which comes to the front.
+    press_in(cx, handle, &shell, "secondary-3");
+    assert_eq!(focused(cx), Some(heb));
+    assert_eq!(
+        active_window(cx),
+        Some(fh),
+        "HEB's window brought to the front"
+    );
+    // The keys typed next are typed there, on HEB.
+    assert_eq!(cx.update(|cx| shell.read(cx).focus_in(Some(w))), Some(heb));
+    // Ctrl+1 typed in the floating window: back to TB, and the main window to the front.
+    press_in(cx, fh, &shell, "secondary-1");
+    assert_eq!(focused(cx), Some(tb));
+    assert_eq!(
+        active_window(cx),
+        Some(handle),
+        "the main window brought to the front"
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).focus_in(None)), Some(tb));
+    close(cx, handle, shell, lab);
+}
+
+/// egui `tab_focus_tests` (AUD-UI-SHELL-3): Ctrl+L typed in a floating window brings the main
+/// window, where the Command box is, to the front; what is typed next goes into the Command
+/// box, and the Passage entered goes to the Tab Ctrl+L was typed on, not to the main window's.
+#[gpui_kit::test]
+fn ctrl_l_in_a_floating_os_window_brings_the_main_window_to_the_front(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-ctrl-l");
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let tb_at = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .tab(tb)
+            .unwrap()
+            .history
+            .current()
+    });
+    let hnum = open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    // Out of TB's Link set, so only the Tab the Passage goes to moves.
+    run(cx, &shell, "tab.link", json!({ "tab": hnum.0, "set": "" }));
+    run(cx, &shell, "tab.float", json!({ "tab": hnum.0 }));
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    // Ctrl+2: HNUM's Panel, in the floating window, which takes the keyboard.
+    press_in(cx, handle, &shell, "secondary-2");
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    assert_eq!(focused(cx), Some(hnum));
+    assert_eq!(
+        active_window(cx),
+        Some(fh),
+        "the floating window has the keyboard"
+    );
+    press_in(cx, fh, &shell, "secondary-l");
+    assert_eq!(
+        active_window(cx),
+        Some(handle),
+        "the main window came to the front"
+    );
+    assert_eq!(focused(cx), Some(hnum), "still the Tab Ctrl+L was typed on");
+    cx.update_window(handle, |_, window, cx| window.type_text("Gen 33:4", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    press_in(cx, handle, &shell, "enter");
+    settle(cx, handle, &shell);
+    let at = |cx: &mut TestAppContext, t: TabId| {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .session()
+                .workspace
+                .tab(t)
+                .unwrap()
+                .history
+                .current()
+        })
+    };
+    assert_eq!(at(cx, hnum), ge(33, 4), "HNUM went to the Passage");
+    assert_eq!(at(cx, tb), tb_at, "TB, the main window's Tab, stayed");
+    close(cx, handle, shell, lab);
+}
+
+/// egui `a11y_audit_tests` (#182), as far as GPUI has its surfaces: a floating window with
+/// two Panels names every control it exposes, and Tab reaches a Tab's header box there. (The
+/// egui test's Search Tab view buttons and keyboard-moved Panel separator are not on GPUI.)
+#[gpui_kit::test]
+fn keyboard_only_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-keyboard-only");
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    // A Bible in a Panel beside it, in the same window.
+    open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().workspace.window_tabs(w).len()),
+        2
+    );
+    let fh = first_window(cx, &shell);
+    let groups = cx.update(|cx| shell.read(cx).floating_dock_map(w).unwrap().groups.len());
+    assert_eq!(groups, 2, "two Panels");
+    let target = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Reference, "HNUM");
+    cx.update_window(fh, |_, window, cx| {
+        window.frame(cx);
+        let interactive = [
+            gpui_kit::Role::Button,
+            gpui_kit::Role::Tab,
+            gpui_kit::Role::MenuItem,
+            gpui_kit::Role::TextInput,
+        ];
+        let unnamed: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter(|e| e.role().is_some_and(|r| interactive.contains(&r)))
+            .filter(|e| e.label().is_none_or(str::is_empty))
+            .collect();
+        assert!(
+            unnamed.is_empty(),
+            "unnamed in the floating window: {unnamed:#?}"
+        );
+        let mut seen = Vec::new();
+        for _ in 0..60 {
+            window.press("tab", cx);
+            let focused: Vec<String> = window
+                .elements()
+                .into_iter()
+                .filter(|e| e.focused() == Some(true))
+                .filter_map(|e| e.label().map(str::to_string))
+                .collect();
+            if focused.contains(&target) {
+                return;
+            }
+            seen.push(focused);
+        }
+        panic!("Tab never reached {target:?} in the floating window; it went through {seen:?}");
+    })
+    .unwrap();
+    close(cx, handle, shell, lab);
+}

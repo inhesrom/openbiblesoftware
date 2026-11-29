@@ -507,54 +507,6 @@ fn a_layout_saved_by_the_egui_shell_restores_in_gpui(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
-/// Floating windows come with #388: a Tab in a floating window of an egui Last session or
-/// Layout is docked into the main window, not closed, and shown once.
-#[gpui_kit::test]
-fn a_floating_windows_tabs_are_docked_not_lost(cx: &mut TestAppContext) {
-    let (mut session, lab) = support::session("ws-floating");
-    let a = TabId(
-        session
-            .run("resource.open", &json!({ "id": "kjv-strongs" }))
-            .unwrap()["tab"]
-            .as_u64()
-            .unwrap(),
-    );
-    let b = TabId(
-        session
-            .run("resource.open", &json!({ "id": "bsb", "split": true }))
-            .unwrap()["tab"]
-            .as_u64()
-            .unwrap(),
-    );
-    assert!(session.workspace.float(b, None).is_some());
-    let (handle, shell) = open_with(cx, session);
-    settle(cx, handle);
-    let groups = dock_groups(cx, &shell);
-    let shown: Vec<TabId> = groups.iter().flatten().copied().collect();
-    assert_eq!(shown.len(), 2, "each Tab once: {groups:?}");
-    assert!(shown.contains(&a) && shown.contains(&b), "{groups:?}");
-    assert_eq!(sorted(groups), engine_groups(cx, &shell));
-    let floating = cx.update(|cx| shell.read(cx).session().workspace.floating.len());
-    assert_eq!(floating, 0);
-    // Floated while running: it stays in the main window.
-    run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
-    cx.update(|cx| {
-        shell.update(cx, |s, cx| {
-            s.run("tab.float", &json!({ "tab": a.0 }));
-            cx.notify();
-        })
-    });
-    settle(cx, handle);
-    let groups = dock_groups(cx, &shell);
-    let shown: Vec<TabId> = groups.iter().flatten().copied().collect();
-    assert!(shown.contains(&a) && shown.contains(&b), "{groups:?}");
-    let mut once = shown.clone();
-    once.dedup();
-    assert_eq!(once.len(), shown.len(), "{groups:?}");
-    assert_eq!(sorted(groups), engine_groups(cx, &shell));
-    close(cx, handle, shell, lab);
-}
-
 /// `with_every_tab`: a Tab the arrangement leaves out goes into its Panel's node, or a new
 /// Panel at the right, so the dock shows every Tab the engine has.
 #[test]

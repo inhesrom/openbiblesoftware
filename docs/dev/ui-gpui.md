@@ -36,10 +36,9 @@ transport and the OS language.
   `Workspace::arrangement` (a Layout or the Last session), `ResetLayout` makes the default
   arrangement, `PromptLayoutName` asks for a Layout's name, `Message` shows a toast. Moving
   views and Tools' windows come with their tickets.
-- **Floating windows** come with #388. Until then the engine docks them (`dock_window`) at
-  the right of the main window: the Panels of an egui Last session's or Layout's floating
-  windows, and a Tab floated by `tab.float`. A Tab is never closed because the dock left it
-  out: a Tab the arrangement misses goes into its Panel (`workspace::with_every_tab`).
+- **Floating windows** (#388) are GPUI windows of their own, each with its own dock: see
+  [Floating windows](#floating-windows-388) below. A Tab is never closed because a dock left
+  it out: a Tab the arrangement misses goes into its Panel (`workspace::with_every_tab`).
 - **Dock → engine:** after every change of the dock (a drag, a split, a ×) the Shell tells the
   engine each Panel's Tabs (`sync_panels`: a Tab no Panel shows is closed and goes to
   Recently closed, #214) and records the arrangement for Layouts and the Last session. A dock
@@ -134,7 +133,7 @@ transport and the OS language.
 - **Not yet:**
   - the flash on the place a jump or a parallel switch lands (#383);
   - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
-    them), and Ctrl+1…9 to a Panel in a Floating window (#388);
+    them);
   - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
   - Lexicon and Dictionary followers lay their entry out on the UI thread
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
@@ -241,6 +240,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     be identical. The egui app's counterparts are the gallery's reading surfaces in
     `docs/previews/gallery/`.
 
+  - a floating window (#388): `floating-window-light-2x` (HNUM floated into a 700 × 500
+    window, following TB in Link set A to its own Gen 32:1) and
+    `floating-window-main-light-2x` (the main window, TB at Gen 31:55), beside the egui
+    previews' `floating-window-kittest` (the egui gallery has no floating-window frame);
   - the chrome (#387) in Light: `menu-bar-light-2x` (the top strip of the empty window),
     `menu-view-open-light-2x` (the View menu open), `toolbar-bottom-light-2x`,
     `toolbar-left-light-2x`, `toolbar-left-expanded-light-2x` (#291), `toolbar-right-light-2x`
@@ -258,6 +261,12 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   frames.
 - **Workspace tests** (`tests/workspace.rs`, #385): on the TestPlatform, ported from the egui
   tests' behaviour.
+- **Floating-window tests** (`tests/floating_windows.rs`, #388): the egui
+  `floating_windows_tests` by the same names, and the floating-window tests of the egui
+  `keyboard_navigation_tests`, `tab_focus_tests` and `a11y_audit_tests`. The TestPlatform opens
+  a second window as it opens the main one (a `TestWindow`), so each test draws a frame of
+  every window in turn. Its windows are all at scale 2 and cannot be moved, so the mixed-scale
+  test checks the place a window is opened at and read back at 2×.
 - **Resource Tab tests** (`tests/resource_tabs.rs`): the header box, Back, Forward and
   `tab.go` move the Tab's one pane; scrolling moves the Tab's location; a closed Tab's pane
   goes; and the egui `pane_states_tests` behaviours of a Resource Tab (nothing to read, and an
@@ -342,6 +351,109 @@ gpui-pre = { path = "vendor/gpui-pre-0.3.12" }   # gpui-pre 0.3.12 plus the head
 ```
 
 Then the rendering test can draw 1× frames too.
+
+## Floating windows (#388)
+
+`floating.rs`: the egui app's `shell/floating.rs` (#152, ADR 0008 as amended by ADR 0025). A
+Floating window is a GPUI window of the one app, drawing Tabs of the one Workspace and Session,
+so Link sets, focus, commands, History and saving work across windows with no extra plumbing.
+
+- **Floating a Tab:** a tab's right-click menu and the Tab's ⋯ menu offer **Float in new
+  window** (unless it is alone in a floating window) and, in a floating window, **Move to main
+  window** (`tab.float`, `tab.dock`), after the Link set choices as in egui. A Tab dragged out
+  of its window (released outside it, or the pointer leaving the window while it is dragged)
+  floats where the pointer left, the pointer on the new window's title bar; the only Tab of a
+  floating window is not torn out again. A Tab floated from a menu opens cascaded from the main
+  window's corner at its Panel's size.
+- **A floating window** has its own dock: drag Tabs within it to split and stack Panels, and
+  its + opens new Tabs there. Tabs opened from one of its Tabs follow the placement rules, so
+  they may land in it. Its title is its Panels' active Tabs, then the app's name. Closing it
+  moves its Panels, as they were, to the right of the main window; nothing is closed. A window
+  left with no Tabs closes. The main window closing quits the app.
+- **The docks:** each window is a `FloatingDock` (its `DockArea`, its `DockMap` and its
+  place); `Workspace::floating` is written from them after every change
+  (`Shell::record_layout`, with every window's Panels in `sync_panels`), so Layouts and the
+  Last session save each window's arrangement and place, and `Effect::Rebuild` opens them
+  again. A dock's `DockArea` and `TabView`s belong to their window: the Shell queues the
+  changes (`DockOp`: insert, remove, show, keyboard to a Tab) and the window makes them in its
+  own frame (`FloatingView`), or through its window handle outside its frames
+  (`wake_floating_windows`); until it has, the engine is told nothing.
+- **No window has to draw:** macOS draws no frames in a hidden window (covered, minimized, on
+  another Space), so nothing waits for one. While floating windows are open, each Shell change
+  is settled through the main window's handle outside its frames (`Shell::settle_soon`: the
+  panes synced, the Effects applied), and each floating window's queued changes are made
+  through its own handle. The main window is not slowed while it is inactive
+  (`inactive_frame_interval: None`), so a Link set led from a floating window follows there at
+  once. A floating window docking back keeps the main window's Tab views (what is half typed
+  in a header box stays). A dock panel does not
+  move from one window's `DockArea` to another's (`DockArea::move_panel` ignores a panel it
+  does not own): a Tab floated or docked gets a new `TabView` in its new window and keeps its
+  reading pane. A floating window is in gpui-base's `Root`, as the main window.
+- **Places** are kept in desktop units, as the egui app saves them, so a Layout or Last session
+  of either app restores in the other: pixels on Windows and Linux, points on macOS
+  (`DesktopUnits`); a window's inside is in egui points (GPUI pixels over the Interface size).
+  A window is opened at its place over its display's scale; its place is read back each frame
+  at its own scale. The connected displays are read from GPUI (`cx.displays()`, the main
+  window's first, one screen per display) every 2 s while floating windows are open, and a
+  window restored where too little of its title bar would be on any of them is moved onto the
+  main window's display (`WindowPlacement::on_screen`). The display the main window is on
+  (`Window::display`, which lists every display) is looked up each frame only while floating
+  windows are open, and when the displays are read (before a Tab floats); with none open its
+  frames look nothing up. `Shell::set_screens` tells them instead (tests). A window moved or
+  resized is saved to the Last session with nothing else done, at most once a second (as
+  egui saves it). Quitting saves it too: Cmd+Q through
+  `on_app_quit`, and closing the main window (the usual quit) through the Shell's release
+  (`on_release`), which comes before the quit's shutdown, when `on_app_quit` could no longer
+  reach the Shell.
+- **Where GPUI measures places from** differs by platform (`WindowOrigins`, from the
+  gpui-pre 0.3.12 platform crates): on macOS a display's bounds are at 0,0, a window's bounds
+  are from the corner of its own display, and a window opens at a corner from the corner of
+  the display it is given (`display_id`). So on macOS each display's place on the desktop is
+  read with `CGDisplayBounds` (the `core-graphics` crate GPUI's macOS platform builds), a
+  window's corner is its display's corner plus the corner GPUI reports, and a window opens on
+  the display whose desktop rectangle holds its place, at its place less that display's
+  corner. On Windows every place is from the desktop's corner (each at its display's scale)
+  and on X11 too (one X screen spans every monitor); on Wayland a window cannot place itself.
+  GPUI's TestPlatform measures from the desktop's corner, so the tests set
+  `WindowOrigins::Global`; the per-display conversions are unit-tested against a table of
+  displays (`per_monitor_window_places_are_turned_into_desktop_places_and_back`,
+  `two_monitors_of_one_size_are_two_screens`,
+  `an_egui_place_on_a_second_monitor_opens_there_and_reads_back_the_same`).
+- **The keyboard is per window:** keys typed in a window act on that window's Tab (the one with
+  the keyboard there, else the focused Tab if it is there, else the one last focused there).
+  A window gaining the keyboard (a click, Alt-Tab, Cmd-Tab) makes its Tab the focused one.
+  Ctrl+1…9 and F6 reach a floating window's Panels and bring its window to the front, and back.
+  The Command box and the Launchers asked for from a floating window bring the main window to
+  the front and act on the floating Tab (#256). The right-click menu and the reference preview
+  of a Tab in a floating window are drawn in its window.
+- **Differences from egui:**
+  - GPUI cannot move a window once it is open: a window the system opens somewhere other than
+    asked (at another display's scale) stays there; egui moves it, up to three times.
+  - GPUI does not tell a display's scale factor: on Windows and Linux every display is listed
+    at the main window's scale, which is exact with one scale (X11 always has one) and only
+    approximate for a display of another scale on Windows; a window's own place is exact.
+  - On Wayland a window cannot place itself; the compositor puts it.
+  - A Tab dragged out floats where the pointer left the window's outer corner plus the pointer,
+    which on a system title bar is off by the title bar's height.
+- **Not yet:**
+  - on macOS a floating window keeps the system title bar (egui makes its top tab bars the
+    title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
+  - the Tab switcher, toasts, the Layout-name prompt, Customize toolbar and the Update notice
+    show in the main window only;
+  - the Note editor and the Move Note box (#382), a Resource dragged out of a floating Library
+    (#389) and the Keyboard shortcuts Tab's recording come with their surfaces (the egui
+    `a_note_on_a_floating_bible_is_written_in_its_window`,
+    `the_move_note_box_for_a_floating_bible_is_shown_in_its_window`,
+    `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`,
+    `ctrl_held_in_a_floating_library_opens_in_a_new_panel` and
+    `recording_stops_when_another_os_window_is_used` are not ported);
+  - the hand test with two monitors on one OS (#388's acceptance) is the owner's, including:
+    minimize the main window (or cover it, or move it to another Space) and use a floating
+    window (Ctrl/Cmd+W, a reference typed into its header box, its +, a Link set it leads);
+    move a floating window and quit with nothing else done, then relaunch (it comes back
+    there, with `OBS_GPUI_SAVE_SESSION=1`); move a floating window onto monitor 2, save a
+    Layout and relaunch; on Windows, drag a tab into the system title bar (whether the
+    pointer leaving the window's inside floats it early).
 
 ## Screen readers
 
