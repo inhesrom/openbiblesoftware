@@ -5189,6 +5189,7 @@ dependencies = [
  "obs-layout",
  "obs-model",
  "obs-scripture",
+ "obs-search",
  "obs-store",
  "unicode-segmentation",
 ]

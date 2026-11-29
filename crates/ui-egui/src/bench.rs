@@ -671,7 +671,7 @@ pub(crate) const FIND_SPARSE: &str = "moses";
 /// matches, each far from the last. A step's settle frames count until the pane has no
 /// placeholders, as a jump's origin (#19: ≤ 1 frame).
 fn find_scenario(bench: &mut Bench) -> Samples {
-    let ctx = egui::Context::default();
+    let repaint = crate::repaint(&egui::Context::default());
     let viewport = bench.cfg.viewport.1;
     let mut find = crate::find::FindBar::default();
     find.text = FIND_SPARSE.into();
@@ -681,7 +681,7 @@ fn find_scenario(bench: &mut Bench) -> Samples {
     // time is `find_ms`), then the pane goes to the first match.
     for _ in 0..SETTLE_LIMIT {
         let placeholders = bench.frame(&mut s, |views| {
-            find.update_reading(&mut views[0], viewport, &ctx);
+            find.update_reading(&mut views[0], viewport, &repaint);
         });
         if find.current.is_some() && placeholders[0] == 0 {
             break;
@@ -695,13 +695,13 @@ fn find_scenario(bench: &mut Bench) -> Samples {
         bench.settle();
         find.step = Some(true);
         let mut placeholders = bench.frame(&mut s, |views| {
-            find.update_reading(&mut views[0], viewport, &ctx);
+            find.update_reading(&mut views[0], viewport, &repaint);
         });
         let mut frames = 0;
         while placeholders[0] > 0 && frames < SETTLE_LIMIT {
             frames += 1;
             placeholders = bench.frame(&mut s, |views| {
-                find.update_reading(&mut views[0], viewport, &ctx);
+                find.update_reading(&mut views[0], viewport, &repaint);
             });
         }
         s.settle.push(frames);
