@@ -266,7 +266,21 @@ mod rendering {
     /// The linked-Bibles golden (#386): TB and the Hebrew-numbered HNUM (the egui tests'
     /// `numbered_bible`s) in Link set A, side by side; TB at Gen 31:53, then scrolled by the
     /// wheel; HNUM followed it through its Verse map. Their layouts settled; one capture.
+    /// A header menu opened over the linked Panels before the capture (#386).
+    #[derive(Clone, Copy)]
+    enum HeaderMenu {
+        /// HNUM's link chip: Not linked, Link set A … D.
+        LinkChip,
+        /// TB's Parallel resources dropdown: the Bibles in the library.
+        Parallel,
+    }
+
     fn shoot_linked() -> RgbaImage {
+        shoot_linked_with(None)
+    }
+
+    /// [`shoot_linked`], with `menu` opened by a click once the panes settle.
+    fn shoot_linked_with(menu: Option<HeaderMenu>) -> RgbaImage {
         let mut cx = context();
         let (mut session, lab) = support::session("render-linked");
         for r in [
@@ -360,6 +374,37 @@ mod rendering {
         let _ = cx.update_window(handle, |_, window, cx| {
             window.pointer_move(point(px(1.0), px(1.0)), cx);
         });
+        if let Some(menu) = menu {
+            let label = match menu {
+                HeaderMenu::LinkChip => {
+                    let title = cx.update(|cx| {
+                        let ws = &shell.read(cx).session().workspace;
+                        ws.tab(tabs[1]).expect("HNUM's tab").title.clone()
+                    });
+                    format!("Link set A for {title}")
+                }
+                HeaderMenu::Parallel => {
+                    obs_ui_gpui::workspace::parallel_labels("Bibles")[1].clone()
+                }
+            };
+            cx.update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                // TB's is the leftmost when both Panels have one.
+                let at = window
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.label() == Some(label.as_str()))
+                    .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                    .bounds()
+                    .center();
+                window.pointer_move(at, cx);
+                window.pointer_down(at, cx);
+                window.pointer_up(at, cx);
+                // The pointer off the menu, so no row shows hovered.
+                window.pointer_move(point(px(1.0), px(1.0)), cx);
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
         let image = frame(&mut cx, handle);
         close(cx, shell, lab);
         image
@@ -461,9 +506,17 @@ mod rendering {
         }
         // Two Bibles in one Link set after a scroll (#386): HNUM followed TB through its
         // Verse map.
-        {
-            let name = "workspace-linked-scrolled-light-2x";
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_linked()).collect();
+        for (name, menu) in [
+            ("workspace-linked-scrolled-light-2x", None),
+            // The header menus (#386), beside the egui gallery's link-set-menu and
+            // parallel-resources-chooser.
+            ("link-set-menu-light-2x", Some(HeaderMenu::LinkChip)),
+            (
+                "parallel-resources-menu-light-2x",
+                Some(HeaderMenu::Parallel),
+            ),
+        ] {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_linked_with(menu)).collect();
             let first = &shots[0];
             save(first, &support::frame_dir().join(format!("{name}.png")));
             if !support::not_blank(first) {
