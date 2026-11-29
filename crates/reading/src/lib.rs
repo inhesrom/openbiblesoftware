@@ -6,6 +6,8 @@
 //! Layer L5: no egui, eframe, winit or rfd (see `docs/dev/reading-core.md`).
 
 pub mod doc;
+pub mod filters;
+pub mod find;
 pub mod heights;
 pub mod interlinear;
 pub mod marks;
@@ -26,3 +28,6 @@ pub use selection::{
 };
 pub use view::{Frame, FrameBlock, FrameStats, ReadingView, SYNC_BUDGET, VisibleBlock};
 pub use workers::{LayoutClient, SnippetCache, lay_out, set_layout_slowdown};
+
+/// What a worker calls once a result it found is ready to draw: the UI asks for a new frame.
+pub type Repaint = std::sync::Arc<dyn Fn() + Send + Sync>;

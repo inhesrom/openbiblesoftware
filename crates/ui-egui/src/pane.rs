@@ -432,10 +432,6 @@ pub struct NoteMarginRoom {
     pub rtl: bool,
 }
 
-/// One Visual filter's matches in view (#211): its look, and the rectangles of its words in
-/// text coordinates (as [`range_rects`] gives them).
-pub type FilterRects = (obs_engine::StyleAppearance, Vec<[f32; 4]>);
-
 /// What a reading pane draws over its text besides the Find bar's matches.
 #[derive(Debug, Default)]
 pub struct PaneMarks<'a> {
@@ -620,7 +616,7 @@ pub fn reading_pane(
         ui.ctx().request_repaint();
     }
     let filtered = match pane_marks.filters {
-        Some(f) => f.rects(view, rect.height(), Some(ui.ctx())),
+        Some(f) => f.rects(view, rect.height(), Some(&crate::repaint(ui.ctx()))),
         None => Vec::new(),
     };
     let flashed = flash.and_then(|(f, color)| match f {

@@ -12,6 +12,8 @@ eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` 
 |---|---|
 | `doc` | `ReadingDoc`, `DocBlock`: a Resource opened as one document (units, blocks, Bible Verses, Keys), and its `ComparedBible`/`CopiedBible` impls |
 | `view` | `ReadingView`: virtualized blocks, heights, scrolling anchored to a block, jumps and glides, the Current location, Footnote markers, `Frame` |
+| `find` | Find in Resource (#175): `FindMatch`, `Found`, `FindSource`, `FindStatus`, and `FindBar<R>` (what is typed, its options, the matches found on a worker; `R` is the UI's rectangle for its arrows) |
+| `filters` | Visual filters (#211): `FilterSource`, `OriginalBible`, `block_matches`, and `FilterPainter` (each block's matches found on a worker, their rectangles per layout) |
 | `heights` | `HeightIndex`: estimated then measured block heights |
 | `selection` | `Selection`, `DocPos`, `Granularity`; selection rects, word at a point, copied text |
 | `marks` | `Mark`, `MarkKind`, `marks_for`, `HighlightLooks`: Annotations over document positions |
@@ -28,7 +30,7 @@ crates; `obs-ui-egui` enables it in its dev-dependencies only.
 ## What stays in `obs-ui-egui`
 
 Everything that paints or takes egui input: the reading pane (`pane.rs`), the glyph atlas
-texture, Text Comparison and Search views, Find (`find.rs`), Visual filters (`filters.rs`),
+texture, Text Comparison and Search views, the Find bar and the Visual filters' drawing,
 Cross-references (`references.rs`), the Shell and every Tool. `obs_ui_egui::Palette` is
 `TonePalette` in egui's `Color32` (built by `From<TonePalette>`, its methods converting and
 asking `TonePalette`), and `obs_ui_egui::tokens` re-exports `reading_tokens` beside the chrome's
@@ -38,7 +40,9 @@ and the like still resolve in the painting code.
 
 ## Rules
 
-- No egui type in `crates/reading`; a colour is `obs_engine::Rgb`, a rect `[f32; 4]`.
+- No egui type in `crates/reading`; a colour is `obs_engine::Rgb`, a rect `[f32; 4]`. A worker
+  that finds something to draw calls a `Repaint` (`Arc<dyn Fn() + Send + Sync>`), which
+  `obs-ui-egui` makes from its `egui::Context` (`crate::repaint`).
 - The design-token lint (`crates/ui-egui/src/design_tokens_tests.rs`) scans `crates/reading/src`;
   its allowlist names those files `reading/<file>`. A new measurement goes in
   `reading_tokens.rs` (see `docs/dev/design-tokens.md`).
