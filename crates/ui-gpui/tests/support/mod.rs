@@ -128,6 +128,48 @@ pub fn session(name: &str) -> (Session, Lab) {
     (session, Lab { root })
 }
 
+/// A Session over `lab`'s Library and User database again, as the app opens them at its next
+/// launch (a restart).
+pub fn reopen(lab: &Lab) -> Session {
+    let mut session = Session::new(JobMode::Inline);
+    let (store, _) = obs_store::UserStore::open(&lab.root.join("user.db")).unwrap();
+    session.attach_user(Box::new(store));
+    session.set_search_cache_dir(lab.root.join("cache"));
+    session.library = Library::new();
+    session.library.set_directory(lab.root.join("library"));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(lab.root.join("library"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    for path in files {
+        session.library.add_file(&path).unwrap();
+    }
+    session
+}
+
+/// `session` with only `resources` in its Library (written into `lab`'s), in that Preferred
+/// order, and their Search indexes being built (the egui search tests' `harness_of`).
+pub fn only(session: &mut Session, lab: &Lab, resources: &[obs_model::Resource]) {
+    let dir = lab.root.join("only");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    session.library = Library::new();
+    session.library.set_directory(dir.clone());
+    for r in resources {
+        let path = dir.join(format!("{}.obr", r.manifest.resource_id));
+        obs_store::write_obr(r, &path).unwrap();
+        session.library.add_file(&path).unwrap();
+    }
+    session.library.set_preferred_order(
+        resources
+            .iter()
+            .map(|r| r.manifest.resource_id.clone())
+            .collect(),
+    );
+    session.refresh_search_indexes();
+}
+
 /// Add `r` to `session`'s Library, written into the Lab's library folder (#380's reading
 /// fixtures).
 pub fn add_resource(session: &mut Session, lab: &Lab, r: &obs_model::Resource) {
@@ -464,8 +506,8 @@ pub fn not_blank(image: &image::RgbaImage) -> bool {
 
 use gpui_base::test_support::{self as observation, ElementSnapshot};
 use gpui_kit::{
-    App, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, Window,
+    App, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, Window,
 };
 
 /// What a test does with a window: draw a frame, find elements by accessible label or role,
@@ -487,6 +529,8 @@ pub trait Driver {
     fn press(&mut self, key: &str, cx: &mut App);
     /// Type `text`, one character at a time, into whatever has the keyboard.
     fn type_text(&mut self, text: &str, cx: &mut App);
+    /// Hold `modifiers` (none: let them all go), as the platform reports a change.
+    fn hold(&mut self, modifiers: Modifiers, cx: &mut App);
 }
 
 impl Driver for Window {
@@ -599,6 +643,19 @@ impl Driver for Window {
         );
         // Buttons act on key up, so the pair is always completed.
         self.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+        self.frame(cx);
+    }
+
+    fn hold(&mut self, modifiers: Modifiers, cx: &mut App) {
+        let capslock = self.capslock();
+        self.dispatch_event(
+            ModifiersChangedEvent {
+                modifiers,
+                capslock,
+            }
+            .to_platform_input(),
+            cx,
+        );
         self.frame(cx);
     }
 

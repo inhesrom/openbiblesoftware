@@ -82,9 +82,13 @@ fn the_title_bar_and_the_empty_workspace_are_drawn(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "nodes");
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
-        // Every node the frame exposes: one Button so far, and it is labelled.
+        // The menu bar's controls (#387), Quit among them, each labelled.
         let buttons = window.find_all_by_role(Role::Button);
-        assert_eq!(buttons.len(), 1, "{:?}", window.elements());
+        assert!(
+            buttons.iter().any(|b| b.label() == Some(QUIT_LABEL)),
+            "{:?}",
+            window.elements()
+        );
         assert!(
             window
                 .elements()
@@ -142,9 +146,15 @@ fn the_keyboard_reaches_and_presses_the_quit_button(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "keys");
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
-        // The first tab stop is the one control (GPUI Kit's Root binds Tab only once
-        // something has focus, as at launch the app will give it); Enter presses it.
-        window.focus_next(cx);
+        // Tab goes through the menu bar's controls to Quit (the window's root holds the
+        // keyboard when no control has it, so GPUI Kit's Root binding for Tab applies);
+        // Enter presses it.
+        for _ in 0..60 {
+            if window.find_by_label(QUIT_LABEL).focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+        }
         window.frame(cx);
         assert_eq!(
             window.find_by_label(QUIT_LABEL).focused(),

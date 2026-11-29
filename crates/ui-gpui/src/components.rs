@@ -96,9 +96,9 @@ pub fn primary_button(
 }
 
 /// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look.
-struct TooltipView(SharedString);
+pub struct Tip(pub SharedString);
 
-impl Render for TooltipView {
+impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Observed, so headless tests find it by its name as they find the controls.
         tooltip(self.0.clone(), &crate::theme::look(cx)).test_support()
@@ -143,7 +143,7 @@ pub trait WithTip {
 impl WithTip for Button {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
-        self.tooltip(move |_, cx| cx.new(|_| TooltipView(tip.clone())).into())
+        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
     }
 }
 

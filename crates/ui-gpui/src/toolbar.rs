@@ -1,0 +1,912 @@
+//! The toolbar (#140, #141, #291): the Launchers (Library, Guides, Tools, Layouts), each a
+//! button that drops down what it launches, on the window edge the Toolbar position says
+//! (the egui app's `shell/toolbar_bar.rs` and `shell/toolbar.rs`).
+//!
+//! - **Top** (the default): in the menu bar, after the menus. **Bottom**: a band under the
+//!   Workspace. **Left** and **Right**: a column beside it, icons only, the labels in the
+//!   tooltips, unless Expanded.
+//! - **Expanded (#291):** at the Left and Right, the pop-out control at the column's end flips
+//!   it between Collapsed (icons only) and Expanded (each Launcher's icon, label and detail
+//!   line: its shortcut and the Library's updates), `view.toolbar_expanded`.
+//! - **The grip** ("Move the toolbar") opens the toolbar's menu: Position ▸, Expanded and
+//!   Collapsed (Left and Right), Auto-hide, Customize….
+//! - **Overflow:** Launchers the window has no room for go into a » button's menu.
+//! - **Customize toolbar…** (`view.toolbar_customize`): shows or hides each Launcher, orders
+//!   them, and picks icons and labels, icons only or labels only.
+//!
+//! - **Auto-hide:** the toolbar leaves its edge (and the menu bar) and the Workspace takes its
+//!   room; it shows over the Workspace at its edge while the pointer is at that edge (and
+//!   stays while the pointer is on it), while Alt is held, and while one of its panes or menus
+//!   is open.
+//!
+//! A Launcher's `toolbar.*` command (its shortcut, the Command box) opens its pane, from its
+//! button, or from the » button or the toolbar's start when it is not on the toolbar.
+
+use gpui_kit::base::{Button, Popover, TestSupportExt as _, TestTextExt as _};
+use gpui_kit::prelude::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::{
+    Anchor, AnyElement, App, Bounds, Context, ElementId, FocusHandle, MouseMoveEvent, Pixels,
+    Point, SharedString, WeakEntity, Window, canvas, div, px,
+};
+use obs_engine::{Launcher, LauncherLabels, ToolbarPosition, ToolbarSettings};
+use serde_json::json;
+
+use crate::Shell;
+use crate::components;
+use crate::icons::Icon;
+use crate::menus::{self, Entry, Host, Item};
+use crate::theme::Look;
+use crate::tokens::{radius, rgba, size, space, stroke, text};
+
+/// The grip's accessible name.
+pub const GRIP_LABEL: &str = "Move the toolbar";
+/// The » button's accessible name.
+pub const MORE_LABEL: &str = "More launchers";
+/// The Customize toolbar window's title.
+pub const CUSTOMIZE_TITLE: &str = "Customize toolbar";
+/// The pop-out control's label while Expanded.
+pub const POP_OUT_COLLAPSE: &str = "Collapse";
+
+/// How near the window's edge the pointer shows an Auto-hide toolbar, in points (the egui
+/// toolbar's `REVEAL`).
+pub const REVEAL: f32 = 6.0;
+/// How far past a shown Auto-hide toolbar the pointer may go before it hides again (the egui
+/// toolbar's `KEEP`).
+const KEEP: f32 = 12.0;
+
+/// The pop-out control's accessible name: what it does, and the state the toolbar is in.
+pub fn pop_out_name(expanded: bool) -> &'static str {
+    if expanded {
+        "Collapse toolbar (now expanded)"
+    } else {
+        "Expand toolbar (now collapsed)"
+    }
+}
+
+/// What a Launcher offers (its tooltip).
+pub fn hint(which: Launcher) -> &'static str {
+    match which {
+        Launcher::Library => "Find and open a Resource",
+        Launcher::Guides => "Passage Guide, Word Study, Factbook, Topic Guide",
+        Launcher::Tools => "Search, Text Comparison, Notes and more",
+        Launcher::Layouts => "Saved and built-in Layouts",
+    }
+}
+
+fn icon(which: Launcher) -> Icon {
+    match which {
+        Launcher::Library => Icon::Library,
+        Launcher::Guides => Icon::Guides,
+        Launcher::Tools => Icon::Tools,
+        Launcher::Layouts => Icon::Layouts,
+    }
+}
+
+/// The toolbar's state between frames.
+#[derive(Default)]
+pub struct Toolbar {
+    /// The Launcher whose pane is open.
+    pub open: Option<Launcher>,
+    /// The Customize toolbar window is open, holding the keyboard; where it came from.
+    pub customizing: Option<FocusHandle>,
+    /// The Layouts pane's cards, made when it opened (the egui toolbar's `cards`).
+    layout_cards: Option<Vec<obs_engine::LayoutCard>>,
+    /// The toolbar's own menu (the grip's) or the » menu is open.
+    menu_open: bool,
+    /// An Auto-hide toolbar is shown because the pointer is at its edge or on it.
+    pointed_at: bool,
+    /// Where the Auto-hide toolbar was last drawn, for keeping it while the pointer is on it.
+    shown_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl Toolbar {
+    /// Whether an Auto-hide toolbar is shown this frame: Alt held, a pane or menu of it open,
+    /// or the pointer at its edge or still on it.
+    pub fn revealed(&self) -> bool {
+        self.open.is_some() || self.menu_open || self.pointed_at
+    }
+
+    /// A Launcher's command: its pane opens, or closes when it is the one open (the egui
+    /// toolbar's `toggle`).
+    pub(crate) fn toggle(&mut self, which: Launcher) {
+        self.open = (self.open != Some(which)).then_some(which);
+    }
+}
+
+/// The strip along the window's `edge`, `size` big, where the pointer shows an Auto-hide
+/// toolbar.
+fn reveal_zone(size: gpui_kit::Size<Pixels>, edge: ToolbarPosition) -> Bounds<Pixels> {
+    let (w, h, r) = (size.width, size.height, px(REVEAL));
+    let (origin, size) = match edge {
+        ToolbarPosition::Top => (gpui_kit::point(px(0.0), px(0.0)), gpui_kit::size(w, r)),
+        ToolbarPosition::Bottom => (gpui_kit::point(px(0.0), h - r), gpui_kit::size(w, r)),
+        ToolbarPosition::Left => (gpui_kit::point(px(0.0), px(0.0)), gpui_kit::size(r, h)),
+        ToolbarPosition::Right => (gpui_kit::point(w - r, px(0.0)), gpui_kit::size(r, h)),
+    };
+    Bounds { origin, size }
+}
+
+/// Whether the pointer at `at` keeps an Auto-hide toolbar at `edge` shown: at the edge, or
+/// (while it is shown) on it or near it.
+fn pointed_at(
+    at: Point<Pixels>,
+    size: gpui_kit::Size<Pixels>,
+    edge: ToolbarPosition,
+    shown: Option<Bounds<Pixels>>,
+) -> bool {
+    let zone = reveal_zone(size, edge);
+    zone.contains(&at) || shown.is_some_and(|b| b.dilate(px(KEEP)).contains(&at))
+}
+
+/// How long a Launcher button is along the toolbar, in points before the Interface size (an
+/// estimate from its label: the button is laid out after the toolbar is fitted).
+fn launcher_length(which: Launcher, settings: &ToolbarSettings, vertical: bool) -> f32 {
+    if vertical {
+        return size::LAUNCHER;
+    }
+    let label = if settings.shows_labels() {
+        which.title().chars().count() as f32 * 8.5
+    } else {
+        0.0
+    };
+    let icon = if settings.shows_icons() {
+        size::ICON_LARGE
+    } else {
+        0.0
+    };
+    let gap = if label > 0.0 && icon > 0.0 {
+        space::S
+    } else {
+        0.0
+    };
+    // Its padding and the focus ring's room on each side.
+    2.0 * (space::M + stroke::THICK) + icon + gap + label
+}
+
+/// How many of `lengths` fit in `room` after `fixed`, leaving room for the » button when not
+/// all do (the egui toolbar's `fit`).
+pub fn fit(lengths: &[f32], fixed: f32, overflow: f32, room: f32) -> usize {
+    let gap = space::XS;
+    let all: f32 = fixed + lengths.iter().map(|l| l + gap).sum::<f32>();
+    if all <= room {
+        return lengths.len();
+    }
+    let mut used = fixed + overflow + gap;
+    let mut n = 0;
+    for l in lengths {
+        if used + l + gap > room {
+            break;
+        }
+        used += l + gap;
+        n += 1;
+    }
+    n
+}
+
+/// A Launcher's Expanded detail line (#291): its shortcut and the Library's updates.
+pub fn launcher_detail(session: &obs_engine::Session, which: Launcher) -> String {
+    let mut parts = Vec::new();
+    if let Some(key) = menus::shortcut_label(session, which.command()) {
+        parts.push(key);
+    }
+    let updates = session.resource_updates().updates.len();
+    if which == Launcher::Library && updates > 0 {
+        parts.push(match updates {
+            1 => "1 update".to_string(),
+            n => format!("{n} updates"),
+        });
+    }
+    parts.join(" · ")
+}
+
+/// The toolbar's menu (the grip's): Position ▸, Expanded and Collapsed at the Left and Right,
+/// Auto-hide, Customize….
+pub fn toolbar_menu(settings: &ToolbarSettings) -> Vec<Entry> {
+    let item = |key: &str, label: &str, checked: Option<bool>, command, params| {
+        Entry::Item(Item {
+            key: key.to_string(),
+            label: label.to_string(),
+            shortcut: None,
+            enabled: true,
+            checked,
+            note: None,
+            command,
+            params,
+        })
+    };
+    let mut out = vec![Entry::Submenu {
+        title: "Position".into(),
+        entries: ToolbarPosition::ALL
+            .iter()
+            .map(|(p, id, label)| {
+                item(
+                    &format!("position-{id}"),
+                    label,
+                    Some(settings.position == *p),
+                    "view.toolbar_position",
+                    json!({ "value": id }),
+                )
+            })
+            .collect(),
+        enabled: true,
+        note: None,
+    }];
+    if settings.position.is_vertical() {
+        for (on, label) in [(true, "Expanded"), (false, "Collapsed")] {
+            out.push(item(
+                label,
+                label,
+                Some(settings.expanded == on),
+                "view.toolbar_expanded",
+                json!({ "on": on }),
+            ));
+        }
+    }
+    out.push(item(
+        "auto-hide",
+        "Auto-hide",
+        Some(settings.auto_hide),
+        "view.toolbar_auto_hide",
+        json!({}),
+    ));
+    out.push(item(
+        "customize",
+        "Customize…",
+        None,
+        "view.toolbar_customize",
+        json!({}),
+    ));
+    out
+}
+
+impl Shell {
+    fn host(&self, cx: &Context<Self>) -> Host {
+        Host {
+            shell: cx.weak_entity(),
+            open: Vec::new(),
+        }
+    }
+
+    /// Whether the toolbar is drawn at `edge`: Auto-hide keeps it out of the way.
+    pub(crate) fn toolbar_at(&self, edge: ToolbarPosition) -> bool {
+        let t = &self.session.toolbar;
+        t.position == edge && !t.auto_hide
+    }
+
+    /// With Auto-hide on, whether the toolbar shows this frame (the egui toolbar's
+    /// `revealed`), from where the pointer is and which keys are held.
+    fn reveal_toolbar(&mut self, window: &Window) -> bool {
+        let settings = &self.session.toolbar;
+        if !settings.auto_hide {
+            self.toolbar.pointed_at = false;
+            self.toolbar.shown_at.set(None);
+            return false;
+        }
+        let shown = self.toolbar.pointed_at || self.toolbar.revealed();
+        let last = shown.then(|| self.toolbar.shown_at.get()).flatten();
+        self.toolbar.pointed_at = pointed_at(
+            window.mouse_position(),
+            window.viewport_size(),
+            settings.position,
+            last,
+        );
+        let revealed = window.modifiers().alt || self.toolbar.revealed();
+        if !revealed {
+            self.toolbar.shown_at.set(None);
+        }
+        revealed
+    }
+
+    /// The Auto-hide toolbar, over the Workspace at its edge while it is shown; and, while
+    /// Auto-hide is on, the listeners that redraw when the pointer or Alt would show or hide
+    /// it.
+    pub(crate) fn auto_hidden_toolbar(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let settings = self.session.toolbar.clone();
+        let revealed = self.reveal_toolbar(window);
+        if !settings.auto_hide {
+            return None;
+        }
+        let edge = settings.position;
+        let view = cx.entity_id();
+        let shown_at = self.toolbar.shown_at.clone();
+        let pointed = self.toolbar.pointed_at;
+        let alt = window.modifiers().alt;
+        let watch = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                window.on_mouse_event(move |e: &MouseMoveEvent, _, window, cx| {
+                    let now = pointed_at(e.position, window.viewport_size(), edge, shown_at.get());
+                    if now != pointed {
+                        cx.notify(view);
+                    }
+                });
+                window.on_modifiers_changed(move |e, _, cx| {
+                    if e.modifiers.alt != alt {
+                        cx.notify(view);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size(px(0.0));
+        if !revealed {
+            return Some(watch.into_any_element());
+        }
+        let vertical = edge.is_vertical();
+        let size = window.viewport_size();
+        let below = crate::menu_bar::menu_bar_height(look);
+        let room = if vertical {
+            size.height.as_f32() - below
+        } else {
+            size.width.as_f32()
+        };
+        let frame = self.toolbar_frame(edge, room, look, window, cx);
+        let shown_at = self.toolbar.shown_at.clone();
+        let record = canvas(
+            move |bounds, _, _| shown_at.set(Some(bounds)),
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        Some(
+            div()
+                .id("toolbar-auto-hide")
+                .absolute()
+                .occlude()
+                .map(|d| match edge {
+                    ToolbarPosition::Top => d.top(px(below)).left_0(),
+                    ToolbarPosition::Bottom => d.bottom_0().left_0(),
+                    ToolbarPosition::Left => d.top(px(below)).bottom_0().left_0(),
+                    ToolbarPosition::Right => d.top(px(below)).bottom_0().right_0(),
+                })
+                .flex()
+                .child(frame)
+                .child(record)
+                .child(watch)
+                .into_any_element(),
+        )
+    }
+
+    /// Note whether the toolbar's own menu or the » menu is open: an Auto-hide toolbar stays
+    /// shown while it is.
+    fn note_menu_open(shell: &WeakEntity<Shell>, open: bool, cx: &mut App) {
+        if let Some(shell) = shell.upgrade() {
+            shell.update(cx, |s, cx| {
+                s.toolbar.menu_open = open;
+                cx.notify();
+            });
+        }
+    }
+
+    /// The toolbar's grip, Launchers, » button and (at the side) pop-out control, taking at
+    /// most `room` points along it.
+    pub(crate) fn toolbar_strip(
+        &mut self,
+        room: f32,
+        look: &Look,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let settings = self.session.toolbar.clone();
+        let position = settings.position;
+        let vertical = position.is_vertical();
+        let shown = settings.shown();
+        let lengths: Vec<f32> = shown
+            .iter()
+            .map(|w| look.pt(launcher_length(*w, &settings, vertical)))
+            .collect();
+        let pop_out = if vertical {
+            look.pt(space::XS + size::LAUNCHER)
+        } else {
+            0.0
+        };
+        let fitting = fit(
+            &lengths,
+            look.pt(size::CONTROL) + pop_out,
+            look.pt(size::LAUNCHER),
+            room,
+        );
+        // Panes open beside a side toolbar, above a bottom one, under a top one.
+        let anchor = match position {
+            ToolbarPosition::Top => Anchor::TopLeft,
+            ToolbarPosition::Bottom => Anchor::BottomLeft,
+            ToolbarPosition::Left => Anchor::LeftCenter,
+            ToolbarPosition::Right => Anchor::RightCenter,
+        };
+        let host = self.host(cx);
+        let mut strip = div()
+            .id("toolbar")
+            .role(gpui_kit::Role::Toolbar)
+            .aria_label(SharedString::from("Toolbar"))
+            .flex()
+            // At a side it fills the column, so the pop-out control sits at its end.
+            .when(vertical, |d| d.flex_col().items_stretch().flex_1())
+            .when(!vertical, |d| d.flex_row().items_center())
+            .gap(px(look.pt(space::XS)));
+        let grip = menus::trigger("toolbar-grip", GRIP_LABEL, look)
+            .w(px(look.pt(size::CONTROL)))
+            .px(px(0.0))
+            .child(Icon::Grip.element(look.pt(size::ICON), rgba(look.chrome.muted)));
+        let menu_shell = cx.weak_entity();
+        strip = strip.child(
+            menus::popover(
+                "toolbar-menu",
+                "Toolbar",
+                grip,
+                toolbar_menu(&settings),
+                anchor,
+                host.clone(),
+                look,
+            )
+            .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
+        );
+        for which in &shown[..fitting] {
+            strip = strip.child(self.launcher(*which, anchor, &settings, look, cx));
+        }
+        let rest: Vec<Launcher> = shown[fitting..].to_vec();
+        if !rest.is_empty() {
+            let more = menus::trigger("toolbar-more", MORE_LABEL, look)
+                .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)));
+            let entries = rest
+                .iter()
+                .map(|w| {
+                    Entry::Item(Item {
+                        key: format!("more-{}", w.id()),
+                        label: w.title().to_string(),
+                        shortcut: menus::shortcut_label(&self.session, w.command()),
+                        enabled: true,
+                        checked: None,
+                        note: None,
+                        command: w.command(),
+                        params: json!({}),
+                    })
+                })
+                .collect();
+            let menu_shell = cx.weak_entity();
+            strip = strip.child(
+                menus::popover(
+                    "toolbar-more-menu",
+                    MORE_LABEL,
+                    more,
+                    entries,
+                    anchor,
+                    host.clone(),
+                    look,
+                )
+                .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
+            );
+        }
+        // A Launcher hidden or overflowed opens its pane from the toolbar's end.
+        if let Some(open) = self.toolbar.open
+            && !shown[..fitting].contains(&open)
+        {
+            strip = strip.child(
+                self.launcher_pane_from(
+                    open,
+                    Button::new("toolbar-hidden-anchor")
+                        .focusable(false)
+                        .size(px(1.0)),
+                    anchor,
+                    look,
+                    cx,
+                ),
+            );
+        }
+        if vertical {
+            strip = strip
+                .child(div().flex_1())
+                .child(self.pop_out_control(&settings, look, cx));
+        }
+        strip.test_support().into_any_element()
+    }
+
+    /// A Launcher's button and its pane.
+    fn launcher(
+        &self,
+        which: Launcher,
+        anchor: Anchor,
+        settings: &ToolbarSettings,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let ch = look.chrome;
+        let vertical = settings.position.is_vertical();
+        let expanded = settings.is_expanded();
+        let shows_label = settings.shows_labels() && !vertical;
+        let shows_icon = settings.shows_icons() || vertical;
+        let tip = menus::with_key(
+            &self.session,
+            &if shows_label || expanded {
+                hint(which).to_string()
+            } else {
+                format!("{}: {}", which.title(), hint(which))
+            },
+            which.command(),
+        );
+        let mut b = menus::trigger(
+            ElementId::Name(format!("launcher-{}", which.id()).into()),
+            which.title(),
+            look,
+        )
+        .h(px(look.pt(size::LAUNCHER)))
+        .gap(px(look.pt(space::S)))
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::components::Tip(tip.clone().into()))
+                .into()
+        })
+        .when_some(
+            menus::shortcut_label(&self.session, which.command()),
+            |b, k| b.aria_keyshortcuts(k),
+        );
+        if expanded {
+            let detail: SharedString = launcher_detail(&self.session, which).into();
+            let title: SharedString = which.title().into();
+            b = b
+                .justify_start()
+                .child(icon(which).element(look.pt(size::ICON_LARGE), rgba(ch.ink)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().child(title.clone()).test_text(title))
+                        .when(!detail.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(look.pt(text::SMALL)))
+                                    .text_color(rgba(ch.muted))
+                                    .child(detail.clone())
+                                    .test_text(detail),
+                            )
+                        }),
+                );
+        } else {
+            if shows_icon {
+                b = b.child(icon(which).element(look.pt(size::ICON_LARGE), rgba(ch.ink)));
+            }
+            if shows_label {
+                let title: SharedString = which.title().into();
+                b = b.child(div().child(title.clone()).test_text(title));
+            }
+        }
+        self.launcher_pane_from(which, b, anchor, look, cx)
+    }
+
+    /// Launcher `which`'s pane, dropped from `trigger`: open while the Shell says so, so its
+    /// command (Alt+L …) opens it too.
+    fn launcher_pane_from(
+        &self,
+        which: Launcher,
+        trigger: Button,
+        anchor: Anchor,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let shell: WeakEntity<Shell> = cx.weak_entity();
+        let open = self.toolbar.open == Some(which);
+        let pane_look = look.clone();
+        // The rows are made while the pane is open (the Layouts' read the User database).
+        menus::popover_with(
+            ElementId::Name(format!("launcher-pane-{}", which.id()).into()),
+            trigger,
+            anchor,
+            self.host(cx),
+            move |host, _, cx| {
+                let entries = (host.shell.upgrade())
+                    .map(|shell| shell.update(cx, |s, _| s.launcher_entries(which)))
+                    .unwrap_or_default();
+                menus::menu_column(which.title().into(), entries, host, &pane_look)
+            },
+        )
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            let open = *open;
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |s, cx| {
+                    if open {
+                        s.toolbar.open = Some(which);
+                    } else if s.toolbar.open == Some(which) {
+                        s.toolbar.open = None;
+                    }
+                    cx.notify();
+                });
+            }
+        })
+    }
+
+    /// Launcher `which`'s rows; the Layouts' cards are made once while its pane is open.
+    fn launcher_entries(&mut self, which: Launcher) -> Vec<Entry> {
+        let cards = (which == Launcher::Layouts).then(|| {
+            let session = &self.session;
+            self.toolbar
+                .layout_cards
+                .get_or_insert_with(|| {
+                    menus::count_user_read();
+                    session.layout_cards()
+                })
+                .as_slice()
+        });
+        menus::entries_with(&self.session, which.items(), cards)
+    }
+
+    /// Forget the Layouts' cards once their pane has closed, so it shows them as they are when
+    /// it opens again.
+    pub(crate) fn forget_closed_panes(&mut self) {
+        if self.toolbar.open != Some(Launcher::Layouts) {
+            self.toolbar.layout_cards = None;
+        }
+    }
+
+    /// The pop-out control at a side toolbar's end (#291): named for what it does and the state
+    /// it is in.
+    fn pop_out_control(
+        &self,
+        settings: &ToolbarSettings,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        let ch = look.chrome;
+        let expanded = settings.is_expanded();
+        let left = settings.position == ToolbarPosition::Left;
+        // The chevrons point the way the toolbar's inner edge moves.
+        let chevrons = if left != expanded {
+            Icon::PopOutRight
+        } else {
+            Icon::PopOutLeft
+        };
+        let tip = menus::with_key(
+            &self.session,
+            if expanded {
+                "Collapse the toolbar to icons only"
+            } else {
+                "Expand the toolbar: each Launcher's label, shortcut and status"
+            },
+            "view.toolbar_expanded",
+        );
+        menus::trigger("toolbar-pop-out", pop_out_name(expanded), look)
+            .h(px(look.pt(size::LAUNCHER)))
+            .gap(px(look.pt(space::S)))
+            .when(expanded, |b| b.justify_start())
+            .aria_toggled(if expanded {
+                gpui_kit::Toggled::True
+            } else {
+                gpui_kit::Toggled::False
+            })
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::components::Tip(tip.clone().into()))
+                    .into()
+            })
+            .child(chevrons.element(look.pt(size::ICON), rgba(ch.ink)))
+            .when(expanded, |b| {
+                b.child(div().child(POP_OUT_COLLAPSE).test_text(POP_OUT_COLLAPSE))
+            })
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.run_in(cx, "view.toolbar_expanded", &json!({ "on": !expanded }));
+            }))
+    }
+
+    /// A docked toolbar (Bottom, Left or Right): its band or column.
+    pub(crate) fn docked_toolbar(
+        &mut self,
+        edge: ToolbarPosition,
+        room: f32,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.toolbar_at(edge) || edge == ToolbarPosition::Top {
+            return None;
+        }
+        Some(self.toolbar_frame(edge, room, look, window, cx))
+    }
+
+    /// The toolbar's band or column at `edge`, with its strip.
+    fn toolbar_frame(
+        &mut self,
+        edge: ToolbarPosition,
+        room: f32,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ch = look.chrome;
+        let vertical = edge.is_vertical();
+        let expanded = self.session.toolbar.is_expanded();
+        let strip = self.toolbar_strip(room, look, window, cx);
+        div()
+            .flex_none()
+            .flex()
+            .p(px(look.pt(space::XS)))
+            .bg(rgba(ch.surface))
+            .border_color(rgba(ch.rule))
+            .map(|d| match edge {
+                ToolbarPosition::Top => d.border_b(px(stroke::HAIR)).flex_row(),
+                ToolbarPosition::Bottom => d.border_t(px(stroke::HAIR)).flex_row(),
+                ToolbarPosition::Left => d.border_r(px(stroke::HAIR)).flex_col(),
+                ToolbarPosition::Right => d.border_l(px(stroke::HAIR)).flex_col(),
+            })
+            .when(vertical && expanded, |d| d.w(px(look.pt(size::FIELD))))
+            .when(vertical, |d| d.h_full())
+            .child(strip)
+            .into_any_element()
+    }
+
+    /// Customize toolbar… (#141): each Launcher shown or hidden and moved, and what the buttons
+    /// show. Escape or Done closes it and the keyboard goes back.
+    pub(crate) fn customize_window(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.toolbar.customizing.as_ref()?;
+        let ch = look.chrome;
+        let settings = self.session.toolbar.clone();
+        let launchers: Vec<(Launcher, bool)> = settings.launchers().to_vec();
+        let count = launchers.len();
+        let mut list = div().flex().flex_col().gap(px(look.pt(space::XS)));
+        for (i, (which, shown)) in launchers.into_iter().enumerate() {
+            let id = which.id();
+            let title = which.title();
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(look.pt(space::S)))
+                    .child(
+                        components::toggle(
+                            ElementId::Name(format!("show-{id}").into()),
+                            shown,
+                            title,
+                            look,
+                            {
+                                let shell = cx.weak_entity();
+                                move |on, _, _, cx| {
+                                    run_weak(
+                                        &shell,
+                                        "toolbar.show_launcher",
+                                        json!({ "launcher": id, "shown": on }),
+                                        cx,
+                                    )
+                                }
+                            },
+                        )
+                        .flex_1(),
+                    )
+                    .child(
+                        components::icon_button(
+                            ElementId::Name(format!("up-{id}").into()),
+                            Icon::MoveUp,
+                            format!("Move {title} up"),
+                            look,
+                        )
+                        .disabled(i == 0)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.run_in(
+                                cx,
+                                "toolbar.move_launcher",
+                                &json!({ "launcher": id, "to": i.saturating_sub(1) }),
+                            );
+                        })),
+                    )
+                    .child(
+                        components::icon_button(
+                            ElementId::Name(format!("down-{id}").into()),
+                            Icon::MoveDown,
+                            format!("Move {title} down"),
+                            look,
+                        )
+                        .disabled(i + 1 == count)
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.run_in(
+                                cx,
+                                "toolbar.move_launcher",
+                                &json!({ "launcher": id, "to": i + 1 }),
+                            );
+                        })),
+                    ),
+            );
+        }
+        let mut shows = div().flex().flex_col().gap(px(look.pt(space::XS)));
+        for (labels, id, label) in LauncherLabels::ALL {
+            let shell = cx.weak_entity();
+            shows = shows.child(components::radio(
+                ElementId::Name(format!("labels-{id}").into()),
+                settings.labels == labels,
+                label,
+                look,
+                move |_, _, _, cx| run_weak(&shell, "toolbar.labels", json!({ "value": id }), cx),
+            ));
+        }
+        let dialog = components::dialog(CUSTOMIZE_TITLE, look)
+            .track_focus(&self.customize_focus(cx))
+            .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" {
+                    s.close_customize(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(list)
+            .child(components::section_header("Buttons show", look))
+            .child(shows)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(look.pt(space::S)))
+                    .child(
+                        components::button("toolbar-reset", "Reset toolbar", look).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.run_in(cx, "toolbar.reset", &json!({}));
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        components::primary_button("toolbar-done", "Done", look).on_click(
+                            cx.listener(|s, _, window, cx| s.close_customize(window, cx)),
+                        ),
+                    ),
+            );
+        let _ = window;
+        Some(
+            div()
+                .id("customize-toolbar")
+                .absolute()
+                .size_full()
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(crate::tokens::with_alpha(
+                    ch.ink,
+                    crate::tokens::alpha::WASH,
+                ))
+                .child(dialog.rounded(px(look.pt(radius::XL))).test_support())
+                .into_any_element(),
+        )
+    }
+
+    fn customize_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.customize_handle
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// `CustomizeToolbar`: open the window, the keyboard in it.
+    pub(crate) fn open_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let came_from = window.focused(cx);
+        let handle = self.customize_focus(cx);
+        handle.focus(window, cx);
+        self.toolbar.customizing = Some(came_from.unwrap_or(handle));
+    }
+
+    fn close_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(back) = self.toolbar.customizing.take() {
+            if Some(&back) == self.customize_handle.as_ref() {
+                window.blur(cx);
+            } else {
+                back.focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn run_weak(shell: &WeakEntity<Shell>, id: &'static str, params: serde_json::Value, cx: &mut App) {
+    if let Some(shell) = shell.upgrade() {
+        shell.update(cx, |s, cx| {
+            s.run_in(cx, id, &params);
+        });
+    }
+}
