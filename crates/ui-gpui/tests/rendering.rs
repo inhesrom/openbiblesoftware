@@ -637,6 +637,139 @@ mod rendering {
         image
     }
 
+    /// Which window of the floating-window scene (#388) is captured.
+    #[derive(Clone, Copy)]
+    enum FloatingShot {
+        /// The floated HNUM's own window.
+        Window,
+        /// The main window, TB left alone in it.
+        Main,
+    }
+
+    /// The floating-window scene (#388), as the egui previews' `floating-window-kittest`: TB
+    /// and the Hebrew-numbered HNUM in Link set A, HNUM floated into a window of its own
+    /// (700 × 500 points), TB sent to Gen 31:55 and HNUM following it to its own 32:1. Their
+    /// layouts settled; one capture of `shot`.
+    fn shoot_floating(shot: FloatingShot) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-floating");
+        for r in [
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
+        ] {
+            support::add_resource(&mut session, &lab, &r);
+        }
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(
+                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+                    ),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        let tabs = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                shell.update(cx, |s, cx| {
+                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    assert!(
+                        s.run("view.reduce_motion", &json!({ "on": true }))
+                            .is_some()
+                    );
+                    s.set_desktop_units(obs_ui_gpui::floating::DesktopUnits::Points);
+                    s.set_window_origins(obs_ui_gpui::floating::WindowOrigins::Global);
+                    let open = |s: &mut Shell, id: &str, split: bool| {
+                        s.run("resource.open", &json!({ "id": id, "split": split }))
+                            .and_then(|v| v["tab"].as_u64())
+                            .map(obs_engine::TabId)
+                            .unwrap_or_else(|| panic!("{id} did not open"))
+                    };
+                    let tb = open(s, "test-bible", false);
+                    s.run("tab.link", &json!({ "tab": tb.0, "set": "A" }));
+                    s.session_mut().workspace.user_focused(tb);
+                    let hn = open(s, "heb-num", true);
+                    cx.notify();
+                    [tb, hn]
+                })
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let [tb, hn] = tabs;
+        let floating = |cx: &mut HeadlessAppContext| {
+            cx.update(|cx| {
+                let s = shell.read(cx);
+                s.floating_windows()
+                    .into_iter()
+                    .filter_map(|w| s.floating_window(w))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let frame_all = |cx: &mut HeadlessAppContext| {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            cx.run_until_parked();
+            for h in floating(cx) {
+                let _ = cx.update_window(h, |_, window, cx| window.frame(cx));
+                cx.run_until_parked();
+            }
+        };
+        let settle = |cx: &mut HeadlessAppContext| {
+            for _ in 0..400 {
+                frame_all(cx);
+                let busy = cx.update(|cx| {
+                    tabs.iter().any(|t| {
+                        shell.read(cx).pane(*t).is_none_or(|p| {
+                            let v = p.read(cx).view();
+                            v.has_pending() || v.is_following()
+                        })
+                    })
+                });
+                if !busy {
+                    frame_all(cx);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the floating-window scene never settled");
+        };
+        settle(&mut cx);
+        // HNUM floated, then TB sent to Gen 31:55: HNUM follows in its window.
+        let at = obs_engine::WindowPlacement {
+            x: 80.0,
+            y: 80.0,
+            width: 700.0,
+            height: 500.0,
+            screen: None,
+        };
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.session_mut().workspace.float(hn, Some(at));
+                cx.notify();
+            })
+        });
+        settle(&mut cx);
+        assert_eq!(floating(&mut cx).len(), 1, "HNUM's window is open");
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.run("tab.go", &json!({ "tab": tb.0, "text": "Gen 31:55" }));
+                cx.notify();
+            })
+        });
+        settle(&mut cx);
+        let target = match shot {
+            FloatingShot::Window => floating(&mut cx)[0],
+            FloatingShot::Main => handle,
+        };
+        let image = frame(&mut cx, target);
+        close(cx, shell, lab);
+        image
+    }
+
     /// What is done to the Light window before a chrome surface (#387) is captured.
     type Setup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
 
@@ -1236,6 +1369,15 @@ mod rendering {
             if GOLDENS && let Some(failure) = check_golden(name, first) {
                 failures.push(failure);
             }
+        }
+        // A Tab floated into a window of its own, following its Link set (#388), beside the
+        // egui previews' floating-window-kittest (the egui gallery has no floating window).
+        for (name, shot) in [
+            ("floating-window-light-2x", FloatingShot::Window),
+            ("floating-window-main-light-2x", FloatingShot::Main),
+        ] {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_floating(shot)).collect();
+            check_surface(name, &shots, &mut failures);
         }
         // Selection and its menu, Find and the reference preview (#381).
         for (name, panels, after) in SURFACES {

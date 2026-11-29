@@ -5265,6 +5265,7 @@ dependencies = [
 name = "obs-ui-gpui"
 version = "0.2.0"
 dependencies = [
+ "core-graphics 0.24.0",
  "egui",
  "epaint_default_fonts",
  "gpui-base",

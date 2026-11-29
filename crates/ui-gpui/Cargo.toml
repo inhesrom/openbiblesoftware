@@ -25,6 +25,11 @@ serde_json.workspace = true
 # chrome alike (#378). Already in the build through egui.
 epaint_default_fonts = "0.37"
 
+# A display's place on the desktop on macOS, where GPUI's display and window places are per
+# display (#388): `CGDisplayBounds`, through the core-graphics GPUI's macOS platform builds.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-graphics = "0.24"
+
 [features]
 # The test driver's hook (#379): `Shell::override_chrome`, the rendering test's seeded colour
 # change. Only the crate's own tests turn it on (the dev-dependency on itself below).

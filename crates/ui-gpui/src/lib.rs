@@ -14,8 +14,8 @@ use gpui_kit::base::dock::DockArea;
 use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, canvas, div, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, EntityId, Render, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, canvas, div, px, size,
 };
 use obs_engine::Session;
 use obs_engine::launch::Launch;
@@ -26,6 +26,7 @@ pub mod command_box;
 pub mod components;
 pub mod context_menu;
 pub mod find;
+pub mod floating;
 pub mod home;
 pub mod icons;
 pub mod keyboard;
@@ -179,8 +180,17 @@ pub struct Shell {
     pub(crate) tour_ui: tour::TourUi,
     /// A frame is asked for in [`BACKGROUND_SLOW`]: a Search index is being built (#394).
     slow_frame_pending: bool,
-    /// Each Search Tab's controls and results list (#394).
-    searches: std::collections::BTreeMap<obs_engine::TabId, Entity<search::SearchTool>>,
+    /// Each Search Tab's controls and results list (#394), and the Tab's view it was made for
+    /// ([`Self::sync_search_tools`]).
+    searches: std::collections::BTreeMap<obs_engine::TabId, (EntityId, Entity<search::SearchTool>)>,
+    /// The floating windows (#152, #388), the displays and each window's last focused Tab.
+    pub(crate) windows: floating::Windows,
+    /// The main window, through which the Shell's changes are made outside its frames while
+    /// floating windows are open (#388).
+    main_window: Option<AnyWindowHandle>,
+    /// When the engine's job events were last applied in a frame or outside one, on the
+    /// executor's clock ([`Self::poll_jobs_now`]).
+    jobs_polled_at: Option<Instant>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -226,6 +236,9 @@ impl Shell {
             tour_ui: tour::TourUi::default(),
             slow_frame_pending: false,
             searches: std::collections::BTreeMap::new(),
+            windows: floating::Windows::default(),
+            main_window: None,
+            jobs_polled_at: None,
         }
     }
 
@@ -290,31 +303,33 @@ impl Shell {
 
     /// Apply the engine's job events, once a frame, never waiting (the egui Shell's
     /// `poll_imports` in `ui`): Bible, Library and Notes searches and their snippet pages
-    /// (#394), Search-index builds, Guides, Imports and the rest. Then, while jobs run on the
-    /// Session's worker threads, ask for the frames that pick up their results: every frame
-    /// for searches and the like, every [`BACKGROUND_SLOW`] while a Search index is built (the
-    /// egui Shell's `background_repaint`). Inline jobs (the tests') run only when pumped, so
-    /// they ask for none.
+    /// (#394), Search-index builds, Guides, Imports and the rest. Then ask for the frames that
+    /// pick up their results ([`Self::ask_job_frames`]). A floating window's poll queued for
+    /// this tick is not needed now ([`Self::poll_soon`], #388).
     pub(crate) fn poll_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _other_jobs = self.poll_session_jobs();
+        self.windows.poll_queued = false;
+        let _other_jobs = self.poll_jobs_now(cx);
+        self.ask_job_frames(window, cx);
+    }
+
+    /// [`Self::poll_session_jobs`], noting when (on the executor's clock).
+    pub(crate) fn poll_jobs_now(&mut self, cx: &App) -> Vec<obs_engine::JobEvent> {
+        self.jobs_polled_at = Some(cx.background_executor().now());
+        self.poll_session_jobs()
+    }
+
+    /// While jobs run on the Session's worker threads, ask `window` (in its frame) for the
+    /// frames that pick up their results: every frame for searches and the like
+    /// ([`Self::jobs_busy`]), every [`BACKGROUND_SLOW`] while a Search index is built
+    /// ([`Self::jobs_slow`]; the egui Shell's `background_repaint`). Inline jobs (the tests')
+    /// run only when pumped, so they ask for none.
+    pub(crate) fn ask_job_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.session.jobs().is_threaded() {
             return;
         }
-        let s = &self.session;
-        let busy = s.imports.is_running()
-            || s.starter.download().is_some()
-            || s.starter.is_checking()
-            || s.guides.is_busy()
-            || s.bible_search_running()
-            || s.search_preview_running()
-            || s.word_study.is_busy()
-            || s.reanchoring.is_busy()
-            || s.factbooks.is_busy()
-            || s.topic_guides.is_busy()
-            || s.updates().is_downloading();
-        if busy {
+        if self.jobs_busy() {
             window.request_animation_frame();
-        } else if (s.search.is_building() || s.updates().is_busy()) && !self.slow_frame_pending {
+        } else if self.jobs_slow() && !self.slow_frame_pending {
             self.slow_frame_pending = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(BACKGROUND_SLOW).await;
@@ -325,6 +340,30 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// Jobs run whose results each frame picks up: searches and their snippet pages, Guides,
+    /// Imports, downloads.
+    pub(crate) fn jobs_busy(&self) -> bool {
+        let s = &self.session;
+        s.imports.is_running()
+            || s.starter.download().is_some()
+            || s.starter.is_checking()
+            || s.guides.is_busy()
+            || s.bible_search_running()
+            || s.search_preview_running()
+            || s.word_study.is_busy()
+            || s.reanchoring.is_busy()
+            || s.factbooks.is_busy()
+            || s.topic_guides.is_busy()
+            || s.updates().is_downloading()
+    }
+
+    /// Slow jobs run, picked up every [`BACKGROUND_SLOW`]: a Search index build, an update
+    /// check.
+    pub(crate) fn jobs_slow(&self) -> bool {
+        let s = &self.session;
+        s.search.is_building() || s.updates().is_busy()
     }
 
     /// Apply the engine's job events now (`Session::poll_imports`). The engine cancels a
@@ -343,14 +382,23 @@ impl Shell {
         cx.notify();
     }
 
-    /// The Search Tab `tab`'s controls and results (#394), from its opening to its closing.
+    /// The Search Tab `tab`'s controls and results (#394), made by the window that draws it.
     pub fn search_tool(&self, tab: obs_engine::TabId) -> Option<&Entity<search::SearchTool>> {
-        self.searches.get(&tab)
+        self.searches.get(&tab).map(|(_, tool)| tool)
     }
 
-    /// Make a [`search::SearchTool`] for each Search Tab the Workspace has, and drop those of
-    /// closed Tabs.
-    fn sync_search_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Make a [`search::SearchTool`] for each Search Tab window `in_window` (none: the main
+    /// one) shows, with `window` (that window), and drop those of closed Tabs. A Tool is made
+    /// for the Tab's view in the window that draws it, as its text fields' focus, blur and
+    /// activation listeners belong to the window that made them: a Tab floated, docked or
+    /// rebuilt gets a new view in its window ([`floating`]), so its Tool is made again there,
+    /// its fields filled in from the engine's state (#388).
+    pub(crate) fn sync_search_tools(
+        &mut self,
+        in_window: Option<obs_engine::WindowId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tabs: Vec<obs_engine::TabId> = self
             .session
             .workspace
@@ -359,12 +407,35 @@ impl Shell {
             .map(|t| t.id)
             .collect();
         self.searches.retain(|t, _| tabs.contains(t));
+        let views = match in_window {
+            None => &self.map.views,
+            Some(w) => match self.windows.docks.iter().find(|d| d.id == w) {
+                Some(d) => &d.map.views,
+                None => return,
+            },
+        };
+        let here: Vec<(obs_engine::TabId, EntityId)> = tabs
+            .iter()
+            .filter_map(|t| views.get(t).map(|v| (*t, v.entity_id())))
+            .collect();
         let settings = self.session.text;
-        for tab in tabs {
-            if let std::collections::btree_map::Entry::Vacant(e) = self.searches.entry(tab) {
-                let shell = cx.weak_entity();
-                e.insert(cx.new(|cx| search::SearchTool::new(shell, tab, settings, window, cx)));
+        for (tab, view) in here {
+            if self.searches.get(&tab).is_some_and(|(v, _)| *v == view) {
+                continue;
             }
+            let shell = cx.weak_entity();
+            let tool = cx.new(|cx| search::SearchTool::new(shell, tab, settings, window, cx));
+            self.searches.insert(tab, (view, tool));
+        }
+    }
+
+    /// The app is quitting, or the Shell is released with the main window: the Last session
+    /// is written, when the Workspace is saved as it changes ([`Self::set_save_session`]).
+    fn save_at_quit(&mut self) {
+        if self.save_session
+            && let Err(e) = self.session.save_last_session()
+        {
+            log::warn!("could not save the session at quit: {e}");
         }
     }
 
@@ -430,12 +501,10 @@ impl Render for Shell {
             // applied.
             self.poll_jobs(window, cx);
             self.ensure_dock(window, cx);
+            self.floating_main_frame(window, cx);
             self.apply_effects(window, cx);
         }
         self.forget_closed_panes();
-        if self.catalogue.is_none() {
-            self.sync_search_tools(window, cx);
-        }
         #[cfg(feature = "test-support")]
         reading::observed::begin_frame();
         // What the pointer did in the panes (the reference preview, the right-click menu) is
@@ -443,6 +512,11 @@ impl Render for Shell {
         self.sync_panes(&look, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
+        // After the Effects: a Search Tab opened, floated, docked or rebuilt in this frame gets
+        // its Tool before its view draws.
+        if self.catalogue.is_none() {
+            self.sync_search_tools(None, window, cx);
+        }
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
         let side_room = size.height.as_f32() - look.pt(tokens::TITLE_BAR_HEIGHT);
@@ -536,6 +610,8 @@ impl Render for Shell {
             .children(bottom)
             .children(motion)
             .children(overlays)
+            // A Tab dragged out of the window floats (#388).
+            .child(Self::drag_out_watcher(cx.weak_entity(), None))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -571,6 +647,9 @@ pub fn main_window_options(bounds: Option<Bounds<gpui_kit::Pixels>>, cx: &App) -
             traffic_light_position: menu_bar::UNIFIED_TITLE_BAR
                 .then(|| menu_bar::traffic_light_position(tokens::TITLE_BAR_HEIGHT)),
         }),
+        // Not slowed while a floating window has the keyboard (#388): a Link set led there
+        // follows here at the display's rate.
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }
@@ -601,14 +680,29 @@ fn open_shell(
                 .detach();
             // The Tab switcher closes when the window loses the keyboard: Ctrl let go of
             // elsewhere never reaches it (#215).
+            // Back in front (a click, Alt-Tab), its Tab is the focused one again (#388).
+            // Quitting writes the Last session (as egui saves it on close): a floating window
+            // moved just before is saved where it is (#388). Cmd+Q quits with the main window
+            // open; closing the main window (the usual quit) releases the Shell first, before
+            // the quit's shutdown, so its release writes it too.
+            cx.on_app_quit(|s: &mut Shell, _| {
+                s.save_at_quit();
+                async {}
+            })
+            .detach();
+            cx.on_release(|s: &mut Shell, _| s.save_at_quit()).detach();
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
                 if !window.is_window_active() && s.switcher.take().is_some() {
                     cx.notify();
+                }
+                if window.is_window_active() {
+                    s.window_gained_keyboard(None, window, cx);
                 }
             })
             .detach();
             Shell {
                 catalogue,
+                main_window: Some(window.window_handle()),
                 ..Shell::new(session)
             }
         })
@@ -688,9 +782,11 @@ pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
                 }
             }
             let painted = shell.read(cx).painted.clone();
-            // Closing the last window quits the app.
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            // Closing the main window (or the last window) quits the app: its floating
+            // windows go with it (#388).
+            let main = handle.window_id();
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main || cx.windows().is_empty() {
                     cx.quit();
                 }
             })

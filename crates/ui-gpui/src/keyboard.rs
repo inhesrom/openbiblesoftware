@@ -192,11 +192,9 @@ impl Shell {
             })
     }
 
-    /// The Tab whose view (its header, content or tab) has the keyboard.
+    /// The Tab whose view (its header, content or tab) has the keyboard in `window`.
     pub fn keyboard_tab(&self, window: &Window, cx: &App) -> Option<TabId> {
-        self.map
-            .views
-            .iter()
+        self.tab_views()
             .find(|(_, v)| v.read(cx).has_keyboard(window, cx))
             .map(|(t, _)| *t)
     }
@@ -220,11 +218,23 @@ impl Shell {
         }
     }
 
-    /// A key typed in the window (the root's key-down listener, after the focused control's
-    /// own bindings): the command bound to the key, run on the Tab the keyboard is in (else the
-    /// focused Tab), which becomes the focused one.
+    /// A key typed in the main window: see [`Self::key_down_in`].
     pub(crate) fn key_down(
         &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.key_down_in(None, ev, window, cx);
+    }
+
+    /// A key typed in window `in_window` (none: the main one; the root's key-down listener,
+    /// after the focused control's own bindings): the command bound to the key, run on the Tab
+    /// the keyboard is in, else that window's Tab ([`Self::focus_in`], #388), which becomes the
+    /// focused one.
+    pub(crate) fn key_down_in(
+        &mut self,
+        in_window: Option<obs_engine::WindowId>,
         ev: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -242,7 +252,7 @@ impl Shell {
         }
         let focused = self
             .keyboard_tab(window, cx)
-            .or_else(|| self.session.workspace.focused());
+            .or_else(|| self.focus_in(in_window));
         let needs_tab = params.iter().any(|p| p.name == "tab" && p.required);
         let other_required = params.iter().any(|p| p.required && p.name != "tab");
         if other_required || (needs_tab && focused.is_none()) {
@@ -339,9 +349,17 @@ impl Shell {
 
     /// Put the keyboard on `tab`'s tab in its Panel's tab bar.
     pub(crate) fn keyboard_to_tab(&mut self, tab: TabId, window: &mut Window, cx: &mut App) {
+        // In a floating window, that window does it in its next frame (#388).
+        if self.floating_show(tab, true) {
+            return;
+        }
         if let Some(view) = self.map.views.get(&tab) {
             let button = view.read(cx).tab_button.clone();
             window.focus(&button, cx);
+            // From a floating window, the main window comes to the front for the keys (#388).
+            if !self.windows.docks.is_empty() {
+                window.activate_window();
+            }
         }
     }
 
