@@ -619,7 +619,11 @@ data.
     overflowed, no Bible open) puts the card in the middle of the window.
   - Each target notes where it is laid out (`TourUi::mark`, a canvas of no size, only while the
     tour runs); a Coach mark is placed by the frame before's layout, and a frame is asked for
-    when its target has moved since (`request_animation_frame`).
+    when its target has moved since (`request_animation_frame`). The tour's first frame draws
+    no card (no target has been laid out yet) and asks for the next, so the card never shows
+    in the middle for a frame before going to its target. The card stays inside the window
+    wherever it goes: beside its target only when the whole card fits there, and moved up or
+    down to fit (egui's `constrain`).
   - Esc skips the tour (the root's capture listener, before a Tab's own Esc and any command
     bound to Esc), unless something else takes Esc first: a menu or pop-up (a `gpui-base`
     popover, a Tab header's menu, the + menu, the right-click menu), a Launcher's pane, a text
@@ -629,7 +633,8 @@ data.
   - `tests/tour.rs` ports the six egui `tour_tests.rs` tests under their names; the Esc test
     uses Customize toolbar… where egui's uses the Fonts window (not on GPUI yet). Scenes:
     `first-run-tour-light-2x` (the first launch, beside the gallery's `first-run-tour`) and
-    `tour-link-sets-light-2x`.
+    `tour-link-sets-light-2x`. Also tested: the card inside small windows, and at its target
+    from the tour's first frame.
   - **Intended differences:** the Coach mark follows a moved target one frame later (GPUI lays
     a frame out after building it; egui notes its targets in the same frame); the card is a
     popover wide (egui: at most); the card is an AccessKit `Dialog` (egui's area has no role).

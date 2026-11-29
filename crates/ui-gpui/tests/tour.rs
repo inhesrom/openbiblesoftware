@@ -26,11 +26,21 @@ fn launch(
     cx: &mut TestAppContext,
     session: obs_engine::Session,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    launch_sized(cx, session, WINDOW_WIDTH, WINDOW_HEIGHT)
+}
+
+/// [`launch`] in a window `width` by `height` points.
+fn launch_sized(
+    cx: &mut TestAppContext,
+    session: obs_engine::Session,
+    width: f32,
+    height: f32,
+) -> (AnyWindowHandle, Entity<Shell>) {
     let (handle, shell) = cx.update(|cx| {
         obs_ui_gpui::install(cx);
         let bounds = Bounds {
             origin: point(px(0.), px(0.)),
-            size: size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)),
+            size: size(px(width), px(height)),
         };
         let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
         obs_ui_gpui::open_main_window(session, options, cx).unwrap()
@@ -440,5 +450,59 @@ fn a_coach_mark_whose_target_is_hidden_shows_in_the_middle_of_the_window(cx: &mu
     let c = rect.center();
     let off = ((c.x - middle.x).as_f32().powi(2) + (c.y - middle.y).as_f32().powi(2)).sqrt();
     assert!(off < 2.0, "{rect:?} is not in the middle");
+    close(cx, handle, shell, lab);
+}
+
+/// egui keeps the card inside the window wherever it goes (its constrained Area): in a window
+/// narrower or shorter than the usual one too, beside its target as well as under or over it.
+#[gpui_kit::test]
+fn every_coach_mark_stays_inside_a_small_window(cx: &mut TestAppContext) {
+    for (width, height) in [(640.0, 560.0), (900.0, 420.0), (520.0, 720.0)] {
+        let (session, lab) = support::session(&format!("tour-small-{width}x{height}"));
+        let (handle, shell) = launch_sized(cx, session, width, height);
+        let window = Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(width), px(height)),
+        };
+        for s in TOUR_STEPS.iter() {
+            settle(cx, handle);
+            let (_, rect) = card(cx, &shell);
+            assert!(
+                rect.left() >= window.left() - px(0.5)
+                    && rect.top() >= window.top() - px(0.5)
+                    && rect.right() <= window.right() + px(0.5)
+                    && rect.bottom() <= window.bottom() + px(0.5),
+                "{width}x{height}, {}: the card {rect:?} leaves the window",
+                s.title
+            );
+            run(cx, &shell, "tour.next", json!({}));
+        }
+        close(cx, handle, shell, lab);
+    }
+}
+
+/// The card never shows in the middle of the window for a frame when the tour starts: the
+/// frame before drew no targets, so its first frame draws no card and asks for the next, which
+/// draws it at its target.
+#[gpui_kit::test]
+fn the_card_shows_at_its_target_from_its_first_frame(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "tour-first-frame");
+    run(cx, &shell, "tour.skip", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).coach_mark_drawn()).is_none());
+    run(cx, &shell, "help.tour", json!({}));
+    // Each frame from the tour's start (one may already have been drawn for the command).
+    for frame in 0..3 {
+        let drawn = cx.update(|cx| shell.read(cx).coach_mark_drawn());
+        assert!(
+            !matches!(drawn, Some((None, _))),
+            "frame {frame} drew the card in the middle: {drawn:?}"
+        );
+        cx.update_window(handle, |_, window, cx| window.frame(cx))
+            .unwrap();
+    }
+    settle(cx, handle);
+    let (target, _) = card(cx, &shell);
+    assert_eq!(target, Some(target_now(cx, &shell)));
     close(cx, handle, shell, lab);
 }

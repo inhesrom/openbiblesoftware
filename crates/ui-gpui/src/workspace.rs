@@ -399,8 +399,9 @@ pub fn tab_content(
     // The tour's Word Study Coach mark points at a Bible's text, the focused one's first (#218).
     let word_study = match &t.kind {
         TabKind::Resource(id)
-            if (shell.session().library.get(id))
-                .is_some_and(|e| e.manifest.resource_type == ResourceType::Bible) =>
+            if shell.tour_ui.running()
+                && (shell.session().library.get(id))
+                    .is_some_and(|e| e.manifest.resource_type == ResourceType::Bible) =>
         {
             let focused = shell.session().workspace.focused() == Some(tab);
             (shell.tour_ui).mark(Spot::Target(TourTarget::WordStudy, focused))

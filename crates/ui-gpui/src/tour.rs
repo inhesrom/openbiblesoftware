@@ -89,6 +89,8 @@ impl Noted {
 pub struct TourUi {
     /// The tour is running in this frame: the targets note where they are laid out.
     running: bool,
+    /// It was running in the frame before, so `last` holds where its targets were.
+    was_running: bool,
     /// Where the targets are laid out in this frame, noted as it is laid out.
     noted: Rc<RefCell<Noted>>,
     /// Where they were laid out in the frame before, which places this frame's Coach mark.
@@ -102,12 +104,18 @@ pub struct TourUi {
 impl TourUi {
     /// A new frame: the targets note where they are laid out again, while the tour runs.
     pub(crate) fn begin_frame(&mut self, running: bool) {
+        self.was_running = self.running;
         self.running = running;
         self.last = self.noted.take();
         if !running {
             self.pointed = None;
             self.card_at.set(None);
         }
+    }
+
+    /// The tour runs in this frame: its targets are noted.
+    pub(crate) fn running(&self) -> bool {
+        self.running
     }
 
     /// An element that notes where its parent is laid out as `spot`, while the tour runs.
@@ -144,11 +152,17 @@ enum Placement {
     Middle(Point<Pixels>),
 }
 
-/// Where a Coach mark's card, `width` wide, goes beside `target` in `screen` (the egui
-/// `place`): under it when there is room, else above it, else to its right, else in the middle
-/// of the window. Under or over it, the card stays inside the window (egui's `constrain`).
-fn place(target: Bounds<Pixels>, screen: Bounds<Pixels>, width: f32, look: &Look) -> Placement {
-    let popover = look.pt(size::POPOVER);
+/// Where a Coach mark's card, `width` wide and (as last laid out) `height` tall, goes beside
+/// `target` in `screen` (the egui `place`): under it when there is room, else above it, else to
+/// its right, else in the middle of the window. Wherever it goes, the whole card stays inside
+/// the window (egui's `constrain`).
+fn place(
+    target: Bounds<Pixels>,
+    screen: Bounds<Pixels>,
+    width: f32,
+    height: f32,
+    look: &Look,
+) -> Placement {
     let room = 2.0 * look.pt(size::POPOVER_ROOM);
     let gap = look.pt(space::L);
     let x = target
@@ -157,12 +171,18 @@ fn place(target: Bounds<Pixels>, screen: Bounds<Pixels>, width: f32, look: &Look
         .as_f32()
         .max(screen.left().as_f32() + width / 2.0)
         .min(screen.right().as_f32() - width / 2.0);
+    let (top, bottom) = (screen.top().as_f32(), screen.bottom().as_f32());
+    // A point the card hangs from, `above` and `below` it, kept so the card is inside.
+    let fit = |y: f32, above: f32, below: f32| y.min(bottom - below).max(top + above);
     if (screen.bottom() - target.bottom()).as_f32() >= room {
-        Placement::Below(point(px(x), target.bottom() + px(gap)))
+        let y = fit((target.bottom() + px(gap)).as_f32(), 0.0, height);
+        Placement::Below(point(px(x), px(y)))
     } else if (target.top() - screen.top()).as_f32() >= room {
-        Placement::Above(point(px(x), target.top() - px(gap)))
-    } else if (screen.right() - target.right()).as_f32() >= popover + gap {
-        Placement::Beside(point(target.right() + px(gap), target.center().y))
+        let y = fit((target.top() - px(gap)).as_f32(), height, 0.0);
+        Placement::Above(point(px(x), px(y)))
+    } else if (screen.right() - target.right()).as_f32() >= width + gap {
+        let y = fit(target.center().y.as_f32(), height / 2.0, height / 2.0);
+        Placement::Beside(point(target.right() + px(gap), px(y)))
     } else {
         Placement::Middle(screen.center())
     }
@@ -247,6 +267,21 @@ impl Shell {
             self.tour_ui.pointed = None;
             return Vec::new();
         };
+        // The tour has just started: no target has been laid out yet, so the card would show
+        // in the middle for a frame before going to its target. Draw it from the next frame,
+        // which this asks for.
+        if !self.tour_ui.was_running {
+            self.tour_ui.pointed = None;
+            return vec![
+                canvas(
+                    |_, window, _| window.request_animation_frame(),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size(px(0.0))
+                .into_any_element(),
+            ];
+        }
         let ch = look.chrome;
         let screen = Bounds {
             origin: point(px(0.0), px(0.0)),
@@ -337,7 +372,14 @@ impl Shell {
             )
             .test_support();
         let placement = match target {
-            Some(t) => place(t, screen, width, look),
+            Some(t) => {
+                let height = self
+                    .tour_ui
+                    .card_at
+                    .get()
+                    .map_or(0.0, |b| b.size.height.as_f32());
+                place(t, screen, width, height, look)
+            }
             None => Placement::Middle(screen.center()),
         };
         // A point the card hangs from: a box of no size there, the card aligned in it.
@@ -375,5 +417,69 @@ impl Shell {
             .into_any_element(),
         );
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::size;
+
+    /// The card's bounds for `placement`, `width` by `height`, as `coach_mark` hangs it.
+    fn card(placement: Placement, width: f32, height: f32) -> Bounds<Pixels> {
+        let (x, y) = match placement {
+            Placement::Below(at) => (at.x.as_f32() - width / 2.0, at.y.as_f32()),
+            Placement::Above(at) => (at.x.as_f32() - width / 2.0, at.y.as_f32() - height),
+            Placement::Beside(at) => (at.x.as_f32(), at.y.as_f32() - height / 2.0),
+            Placement::Middle(at) => (at.x.as_f32() - width / 2.0, at.y.as_f32() - height / 2.0),
+        };
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(width), px(height)),
+        }
+    }
+
+    fn inside(card: Bounds<Pixels>, screen: Bounds<Pixels>) -> bool {
+        card.left() >= screen.left()
+            && card.top() >= screen.top()
+            && card.right() <= screen.right()
+            && card.bottom() <= screen.bottom()
+    }
+
+    fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: point(px(x), px(y)),
+            size: size(px(w), px(h)),
+        }
+    }
+
+    /// To the target's right only when the whole card fits there (egui's `constrain`): a gap
+    /// as wide as a popover but narrower than the card puts it in the middle.
+    #[test]
+    fn beside_its_target_only_when_the_whole_card_fits() {
+        let look = Look::default();
+        let screen = bounds(0.0, 0.0, 1000.0, 500.0);
+        let (width, height) = (400.0, 200.0);
+        let target = bounds(0.0, 50.0, 600.0, 430.0);
+        let placement = place(target, screen, width, height, &look);
+        assert!(
+            inside(card(placement, width, height), screen),
+            "{placement:?}"
+        );
+    }
+
+    /// Beside a target near the window's top, the card is moved down to stay inside it.
+    #[test]
+    fn beside_its_target_the_card_stays_inside_the_window_vertically() {
+        let look = Look::default();
+        let screen = bounds(0.0, 0.0, 1200.0, 400.0);
+        let (width, height) = (380.0, 300.0);
+        let target = bounds(0.0, 50.0, 500.0, 120.0);
+        let placement = place(target, screen, width, height, &look);
+        assert!(matches!(placement, Placement::Beside(_)), "{placement:?}");
+        assert!(
+            inside(card(placement, width, height), screen),
+            "{placement:?}"
+        );
     }
 }
