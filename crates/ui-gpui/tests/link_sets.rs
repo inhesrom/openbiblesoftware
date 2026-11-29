@@ -541,7 +541,11 @@ fn header_menus_take_the_keyboard_and_close_on_esc_or_a_click_away(cx: &mut Test
     assert_eq!(focused(cx, handle, "Not linked"), Some(true));
     press(cx, handle, "escape");
     assert_eq!(count(cx, handle, "Not linked"), 0);
-    assert_eq!(link_of(cx, &shell, hn), Some('A'), "Esc changed the Link set");
+    assert_eq!(
+        link_of(cx, &shell, hn),
+        Some('A'),
+        "Esc changed the Link set"
+    );
     // A click outside it closes it.
     cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
         .unwrap();
@@ -553,14 +557,22 @@ fn header_menus_take_the_keyboard_and_close_on_esc_or_a_click_away(cx: &mut Test
         window.pointer_up(away, cx);
     })
     .unwrap();
-    assert_eq!(count(cx, handle, "Not linked"), 0, "a click away left it open");
+    assert_eq!(
+        count(cx, handle, "Not linked"),
+        0,
+        "a click away left it open"
+    );
     // A second click on the chip closes it.
     cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
         .unwrap();
     assert_eq!(count(cx, handle, "Not linked"), 1);
     cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
         .unwrap();
-    assert_eq!(count(cx, handle, "Not linked"), 0, "the chip did not close it");
+    assert_eq!(
+        count(cx, handle, "Not linked"),
+        0,
+        "the chip did not close it"
+    );
     // ⋯ too.
     let more = format!("More for {name}");
     cx.update_window(handle, |_, window, cx| window.click_label(&more, cx))

@@ -275,7 +275,10 @@ impl Render for Shell {
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
         // After the dock, so its prepaint sees where this frame lays every Panel out.
-        let motion = self.catalogue.is_none().then(|| self.panel_motion_layer(&look));
+        let motion = self
+            .catalogue
+            .is_none()
+            .then(|| self.panel_motion_layer(&look));
         // With nothing else focused, the window itself has the keyboard, so its shortcuts
         // still run (as in egui, where keys reach the app wherever focus is).
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();

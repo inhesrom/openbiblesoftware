@@ -772,7 +772,9 @@ impl TabView {
     /// A key in the open menu: Esc closes it, Up and Down move between its items.
     fn menu_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let n = self.menu_len.min(self.menu_items.len());
-        let at = self.menu_items[..n].iter().position(|f| f.is_focused(window));
+        let at = self.menu_items[..n]
+            .iter()
+            .position(|f| f.is_focused(window));
         let next = match (ev.keystroke.key.as_str(), at) {
             ("escape", _) => {
                 self.close_menu(window, cx);
@@ -1072,13 +1074,15 @@ impl TabView {
                         .track_focus(&focus)
                         .aria_selected(chosen)
                         .when(chosen, |b| b.bg(rgba(look.chrome.selection)))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.close_menu(window, cx);
-                            if !chosen {
-                                let params = json!({ "tab": tab.0, "id": id });
-                                this.run_focused(cx, "tab.parallel", params);
-                            }
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.close_menu(window, cx);
+                                if !chosen {
+                                    let params = json!({ "tab": tab.0, "id": id });
+                                    this.run_focused(cx, "tab.parallel", params);
+                                }
+                            },
+                        )),
                     );
                 }
                 m
@@ -1452,8 +1456,8 @@ fn lerp(a: Pixels, b: Pixels, t: f32) -> Pixels {
 /// What a settling Panel draws at `now`: its outline (eased from its old bounds to its new
 /// ones) or, for a new Panel, its cover, whether it is new, and the alpha it fades to.
 fn settling_shape(s: &Settling, now: Instant) -> (Bounds<Pixels>, bool, f32) {
-    let t = (now.duration_since(s.start).as_secs_f64() / tokens::motion::PANEL).clamp(0.0, 1.0)
-        as f32;
+    let t =
+        (now.duration_since(s.start).as_secs_f64() / tokens::motion::PANEL).clamp(0.0, 1.0) as f32;
     let e = obs_reading::reading_tokens::motion::ease_out(t);
     let outline = Bounds::from_corners(
         gpui_kit::point(
@@ -1499,9 +1503,8 @@ impl Shell {
                     st.settling.extend(changes);
                 }
                 let duration = std::time::Duration::from_secs_f64(tokens::motion::PANEL);
-                st.settling.retain(|p, s| {
-                    rects.contains_key(p) && now.duration_since(s.start) < duration
-                });
+                st.settling
+                    .retain(|p, s| rects.contains_key(p) && now.duration_since(s.start) < duration);
                 st.last = rects;
                 if !st.settling.is_empty() {
                     window.request_animation_frame();
@@ -1955,7 +1958,9 @@ impl Shell {
             if let Some(at) = *at
                 && !moved
                 && !following
-                && ws.tab(*tab).is_some_and(|t| t.history.current() != Some(at))
+                && ws
+                    .tab(*tab)
+                    .is_some_and(|t| t.history.current() != Some(at))
             {
                 ws.scrolled(*tab, at);
             }
