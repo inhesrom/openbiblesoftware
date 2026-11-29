@@ -538,17 +538,9 @@ pub mod mark {
 
 /// The Note margin (#210): Note cards in a column beside the reading pane's text.
 pub mod note_margin {
-    /// The margin's width: this share of the Reading column's own width, between its
-    /// narrowest and widest, in points.
-    pub const SHARE: f32 = 0.4;
-    pub const CARD_MIN: f32 = 170.0;
-    pub const CARD_MAX: f32 = 340.0;
-    /// Between the text column and the margin; leader lines run in it.
-    pub const GUTTER: f32 = 22.0;
-    /// The narrowest text column a margin leaves, in ems of the Text size.
-    pub const MIN_TEXT_EMS: f32 = 16.0;
-    /// Between stacked cards.
-    pub const CARD_GAP: f32 = super::space::S;
+    /// The margin's layout: its share and widths, the gutter, the text it leaves and the gap
+    /// between cards ([`obs_reading::reading_tokens::note_margin`]).
+    pub use obs_reading::reading_tokens::note_margin::*;
     /// A card starts this far above its Note marker's top, so its first row sits on the line.
     pub const LIFT: f32 = super::space::S;
     /// A card's height until it is drawn: its header and frame, and each row of text.

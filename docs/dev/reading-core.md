@@ -17,8 +17,9 @@ eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` 
 | `marks` | `Mark`, `MarkKind`, `marks_for`, `HighlightLooks`: Annotations over document positions |
 | `interlinear` | `InterlinearSource`: what the lines under each Tagged word read |
 | `workers` | `LayoutClient`, `SnippetCache`, `lay_out`: layout off the UI thread |
+| `note_margin` | `split` (`MarginSplit`), `stack`, `fit`: the Note margin's text and card columns and where each card goes (#210) |
 | `palette` | `TonePalette` over `Rgb`: the six Page tone constants, `derive`, `check`, `contrast`, `text_on`, `paint` (→ `StylePaint`), `color`, `overlays`, `inks` (ADR 0012) |
-| `reading_tokens` | The design tokens these modules measure with: `space`, `motion`, `size::TEXT_MIN`, `mark::FOOTNOTE_BOX` (ADR 0015) |
+| `reading_tokens` | The design tokens these modules measure with: `space`, `motion`, `size::TEXT_MIN`, `mark::FOOTNOTE_BOX`, `note_margin` (ADR 0015) |
 
 The feature `test-support` turns on the layout workers' hold and release hooks
 (`ReadingView::hold_layouts`, `release_layouts`, `worker_layouts`) for tests in dependent

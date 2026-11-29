@@ -1,6 +1,6 @@
 //! The design tokens the reading core measures with (#221, ADR 0015): the spacing scale, the
-//! motion durations and easings, and the few sizes and reading-page marks the reading view
-//! uses. `obs_ui_egui::tokens` re-exports each of them alongside the chrome's own tokens, so
+//! motion durations and easings, the few sizes and reading-page marks the reading view uses,
+//! and the Note margin's layout. `obs_ui_egui::tokens` re-exports each of them alongside the chrome's own tokens, so
 //! there is still one place each value is written down; a test (`design_tokens_tests.rs` in
 //! `obs-ui-egui`) fails on a spacing or size literal anywhere else in this crate too.
 
@@ -125,4 +125,19 @@ pub mod motion {
 pub mod mark {
     /// A Footnote marker's box: the upper share of its line, where the raised glyph sits.
     pub const FOOTNOTE_BOX: f32 = 0.6;
+}
+
+/// The Note margin (#210): Note cards in a column beside the reading pane's text.
+pub mod note_margin {
+    /// The margin's width: this share of the Reading column's own width, between its
+    /// narrowest and widest, in points.
+    pub const SHARE: f32 = 0.4;
+    pub const CARD_MIN: f32 = 170.0;
+    pub const CARD_MAX: f32 = 340.0;
+    /// Between the text column and the margin; leader lines run in it.
+    pub const GUTTER: f32 = 22.0;
+    /// The narrowest text column a margin leaves, in ems of the Text size.
+    pub const MIN_TEXT_EMS: f32 = 16.0;
+    /// Between stacked cards.
+    pub const CARD_GAP: f32 = super::space::S;
 }
