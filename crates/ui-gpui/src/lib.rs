@@ -23,11 +23,15 @@ use serde_json::Value;
 
 pub mod catalogue;
 pub mod components;
+pub mod context_menu;
+pub mod find;
 pub mod icons;
 pub mod keyboard;
 pub mod reading;
+pub mod references;
 pub mod theme;
 pub mod tokens;
+pub mod word_info;
 pub mod workspace;
 
 /// Window title until the product is named (the egui app's `APP_TITLE`).
@@ -125,6 +129,20 @@ pub struct Shell {
     /// `OBS_GPUI_SAVE_SESSION=1`: while egui ships, the GPUI app reads the egui app's Last
     /// session but does not overwrite it (docs/dev/ui-gpui.md).
     save_session: bool,
+    /// The Tagged word the pointer rests on, for Word Info's dwell (#381).
+    dwell: Option<word_info::Dwell>,
+    /// The right-click menu, while it is open (#381).
+    context_menu: Option<context_menu::ContextMenu>,
+    /// The preview of the Scripture reference under the pointer (#381).
+    reference_preview: Option<references::ReferencePreview>,
+    /// The ★ Bible's Verse map and books, kept between previews.
+    preview_cache: obs_engine::cross_references::BiblePreviewCache,
+    /// The previews' text, laid out by the layout workers (ADR 0004: never on the UI thread
+    /// outside a frame's budget).
+    snippets: obs_reading::SnippetCache,
+    /// Where the keyboard goes back to in the next frame: the pane a closed menu was opened
+    /// on.
+    focus_after: Option<gpui_kit::FocusHandle>,
 }
 
 impl Shell {
@@ -148,6 +166,12 @@ impl Shell {
             plus_menu: None,
             layout_prompt: None,
             save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
+            dwell: None,
+            context_menu: None,
+            reference_preview: None,
+            preview_cache: Default::default(),
+            snippets: Default::default(),
+            focus_after: None,
         }
     }
 
@@ -266,11 +290,15 @@ impl Render for Shell {
         let painted = self.painted.clone();
         let look = self.look(window, cx);
         let ch = look.chrome;
+        if let Some(focus) = self.focus_after.take() {
+            window.focus(&focus, cx);
+        }
         if self.catalogue.is_none() {
             self.ensure_dock(window, cx);
             self.apply_effects(window, cx);
         }
-        let overlays = self.overlays(&look, window, cx);
+        // What the pointer did in the panes (the reference preview, the right-click menu) is
+        // taken before the overlays are built, so they show it in this frame.
         self.sync_panes(&look, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
@@ -285,12 +313,14 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&focus, cx);
         }
+        let overlays = self.overlays(&look, window, cx);
         div()
             .track_focus(&focus)
             .relative()
             .size_full()
-            // Shortcuts and keyboard navigation (#215, #386), after the focused control's own
-            // key bindings.
+            // The Tab switcher's Esc, before any control's own keys; then shortcuts and
+            // keyboard navigation (#215, #386), after the focused control's own key bindings.
+            .capture_key_down(cx.listener(|s, ev, _, cx| s.capture_key_down(ev, cx)))
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
             .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
             .flex()

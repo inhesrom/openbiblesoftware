@@ -270,6 +270,85 @@ fn ctrl_tab_shows_the_tab_switcher_while_ctrl_is_held_and_letting_go_shows_the_p
     close(cx, handle, shell, lab);
 }
 
+/// Esc with Ctrl held closes the Tab switcher and leaves things as they were, also while Word
+/// Info is pinned or the Find bar is open and the keyboard is in the reading pane: the Tab's own
+/// Esc (unpin, close Find, #381) does not take it first.
+#[gpui_kit::test]
+fn esc_closes_the_tab_switcher_before_the_tab_takes_it(cx: &mut TestAppContext) {
+    // Word Info pinned, keyboard in the pane; the Find bar open, keyboard in the pane; the Find
+    // bar open, keyboard in its field (its row's own Esc).
+    for (case, find, in_field) in [
+        ("pinned", false, false),
+        ("find, pane", true, false),
+        ("find, field", true, true),
+    ] {
+        let (handle, shell, lab) = open(cx, &format!("keys-switcher-esc-{find}-{in_field}"));
+        let (_, tabs) = two_panels(cx, handle, &shell);
+        // A reading Tab on show in the Panel of five: the BSB, opened last in KJV's Panel.
+        cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tabs[0])));
+        let bsb = tab_of(run(cx, &shell, "resource.open", json!({ "id": "bsb" })));
+        settle(cx, handle);
+        if find {
+            // The bar opens with the keyboard in its field.
+            run(cx, &shell, "tab.find", json!({ "tab": bsb.0 }));
+        } else {
+            cx.update(|cx| shell.update(cx, |s, _| s.session_mut().word_info.pinned = true));
+        }
+        settle(cx, handle);
+        let pane = cx.update(|cx| shell.read(cx).pane(bsb).expect("the BSB's pane").clone());
+        if !in_field {
+            cx.update_window(handle, |_, window, cx| {
+                let focus = pane.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+                window.frame(cx);
+            })
+            .unwrap();
+        }
+        // What the Tab's own Esc would undo, and where the keyboard is.
+        let state = |cx: &mut TestAppContext| {
+            cx.update_window(handle, |_, window, cx| {
+                let p = pane.read(cx);
+                let view = shell.read(cx).dock_map().views[&bsb].read(cx);
+                (
+                    p.find().is_some(),
+                    shell.read(cx).session().word_info.pinned,
+                    p.focus_handle().is_focused(window),
+                    view.has_keyboard(window, cx),
+                )
+            })
+            .unwrap()
+        };
+        let set = state(cx);
+        assert_eq!(
+            set,
+            (find, !find, !in_field, true),
+            "{case}: (find open, pinned, pane has the keyboard, Tab has it)"
+        );
+        let before = focused_tab(cx, &shell);
+        modifiers(cx, handle, ctrl());
+        press(cx, handle, "ctrl-tab");
+        assert!(
+            cx.update(|cx| shell.read(cx).tab_switcher().is_some()),
+            "{case}"
+        );
+        press(cx, handle, "ctrl-escape");
+        modifiers(cx, handle, Modifiers::default());
+        settle(cx, handle);
+        assert!(
+            cx.update(|cx| shell.read(cx).tab_switcher().is_none()),
+            "{case}"
+        );
+        assert_eq!(focused_tab(cx, &shell), before, "{case}");
+        let after = state(cx);
+        assert_eq!(
+            (after.0, after.1),
+            (set.0, set.1),
+            "{case}: Esc left the rest as it was"
+        );
+        close(cx, handle, shell, lab);
+    }
+}
+
 /// Port of keyboard_navigation_tests
 /// `on_macos_the_control_key_runs_ctrl_tab_since_cmd_tab_switches_apps`: on macOS Ctrl is Cmd,
 /// but the Control key still runs Ctrl+Tab (the Tab switcher's key), since Cmd+Tab switches

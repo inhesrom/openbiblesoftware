@@ -201,21 +201,26 @@ impl Shell {
             .map(|(t, _)| *t)
     }
 
+    /// Esc while the Tab switcher is up (the root's capture listener, before any control's own
+    /// key handling): it closes the switcher and leaves things as they were, so the Tab's own
+    /// Esc (unpin Word Info, close the Find bar) does not take it first.
+    pub(crate) fn capture_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        if self.switcher.is_some() && ev.keystroke.key == "escape" {
+            self.switcher = None;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
     /// A key typed in the window (the root's key-down listener, after the focused control's
-    /// own bindings): the Tab switcher's Esc, else the command bound to the key, run on the
-    /// Tab the keyboard is in (else the focused Tab), which becomes the focused one.
+    /// own bindings): the command bound to the key, run on the Tab the keyboard is in (else the
+    /// focused Tab), which becomes the focused one.
     pub(crate) fn key_down(
         &mut self,
         ev: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.switcher.is_some() && ev.keystroke.key == "escape" {
-            self.switcher = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         let mac = cx.platform_info().is_mac();
         let Some(key) = shortcut_of(&ev.keystroke, mac) else {
             return;

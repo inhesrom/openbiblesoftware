@@ -114,9 +114,14 @@ fn run() {
 mod rendering {
     use std::sync::Arc;
 
-    use gpui_kit::{AnyWindowHandle, Bounds, Entity, HeadlessAppContext, point, px, size};
+    use gpui_kit::{
+        AnyWindowHandle, Bounds, Entity, HeadlessAppContext, InputEvent as _, Modifiers,
+        MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, point, px, size,
+    };
     use image::RgbaImage;
     use obs_ui_gpui::Shell;
+    use obs_ui_gpui::find::FindStatus;
+    use obs_ui_gpui::reading::ReadingPane;
     use serde_json::json;
 
     use crate::support::{self, Driver as _};
@@ -192,13 +197,236 @@ mod rendering {
         ),
     ];
 
+    /// What is done to a settled reading window before a #381 surface is captured: the window,
+    /// the Shell and each Tab's pane.
+    type After =
+        fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>, &[Entity<ReadingPane>]);
+
+    /// A #381 surface: golden name, each Panel's Resource and reference, and what is done
+    /// once their layouts settle.
+    type Surface = (&'static str, &'static [(&'static str, &'static str)], After);
+
+    /// The reading surfaces of #381 drawn.
+    const SURFACES: [Surface; 3] = [
+        (
+            "reading-find-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            find_light,
+        ),
+        (
+            "reading-selection-menu-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            select_and_right_click,
+        ),
+        (
+            "reading-reference-preview-light-2x",
+            &[("refs-test", "John 1:1")],
+            hover_reference,
+        ),
+    ];
+
+    /// Where the `nth` (from 0) `word` of `pane`'s text is drawn: the middle of its first
+    /// cluster, in window points.
+    fn word_spot(
+        cx: &mut HeadlessAppContext,
+        pane: &Entity<ReadingPane>,
+        word: &str,
+        nth: usize,
+    ) -> Point<Pixels> {
+        let (left, right) = word_edges(cx, pane, word, nth);
+        point((left.x + right.x) / 2.0, left.y)
+    }
+
+    /// Just inside the left and right edges of the `nth` (from 0) `word` of `pane`'s text, on its
+    /// line's middle, in window points.
+    fn word_edges(
+        cx: &mut HeadlessAppContext,
+        pane: &Entity<ReadingPane>,
+        word: &str,
+        nth: usize,
+    ) -> (Point<Pixels>, Point<Pixels>) {
+        cx.update(|cx| {
+            let p = pane.read(cx);
+            let view = p.view();
+            let (unit, range) = view
+                .doc
+                .units
+                .iter()
+                .enumerate()
+                .flat_map(|(u, unit)| {
+                    unit.text
+                        .match_indices(word)
+                        .map(move |(b, w)| (u, b..b + w.len()))
+                        .collect::<Vec<_>>()
+                })
+                .nth(nth)
+                .unwrap_or_else(|| panic!("no {word:?} #{nth}"));
+            let [ox, oy] = view.text_origin;
+            let height = f32::from(p.bounds().size.height);
+            for (index, top, laid) in view.laid_in_view(height) {
+                if view.doc.blocks[index].unit != unit {
+                    continue;
+                }
+                for line in &laid.lines {
+                    let mut span: Option<(f32, f32)> = None;
+                    for item in &line.items {
+                        for (bytes, x0, x1) in item.clusters() {
+                            if let Some(obs_layout::UnitPos::Text(b)) = laid.to_unit(bytes.start)
+                                && range.contains(&b)
+                            {
+                                let (l, r) = span.unwrap_or((x0, x1));
+                                span = Some((l.min(x0), r.max(x1)));
+                            }
+                        }
+                    }
+                    if let Some((l, r)) = span {
+                        let y = px(oy + top + (line.top + line.bottom) / 2.0);
+                        return (point(px(ox + l + 1.0), y), point(px(ox + r - 1.0), y));
+                    }
+                }
+            }
+            panic!("{word:?} is not laid out in view");
+        })
+    }
+
+    /// Frames, with time for the workers between them, until `done`.
+    fn frames_until(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        mut done: impl FnMut(&mut HeadlessAppContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the surface never settled");
+    }
+
+    /// The Find bar over Genesis 1 with "light" found, the first match current, as Ctrl+F
+    /// opens it: the keyboard in its field, its text selected.
+    fn find_light(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        _: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let pane = panes[0].clone();
+        cx.update(|cx| {
+            pane.update(cx, |p, cx| {
+                p.open_find(Some("light".into()));
+                cx.notify();
+            })
+        });
+        frames_until(cx, handle, |cx| {
+            cx.update(|cx| {
+                matches!(
+                    pane.read(cx).find().map(|b| b.status()),
+                    Some(FindStatus::Found {
+                        current: Some(_),
+                        ..
+                    })
+                )
+            })
+        });
+        // One more frame, so the bar draws the count the pane settled on.
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// "God created the heaven" in Genesis 1:1 dragged over, then the right-click menu opened
+    /// on it.
+    fn select_and_right_click(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        _: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let from = word_edges(cx, &panes[0], "God", 0).0;
+        let to = word_edges(cx, &panes[0], "heaven", 0).1;
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(from, cx);
+            window.pointer_down(from, cx);
+            for k in 1..=8 {
+                let t = k as f32 / 8.0;
+                window.dispatch_event(
+                    MouseMoveEvent {
+                        position: point(from.x + (to.x - from.x) * t, from.y),
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+            }
+            window.pointer_up(to, cx);
+            let at = point(from.x + (to.x - from.x) / 2.0, from.y);
+            let modifiers = Modifiers::default();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Right,
+                    position: at,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Right,
+                    position: at,
+                    modifiers,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// The pointer resting on the Commentary's "Genesis 1:1": the preview of the ★ Bible's
+    /// text, once the workers have laid it out.
+    fn hover_reference(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        _: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let at = word_spot(cx, &panes[0], "Genesis", 0);
+        cx.update_window(handle, |_, window, cx| window.pointer_move(at, cx))
+            .unwrap_or_else(|e| panic!("{e}"));
+        frames_until(cx, handle, |_| {
+            obs_ui_gpui::reading::observed::snippets()
+                .iter()
+                .any(|t| t.starts_with("In the beginning God created"))
+        });
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
     /// A fresh context and window in the Light look showing each of `panels`' Resources at its
     /// reference in a Resource Tab, each Tab in its own Panel at the right of the one before;
     /// their layouts settled; one capture.
     fn shoot_reading(panels: &[(&str, &str)]) -> RgbaImage {
+        shoot_surface(panels, None)
+    }
+
+    /// [`shoot_reading`], with `after` done once the layouts settle, before the capture.
+    fn shoot_surface(panels: &[(&str, &str)], after: Option<After>) -> RgbaImage {
         let mut cx = context();
         let (mut session, lab) = support::session(&format!("render-reading-{}", panels.len()));
-        for r in [support::hebrew_genesis_1(), support::greek_john_1()] {
+        let mut extra = vec![support::hebrew_genesis_1(), support::greek_john_1()];
+        if after.is_some() {
+            extra.push(support::commentary_citing_genesis_1_1());
+        }
+        for r in extra {
             support::add_resource(&mut session, &lab, &r);
         }
         let (handle, shell) = cx
@@ -256,6 +484,9 @@ mod rendering {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if let Some(after) = after {
+            after(&mut cx, handle, &shell, &panes);
         }
         let image = frame(&mut cx, handle);
         drop(panes);
@@ -518,6 +749,25 @@ mod rendering {
             if !support::not_blank(first) {
                 failures.push(format!("{name}: the frame is blank"));
             }
+            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
+            if !identical {
+                failures.push(format!("{name}: the three captures differ"));
+            }
+            println!(
+                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
+                first.width(),
+                first.height()
+            );
+            if GOLDENS && let Some(failure) = check_golden(name, first) {
+                failures.push(failure);
+            }
+        }
+        // Selection and its menu, Find and the reference preview (#381).
+        for (name, panels, after) in SURFACES {
+            let shots: Vec<RgbaImage> =
+                (0..3).map(|_| shoot_surface(panels, Some(after))).collect();
+            let first = &shots[0];
+            save(first, &support::frame_dir().join(format!("{name}.png")));
             let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
             if !identical {
                 failures.push(format!("{name}: the three captures differ"));

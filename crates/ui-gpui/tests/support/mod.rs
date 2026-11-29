@@ -8,6 +8,8 @@
 
 #![allow(dead_code)] // Each test binary uses part of it.
 
+pub mod pane;
+
 use std::path::{Path, PathBuf};
 
 use obs_engine::{JobMode, Library, Session};
@@ -611,4 +613,248 @@ impl Driver for Window {
             self.frame(cx);
         }
     }
+}
+
+/// The egui `find_tests.rs`' English Bible: one book's `verses` (chapter, verse, text), one
+/// paragraph per five verses and at each chapter's end.
+pub fn english_bible(
+    id: &str,
+    title: &str,
+    abbrev: &str,
+    book: Book,
+    verses: &[(u16, u16, String)],
+) -> obs_model::Resource {
+    use obs_model::{
+        KeyScheme, Manifest, ParaStyle, ResourceBuilder, ResourceType, SpanKind, TextAccumulator,
+        UnitId, UnitKind,
+    };
+    let mut m = Manifest::new(id, title, abbrev, ResourceType::Bible, "en");
+    m.key_schemes = vec![KeyScheme::Passage];
+    m.license = "LicenseRef-PD".into();
+    let mut b = ResourceBuilder::new(m);
+    let unit = UnitId::book(book);
+    let mut t = TextAccumulator::new();
+    let mut spans = Vec::new();
+    let mut paras = Vec::new();
+    let mut para_start = t.pos();
+    for (k, (chapter, v, text)) in verses.iter().enumerate() {
+        if t.pos() > para_start {
+            t.push(" ");
+        }
+        let r = t.push(text);
+        spans.push((r.clone(), Verse::new(book, *chapter, *v)));
+        let chapter_ends = verses.get(k + 1).is_none_or(|(c, _, _)| c != chapter);
+        if v % 5 == 0 || chapter_ends {
+            paras.push(para_start..r.end);
+            t.push("\n");
+            para_start = t.pos();
+        }
+    }
+    b.add_unit(
+        unit.clone(),
+        UnitKind::BibleBook,
+        Some(book.name().into()),
+        t.into_string(),
+    );
+    for p in paras {
+        b.add_span(
+            &unit,
+            p,
+            SpanKind::Para {
+                style: ParaStyle::Prose,
+            },
+        );
+    }
+    for (r, v) in spans {
+        b.add_verse(&unit, r, v, v.verse);
+    }
+    b.build().unwrap()
+}
+
+/// Verses of John (KJV, public domain) where "love" is (the egui `find_tests.rs`' `JOHN_LOVE`).
+pub const JOHN_LOVE: &[(u16, u16, &str)] = &[
+    (
+        3,
+        16,
+        "For God so loved the world, that he gave his only begotten Son, that whosoever \
+         believeth in him should not perish, but have everlasting life.",
+    ),
+    (
+        3,
+        19,
+        "And this is the condemnation, that light is come into the world, and men loved \
+         darkness rather than light, because their deeds were evil.",
+    ),
+    (
+        3,
+        35,
+        "The Father loveth the Son, and hath given all things into his hand.",
+    ),
+    (
+        13,
+        34,
+        "A new commandment I give unto you, That ye love one another; as I have loved you, \
+         that ye also love one another.",
+    ),
+    (
+        13,
+        35,
+        "By this shall all men know that ye are my disciples, if ye have love one to another.",
+    ),
+    (14, 15, "If ye love me, keep my commandments."),
+    (
+        15,
+        9,
+        "As the Father hath loved me, so have I loved you: continue ye in my love.",
+    ),
+    (
+        15,
+        13,
+        "Greater love hath no man than this, that a man lay down his life for his friends.",
+    ),
+    (
+        21,
+        15,
+        "So when they had dined, Jesus saith to Simon Peter, Simon, son of Jonas, lovest thou \
+         me more than these? He saith unto him, Yea, Lord; thou knowest that I love thee. He \
+         saith unto him, Feed my lambs.",
+    ),
+    (
+        21,
+        17,
+        "He saith unto him the third time, Simon, son of Jonas, Lovest thou me? Peter was \
+         grieved because he said unto him the third time, Lovest thou me? And he said unto \
+         him, Lord, thou knowest all things; thou knowest that I LOVE thee. Jesus saith unto \
+         him, Feed my sheep.",
+    ),
+];
+
+const FILLER: &[&str] = &[
+    "and",
+    "Jesus",
+    "answered",
+    "said",
+    "unto",
+    "them",
+    "verily",
+    "I",
+    "say",
+    "you",
+    "the",
+    "disciples",
+    "went",
+    "into",
+    "Galilee",
+    "with",
+    "him",
+    "came",
+    "to",
+    "Jerusalem",
+];
+
+/// The egui `find_tests.rs`' Gospel of John (`kjv-john`, "KJVJ"): every chapter at its KJV
+/// length, one paragraph per five verses, the verses of [`JOHN_LOVE`] in their KJV words and
+/// the others filler without "love".
+pub fn full_kjv_john() -> obs_model::Resource {
+    use obs_scripture::{Standard, Versification};
+    let mut verses = Vec::new();
+    for chapter in 1..=21u16 {
+        for v in 1..=Standard.last_verse(Book::John, chapter).unwrap() {
+            let text = JOHN_LOVE
+                .iter()
+                .find(|(c, n, _)| (*c, *n) == (chapter, v))
+                .map_or_else(
+                    || {
+                        let n = 14 + (usize::from(v) * 5 + usize::from(chapter)) % 17;
+                        let words: Vec<&str> = (0..n)
+                            .map(|i| FILLER[(i * 7 + usize::from(v)) % FILLER.len()])
+                            .collect();
+                        format!("{}.", words.join(" "))
+                    },
+                    |(_, _, text)| (*text).to_string(),
+                );
+            verses.push((chapter, v, text));
+        }
+    }
+    english_bible("kjv-john", "KJV John", "KJVJ", Book::John, &verses)
+}
+
+/// A Commentary section that cites Genesis 1:1 with a Scripture reference (#381): the
+/// reference preview's tests and golden.
+pub fn commentary_citing_genesis_1_1() -> obs_model::Resource {
+    commentary_citing(
+        "Genesis 1:1",
+        Passage::verse(Verse::new(Book::Genesis, 1, 1)),
+    )
+}
+
+/// A Commentary section (on John 1:1) whose text cites `written` with a Scripture reference to
+/// `target`.
+pub fn commentary_citing(written: &str, target: Passage) -> obs_model::Resource {
+    use obs_model::{
+        KeyScheme, Manifest, ParaStyle, ResourceBuilder, ResourceType, SpanKind, UnitId, UnitKind,
+    };
+    let section = Passage::verse(Verse::new(Book::John, 1, 1));
+    let mut m = Manifest::new(
+        "refs-test",
+        "References (test)",
+        "REF",
+        ResourceType::Commentary,
+        "en",
+    );
+    m.key_schemes = vec![KeyScheme::Passage];
+    m.license = "CC0-1.0".into();
+    let mut b = ResourceBuilder::new(m);
+    let unit = UnitId::new("John.1.1-John.1.1").unwrap();
+    let text = format!("In the beginning: compare {written} with this verse.");
+    let start = text.find(written).unwrap();
+    let end = start + written.len();
+    b.add_unit(
+        unit.clone(),
+        UnitKind::Section,
+        Some(section.to_string()),
+        text.clone(),
+    );
+    b.add_span(
+        &unit,
+        0..text.len(),
+        SpanKind::Para {
+            style: ParaStyle::Prose,
+        },
+    );
+    b.add_span(
+        &unit,
+        start..end,
+        SpanKind::ScriptureRef {
+            targets: vec![target].into(),
+        },
+    );
+    b.add_key(obs_model::Key::Passage(section), &unit, None, false);
+    b.build().unwrap()
+}
+
+/// Psalm 119:1-60 (`tagged-psalm`, "TPS"), a Verse a paragraph, each Verse's first word a
+/// Tagged word of its own Strong's number (`W001` is H1, `W002` H2, ...): a pane tall enough
+/// to scroll under a still pointer, and a reference preview of twenty Verses far taller than a
+/// popover (#381).
+pub fn tagged_psalm_119() -> obs_model::Resource {
+    use obs_engine::testing::bibles::{bible, v};
+    let texts: Vec<(Verse, String)> = (1..=60)
+        .map(|n| {
+            let text = format!(
+                "W{n:03} blessed are those whose ways are blameless, who walk according to the \
+                 law of the LORD."
+            );
+            (v(Book::Psalms, 119, n), text)
+        })
+        .collect();
+    let words: Vec<(String, String)> = (1..=60)
+        .map(|n| (format!("W{n:03}"), format!("H{n}")))
+        .collect();
+    let verses: Vec<(Verse, &str)> = texts.iter().map(|(v, t)| (*v, t.as_str())).collect();
+    let tagged: Vec<(&str, &str)> = words
+        .iter()
+        .map(|(w, s)| (w.as_str(), s.as_str()))
+        .collect();
+    bible("tagged-psalm", "TPS", &verses, None, &tagged)
 }
