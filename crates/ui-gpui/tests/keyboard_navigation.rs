@@ -268,6 +268,38 @@ fn ctrl_tab_shows_the_tab_switcher_while_ctrl_is_held_and_letting_go_shows_the_p
     close(cx, handle, shell, lab);
 }
 
+/// Port of keyboard_navigation_tests
+/// `on_macos_the_control_key_runs_ctrl_tab_since_cmd_tab_switches_apps`: on macOS Ctrl is Cmd,
+/// but the Control key still runs Ctrl+Tab (the Tab switcher's key), since Cmd+Tab switches
+/// apps; with any other key the Control key runs nothing. Elsewhere Ctrl is the Control key.
+#[test]
+fn on_macos_the_control_key_runs_ctrl_tab_since_cmd_tab_switches_apps() {
+    use obs_ui_gpui::keyboard::shortcut_of;
+    let key = |s: &'static str| gpui_kit::Keystroke::parse(s).unwrap();
+    let mac = |s| shortcut_of(&key(s), true);
+    assert_eq!(mac("ctrl-tab").as_deref(), Some("Ctrl+Tab"));
+    assert_eq!(mac("ctrl-shift-tab").as_deref(), Some("Ctrl+Shift+Tab"));
+    assert_eq!(mac("cmd-]").as_deref(), Some("Ctrl+CloseBracket"));
+    assert_eq!(mac("ctrl-]"), None, "the Control key is not Ctrl on macOS");
+    let other = |s| shortcut_of(&key(s), false);
+    assert_eq!(other("ctrl-tab").as_deref(), Some("Ctrl+Tab"));
+    assert_eq!(other("ctrl-]").as_deref(), Some("Ctrl+CloseBracket"));
+    assert_eq!(other("cmd-]"), None, "the Super key runs nothing");
+    // The Tab switcher's commands are bound to Ctrl+Tab and Ctrl+Shift+Tab.
+    let session = obs_engine::Session::new(obs_engine::JobMode::Inline);
+    let keys: Vec<_> = obs_ui_gpui::keyboard::SWITCHER_COMMANDS
+        .iter()
+        .map(|c| session.shortcut(c).map(str::to_string))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            Some("Ctrl+Tab".to_string()),
+            Some("Ctrl+Shift+Tab".to_string())
+        ]
+    );
+}
+
 /// Port of keyboard_navigation_tests `ctrl_1_to_9_put_the_keyboard_on_the_nth_panel_in_screen_order`.
 #[gpui_kit::test]
 fn ctrl_1_to_9_put_the_keyboard_on_the_nth_panel_in_screen_order(cx: &mut TestAppContext) {

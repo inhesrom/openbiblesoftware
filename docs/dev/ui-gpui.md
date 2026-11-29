@@ -45,7 +45,8 @@ transport and the OS language.
   Recently closed, #214) and records the arrangement for Layouts and the Last session. A dock
   tab group is an engine Panel (`DockMap::groups`); a dock panel is a `TabView`, one per Tab.
 - **A Tab:** its header strip (link chip, ‹ ›, the reference or Key box running `tab.go`,
-  title, Aa, ⋯ with Close Tab and Reopen closed Tab) over `workspace::tab_content`: the hook the
+  title, the Parallel resources switcher, Aa, ⋯ with Close Tab and Reopen closed Tab; in a
+  narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), read when the Tab
@@ -61,8 +62,7 @@ transport and the OS language.
   - Where the pane is scrolled is the Tab's location (`Workspace::scrolled`), and in a Lexicon
     or Dictionary the user scrolled, the entry at its top is the Tab's Key, so the header box
     and Back follow it. Only a pane drawn in the last frame is asked where it is: a pane not
-    shown never lays text out outside a frame's budget. The Link set does not follow yet
-    (#386).
+    shown never lays text out outside a frame's budget. Its Link set follows (#386, below).
   - A Resource with no text (a Cross-reference set, a People & places index) says where its
     data shows, with one button that goes there. A Resource that cannot be read says so, with
     Retry and Details; the error shows only after Details (#223).
@@ -76,6 +76,58 @@ transport and the OS language.
   `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
   must not overwrite the egui app's Last session with a Workspace whose Tools are
   placeholders.
+
+## Link sets, Parallel resources and keyboard navigation (#386)
+
+- **Link sets** follow continuously, as the egui Shell's reading pane does:
+  - The leader is the pane the user scrolled (wheel, keys, thumb) or jumped. In `sync_panes`
+    a pane the user moved calls `Workspace::user_scrolled`; the engine moves every other
+    member through each Bible's Verse map and queues `Effect::Follow`. A pane that moved by
+    itself (a follow landing, a new width) only updates its own Tab (`Workspace::scrolled`).
+  - The followers' Effects are applied in the same frame (`Shell::apply_effects` after
+    `sync_panes`). `ReadingPane::follow` lays nothing out on the UI thread: a block not laid
+    out yet shows as a placeholder and the follow lands when a worker delivers it, a block
+    already laid out eases in unless motion is reduced. Followers settle within 3 frames
+    (#19 rule 3), which `tests/link_sets.rs` checks with paced frames.
+  - In a Lexicon or Dictionary Tab the user scrolled, the entry at the top goes to
+    `Workspace::user_scrolled_entry`, and the other Lexicons and Dictionaries of its Link set
+    go to the same entry (`Effect::NavigateEntry`).
+  - The link chip, and a right click on a linkable Tab's tab, open the egui Link set menu:
+    Not linked, then Link set A to D (`obs_engine::LINK_SETS`), the current one marked.
+- **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown of the Resources of
+  the Tab's Resource type in Preferred order (`obs_engine::parallel_resources`), and ▶. They
+  run `tab.parallel_previous`, `tab.parallel` and `tab.parallel_next` on the Tab, made the
+  focused one first; the other Resource opens in the same Tab and Link set, at the same place
+  in its own numbering. With no other Resource of the type, the three are disabled and say so.
+  The pane is read again (`Effect::Switched`) and keeps the keyboard, so Ctrl+] again goes on.
+- **Keyboard navigation and shortcuts** (`keyboard.rs`, the egui `shortcuts` and
+  `keyboard_nav`, #215):
+  - A key typed in the window runs the command bound to it (`Session::shortcut`, the user's
+    keys of #177), on the Tab the keyboard is in. A focused control's own key bindings come
+    first; a reading pane leaves keys with Ctrl, Alt or Cmd to the shortcuts (Ctrl+Page Down
+    is the next chapter, Alt+← is Back). With nothing else focused, the window has the
+    keyboard, so shortcuts still run. On macOS Ctrl is Cmd, and the Control key runs only
+    Ctrl+Tab, since Cmd+Tab switches apps.
+  - The Tab switcher: Ctrl+Tab and Ctrl+Shift+Tab list the Panel's Tabs, last used first,
+    while Ctrl is held; letting go shows the pick, Esc leaves things as they were.
+  - Ctrl+1…9, the switcher and F6 put the keyboard on the Tab's tab in its Panel's tab bar
+    (`Effect::KeyboardToTab`), where its focus ring shows. F6 and Shift+F6 go round the Panels
+    in screen order (`Effect::NextArea`).
+- **Panel motion** (#225, the egui `panel_motion`): when the set of Panels changes (a Tab split
+  off, docked or closed), each Panel takes its new size at once, so its text is laid out once;
+  an outline then eases from each resized Panel's old bounds to its new ones, and a new Panel
+  fades in, over `tokens::motion::PANEL`. Nothing moves with Reduce motion, nor when a divider
+  or the window resizes a Panel.
+- **Not yet:**
+  - the flash on the place a jump or a parallel switch lands (#383);
+  - F6's other stops, the menu bar and the Toolbar, and Ctrl+1…9 to a Panel in a Floating
+    window (#388), with their tickets;
+  - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
+  - Back across a parallel switch returns to the switched Resource's location, not to where
+    inside a long unit (a Commentary section) it was scrolled: that needs `view_scrolled` and
+    `report_view_unit` (see the reading pane's "Not yet");
+  - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
+    #384. Until then the 3-frame target is checked by `tests/link_sets.rs` only.
 
 The system fonts, system motion and rich clipboard are handed to the egui Shell only: their
 traits live in `obs-ui-egui` and move down when a GPUI surface needs them.
@@ -167,6 +219,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   - the window with an empty Workspace, in Light and Dark;
   - a two-Panel Workspace in Light: KJV and BSB (#385), and KJV beside the Hebrew fixture
     (`workspace-kjv-hebrew`, #380), each Bible at Gen 1:1 in its Resource Tab;
+  - two Bibles in Link set A after a wheel scroll (`workspace-linked-scrolled`, #386): TB
+    scrolled from Gen 31:53 to 31:55 and the Hebrew-numbered HNUM followed it to its 32:1;
+    drawn three times, which must be identical;
   - a Resource Tab's reading pane (#380) in Light: `reading-kjv-gen-1` (the Starter KJV), `reading-hebrew-gen-1`
     (Gen 1:1-5 with points and cantillation, one right-to-left paragraph) and
     `reading-greek-john-1` (John 1:1-5). Each is drawn three times from a fresh context and must
@@ -184,6 +239,19 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   `support::study_lexicon`) starts at its first entry, its Key box, Back and Forward move its
   pane, a restored Workspace reopens it at its Key, and scrolling moves its Key. A pane not
   shown lays nothing out between frames.
+- **Link-set tests** (`tests/link_sets.rs`, #386), ported from the egui `shell_tests`: a
+  scroll to Gen 31:55 moves a linked Hebrew-numbered Bible to 32:1 within 3 frames, a jump
+  moves every member (Back too, with no history added to followers), the link chip and the
+  tab's right click change the Link set, a relaunch restores Link sets that still follow, and
+  a scrolled Lexicon moves the other Lexicon of its Link set.
+- **Parallel resources tests** (`tests/parallel_resources.rs`), ported from the egui
+  `parallel_resources_tests`: ▶ from the BSB at Ps 3:1 lands on TAHOT at its Ps 3:2 and Back
+  returns, Ctrl+] and Ctrl+[ cycle in Preferred order, the dropdown, the disabled control for
+  a type with one Resource, and the reference box beside the controls in a narrow Panel.
+- **Keyboard navigation tests** (`tests/keyboard_navigation.rs`), ported from the egui
+  `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
+  keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
+  `panel_motion` and `motion_tests`.
 - **Reading pane tests** (`tests/reading.rs`, #380), on the TestPlatform. Each names the egui
   test it ports: Scroll speed for wheel lines and trackpad points, Ctrl+wheel, the arrow and page
   keys, motion against Reduce motion, the Text size and Resource text size keeping the Current

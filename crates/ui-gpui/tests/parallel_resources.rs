@@ -16,6 +16,15 @@ use serde_json::json;
 use support::Driver;
 
 fn open(cx: &mut TestAppContext, name: &str) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
+    open_sized(cx, name, obs_ui_gpui::tokens::WINDOW_WIDTH)
+}
+
+/// [`open`], in a window `width` points wide.
+fn open_sized(
+    cx: &mut TestAppContext,
+    name: &str,
+    width: f32,
+) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
     let (mut session, lab) = support::session(name);
     // The BSB's Psalm 3 in place of its Genesis 1, and TAHOT's Psalms (Hebrew numbering).
     for r in [bsb_psalm_3(), tahot_psalms()] {
@@ -26,10 +35,7 @@ fn open(cx: &mut TestAppContext, name: &str) -> (AnyWindowHandle, Entity<Shell>,
         obs_ui_gpui::install(cx);
         let bounds = Bounds {
             origin: point(px(0.), px(0.)),
-            size: size(
-                px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-            ),
+            size: size(px(width), px(obs_ui_gpui::tokens::WINDOW_HEIGHT)),
         };
         let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
         obs_ui_gpui::open_main_window(session, options, cx).unwrap()
@@ -241,7 +247,11 @@ fn a_type_with_one_resource_shows_the_control_disabled(cx: &mut TestAppContext) 
         .map(TabId)
         .unwrap();
     settle(cx, handle);
-    assert_eq!(bibles(cx, &shell, tab), ["tipnr"], "the only one of its type");
+    assert_eq!(
+        bibles(cx, &shell, tab),
+        ["tipnr"],
+        "the only one of its type"
+    );
     let none = "There are no other People & places indexes in the library";
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
@@ -273,5 +283,62 @@ fn a_type_with_one_resource_shows_the_control_disabled(cx: &mut TestAppContext) 
             .clone()
     });
     assert_eq!(kind, TabKind::Resource("tipnr".into()));
+    close(cx, handle, shell, lab);
+}
+
+/// Port of parallel_resources_tests
+/// `the_reference_box_leaves_room_for_the_parallel_controls_in_a_narrow_panel`: the BSB at
+/// Ps 3:1 in a Panel under 430 points wide (TAHOT split off beside it in a narrow window): ◀
+/// is beside the reference box, or on the header's second line (#303), never over it, and the
+/// Tab menu's ⋯ is in the Panel.
+#[gpui_kit::test]
+fn the_reference_box_leaves_room_for_the_parallel_controls_in_a_narrow_panel(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open_sized(cx, "par-narrow", 820.0);
+    let tab = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            shell.update(cx, |s, cx| {
+                s.open_reading("bsb", Some("Ps 3:1"), window, cx).unwrap();
+                let tab = s.session().workspace.focused().unwrap();
+                s.run("resource.open", &json!({ "id": "tahot", "split": true }))
+                    .unwrap();
+                tab
+            })
+        })
+        .unwrap();
+    settle(cx, handle);
+    let (panel, title) = cx.update(|cx| {
+        let s = shell.read(cx);
+        let title = s.session().workspace.tab(tab).unwrap().title.clone();
+        (s.pane(tab).unwrap().read(cx).bounds(), title)
+    });
+    assert!(panel.size.width < px(430.0), "a narrow Panel: {panel:?}");
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let field = window.find_by_label(&format!("Go to a reference in {title}"));
+        assert_eq!(field.value(), Some("Psalms 3:1"));
+        let field = field.bounds();
+        // The BSB's ◀, not TAHOT's: the one in the BSB's Panel.
+        let label = parallel_labels("Bibles")[0].clone();
+        let previous = window
+            .elements()
+            .into_iter()
+            .filter(|e| e.label() == Some(label.as_str()))
+            .map(|e| e.bounds())
+            .find(|b| b.left() >= panel.left() && b.right() <= panel.right() + px(1.0))
+            .expect("◀ in the BSB's Panel");
+        assert!(
+            field.right() <= previous.left() - px(4.0) || previous.top() >= field.bottom(),
+            "the box {field:?} overlaps ◀ at {previous:?}"
+        );
+        let more = window.find_by_label(&format!("More for {title}")).bounds();
+        assert!(
+            more.left() >= panel.left() && more.right() <= panel.right() + px(1.0),
+            "the Tab menu {more:?} is in the Panel {panel:?}"
+        );
+    })
+    .unwrap();
     close(cx, handle, shell, lab);
 }

@@ -413,3 +413,71 @@ fn scrolling_a_linked_lexicon_moves_the_other_lexicon_in_its_link_set(cx: &mut T
     assert_eq!(kinds, Some(TabKind::Resource("lex-two".into())));
     close(cx, handle, shell, lab);
 }
+
+/// The Tab of Resource `id`.
+fn tab_of(cx: &mut TestAppContext, shell: &Entity<Shell>, id: &str) -> TabId {
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs()
+            .find(|t| t.kind == TabKind::Resource(id.into()))
+            .map(|t| t.id)
+            .unwrap_or_else(|| panic!("no Tab of {id}"))
+    })
+}
+
+/// Port of shell_tests `quit_and_relaunch_restores_panels_tabs_locations_and_link_sets` (its
+/// Link-set part): TB at Gen 32:10 and HNUM, which followed it to 32:11, both in Link set A;
+/// the Last session written, and opened by a new Shell: both Tabs are back in Link set A at
+/// their locations, and they still follow each other.
+#[gpui_kit::test]
+fn a_relaunch_restores_link_sets_and_they_still_follow(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, hn) = linked(cx, "link-relaunch");
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 32:10" }),
+    );
+    settle(cx, handle, &shell);
+    assert_eq!(location(cx, &shell, hn), ge(32, 11));
+    let json = cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.session_mut().save_last_session().unwrap();
+            s.session().user.as_ref().unwrap().last_session().unwrap()
+        })
+    });
+    let json = json.expect("the Last session was written");
+    close(cx, handle, shell, lab);
+
+    // Relaunch: a new Shell over the same Library, with that Last session.
+    let (handle, shell, lab) = open(
+        cx,
+        "link-relaunched",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
+        ],
+    );
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            let user = s.session().user.as_ref().unwrap();
+            user.save_last_session(&json).unwrap();
+            s.restore_at_launch();
+            cx.notify();
+        })
+    });
+    settle(cx, handle, &shell);
+    let (tb, hn) = (
+        tab_of(cx, &shell, "test-bible"),
+        tab_of(cx, &shell, "heb-num"),
+    );
+    assert_eq!(link_of(cx, &shell, tb), Some('A'));
+    assert_eq!(link_of(cx, &shell, hn), Some('A'));
+    assert_eq!(location(cx, &shell, tb), ge(32, 10));
+    assert_eq!(location(cx, &shell, hn), ge(32, 11));
+    // Still linked: a jump in HNUM moves TB.
+    run(cx, &shell, "tab.go", json!({ "tab": hn.0, "text": "33:3" }));
+    settle(cx, handle, &shell);
+    assert_eq!(location(cx, &shell, tb), ge(33, 3));
+    close(cx, handle, shell, lab);
+}
