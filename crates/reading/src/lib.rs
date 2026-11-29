@@ -1,7 +1,7 @@
 //! The reading core without egui (ADR 0021): a Resource opened as one document, the reading
 //! view over it (virtualized blocks, heights, scrolling, jumps, the Current location),
-//! selection, Annotation Marks, interlinear lines, the layout workers and the Page tone
-//! palettes. The desktop's `obs-ui-egui` paints it; the Mobile app shares it.
+//! selection, Annotation Marks, interlinear lines, the layout workers, the Page tone
+//! palettes and the Note margin's layout. The desktop's `obs-ui-egui` paints it; the Mobile app shares it.
 //!
 //! Layer L5: no egui, eframe, winit or rfd (see `docs/dev/reading-core.md`).
 
@@ -9,6 +9,7 @@ pub mod doc;
 pub mod heights;
 pub mod interlinear;
 pub mod marks;
+pub mod note_margin;
 pub mod palette;
 pub mod reading_tokens;
 pub mod selection;
