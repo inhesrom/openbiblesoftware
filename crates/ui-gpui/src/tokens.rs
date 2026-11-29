@@ -108,6 +108,49 @@ pub mod size {
     /// A toolbar Launcher button's height.
     pub const LAUNCHER: f32 = 30.0;
     pub const PAGE_MAX: f32 = 720.0;
+    /// A drop-down list's height before it scrolls.
+    pub const LIST_TALL: f32 = 400.0;
+    /// A Search Tab at least this wide shows its sidebar by itself.
+    pub const SIDEBAR_TAB: f32 = 640.0;
+    /// A side list beside a map, chart or editor (the Search sidebar).
+    pub const SIDE_LIST: f32 = 220.0;
+    /// The narrowest text column Resource text is laid out in.
+    pub use obs_reading::reading_tokens::size::TEXT_MIN;
+}
+
+/// Multiples of the Resource text size, for chrome drawn beside Resource text.
+pub mod scale {
+    /// A row of Resource text in a list (Search results, Analysis): its line spacing opened a
+    /// little.
+    pub const ROW_LINE: f32 = 1.2;
+    /// A label drawn with Resource text, a little smaller than it (a Library hit's title).
+    pub const LABEL: f32 = 0.85;
+}
+
+/// Fractions of the room available.
+pub mod share {
+    /// A label column: at most this much of its row.
+    pub const LABEL: f32 = 0.4;
+}
+
+/// The Search Tool's results views (#146).
+pub mod chart {
+    /// A bar's inset from its row.
+    pub const BAR_INSET: f32 = 3.0;
+    /// A Search Chart's bar row, its label column and its longest bar.
+    pub const BAR: f32 = 20.0;
+    pub const BAR_LABEL: f32 = 130.0;
+    pub const BAR_MAX: f32 = 640.0;
+    /// A Search Grid's cell (width, height).
+    pub const CELL: (f32, f32) = (64.0, 24.0);
+    /// A Grid cell's heat: the faintest share of lapis a cell with a hit takes.
+    pub const HEAT_MIN: f32 = 0.15;
+    /// The Search Analysis table's fixed columns (Reference, Bible, Word, Lemma, Morphology;
+    /// Context takes the rest), and its Context column at the least.
+    pub const ANALYSIS_COLUMNS: [f32; 5] = [150.0, 64.0, 130.0, 120.0, 180.0];
+    pub const ANALYSIS_CONTEXT_MIN: f32 = 260.0;
+    /// The least each column (Context last) gives way to in a narrow Tab (#303).
+    pub const ANALYSIS_COLUMNS_LEAST: [f32; 6] = [84.0, 48.0, 72.0, 72.0, 96.0, 120.0];
 }
 
 /// Insets of frames, as (horizontal, vertical) points.

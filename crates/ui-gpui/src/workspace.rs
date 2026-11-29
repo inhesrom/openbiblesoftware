@@ -423,6 +423,18 @@ pub fn tab_content(
                     .into_any_element();
             }
         }
+        // The Search Tool (#394): its controls and results fill the Tab.
+        (TabKind::Tool(obs_engine::Tool::Search), _) => {
+            if let Some(tool) = shell.search_tool(tab) {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(tool.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
         (TabKind::Resource(id), Some(ResourcePane::Failed { error, details })) => {
             let name = shell
                 .session()

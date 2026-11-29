@@ -1423,6 +1423,39 @@ fn with_a_reading_plan_and_favorites_home_shows_todays_reading_and_places_each_o
     close(cx, handle, shell, lab);
 }
 
+/// The engine's job events are applied once a frame, before the Tabs draw, also while the
+/// Command box shows its Search preview: the engine cancels a pending Guide or Word Study job
+/// no Tab has asked for since the last poll, so a second poll in the same frame would cancel
+/// them all (#390).
+#[gpui_kit::test]
+fn job_events_are_applied_once_a_frame_with_the_command_box_open(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-one-poll-a-frame",
+        &[obs_engine::testing::kjv_love()],
+        WINDOW,
+    );
+    pump(cx, handle, &shell, 20);
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "love");
+    typing_stops(cx, handle);
+    for frame in 0..5 {
+        let before = obs_ui_gpui::job_polls();
+        cx.update_window(handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert_eq!(
+            obs_ui_gpui::job_polls() - before,
+            1,
+            "frame {frame} applied the job events more than once"
+        );
+    }
+    close(cx, handle, shell, lab);
+}
+
 /// Run the Session's background jobs (Inline: the test runs them) and draw, `n` times.
 fn pump(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, n: usize) {
     for _ in 0..n {

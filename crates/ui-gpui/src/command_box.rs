@@ -289,7 +289,12 @@ impl Shell {
         let preview_text = shown
             .then(|| self.command_box.search_text().map(str::to_string))
             .flatten();
-        self.session.poll_imports();
+        // `Shell::poll_jobs` applied this frame's job events before the Tabs draw; a second
+        // poll now would cancel the Guides' and Word Studies' jobs (see `poll_session_jobs`).
+        // The catalogue skips `poll_jobs`, so there the box polls for its preview itself.
+        if self.catalogue.is_some() {
+            self.poll_session_jobs();
+        }
         self.session
             .update_search_preview(preview_text.as_deref(), now);
         if let Some(due) = self.session.search_preview_due_in(now)
@@ -680,7 +685,7 @@ impl Shell {
         if !matches!(row, Row::Hit(_)) {
             return true;
         }
-        self.session.poll_imports();
+        self.poll_session_jobs();
         rows(&self.command_box.suggestions, self.session.search_preview()).contains(row)
     }
 }

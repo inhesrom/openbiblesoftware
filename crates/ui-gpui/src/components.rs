@@ -203,6 +203,40 @@ pub fn text_field(
         .into_any_element()
 }
 
+/// [`text_field`] taking the width of what holds it (a query box that fills its row).
+pub fn text_field_filling(
+    id: impl Into<ElementId>,
+    state: &Entity<InputState>,
+    label: impl Into<SharedString>,
+    look: &Look,
+    window: &Window,
+    cx: &mut App,
+) -> AnyElement {
+    style_text_state(state, label, look, cx);
+    let focused = state.read(cx).focus_handle(cx).is_focused(window);
+    let ch = look.chrome;
+    let frame = InputBase::new(id)
+        .semantic_owner(state.entity_id())
+        .focused(focused)
+        .role(gpui_kit::base::RoleOverride::Presentational);
+    control_frame(frame, look)
+        .w_full()
+        .flex()
+        .items_center()
+        .when(focused, |f| {
+            f.border(px(look.focus_width()))
+                .border_color(hsla(ch.lapis))
+        })
+        .child(state.clone())
+        .into_any_element()
+}
+
+/// A tooltip view for any element's `.tooltip(…)`: [`tooltip`] in the current Look.
+pub fn tip_view(text_: impl Into<SharedString>, cx: &mut App) -> gpui_kit::AnyView {
+    let t = text_.into();
+    cx.new(|_| Tip(t)).into()
+}
+
 /// A search field: a text field with the search icon before it.
 pub fn search_field(
     id: impl Into<ElementId>,
@@ -557,7 +591,11 @@ pub fn empty_state(message: impl Into<SharedString>, action: Button, look: &Look
         .gap(px(look.pt(space::M)))
         .py(px(look.pt(space::XXXL)))
         .text_color(hsla(look.chrome.muted))
-        .child(semantic(div(), Role::Label, &m).child(m.clone()))
+        .child(
+            semantic(div(), Role::Label, &m)
+                .child(m.clone())
+                .test_support(),
+        )
         .child(action)
 }
 

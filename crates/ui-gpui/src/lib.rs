@@ -34,6 +34,9 @@ pub mod menus;
 pub mod notices;
 pub mod reading;
 pub mod references;
+pub mod search;
+pub mod search_results;
+pub mod search_views;
 pub mod theme;
 pub mod tokens;
 pub mod toolbar;
@@ -170,7 +173,15 @@ pub struct Shell {
     focus_after: Option<gpui_kit::FocusHandle>,
     /// The First-run tour's Coach marks (#218): where their targets were laid out.
     pub(crate) tour_ui: tour::TourUi,
+    /// A frame is asked for in [`BACKGROUND_SLOW`]: a Search index is being built (#394).
+    slow_frame_pending: bool,
+    /// Each Search Tab's controls and results list (#394).
+    searches: std::collections::BTreeMap<obs_engine::TabId, Entity<search::SearchTool>>,
 }
+
+/// How often the window is drawn while a slow background job (a Search index build, an
+/// update check) runs, so its result shows: the egui Shell's `background_repaint`.
+pub const BACKGROUND_SLOW: Duration = Duration::from_millis(250);
 
 impl Shell {
     pub fn new(session: Session) -> Self {
@@ -208,6 +219,8 @@ impl Shell {
             snippets: Default::default(),
             focus_after: None,
             tour_ui: tour::TourUi::default(),
+            slow_frame_pending: false,
+            searches: std::collections::BTreeMap::new(),
         }
     }
 
@@ -270,6 +283,86 @@ impl Shell {
             .is_some_and(|root| root.contains_focused(window, cx))
     }
 
+    /// Apply the engine's job events, once a frame, never waiting (the egui Shell's
+    /// `poll_imports` in `ui`): Bible, Library and Notes searches and their snippet pages
+    /// (#394), Search-index builds, Guides, Imports and the rest. Then, while jobs run on the
+    /// Session's worker threads, ask for the frames that pick up their results: every frame
+    /// for searches and the like, every [`BACKGROUND_SLOW`] while a Search index is built (the
+    /// egui Shell's `background_repaint`). Inline jobs (the tests') run only when pumped, so
+    /// they ask for none.
+    pub(crate) fn poll_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _other_jobs = self.poll_session_jobs();
+        if !self.session.jobs().is_threaded() {
+            return;
+        }
+        let s = &self.session;
+        let busy = s.imports.is_running()
+            || s.starter.download().is_some()
+            || s.starter.is_checking()
+            || s.guides.is_busy()
+            || s.bible_search_running()
+            || s.search_preview_running()
+            || s.word_study.is_busy()
+            || s.reanchoring.is_busy()
+            || s.factbooks.is_busy()
+            || s.topic_guides.is_busy()
+            || s.updates().is_downloading();
+        if busy {
+            window.request_animation_frame();
+        } else if (s.search.is_building() || s.updates().is_busy()) && !self.slow_frame_pending {
+            self.slow_frame_pending = true;
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(BACKGROUND_SLOW).await;
+                let _ = this.update(cx, |s, cx| {
+                    s.slow_frame_pending = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Apply the engine's job events now (`Session::poll_imports`). The engine cancels a
+    /// pending Guide or Word Study job no Tab has asked for since the last poll, so this runs
+    /// once a frame before the Tabs draw (`poll_jobs`); a second poll in the same frame, before
+    /// the Tabs ask again, would cancel them all.
+    pub(crate) fn poll_session_jobs(&mut self) -> Vec<obs_engine::JobEvent> {
+        #[cfg(feature = "test-support")]
+        JOB_POLLS.with(|c| c.set(c.get() + 1));
+        self.session.poll_imports()
+    }
+
+    /// Show `message` to the user as a toast, and draw it.
+    pub fn show_message(&mut self, message: String, cx: &mut Context<Self>) {
+        self.show_toast(message, cx);
+        cx.notify();
+    }
+
+    /// The Search Tab `tab`'s controls and results (#394), from its opening to its closing.
+    pub fn search_tool(&self, tab: obs_engine::TabId) -> Option<&Entity<search::SearchTool>> {
+        self.searches.get(&tab)
+    }
+
+    /// Make a [`search::SearchTool`] for each Search Tab the Workspace has, and drop those of
+    /// closed Tabs.
+    fn sync_search_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs: Vec<obs_engine::TabId> = self
+            .session
+            .workspace
+            .tabs()
+            .filter(|t| t.kind == obs_engine::TabKind::Tool(obs_engine::Tool::Search))
+            .map(|t| t.id)
+            .collect();
+        self.searches.retain(|t, _| tabs.contains(t));
+        let settings = self.session.text;
+        for tab in tabs {
+            if let std::collections::btree_map::Entry::Vacant(e) = self.searches.entry(tab) {
+                let shell = cx.weak_entity();
+                e.insert(cx.new(|cx| search::SearchTool::new(shell, tab, settings, window, cx)));
+            }
+        }
+    }
+
     /// Whether the Quit button has been pressed.
     pub fn quit_requested(&self) -> bool {
         self.quit_requested
@@ -328,10 +421,18 @@ impl Render for Shell {
         let touring = self.catalogue.is_none() && self.session.tour().is_running();
         self.tour_ui.begin_frame(touring);
         if self.catalogue.is_none() {
+            // Search results and other jobs' events arrive before the Effects they push are
+            // applied.
+            self.poll_jobs(window, cx);
             self.ensure_dock(window, cx);
             self.apply_effects(window, cx);
         }
         self.forget_closed_panes();
+        if self.catalogue.is_none() {
+            self.sync_search_tools(window, cx);
+        }
+        #[cfg(feature = "test-support")]
+        reading::observed::begin_frame();
         // What the pointer did in the panes (the reference preview, the right-click menu) is
         // taken before the overlays are built, so they show it in this frame.
         self.sync_panes(&look, cx);
@@ -617,4 +718,16 @@ pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
             }
         });
     outcome.take().unwrap_or(Outcome::Closed)
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static JOB_POLLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: how many times this thread has applied the engine's job events
+/// ([`Shell::poll_session_jobs`]).
+#[cfg(feature = "test-support")]
+pub fn job_polls() -> usize {
+    JOB_POLLS.with(|c| c.get())
 }

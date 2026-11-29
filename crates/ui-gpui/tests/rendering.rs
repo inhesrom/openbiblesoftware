@@ -775,6 +775,306 @@ mod rendering {
         image
     }
 
+    /// How a Search Tool surface (#394) is set up: runs engine commands on the Shell (a
+    /// Search Tab opened, a search run); returns the Search Tab.
+    type SearchSetup = fn(&mut Shell) -> obs_engine::TabId;
+
+    /// What is clicked once the search has settled, by accessible name, lowest first match
+    /// (a drop-down's opener, then its item…); a name starting with `right:` is right-clicked.
+    type SearchClicks = &'static [&'static str];
+
+    /// The Search Tool's surfaces drawn (#394), beside the egui gallery's of the same name
+    /// (`docs/previews/gallery/<name>-light-*.png`): golden name, setup, clicks.
+    const SEARCH_SURFACES: [(&str, SearchSetup, SearchClicks); 12] = [
+        ("search-in-a-side-panel-light-2x", search_side_panel, &[]),
+        (
+            "search-analysis-in-a-centre-panel-light-2x",
+            search_analysis_centre,
+            &[],
+        ),
+        (
+            "search-analysis-in-a-side-panel-light-2x",
+            search_analysis_side,
+            &[],
+        ),
+        ("search-empty-light-2x", search_alone, &[]),
+        ("search-nothing-matches-light-2x", search_nothing, &[]),
+        (
+            "search-unknown-book-in-the-scope-light-2x",
+            search_unknown_book,
+            &[],
+        ),
+        (
+            "search-morphology-chooser-light-2x",
+            search_god,
+            &["Morphology…", "Part of speech: Any"],
+        ),
+        ("search-grid-light-2x", search_grid, &[]),
+        (
+            "search-chart-chooser-light-2x",
+            search_chart,
+            &["Chart chapters of"],
+        ),
+        (
+            "saved-search-menu-light-2x",
+            search_saved,
+            &["right:Creation"],
+        ),
+        ("search-library-light-2x", search_library, &[]),
+        ("search-add-a-bible-light-2x", search_god, &["+ Bible"]),
+    ];
+
+    fn open_search(s: &mut Shell, params: serde_json::Value) -> obs_engine::TabId {
+        s.run("tool.search", &params)
+            .and_then(|v| v["tab"].as_u64())
+            .map(obs_engine::TabId)
+            .expect("a Search Tab")
+    }
+
+    fn open_kjv(s: &mut Shell) -> obs_engine::TabId {
+        let kjv = s
+            .run("resource.open", &json!({ "id": "kjv-strongs" }))
+            .and_then(|v| v["tab"].as_u64())
+            .map(obs_engine::TabId)
+            .expect("KJV");
+        s.run("tab.go", &json!({ "tab": kjv.0, "text": "Gen 1:1" }));
+        kjv
+    }
+
+    /// SEARCH-1: KJV at Genesis 1:1, Search in a Panel beside it, a phrase searched.
+    fn search_side_panel(s: &mut Shell) -> obs_engine::TabId {
+        open_kjv(s);
+        let tab = open_search(s, json!({ "split": true }));
+        s.run(
+            "search.run",
+            &json!({ "tab": tab.0, "text": "\"the earth was without form\"" }),
+        );
+        tab
+    }
+
+    /// SEARCH-2: `strong:G26` over KJV and TAGNT in the Analysis view, the Search Tab in
+    /// KJV's Panel (`centre`) or a Panel beside it.
+    fn search_analysis(s: &mut Shell, centre: bool) -> obs_engine::TabId {
+        let kjv = open_kjv(s);
+        let params = if centre {
+            let panel = s.session().workspace.panel_of(kjv).expect("KJV's Panel");
+            json!({ "panel": panel.0 })
+        } else {
+            json!({ "split": true })
+        };
+        let tab = open_search(s, params);
+        s.run(
+            "search.run",
+            &json!({ "tab": tab.0, "text": "strong:G26", "bibles": "kjv-strongs,tagnt-love" }),
+        );
+        s.run("search.view", &json!({ "tab": tab.0, "value": "analysis" }));
+        tab
+    }
+
+    fn search_analysis_centre(s: &mut Shell) -> obs_engine::TabId {
+        search_analysis(s, true)
+    }
+
+    fn search_analysis_side(s: &mut Shell) -> obs_engine::TabId {
+        search_analysis(s, false)
+    }
+
+    /// The Search Tab alone, nothing searched: its empty state.
+    fn search_alone(s: &mut Shell) -> obs_engine::TabId {
+        open_search(s, json!({}))
+    }
+
+    /// The Search Tab alone, having searched for "God" (the egui gallery's `search`).
+    fn search_god(s: &mut Shell) -> obs_engine::TabId {
+        let tab = open_search(s, json!({}));
+        s.run("search.run", &json!({ "tab": tab.0, "text": "God" }));
+        tab
+    }
+
+    fn search_nothing(s: &mut Shell) -> obs_engine::TabId {
+        let tab = open_search(s, json!({}));
+        s.run("search.run", &json!({ "tab": tab.0, "text": "xyzzy" }));
+        tab
+    }
+
+    fn search_unknown_book(s: &mut Shell) -> obs_engine::TabId {
+        let tab = open_search(s, json!({}));
+        s.run(
+            "search.run",
+            &json!({ "tab": tab.0, "text": "love", "scope": "Foo 3" }),
+        );
+        tab
+    }
+
+    fn search_grid(s: &mut Shell) -> obs_engine::TabId {
+        let tab = search_god(s);
+        s.run("search.view", &json!({ "tab": tab.0, "value": "grid" }));
+        tab
+    }
+
+    fn search_chart(s: &mut Shell) -> obs_engine::TabId {
+        let tab = search_god(s);
+        s.run("search.view", &json!({ "tab": tab.0, "value": "chart" }));
+        tab
+    }
+
+    fn search_saved(s: &mut Shell) -> obs_engine::TabId {
+        let tab = search_god(s);
+        s.run("search.save", &json!({ "tab": tab.0, "name": "Creation" }));
+        tab
+    }
+
+    fn search_library(s: &mut Shell) -> obs_engine::TabId {
+        let tab = open_search(s, json!({}));
+        s.run("search.mode", &json!({ "tab": tab.0, "value": "library" }));
+        s.run("search.run", &json!({ "tab": tab.0, "text": "God" }));
+        tab
+    }
+
+    /// A Search Tool surface: the fixtures' Session with its Search indexes built (into
+    /// `cache`, kept between captures), `setup` run, every job and layout settled, `clicks`
+    /// made; one capture.
+    fn shoot_search(
+        setup: SearchSetup,
+        clicks: SearchClicks,
+        cache: &std::path::Path,
+    ) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-search");
+        session.set_search_cache_dir(cache.to_path_buf());
+        session.refresh_search_indexes();
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(
+                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+                    ),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        let pump = |cx: &mut HeadlessAppContext| {
+            cx.update(|cx| shell.update(cx, |s, _| while s.session().jobs().pump(16) > 0 {}));
+        };
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        // The indexes first, as the app builds them at launch.
+        pump(&mut cx);
+        let tab = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                shell.update(cx, |s, cx| {
+                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    assert!(
+                        s.run("view.reduce_motion", &json!({ "on": true }))
+                            .is_some()
+                    );
+                    let tab = setup(s);
+                    cx.notify();
+                    tab
+                })
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        let settle = |cx: &mut HeadlessAppContext| {
+            for _ in 0..400 {
+                pump(cx);
+                let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                let busy = cx.update(|cx| {
+                    let sh = shell.read(cx);
+                    let s = sh.session();
+                    let list = sh
+                        .search_tool(tab)
+                        .is_some_and(|t| t.read(cx).list.has_pending());
+                    let panes = s
+                        .workspace
+                        .tabs()
+                        .filter_map(|t| sh.pane(t.id))
+                        .any(|p| p.read(cx).view().has_pending());
+                    let analysis = s.search_tab(tab).is_some_and(|t| t.analysis_running());
+                    s.search.is_building()
+                        || s.bible_search_running()
+                        || s.bible_search.is_reading_ahead()
+                        || list
+                        || panes
+                        || analysis
+                });
+                if !busy {
+                    // A frame more for what the last one laid out.
+                    let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the Search surface never settled");
+        };
+        settle(&mut cx);
+        // Analysis cells and snippets laid out by the workers between frames.
+        for _ in 0..20 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        settle(&mut cx);
+        for click in clicks {
+            let (right, label) = match click.strip_prefix("right:") {
+                Some(l) => (true, l),
+                None => (false, *click),
+            };
+            cx.update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                let at = window
+                    .elements()
+                    .into_iter()
+                    .filter(|e| e.label() == Some(label) && e.visible())
+                    .max_by(|a, b| {
+                        f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+                    })
+                    .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                    .bounds()
+                    .center();
+                window.pointer_move(at, cx);
+                let button = if right {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                };
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        // The pointer away, so no tooltip or hover shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// The menu bar's strip at the top of `window`'s capture (2×).
     fn menu_bar_strip(window: &RgbaImage) -> RgbaImage {
         let height = (obs_ui_gpui::tokens::TITLE_BAR_HEIGHT * 2.0).ceil() as u32;
@@ -956,6 +1256,34 @@ mod rendering {
                 failures.push(failure);
             }
         }
+        // The Search Tool (#394), beside the egui gallery's Search surfaces.
+        let cache = std::env::temp_dir().join(format!(
+            "obs-ui-gpui-render-search-cache-{}",
+            std::process::id()
+        ));
+        for (name, setup, clicks) in SEARCH_SURFACES {
+            let shots: Vec<RgbaImage> = (0..3)
+                .map(|_| shoot_search(setup, clicks, &cache))
+                .collect();
+            let first = &shots[0];
+            save(first, &support::frame_dir().join(format!("{name}.png")));
+            if !support::not_blank(first) {
+                failures.push(format!("{name}: the frame is blank"));
+            }
+            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
+            if !identical {
+                failures.push(format!("{name}: the three captures differ"));
+            }
+            println!(
+                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
+                first.width(),
+                first.height()
+            );
+            if GOLDENS && let Some(failure) = check_golden(name, first) {
+                failures.push(failure);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&cache);
         if GOLDENS && let Some(failure) = seeded_change() {
             failures.push(failure);
         }
