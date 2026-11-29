@@ -692,6 +692,10 @@ goes through the engine (`search.*`), as in egui.
   imports), or for one every 250 ms while a Search index is built (the egui
   `background_repaint`). Inline jobs (the tests') run only when pumped, so they ask for none.
   Searches started anywhere (the right-click menu, Search all Resources) now get results.
+  The Command box keeps its own poll and frame request (`refresh_command_box`, and
+  `row_still_shown` on a click): its Search preview starts after `poll_jobs` has looked at
+  this frame's jobs, and the catalogue (`OBS_GPUI_CATALOGUE`) skips `poll_jobs`. A second poll
+  in a frame only sees events that arrived since the first, so nothing is applied twice.
 - **The Tab:** a `search::SearchTool` per Search Tab, kept on the Shell from the Tab's opening
   to its closing (`Shell::search_tool`). The Bible / Library / Notes switch, Morphology… and
   Saved & history; the query box ("Search for"; Enter runs it and gives the keyboard to the
