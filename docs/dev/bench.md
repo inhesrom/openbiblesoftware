@@ -8,7 +8,8 @@ performance targets.
 ## Scenarios
 
 The reading scenarios drive 4 reading panes headlessly over a synthetic Torah (Genesis to
-Deuteronomy, Tagged words), frame by frame at 60 Hz (`crates/ui-egui/src/bench.rs`):
+Deuteronomy, Tagged words), frame by frame at 60 Hz (`crates/reading/src/bench.rs`, below the
+UI; `crates/ui-egui/src/bench.rs` runs them and adds the feature scenarios):
 
 | Scenario | What it does | Budget |
 |---|---|---|
@@ -22,7 +23,7 @@ Deuteronomy, Tagged words), frame by frame at 60 Hz (`crates/ui-egui/src/bench.r
 
 The feature scenarios (#183) drive the whole Shell (`crates/ui-egui/src/bench/tools.rs`):
 each writes a library of synthetic Resources sized like the real data
-(`crates/ui-egui/src/bench/library.rs`) to a temporary folder, opens the feature with its
+(`crates/reading/src/bench/library.rs`) to a temporary folder, opens the feature with its
 commands, pointer and keys through a headless egui context, waits (untimed) until it shows its
 data, then times what a user does with it. A frame's time is `Shell::ui` plus egui's
 tessellation, the UI thread's work before the GPU.

@@ -3,6 +3,7 @@
 //! pane draws them as an overlay over the laid-out clusters, so they follow scrolling, text
 //! size and width exactly like the selection does.
 
+pub(crate) use obs_reading::find::found_rects;
 pub use obs_reading::find::{FindMatch, FindStatus, Found};
 
 #[cfg(test)]

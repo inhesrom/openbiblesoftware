@@ -17,7 +17,7 @@ use obs_scripture::{Book, Passage, RefStyle, Standard, Verse, Versification, for
 
 /// The books of the reading bench's Bible ([`super::synthetic_bible`]): every Resource that
 /// follows a Passage here is keyed to them.
-pub(crate) const TORAH: [Book; 5] = [
+pub const TORAH: [Book; 5] = [
     Book::Genesis,
     Book::Exodus,
     Book::Leviticus,
@@ -26,38 +26,38 @@ pub(crate) const TORAH: [Book; 5] = [
 ];
 
 /// Places in the People & places index: about as many as OpenBible.info locates.
-pub(crate) const PLACES: usize = 1_300;
+pub const PLACES: usize = 1_300;
 
 /// Places the busiest chapter of each book names (Joshua 15 names about 120).
-pub(crate) const BUSY_CHAPTER_PLACES: usize = 120;
+pub const BUSY_CHAPTER_PLACES: usize = 120;
 
 /// The chapter of each book that names [`BUSY_CHAPTER_PLACES`] places.
-pub(crate) const BUSY_CHAPTER: u16 = 15;
+pub const BUSY_CHAPTER: u16 = 15;
 
 /// Rows of the Get Resources catalog. The live SWORD repositories list about 2,200 modules
 /// (eBible.org 1,530, CrossWire 428, Attic 88, Wycliffe 44, … in November 2026); this leaves
 /// headroom.
-pub(crate) const CATALOG_ROWS: usize = 3_000;
+pub const CATALOG_ROWS: usize = 3_000;
 
 /// Topics of each topical index besides the long ones (Nave's has about 5,000).
 const TOPICS: usize = 1_000;
 
 /// The long topics, with (subtopics, Passages per subtopic): Nave's PRAYER runs to hundreds of
 /// citations.
-pub(crate) const LONG_TOPICS: [(&str, usize, usize); 2] = [("Prayer", 60, 20), ("Faith", 30, 15)];
+pub const LONG_TOPICS: [(&str, usize, usize); 2] = [("Prayer", 60, 20), ("Faith", 30, 15)];
 
 /// A deterministic xorshift generator.
-pub(super) struct Rng(pub(super) u64);
+pub struct Rng(pub u64);
 
 impl Rng {
-    pub(super) fn below(&mut self, n: u64) -> u64 {
+    pub fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0 % n.max(1)
     }
 
-    pub(super) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         let i = usize::try_from(self.below(items.len() as u64)).unwrap_or(0);
         &items[i]
     }
@@ -69,16 +69,16 @@ const SYLLABLES: &[&str] = &[
     "ta", "li", "jo", "seph", "re", "sim", "e", "on",
 ];
 
-pub(super) const WORDS: &[&str] = &[
+pub const WORDS: &[&str] = &[
     "and", "the", "LORD", "said", "unto", "of", "that", "they", "me", "an", "every", "man", "his",
     "ye", "shall", "my", "this", "is", "which", "in", "to", "be", "for", "with",
 ];
 
-pub(super) fn made_up_word(rng: &mut Rng, syllables: u64) -> String {
+pub fn made_up_word(rng: &mut Rng, syllables: u64) -> String {
     (0..syllables).map(|_| *rng.pick(SYLLABLES)).collect()
 }
 
-pub(super) fn capitalized(word: &str) -> String {
+pub fn capitalized(word: &str) -> String {
     let mut c = word.chars();
     c.next()
         .map(|f| f.to_uppercase().chain(c).collect())
@@ -89,7 +89,7 @@ pub(super) fn capitalized(word: &str) -> String {
 /// English Bible averages about 25) and a paragraph every 3–8 verses. With `strongs`, seven
 /// words in ten are Tagged words with a Strong's number only, as in the KJV with Strong's;
 /// otherwise untagged. Several of these make a whole-Bible search across Bibles.
-pub(crate) fn english_bible(
+pub fn english_bible(
     id: &str,
     abbreviation: &str,
     books: &[Book],
@@ -245,7 +245,7 @@ fn gloss(n: u32) -> &'static str {
 
 /// A Hebrew Torah (Genesis to Deuteronomy, about TAHOT's size: 10–30 words a verse) whose
 /// every word is Tagged with a Strong's number, Lemma, Morphology and Gloss.
-pub(crate) fn hebrew_bible() -> Option<Resource> {
+pub fn hebrew_bible() -> Option<Resource> {
     let mut m = Manifest::new(
         "bench-hot",
         "Bench Hebrew Torah",
@@ -335,7 +335,7 @@ pub(crate) fn hebrew_bible() -> Option<Resource> {
 
 /// How many Tagged words a chapter of a Bible Resource has: the Exegetical Guide's Word by
 /// word count for it.
-pub(crate) fn tagged_words(bible: &Resource, book: Book, chapter: u16) -> usize {
+pub fn tagged_words(bible: &Resource, book: Book, chapter: u16) -> usize {
     let unit = UnitId::book(book);
     let verses: Vec<_> = bible
         .verses
@@ -359,7 +359,7 @@ pub(crate) fn tagged_words(bible: &Resource, book: Book, chapter: u16) -> usize 
 }
 
 /// A Hebrew Lexicon with an entry for every Strong's number of [`hebrew_bible`].
-pub(crate) fn lexicon() -> Option<Resource> {
+pub fn lexicon() -> Option<Resource> {
     let mut m = Manifest::new(
         "bench-lexicon",
         "Bench Hebrew Lexicon",
@@ -396,7 +396,7 @@ pub(crate) fn lexicon() -> Option<Resource> {
 /// A People & places index under the id the Atlas reads Place locations from
 /// (`openbible-geo`): [`PLACES`] places around the Levant with one to three locations each,
 /// and the chapters of [`TORAH`] naming 8–37 of them ([`BUSY_CHAPTER`]: 120).
-pub(crate) fn places() -> Option<Resource> {
+pub fn places() -> Option<Resource> {
     let mut m = Manifest::new(
         "openbible-geo",
         "Bench places",
@@ -499,7 +499,7 @@ fn random_verse(rng: &mut Rng) -> Passage {
 /// A topical index under an id the Topic Guide knows (`nave` laid out like Nave's, with `→`
 /// subtopics; `torrey` like Torrey's, with `- `): [`TOPICS`] short topics, the
 /// [`LONG_TOPICS`], and see-only entries that send the reader to them.
-pub(crate) fn topical_index(id: &str) -> Option<Resource> {
+pub fn topical_index(id: &str) -> Option<Resource> {
     let (title, abbreviation, marker, seed) = match id {
         "nave" => ("Bench topical Bible (Nave's layout)", "BNave", "→ ", 0x7a5e),
         _ => (
@@ -563,7 +563,7 @@ pub(crate) fn topical_index(id: &str) -> Option<Resource> {
 
 /// A Dictionary with an article on each long topic, as the Topic Guide's Dictionary articles
 /// section shows.
-pub(crate) fn dictionary() -> Option<Resource> {
+pub fn dictionary() -> Option<Resource> {
     let mut m = Manifest::new(
         "bench-dictionary",
         "Bench Bible Dictionary",
@@ -591,7 +591,7 @@ pub(crate) fn dictionary() -> Option<Resource> {
 /// A Get Resources catalog of [`CATALOG_ROWS`] modules from four repositories: mostly Bibles in
 /// 60 languages, with Commentaries, Dictionaries and Lexicons, under the licences SWORD confs
 /// declare.
-pub(crate) fn catalog(fetched_at: u64) -> ResourceCatalog {
+pub fn catalog(fetched_at: u64) -> ResourceCatalog {
     const REPOS: [&str; 4] = ["CrossWire", "eBible.org", "IBT", "CrossWire Attic"];
     const LICENCES: [&str; 6] = [
         "Public Domain",
@@ -664,7 +664,7 @@ fn type_title(kind: ResourceType) -> &'static str {
 }
 
 /// Write each Resource to `dir/<id>.obr`.
-pub(crate) fn write_library(dir: &Path, resources: &[Resource]) -> Result<(), String> {
+pub fn write_library(dir: &Path, resources: &[Resource]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for r in resources {
         let path = dir.join(format!("{}.obr", r.manifest.resource_id));

@@ -9,8 +9,10 @@ use obs_layout::ColorRole;
 use obs_model::Direction;
 use obs_scripture::{Passage, PassageList, RefStyle, Standard, format_passage};
 
+#[cfg(test)]
+pub(crate) use obs_reading::references::TargetCache;
 pub(crate) use obs_reading::references::{
-    References, TargetCache, TargetKey, Targets, standard_targets, whole_lines_height,
+    References, TargetKey, Targets, standard_targets, whole_lines_height,
 };
 
 use super::{State, TabId};

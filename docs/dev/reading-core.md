@@ -10,7 +10,7 @@ eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` 
 
 | Module | What |
 |---|---|
-| `bench` | The documents `cargo xtask bench` reads: `synthetic_bible`, `synthetic_hebrew_bible`, `large_reference_doc` |
+| `bench` | `cargo xtask bench`'s scenarios below the UI (#19): `BenchConfig`, `BenchReport`, `ScenarioReport`, `Samples`, `run` (the reading scenarios: steady, fling, jumps, interlinear, reading-layout, find, filters, resize; then the UI's Shell-driven ones through its `shell` argument), the documents it reads (`synthetic_bible`, `synthetic_hebrew_bible`, `large_reference_doc`) and the feature scenarios' libraries (`bench::library`) |
 | `doc` | `ReadingDoc`, `DocBlock`: a Resource opened as one document (units, blocks, Bible Verses, Keys), and its `ComparedBible`/`CopiedBible` impls |
 | `view` | `ReadingView`: virtualized blocks, heights, scrolling anchored to a block, jumps and glides, the Current location, Footnote markers, `Frame` |
 | `find` | Find in Resource (#175): `FindMatch`, `Found`, `FindSource`, `FindStatus`, and `FindBar<R>` (what is typed, its options, the matches found on a worker; `R` is the UI's rectangle for its arrows) |
@@ -35,7 +35,9 @@ crates; `obs-ui-egui` enables it in its dev-dependencies only.
 
 Everything that paints or takes egui input: the reading pane (`pane.rs`), the glyph atlas
 texture, Text Comparison and Search views, the Find bar and the Visual filters' drawing,
-the Cross-references Tool and reference popups (`references.rs`), the Shell and every Tool. `obs_ui_egui::Palette` is
+the Cross-references Tool and reference popups (`references.rs`), the Shell and every Tool,
+and the bench's egui runner (`bench.rs`: `bench::run` and the Shell-driven scenarios of
+`bench/tools.rs`, `text_size.rs`, `search_preview.rs`, `scale.rs`). `obs_ui_egui::Palette` is
 `TonePalette` in egui's `Color32` (built by `From<TonePalette>`, its methods converting and
 asking `TonePalette`), and `obs_ui_egui::tokens` re-exports `obs_reading::tokens` and gives
 the egui types (`Vec2`, `Margin`, `Shadow`, `Color32`, its `Chrome` and `MapColors`) built
