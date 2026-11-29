@@ -270,6 +270,47 @@ fn ctrl_tab_shows_the_tab_switcher_while_ctrl_is_held_and_letting_go_shows_the_p
     close(cx, handle, shell, lab);
 }
 
+/// Esc with Ctrl held closes the Tab switcher and leaves things as they were, also while Word
+/// Info is pinned or the Find bar is open and the keyboard is in the reading pane: the Tab's own
+/// Esc (unpin, close Find, #381) does not take it first.
+#[gpui_kit::test]
+fn esc_closes_the_tab_switcher_before_the_tab_takes_it(cx: &mut TestAppContext) {
+    for find in [false, true] {
+        let (handle, shell, lab) = open(cx, &format!("keys-switcher-esc-{find}"));
+        let (_, tabs) = two_panels(cx, handle, &shell);
+        // A reading Tab on show in the Panel of five: the BSB, opened last in KJV's Panel.
+        cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tabs[0])));
+        let kjv = tab_of(run(cx, &shell, "resource.open", json!({ "id": "bsb" })));
+        settle(cx, handle);
+        if find {
+            run(cx, &shell, "tab.find", json!({ "tab": kjv.0 }));
+        } else {
+            cx.update(|cx| shell.update(cx, |s, _| s.session_mut().word_info.pinned = true));
+        }
+        settle(cx, handle);
+        cx.update_window(handle, |_, window, cx| {
+            let pane = shell.read(cx).pane(kjv).expect("the BSB's pane").clone();
+            let focus = pane.read(cx).focus_handle().clone();
+            window.focus(&focus, cx);
+            window.frame(cx);
+        })
+        .unwrap();
+        let before = focused_tab(cx, &shell);
+        modifiers(cx, handle, ctrl());
+        press(cx, handle, "ctrl-tab");
+        assert!(cx.update(|cx| shell.read(cx).tab_switcher().is_some()));
+        press(cx, handle, "ctrl-escape");
+        modifiers(cx, handle, Modifiers::default());
+        settle(cx, handle);
+        assert!(
+            cx.update(|cx| shell.read(cx).tab_switcher().is_none()),
+            "find open: {find}"
+        );
+        assert_eq!(focused_tab(cx, &shell), before, "find open: {find}");
+        close(cx, handle, shell, lab);
+    }
+}
+
 /// Port of keyboard_navigation_tests
 /// `on_macos_the_control_key_runs_ctrl_tab_since_cmd_tab_switches_apps`: on macOS Ctrl is Cmd,
 /// but the Control key still runs Ctrl+Tab (the Tab switcher's key), since Cmd+Tab switches
