@@ -94,6 +94,11 @@ transport and the OS language.
     go to the same entry (`Effect::NavigateEntry`).
   - The link chip, and a right click on a linkable Tab's tab, open the egui Link set menu:
     Not linked, then Link set A to D (`obs_engine::LINK_SETS`), the current one marked.
+    A right click on a tab the Panel is not showing shows that Tab first.
+  - The header menus (Link set, Parallel resources, ⋯) take the keyboard on their first item
+    when they open; Up and Down move in them, and Esc or a click outside closes them with the
+    keyboard back on the control that opened them. The current item is the selected one, for
+    screen readers too.
 - **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown of the Resources of
   the Tab's Resource type in Preferred order (`obs_engine::parallel_resources`), and ▶. They
   run `tab.parallel_previous`, `tab.parallel` and `tab.parallel_next` on the Tab, made the
@@ -107,7 +112,11 @@ transport and the OS language.
     first; a reading pane leaves keys with Ctrl, Alt or Cmd to the shortcuts (Ctrl+Page Down
     is the next chapter, Alt+← is Back). With nothing else focused, the window has the
     keyboard, so shortcuts still run. On macOS Ctrl is Cmd, and the Control key runs only
-    Ctrl+Tab, since Cmd+Tab switches apps.
+    Ctrl+Tab, since Cmd+Tab switches apps. Ctrl+= and Ctrl++ are Ctrl+Plus (#137).
+  - While a text field has the keyboard, the keys it uses that GPUI's field does not bind
+    everywhere (`keyboard::TEXT_FIELD_KEYS`, the egui list of #292: Ctrl+Z, Ctrl+Shift+Z, Esc,
+    Alt+← and Alt+→, Ctrl+Alt+Plus, Minus and 0), AltGr (Ctrl+Alt typing a character, as
+    Windows reports it) and, on macOS, Option typing a character run no shortcut.
   - The Tab switcher: Ctrl+Tab and Ctrl+Shift+Tab list the Panel's Tabs, last used first,
     while Ctrl is held; letting go shows the pick, Esc leaves things as they were.
   - Ctrl+1…9, the switcher and F6 put the keyboard on the Tab's tab in its Panel's tab bar
@@ -117,7 +126,9 @@ transport and the OS language.
   off, docked or closed), each Panel takes its new size at once, so its text is laid out once;
   an outline then eases from each resized Panel's old bounds to its new ones, and a new Panel
   fades in, over `tokens::motion::PANEL`. Nothing moves with Reduce motion, nor when a divider
-  or the window resizes a Panel.
+  or the window resizes a Panel. Each Panel's frame records its bounds in prepaint, and the
+  motion layer, prepainted after the dock, compares them with the last frame's there: a change
+  settles from the frame that shows it, and asks for the frames it settles over.
 - **Not yet:**
   - the flash on the place a jump or a parallel switch lands (#383);
   - F6's other stops, the menu bar and the Toolbar, and Ctrl+1…9 to a Panel in a Floating
@@ -126,6 +137,9 @@ transport and the OS language.
   - Back across a parallel switch returns to the switched Resource's location, not to where
     inside a long unit (a Commentary section) it was scrolled: that needs `view_scrolled` and
     `report_view_unit` (see the reading pane's "Not yet");
+  - Lexicon and Dictionary followers lay their entry out on the UI thread
+    (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
+    `obs_reading` change, with its ticket;
   - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
     #384. Until then the 3-frame target is checked by `tests/link_sets.rs` only.
 
@@ -251,7 +265,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 - **Keyboard navigation tests** (`tests/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
-  `panel_motion` and `motion_tests`.
+  `panel_motion` and `motion_tests`. Ctrl is pressed as `secondary-` (Cmd on macOS), so they
+  run on every host. Also: a focused text field keeping its keys (#292), and Panel motion in
+  the frame of the change, with only the frames it asks for.
 - **Reading pane tests** (`tests/reading.rs`, #380), on the TestPlatform. Each names the egui
   test it ports: Scroll speed for wheel lines and trackpad points, Ctrl+wheel, the arrow and page
   keys, motion against Reduce motion, the Text size and Resource text size keeping the Current
