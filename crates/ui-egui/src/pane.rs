@@ -8,12 +8,10 @@ use egui::{
 use obs_engine::{HighlightLook, NoteDisplay};
 use obs_render::{GlyphAtlas, GlyphQuad};
 
-use crate::find::Found;
+use crate::find::{Found, found_rects};
 use crate::marks::{Mark, MarkKind};
 use crate::palette::Palette;
-use crate::selection::{
-    DocPos, Granularity, Selection, range_rects, selection_rects, text_range_rects,
-};
+use crate::selection::{DocPos, Granularity, Selection, range_rects, selection_rects};
 use crate::tokens::{alpha, mark, motion, radius, scale, size, space, stroke};
 use crate::view::{FootnoteMarker, MARGIN, ReadingView, SYNC_BUDGET};
 use obs_layout::{InlineObject, LaidBlock, UnitPos};
@@ -1058,34 +1056,6 @@ fn footnote_markers(
         }
     }
     out.focused_footnote = focused;
-}
-
-/// The Find matches (#175) in the blocks laid out in a viewport `height` tall, by index, with
-/// their rectangles (letters only: never a verse number before them). Only the matches reaching into those
-/// blocks are looked at, however many the Resource has.
-pub fn found_rects(
-    view: &ReadingView,
-    found: Found<'_>,
-    height: f32,
-) -> Vec<(usize, Vec<[f32; 4]>)> {
-    if found.matches.is_empty() {
-        return Vec::new();
-    }
-    let mut shown: Vec<usize> = Vec::new();
-    for (index, _, _) in view.laid_in_view(height) {
-        let block = &view.doc.blocks[index];
-        shown.extend(found.within(block.unit, 0, block.source.range.clone()));
-    }
-    shown.sort_unstable();
-    shown.dedup();
-    let ranges: Vec<(DocPos, DocPos)> = shown
-        .iter()
-        .map(|&k| (found.matches[k].start(), found.matches[k].end()))
-        .collect();
-    shown
-        .into_iter()
-        .zip(text_range_rects(view, &ranges, height))
-        .collect()
 }
 
 /// One Find match (#175): the current one in the search-hit overlay with an outline, the

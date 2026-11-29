@@ -13,9 +13,11 @@ obs-engine.workspace = true
 obs-fonts.workspace = true
 obs-layout.workspace = true
 obs-model.workspace = true
+obs-render.workspace = true
 obs-scripture.workspace = true
 obs-search.workspace = true
 obs-store.workspace = true
+serde.workspace = true
 unicode-segmentation.workspace = true
 
 [features]

@@ -12,7 +12,7 @@ use obs_search::{FindOptions, Finder};
 
 use crate::Repaint;
 use crate::doc::ReadingDoc;
-use crate::selection::DocPos;
+use crate::selection::{DocPos, text_range_rects};
 use crate::view::ReadingView;
 
 /// One match: in a Resource Tab, `unit` is an index into the document's units and `row` is 0;
@@ -326,4 +326,32 @@ impl<R> FindBar<R> {
         self.current = Some(i);
         Some(self.matches[i].unit)
     }
+}
+
+/// The Find matches (#175) in the blocks laid out in a viewport `height` tall, by index, with
+/// their rectangles (letters only: never a verse number before them). Only the matches reaching into those
+/// blocks are looked at, however many the Resource has.
+pub fn found_rects(
+    view: &ReadingView,
+    found: Found<'_>,
+    height: f32,
+) -> Vec<(usize, Vec<[f32; 4]>)> {
+    if found.matches.is_empty() {
+        return Vec::new();
+    }
+    let mut shown: Vec<usize> = Vec::new();
+    for (index, _, _) in view.laid_in_view(height) {
+        let block = &view.doc.blocks[index];
+        shown.extend(found.within(block.unit, 0, block.source.range.clone()));
+    }
+    shown.sort_unstable();
+    shown.dedup();
+    let ranges: Vec<(DocPos, DocPos)> = shown
+        .iter()
+        .map(|&k| (found.matches[k].start(), found.matches[k].end()))
+        .collect();
+    shown
+        .into_iter()
+        .zip(text_range_rects(view, &ranges, height))
+        .collect()
 }
