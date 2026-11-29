@@ -324,7 +324,7 @@ impl References {
 
 /// Native translation runs only on the worker. Scan map entries once per written target,
 /// rather than linearly searching the entire map for every Verse of a large Passage.
-pub fn targets(doc: &ReadingDoc, unit: usize, span: usize) -> Targets {
+pub(crate) fn targets(doc: &ReadingDoc, unit: usize, span: usize) -> Targets {
     let Some(span) = doc.units.get(unit).and_then(|u| u.spans.get(span)) else {
         return vec![];
     };

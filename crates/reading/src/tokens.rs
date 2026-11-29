@@ -542,7 +542,7 @@ pub mod mark {
 /// The Note margin (#210): Note cards in a column beside the reading pane's text.
 pub mod note_margin {
     /// The margin's layout: its share and widths, the gutter, the text it leaves and the gap
-    /// between cards ([`obs_reading::reading_tokens::note_margin`]).
+    /// between cards ([`crate::reading_tokens::note_margin`]).
     pub use crate::reading_tokens::note_margin::*;
     /// A card starts this far above its Note marker's top, so its first row sits on the line.
     pub const LIFT: f32 = super::space::S;

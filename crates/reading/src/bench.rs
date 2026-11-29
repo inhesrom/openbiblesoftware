@@ -893,8 +893,8 @@ fn synthetic_tagged_bible(
 }
 
 /// Small readable fixture with a full-size native Verse map and whole-Bible references.
-/// Shared by the scroll benchmark and the hover regression so both hit the shell's cache.
-pub fn large_reference_doc() -> Arc<ReadingDoc> {
+/// Shared by the scroll benchmark and the hover regression so both hit the same cache.
+pub(crate) fn large_reference_doc() -> Arc<ReadingDoc> {
     let Ok(passage) = Passage::new(
         Verse::new(Book::Genesis, 1, 1),
         Verse::new(Book::Revelation, 22, 21),
