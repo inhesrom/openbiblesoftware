@@ -318,8 +318,8 @@ impl Render for Shell {
             .track_focus(&focus)
             .relative()
             .size_full()
-            // Shortcuts and keyboard navigation (#215, #386), after the focused control's own
-            // key bindings.
+            // The Tab switcher's Esc, before any control's own keys; then shortcuts and
+            // keyboard navigation (#215, #386), after the focused control's own key bindings.
             .capture_key_down(cx.listener(|s, ev, _, cx| s.capture_key_down(ev, cx)))
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
             .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
