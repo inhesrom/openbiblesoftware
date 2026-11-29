@@ -132,9 +132,21 @@ mod rendering {
     /// Goldens are compared on Linux only (ADR 0019 as amended by #374).
     const GOLDENS: bool = cfg!(target_os = "linux");
 
+    /// The platform's text system, built once for the run and shared by every context (as
+    /// GPUI's `bench_text_system`): a platform built per context only to take its text system
+    /// leaks its dispatcher's threads, and their file descriptors on Linux, so the run's
+    /// contexts passed a soft limit of 1024 open files.
+    fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+        thread_local! {
+            static TEXT_SYSTEM: Arc<dyn gpui_kit::PlatformTextSystem> =
+                gpui_kit::platform::current_platform(true).text_system();
+        }
+        TEXT_SYSTEM.with(Arc::clone)
+    }
+
     fn context() -> HeadlessAppContext {
         let mut cx = HeadlessAppContext::with_platform(
-            gpui_kit::platform::current_platform(true).text_system(),
+            text_system(),
             Arc::new(()),
             gpui_kit::platform::current_headless_renderer,
         );
