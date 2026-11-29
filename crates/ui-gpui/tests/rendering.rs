@@ -497,6 +497,7 @@ mod rendering {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        past_flash(&mut cx, handle);
         if let Some(after) = after {
             after(&mut cx, handle, &shell, &panes);
         }
@@ -609,6 +610,7 @@ mod rendering {
             });
         }
         settle(&mut cx);
+        past_flash(&mut cx, handle);
         // The pointer away from the panes, so no tooltip or hover shows.
         let _ = cx.update_window(handle, |_, window, cx| {
             window.pointer_move(point(px(1.0), px(1.0)), cx);
@@ -773,6 +775,8 @@ mod rendering {
             })
         });
         settle(&mut cx);
+        past_flash(&mut cx, handle);
+        frame_all(&mut cx);
         let target = match shot {
             FloatingShot::Window => floating(&mut cx)[0],
             FloatingShot::Main => handle,
@@ -1163,6 +1167,7 @@ mod rendering {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         settle(&mut cx);
+        past_flash(&mut cx, handle);
         for click in clicks {
             let (right, label) = match click.strip_prefix("right:") {
                 Some(l) => (true, l),
