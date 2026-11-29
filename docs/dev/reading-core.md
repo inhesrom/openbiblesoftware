@@ -10,6 +10,7 @@ eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` 
 
 | Module | What |
 |---|---|
+| `bench` | The documents `cargo xtask bench` reads: `synthetic_bible`, `synthetic_hebrew_bible`, `large_reference_doc` |
 | `doc` | `ReadingDoc`, `DocBlock`: a Resource opened as one document (units, blocks, Bible Verses, Keys), and its `ComparedBible`/`CopiedBible` impls |
 | `view` | `ReadingView`: virtualized blocks, heights, scrolling anchored to a block, jumps and glides, the Current location, Footnote markers, `Frame` |
 | `find` | Find in Resource (#175): `FindMatch`, `Found`, `FindSource`, `FindStatus`, and `FindBar<R>` (what is typed, its options, the matches found on a worker; `R` is the UI's rectangle for its arrows) |
@@ -21,6 +22,7 @@ eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` 
 | `workers` | `LayoutClient`, `SnippetCache`, `lay_out`: layout off the UI thread |
 | `note_margin` | `split` (`MarginSplit`), `stack`, `fit`: the Note margin's text and card columns and where each card goes (#210) |
 | `palette` | `TonePalette` over `Rgb`: the six Page tone constants, `derive`, `check`, `contrast`, `text_on`, `paint` (→ `StylePaint`), `color`, `overlays`, `inks` (ADR 0012) |
+| `references` | Cross-references and reference popups' data (#223): `Queries` (a worker's queries, by key), `TargetKey`/`TargetCache`/`targets`/`standard_targets` (a reference's targets in the Standard versification), `References`, `whole_lines_height` |
 | `reading_tokens` | The design tokens these modules measure with: `space`, `motion`, `size::TEXT_MIN`, `mark::FOOTNOTE_BOX`, `note_margin` (ADR 0015) |
 
 The feature `test-support` turns on the layout workers' hold and release hooks
@@ -31,7 +33,7 @@ crates; `obs-ui-egui` enables it in its dev-dependencies only.
 
 Everything that paints or takes egui input: the reading pane (`pane.rs`), the glyph atlas
 texture, Text Comparison and Search views, the Find bar and the Visual filters' drawing,
-Cross-references (`references.rs`), the Shell and every Tool. `obs_ui_egui::Palette` is
+the Cross-references Tool and reference popups (`references.rs`), the Shell and every Tool. `obs_ui_egui::Palette` is
 `TonePalette` in egui's `Color32` (built by `From<TonePalette>`, its methods converting and
 asking `TonePalette`), and `obs_ui_egui::tokens` re-exports `reading_tokens` beside the chrome's
 tokens. `obs_ui_egui` re-exports the reading core's public names, and its `lib.rs` brings the
