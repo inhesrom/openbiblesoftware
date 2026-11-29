@@ -5,6 +5,7 @@
 //!
 //! Layer L5: no egui, eframe, winit or rfd (see `docs/dev/reading-core.md`).
 
+pub mod bench;
 pub mod doc;
 pub mod filters;
 pub mod find;
@@ -14,6 +15,7 @@ pub mod marks;
 pub mod note_margin;
 pub mod palette;
 pub mod reading_tokens;
+pub mod references;
 pub mod selection;
 pub mod view;
 pub mod workers;
