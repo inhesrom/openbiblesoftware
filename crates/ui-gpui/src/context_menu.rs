@@ -10,6 +10,10 @@
 //! | Lemma, Strong's number | Word Study, Open in preferred Lexicon, Pin in Word Info, Search Bible for it |
 //! | Morphology | Copy, Pin in Word Info |
 //!
+//! A Search Tab's Bible hit has the same menu with only its Verse (#394, the egui
+//! `search_menu`): Copy with reference copies the hit as shown, with its reference in the
+//! Bible's own numbering.
+//!
 //! Actions run engine commands (`word_study.open`, `search.run`, …); with Ctrl/Cmd held they
 //! open a new Tab. Shift+F10 opens it from the keyboard. The Highlight styles, Note… and Add
 //! Note on verse come with Highlights and Notes (#382). Copy verses with formatting copies the
@@ -29,7 +33,7 @@ use obs_engine::{CopiedBible, TabId};
 use obs_model::ResourceType;
 use obs_reading::{ReadingDoc, copy_text, selected_text};
 use obs_scripture::{
-    Passage, PassageList, RefStyle, Standard, StrongsNumber, Verse, format_passage,
+    Passage, PassageList, RefStyle, Standard, StrongsNumber, Verse, Versification, format_passage,
 };
 use serde_json::json;
 
@@ -71,6 +75,35 @@ pub struct VerseTarget {
     pub standard: Option<Verse>,
     /// In a Bible's reading pane: the Bible's own Verse (Copy with reference copies it).
     pub native: Option<Verse>,
+    /// Elsewhere (a Search hit): a Bible's own Verses, for Copy with reference.
+    pub copy: Option<VerseCopy>,
+}
+
+/// A Bible's own Verses that Copy with reference copies from a Search hit (the egui
+/// `VerseCopy`): the reference is in the Bible's numbering, which can differ from the
+/// Standard Verse shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerseCopy {
+    /// The Bible's resource id (its versification writes the reference) and abbreviation.
+    pub bible: String,
+    pub abbreviation: String,
+    /// Its own Verses, with the last verse number each covers (`\v 1-2` → 2).
+    pub natives: Vec<(Verse, u16)>,
+    /// The text as shown; `None`: read from the Bible.
+    pub text: Option<String>,
+}
+
+/// The reference of a Bible's own Verses in its numbering (the egui `native_reference`):
+/// "Genesis 32:1", a bridge "Genesis 1:1-2", several Verses "Genesis 31:55-32:1".
+pub fn native_reference<V: Versification + ?Sized>(
+    natives: &[(Verse, u16)],
+    v11n: &V,
+) -> Option<String> {
+    let &(first, _) = natives.first()?;
+    let &(last, last_n) = natives.last()?;
+    let end = Verse::new(last.book, last.chapter, last_n.max(last.verse));
+    let passage = Passage::new(first, end).unwrap_or(Passage::verse(first));
+    Some(format_passage(passage, v11n, RefStyle::Long))
 }
 
 /// The Tagged word the menu was opened on.
@@ -225,7 +258,7 @@ impl MenuTargets {
                 out.push((
                     MenuAction::CopyVerse,
                     "Copy with reference".into(),
-                    v.native.is_some(),
+                    v.native.is_some() || v.copy.is_some(),
                 ));
             }
             Target::Lemma | Target::Strongs => {
@@ -481,6 +514,16 @@ impl Shell {
             MenuAction::TextComparison => {
                 passage.is_some().then(|| open_at("tool.text_comparison"))
             }
+            MenuAction::CopyVerse if m.verse.as_ref().is_some_and(|v| v.copy.is_some()) => {
+                if let Some(text) = m
+                    .verse
+                    .as_ref()
+                    .and_then(|v| self.copied_hit(v.copy.as_ref()?))
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                None
+            }
             MenuAction::CopyVerse => {
                 let text = self.pane(tab).and_then(|p| {
                     let doc = Arc::clone(&p.read(cx).view().doc);
@@ -538,6 +581,94 @@ impl Shell {
         if let Some((id, params)) = run {
             self.run_in(cx, id, &params);
         }
+    }
+
+    /// Copy with reference from a Search hit (the egui `copy_verse`): its text as shown (else
+    /// read from the Bible), then its reference in the Bible's numbering and the Bible.
+    fn copied_hit(&self, c: &VerseCopy) -> Option<String> {
+        let doc = crate::reading::open_doc(&self.session, &c.bible)
+            .ok()
+            .map(|(doc, _)| doc);
+        let text = c.text.clone().or_else(|| {
+            let doc = doc.as_ref()?;
+            let texts: Vec<&str> = c
+                .natives
+                .iter()
+                .filter_map(|(n, _)| doc.verse_text(*n))
+                .collect();
+            Some(
+                texts
+                    .join(" ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })?;
+        let reference = match &doc {
+            Some(doc) => native_reference(&c.natives, &doc.versification),
+            None => native_reference(&c.natives, &Standard),
+        }?;
+        Some(format!("{}\n{reference} ({})", text.trim(), c.abbreviation))
+    }
+
+    /// Open Search Tab `tab`'s menu on result row `row`'s hit `hit` (the egui `search_menu`):
+    /// the Verse of a Bible hit, with Copy with reference copying the hit as shown. A Library
+    /// result has none: the menu stays shut.
+    pub(crate) fn open_search_menu(
+        &mut self,
+        tab: TabId,
+        (row, hit): (usize, usize),
+        at: Point<Pixels>,
+        return_focus: FocusHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let verse = (|| {
+            let st = self
+                .session
+                .search_tab(tab)
+                .filter(|st| st.mode == obs_engine::SearchMode::Bible)?;
+            let results = st.results.as_ref()?;
+            let r = results.rows.get(row)?;
+            let (hit, h) = r
+                .hits
+                .get(hit)
+                .map(|h| (hit, h))
+                .or_else(|| Some((0, r.hits.first()?)))?;
+            let bible = results.bibles.get(h.bible)?;
+            let standard = r.standard;
+            let label = match standard {
+                Some(v) => format_passage(Passage::verse(v), &Standard, RefStyle::Short),
+                None => format!("{} ({})", h.native.osis(), bible.abbreviation),
+            };
+            let copy = VerseCopy {
+                bible: bible.id.clone(),
+                abbreviation: bible.abbreviation.clone(),
+                natives: vec![(h.native, h.last)],
+                text: st.snippet(row, hit).map(|s| s.text.clone()),
+            };
+            Some(VerseTarget {
+                label,
+                standard,
+                native: None,
+                copy: Some(copy),
+            })
+        })();
+        let targets = MenuTargets::new(None, None, verse, None, None);
+        self.context_menu = (!targets.targets().is_empty()).then(|| ContextMenu {
+            tab,
+            target_focus: targets
+                .targets()
+                .iter()
+                .map(|_| cx.focus_handle())
+                .collect(),
+            keyed: None,
+            targets,
+            at,
+            focus: cx.focus_handle(),
+            focused: false,
+            return_focus,
+        });
+        cx.notify();
     }
 
     /// Copy verses with formatting (#154): the Verses the selection reaches, from this Bible,
@@ -699,6 +830,7 @@ fn verse_target(
             label,
             standard: Some(passage.start()),
             native: None,
+            copy: None,
         });
     }
     let (unit, byte) = at?;
@@ -712,6 +844,7 @@ fn verse_target(
             label: short_label(doc, verse),
             standard,
             native: Some(verse),
+            copy: None,
         });
     }
     // A Commentary's sections are keyed in the Standard versification.
@@ -719,5 +852,6 @@ fn verse_target(
         label: format_passage(Passage::verse(verse), &Standard, RefStyle::Short),
         standard: Some(verse),
         native: None,
+        copy: None,
     })
 }

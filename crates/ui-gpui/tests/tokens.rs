@@ -165,12 +165,40 @@ fn measurements_equal_the_egui_ones() {
             g::size::LABEL_COLUMN_WIDE,
             e::size::LABEL_COLUMN_WIDE,
         ),
+        ("size::LIST_TALL", g::size::LIST_TALL, e::size::LIST_TALL),
+        (
+            "size::SIDEBAR_TAB",
+            g::size::SIDEBAR_TAB,
+            e::size::SIDEBAR_TAB,
+        ),
+        ("size::SIDE_LIST", g::size::SIDE_LIST, e::size::SIDE_LIST),
+        ("size::TEXT_MIN", g::size::TEXT_MIN, e::size::TEXT_MIN),
+        ("scale::ROW_LINE", g::scale::ROW_LINE, e::scale::ROW_LINE),
+        ("scale::LABEL", g::scale::LABEL, e::scale::LABEL),
+        ("share::LABEL", g::share::LABEL, e::share::LABEL),
+        ("chart::BAR_INSET", g::chart::BAR_INSET, e::chart::BAR_INSET),
+        ("chart::BAR", g::chart::BAR, e::chart::BAR),
+        ("chart::BAR_LABEL", g::chart::BAR_LABEL, e::chart::BAR_LABEL),
+        ("chart::BAR_MAX", g::chart::BAR_MAX, e::chart::BAR_MAX),
+        ("chart::CELL.x", g::chart::CELL.0, e::chart::CELL.x),
+        ("chart::CELL.y", g::chart::CELL.1, e::chart::CELL.y),
+        ("chart::HEAT_MIN", g::chart::HEAT_MIN, e::chart::HEAT_MIN),
+        (
+            "chart::ANALYSIS_CONTEXT_MIN",
+            g::chart::ANALYSIS_CONTEXT_MIN,
+            e::chart::ANALYSIS_CONTEXT_MIN,
+        ),
         ("mark::BAND_EMS", g::mark::BAND_EMS, e::mark::BAND_EMS),
         ("mark::LINE_MIN", g::mark::LINE_MIN, e::mark::LINE_MIN),
     ];
     for (name, ours, theirs) in pairs {
         assert_eq!(ours, theirs, "{name}");
     }
+    assert_eq!(g::chart::ANALYSIS_COLUMNS, e::chart::ANALYSIS_COLUMNS);
+    assert_eq!(
+        g::chart::ANALYSIS_COLUMNS_LEAST,
+        e::chart::ANALYSIS_COLUMNS_LEAST
+    );
 }
 
 #[test]

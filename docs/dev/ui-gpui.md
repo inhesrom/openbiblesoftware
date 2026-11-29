@@ -247,6 +247,13 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     `toolbar-left-light-2x`, `toolbar-left-expanded-light-2x` (#291), `toolbar-right-light-2x`
     and `home-light-2x`. The toolbar at the Top is in every other frame. Motion is reduced, and
     each is drawn three times from a fresh context and must be identical.
+  - the Search Tool (#394), each beside the egui gallery frame of the same name where there is
+    one: `search-in-a-side-panel`, `search-analysis-in-a-centre-panel`,
+    `search-analysis-in-a-side-panel`, `search-empty`, `search-nothing-matches`,
+    `search-unknown-book-in-the-scope`, `search-morphology-chooser`, `search-chart-chooser`,
+    `saved-search-menu`, `search-add-a-bible`, and `search-grid` and `search-library` (no
+    gallery frame: the egui previews `search-grid-g26` and `library-search-in-a-side-panel`
+    are the nearest). The Search indexes are built once per run into a scratch cache.
 
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
@@ -298,6 +305,20 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 - **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
+- **Search tests** (`tests/search.rs`, #394), on the TestPlatform with jobs run inline and
+  pumped by the test (`settle`). Each names the egui test it ports from `search_tests.rs` and
+  `saved_searches_tests.rs`, plus the egui `a11y_audit_tests::keyboard_only_search_views`
+  (extended: the query box, ↓ and Enter on the results, a drop-down opened with Enter and left
+  with Esc), a hit moving the Search Tab's Link set, and a Saved search's right-click menu.
+  Also the egui `a11y_audit_tests` unnamed-node audit over the Search Tab
+  (`every_search_control_and_item_has_a_name`: no visible button, list item, cell, switch or
+  field without a name, in each results view and mode).
+  The Search half of the egui `context_menu_tests.rs` (`search_results_copy_the_hit_with_its_reference`,
+  `a_right_click_with_nothing_to_act_on_never_shows_the_last_menu`,
+  `native_references_cover_bridges_and_several_verses`) is in `tests/context_menu.rs`.
+  What the results list painted is read from `search_results::ResultsList` (`last`,
+  `row_rects`) and `reading::observed::tints` (the search-hit bands); the Grid's cells and the
+  Chart's bars from `search_views::observed`.
 - **Fonts:** the Shell draws its chrome in the default Interface font (egui's Ubuntu Light,
   asked for by its Light weight, so an installed Ubuntu Regular is not drawn instead) and its
   wordmark in Gentium Plus. Both are bundled, so frames are the same on every computer.
@@ -496,10 +517,7 @@ menu do, on the same reading core:
     `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
-    shortened" (the egui app adds "click the reference to read");
-  - the Shell does not poll the engine's job events yet (`poll_imports`), so a search the
-    menu's Search actions or Search all Resources start gets no results in the GPUI build
-    until the Search Tool comes (#394); the command and its query reach the engine.
+    shortened" (the egui app adds "click the reference to read").
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 
@@ -662,3 +680,84 @@ data.
   - Home keeps two columns in a narrow Panel (egui stacks the cards in one column below
     `size::TWO_COLUMNS`);
   - the macOS title bar has no screenshot from a Mac (#297's criterion).
+
+## The Search Tool (#394)
+
+`search.rs`, `search_results.rs` and `search_views.rs`: the egui `shell/search_tab.rs`,
+`shell/search_sidebar.rs`, `shell/search_views.rs` and `search_view.rs` on GPUI. Every command
+goes through the engine (`search.*`), as in egui.
+- **Job events:** `Shell::render` applies the engine's job events once a frame
+  (`Shell::poll_jobs`, the egui `poll_imports`), before the Effects. While jobs run on the
+  Session's worker threads it asks for the next frame (searches, snippet pages, Guides,
+  imports), or for one every 250 ms while a Search index is built (the egui
+  `background_repaint`). Inline jobs (the tests') run only when pumped, so they ask for none.
+  Searches started anywhere (the right-click menu, Search all Resources) now get results.
+- **The Tab:** a `search::SearchTool` per Search Tab, kept on the Shell from the Tab's opening
+  to its closing (`Shell::search_tool`). The Bible / Library / Notes switch, Morphology… and
+  Saved & history; the query box ("Search for"; Enter runs it and gives the keyboard to the
+  results, as egui's box gives it up), Search, Recent, Save… (a name field, the query to start
+  with; Enter or Save keeps the query and Scope as typed) and Word forms; inline errors under
+  their field (`inline_error_text`); the Morphology chooser (a menu per kind of grammar, Add to
+  query, Add and search, Clear); the Scope field and its presets; the Bibles' chips and
+  + Bible; Library mode's chips and Choose… (switches by Collection, type and Resource); Notes
+  mode's Notebook menu; the notice of a Saved search over something gone. A search run from
+  elsewhere (a Saved search, the history, another Tool) replaces what is typed.
+- **The results list** (`search_results.rs`): virtualized as egui's, rows positioned from a
+  `HeightIndex` of estimates until laid out, their snippets laid out by the layout workers
+  (`obs_reading::SnippetCache`) and painted with `paint_glyph` (`reading::SnippetElement`,
+  hits tinted under the glyphs), only the pages in view (and a third of a page more) fetched
+  (`request_search_snippets`). Nothing is laid out on the UI thread: a row not laid out yet
+  is a faint bar and the list asks for another frame. Bible rows (reference, each Bible's
+  abbreviation and its own number where it differs), Library rows under their group's header
+  (the name gives way to the count in a narrow Tab), Notes rows. The wheel at the Scroll
+  speed, Page Up and Page Down, the thumb dragged; ↑/↓ choose a row and Enter opens it
+  (Ctrl/Cmd+Enter in a new Tab); a click opens the hit under it, Ctrl/Cmd-click in a new Tab.
+  Opening a hit is the engine's `search.open`: the Search Tab's Link set goes there, else the
+  most recently used Tab of its Bible, else a new Tab. The hit clicked is the Resource the Text
+  size controls change (`clicked_into`, #292). A right-click on a Bible hit (else its row's
+  first hit) opens the reading pane's context menu (`context_menu.rs`) with only its Verse, as
+  the egui `search_menu`: Passage Guide, Exegetical Guide, Cross-references, Text Comparison,
+  and Copy with reference (the hit's text as shown, its reference in the Bible's own
+  numbering); Library and Notes rows and the space below the rows have none.
+- **Results views** (`search_views.rs`): the Verses / Grid / Chart / Analysis switch and the
+  Results filter's chip; the Grid (cells shaded by heat, a book name or cell filtering the
+  list); the Chart (by book, or the chapters of one book from its menu; a bar filters the
+  list); the Analysis table (sortable headers, the sorted one's chevron, rows in a
+  `uniform_list` so only those in view are made, words, Lemmas and Context as Resource text,
+  the Morphology cell's code in its tooltip, a row opening its Verse, Export CSV…).
+- **The sidebar:** shown by itself in a Tab at least `size::SIDEBAR_TAB` wide, until toggled;
+  its left edge drags its width (`size::FIELD` to `size::PROSE`). Saved searches (a click runs
+  one, Ctrl/Cmd-click in a new split; the right-click menu: Run in a new split, Delete Saved
+  search), the Search history (a click runs it again; Clear asks first). Each row's tooltip
+  says its Search scope's details.
+- **Keyboard and screen readers:** every control is a named button, switch, chip or field;
+  each drop-down takes the keyboard on its first item when it opens, Up and Down move in it,
+  Esc or a click outside closes it with the keyboard back on its opener; a second click on its
+  opener closes it. The Morphology and Notebook menus' buttons name their value ("Part of
+  speech: Any", "Notebook: All Notebooks"). The results list is a Tab stop (its place kept
+  when the keyboard comes back) and a `List` named "Search results", each hit a `ListItem`
+  named "<Bible> — <reference>", selected in the chosen row; the summary and notices are
+  `Status` nodes, errors `Alert`s.
+- **Intended differences:**
+  - Word forms is the shared switch component (egui draws a checkbox);
+  - a chip's × is named "Remove <label>" (the shared chip), without egui's tooltip ("Do not
+    search this Bible");
+  - the Analysis CSV's save dialog is GPUI's (`prompt_for_new_path`, starting in the home
+    folder: `USERPROFILE` on Windows, else `HOME`), not `rfd`'s; the export and its toast are the egui ones;
+  - the sidebar's width and whether it shows follow the Tab's width of the frame before (the
+    first frame of a wide Tab draws without it), as egui's measured rows settle a frame later.
+- **Not yet:**
+  - Notes mode's Export… menu (Notes export comes with the Notes Tool, #395);
+  - scrolling an opened Library hit to its paragraph: the engine's `NavigateText` Effect is
+    not applied to the pane yet (see the reading pane's "Not yet");
+  - the Interface size does not scale the results list (its chrome labels and Resource text),
+    as it does not scale the reading pane;
+  - the egui `resource_text_size_tests` of Search
+    (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
+    `a_library_search_sizes_the_resource_clicked_into`, #292) wait for the header's Aa control
+    (#432; the GPUI Aa button does nothing yet): the list's `settings_of` and the engine's
+    `clicked_into` they rely on are in;
+  - the egui `word_info_search_this_word_searches_its_bible` test waits for the Word Info Tab
+    (#390); the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
+    the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
+    by the windowed bench (#384).

@@ -1492,6 +1492,9 @@ pub struct SnippetElement {
     palette: Arc<TonePalette>,
     /// How much of the laid text shows, from its top.
     height: f32,
+    /// Rectangles painted under the glyphs (a search's hits, #394), in block points.
+    tints: Vec<[f32; 4]>,
+    tint: Hsla,
 }
 
 impl SnippetElement {
@@ -1502,7 +1505,20 @@ impl SnippetElement {
             laid,
             fonts: Arc::new(cx.try_global::<ReadingFonts>().cloned().unwrap_or_default()),
             palette: Arc::new(palette),
+            tints: Vec::new(),
+            tint: Hsla::default(),
         }
+    }
+
+    /// Mark the text bytes in `ranges` in the Page tone's search-hit colour under the glyphs,
+    /// as the egui Search list marks a search's hits (#394): one band per stretch of a line.
+    pub fn with_hits(mut self, ranges: &[Range<usize>]) -> Self {
+        self.tint = hsla(self.palette.search_hit);
+        self.tints = ranges
+            .iter()
+            .flat_map(|r| laid_range_rects(&self.laid, r))
+            .collect();
+        self
     }
 
     /// Show only the whole lines that fit in `max` points (at least the first), as the egui
@@ -1582,6 +1598,15 @@ impl Element for SnippetElement {
     ) {
         // The lines left out are not drawn below it: only its bounds are painted in.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for [x0, y0, x1, y1] in &self.tints {
+                let r = Bounds {
+                    origin: point(bounds.origin.x + px(*x0), bounds.origin.y + px(*y0)),
+                    size: size(px(x1 - x0), px(y1 - y0)),
+                };
+                window.paint_quad(fill(r, self.tint).corner_radii(px(crate::tokens::radius::XS)));
+                #[cfg(feature = "test-support")]
+                observed::record_tint(r);
+            }
             paint_laid(
                 &self.laid,
                 bounds.origin,
@@ -1597,6 +1622,39 @@ impl Element for SnippetElement {
 }
 
 /// The box of laid bytes `range` on the first line it reaches, in block points.
+/// Highlight rectangles `[x0, y0, x1, y1]` of the clusters of `laid` whose text bytes reach
+/// into `range` (all of a ligature when the range starts or ends inside it), merged along each
+/// line: one rectangle per stretch of a line, not per word, so a band has no notches where
+/// words meet (#305; the egui `compare_view::range_rects`).
+pub fn laid_range_rects(laid: &LaidBlock, range: &Range<usize>) -> Vec<[f32; 4]> {
+    let mut out = Vec::new();
+    if range.is_empty() {
+        return out;
+    }
+    for line in &laid.lines {
+        let mut run: Option<[f32; 4]> = None;
+        for item in &line.items {
+            for (bytes, x0, x1) in item.clusters() {
+                let inside = matches!(laid.to_unit(bytes.start),
+                    Some(obs_layout::UnitPos::Text(b)) if b < range.end && range.start < b + bytes.len());
+                match (&mut run, inside) {
+                    (Some(r), true) if (r[2] - x0).abs() < 0.5 || (r[0] - x1).abs() < 0.5 => {
+                        r[0] = r[0].min(x0);
+                        r[2] = r[2].max(x1);
+                    }
+                    (_, true) => {
+                        out.extend(run.take());
+                        run = Some([x0, line.top, x1, line.bottom]);
+                    }
+                    (_, false) => out.extend(run.take()),
+                }
+            }
+        }
+        out.extend(run);
+    }
+    out
+}
+
 fn word_rect(laid: &LaidBlock, range: Range<usize>) -> Option<(f32, f32, f32, f32)> {
     for line in &laid.lines {
         if line.bytes.end <= range.start || line.bytes.start >= range.end {
@@ -1659,12 +1717,30 @@ pub mod observed {
         static FRAME: RefCell<Vec<Paragraph>> = const { RefCell::new(Vec::new()) };
         static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
         static SNIPPETS: RefCell<Vec<(String, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+        static TINTS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(super) fn begin() {
         FRAME.with(|f| f.borrow_mut().clear());
         OVERLAYS.with(|f| f.borrow_mut().clear());
         SNIPPETS.with(|f| f.borrow_mut().clear());
+        TINTS.with(|f| f.borrow_mut().clear());
+    }
+
+    /// Start a new frame's record: the reading panes' prepaint does it, and so does the Shell
+    /// for frames with no pane (a Search Tab alone, #394).
+    pub fn begin_frame() {
+        begin();
+    }
+
+    pub(super) fn record_tint(bounds: Bounds<Pixels>) {
+        TINTS.with(|f| f.borrow_mut().push(bounds));
+    }
+
+    /// The search-hit bands the last frame painted under snippets' glyphs (#394), in window
+    /// points.
+    pub fn tints() -> Vec<Bounds<Pixels>> {
+        TINTS.with(|f| f.borrow().clone())
     }
 
     pub(super) fn record_snippet(text: String, bounds: Bounds<Pixels>) {

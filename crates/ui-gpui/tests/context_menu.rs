@@ -777,3 +777,136 @@ fn the_menu_stays_inside_the_window(cx: &mut TestAppContext) {
     );
     pane::close(cx, o);
 }
+
+/// Where the Search Tab `tab`'s result rows were drawn last frame, in window points.
+fn search_rows(
+    cx: &mut TestAppContext,
+    o: &Open,
+    tab: TabId,
+) -> Vec<(usize, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+    pane::frames(cx, o.handle, 1);
+    o.shell.read_with(cx, |s, cx| {
+        s.search_tool(tab)
+            .expect("the Search Tool")
+            .read(cx)
+            .list
+            .row_rects
+            .clone()
+    })
+}
+
+/// The Search Tab's results list, in window points.
+fn search_list(
+    cx: &mut TestAppContext,
+    o: &Open,
+    tab: TabId,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    o.shell.read_with(cx, |s, cx| {
+        s.search_tool(tab)
+            .expect("the Search Tool")
+            .read(cx)
+            .list
+            .bounds
+    })
+}
+
+/// Ports `context_menu_tests.rs::a_right_click_with_nothing_to_act_on_never_shows_the_last_menu`
+/// for the Search Tab (#394): a Bible result row has a menu; the blank space below the rows
+/// and a Library result row have none, and never show the last one.
+#[gpui_kit::test]
+fn a_right_click_with_nothing_to_act_on_never_shows_the_last_menu(cx: &mut TestAppContext) {
+    let o = open_at_john_3_16(cx, "menu-search-stale", "kjv");
+    o.shell
+        .update(cx, |s, _| s.session_mut().refresh_search_indexes());
+    settle_search(cx, &o);
+    pane::run(
+        cx,
+        &o,
+        "search.run",
+        serde_json::json!({ "text": "strong:G25", "mode": "bible", "bibles": "kjv" }),
+    );
+    settle_search(cx, &o);
+    let search = search_tabs(cx, &o)[0];
+    let rows = search_rows(cx, &o, search);
+    let (_, row) = *rows.first().expect("a result row");
+    pane::right_click(cx, &o, row.center());
+    assert!(menu_open(cx, &o));
+    assert!(
+        pane::shows(cx, &o, "Copy with reference"),
+        "{:?}",
+        pane::labels(cx, &o)
+    );
+    pane::press(cx, &o, "escape");
+    assert!(!menu_open(cx, &o));
+
+    // Blank space below the rows: no menu, not the last one.
+    let last = rows.last().unwrap().1;
+    let list = search_list(cx, &o, search);
+    let bottom = list.origin.y + list.size.height;
+    let blank = point(last.center().x, (last.bottom() + bottom) / 2.0);
+    assert!(blank.y > last.bottom() + px(10.0), "room below the rows");
+    pane::right_click(cx, &o, blank);
+    assert!(!menu_open(cx, &o), "{:?}", pane::labels(cx, &o));
+    assert!(!pane::shows(cx, &o, "Copy with reference"));
+
+    // The same Search Tab in Library mode: its rows have no menu either.
+    pane::run(
+        cx,
+        &o,
+        "search.run",
+        serde_json::json!({ "tab": search.0, "text": "love", "mode": "library" }),
+    );
+    settle_search(cx, &o);
+    let rows = search_rows(cx, &o, search);
+    let (_, row) = *rows.first().expect("a Library result row");
+    pane::right_click(cx, &o, row.center());
+    assert!(!menu_open(cx, &o), "{:?}", pane::labels(cx, &o));
+    assert!(!pane::shows(cx, &o, "Copy with reference"));
+    assert!(!pane::shows(cx, &o, "Cross-references"));
+    pane::close(cx, o);
+}
+
+/// Ports `context_menu_tests.rs::search_results_copy_the_hit_with_its_reference` (#394): a
+/// Bible hit's Copy with reference copies its text as shown, then its reference and Bible.
+#[gpui_kit::test]
+fn search_results_copy_the_hit_with_its_reference(cx: &mut TestAppContext) {
+    let o = open_at_john_3_16(cx, "menu-search-copy", "kjv");
+    o.shell
+        .update(cx, |s, _| s.session_mut().refresh_search_indexes());
+    settle_search(cx, &o);
+    pane::run(
+        cx,
+        &o,
+        "search.run",
+        serde_json::json!({ "text": "loved", "mode": "bible", "bibles": "kjv" }),
+    );
+    settle_search(cx, &o);
+    let search = search_tabs(cx, &o)[0];
+    let (_, row) = *search_rows(cx, &o, search).first().expect("a result row");
+    pane::right_click(cx, &o, row.center());
+    pane::click_label(cx, &o, "Copy with reference");
+    let copied = pane::clipboard(cx).unwrap_or_default();
+    assert!(
+        copied.starts_with("For God so loved the world")
+            && copied.ends_with("everlasting life.\nJohn 3:16 (KJV)"),
+        "{copied:?}"
+    );
+    pane::close(cx, o);
+}
+
+#[test]
+fn native_references_cover_bridges_and_several_verses() {
+    use obs_scripture::Standard;
+    use obs_ui_gpui::context_menu::native_reference;
+    let ge = |c, v| Verse::new(Book::Genesis, c, v);
+    let cases: [(&[(Verse, u16)], &str); 4] = [
+        (&[(ge(32, 1), 1)], "Genesis 32:1"),
+        (&[(ge(1, 1), 2)], "Genesis 1:1-2"),
+        (&[(ge(31, 55), 55), (ge(32, 1), 1)], "Genesis 31:55-32:1"),
+        (&[(ge(31, 54), 55)], "Genesis 31:54-55"),
+    ];
+    for (natives, want) in cases {
+        assert_eq!(native_reference(natives, &Standard).as_deref(), Some(want));
+    }
+    assert_eq!(native_reference(&[], &Standard), None);
+}
