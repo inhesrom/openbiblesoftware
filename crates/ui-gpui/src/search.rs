@@ -18,7 +18,8 @@
 //!   right-click menu offers its Verse ([`crate::context_menu`]).
 //!
 //! Each Search Tab's [`SearchTool`] lives on the Shell from the Tab's opening to its closing
-//! ([`crate::Shell::search_tool`]); every command goes through the engine, as in egui.
+//! ([`crate::Shell::search_tool`]), made again with the window that draws it when the Tab moves
+//! to another window (#388); every command goes through the engine, as in egui.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -292,6 +293,12 @@ impl SearchTool {
             analysis_x: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
         }
+    }
+
+    /// Tests: the query box.
+    #[cfg(feature = "test-support")]
+    pub fn query_field(&self) -> &Entity<InputState> {
+        &self.query
     }
 
     /// The query box's text as typed.

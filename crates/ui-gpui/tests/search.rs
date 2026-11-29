@@ -2017,3 +2017,86 @@ fn a_floating_window_applies_no_job_events_while_the_main_window_draws(cx: &mut 
     drop(f);
     close(cx, h);
 }
+
+/// #388 rebase review B2: a Search Tab floated into a window of its own gets its Search Tool
+/// made with that window, so its fields' focus listeners are that window's. A click in the
+/// query box gives it the keyboard there, its caret blinking (the field's Focus event);
+/// typing and Enter runs the search; Save… and Enter in its name field give the keyboard
+/// back to Save…, in that window.
+#[gpui_kit::test]
+fn a_floated_search_tabs_fields_take_the_keyboard_in_its_window(cx: &mut TestAppContext) {
+    use gpui_kit::base::input::InputEvent;
+    let h = harness(cx, "float-fields", 3);
+    run(cx, &h, "tool.search", json!({}));
+    let tab = search_tab(cx, &h);
+    let f = floated(cx, &h, tab);
+    // A window's fields take focus events only while it is the active one.
+    cx.update_window(f.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let t = tool(cx, &f, tab);
+    let query = cx.update(|cx| t.read(cx).query_field().clone());
+    let focused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = focused.clone();
+    cx.update(|cx| {
+        cx.subscribe(&query, move |_, ev: &InputEvent, _| {
+            if matches!(ev, InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    click(cx, &f, QUERY_LABEL);
+    assert_eq!(focused_label(cx, &f).as_deref(), Some(QUERY_LABEL));
+    assert!(focused.get(), "the query box's caret never started");
+    type_text(cx, &f, "neighbour");
+    press(cx, &f, "enter");
+    // The main window's frames apply the job events (the test clock stands still, so a
+    // floating window's would only once).
+    settle(cx, &h);
+    assert_eq!(st(cx, &h, tab).query, "neighbour");
+    frame(cx, &f);
+    assert_shows(cx, &f, "Leviticus 19:18");
+    click(cx, &f, "Save…");
+    assert_eq!(
+        focused_label(cx, &f).as_deref(),
+        Some(obs_ui_gpui::search::SAVE_NAME_LABEL)
+    );
+    // The name field opens with the query in it, chosen: typing replaces it.
+    type_text(cx, &f, "near");
+    press(cx, &f, "enter");
+    settle(cx, &h);
+    let saved: Vec<String> = cx.update(|cx| {
+        (h.shell.read(cx).session().saved_searches().iter())
+            .map(|n| n.name.clone())
+            .collect()
+    });
+    assert_eq!(saved, ["near"]);
+    assert_eq!(focused_label(cx, &f).as_deref(), Some("Save…"));
+    drop(f);
+    // Docked back, it gets a Tool made with the main window, the query kept.
+    run(cx, &h, "tab.dock", json!({ "tab": tab.0 }));
+    settle(cx, &h);
+    let docked = tool(cx, &h, tab);
+    assert_ne!(docked, t, "a new Tool in the main window");
+    let query = cx.update(|cx| docked.read(cx).query_field().clone());
+    let seen = focused.clone();
+    seen.set(false);
+    cx.update(|cx| {
+        cx.subscribe(&query, move |_, ev: &InputEvent, _| {
+            if matches!(ev, InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    assert_eq!(value_of(cx, &h, QUERY_LABEL), "neighbour");
+    // A window's fields take focus events only while it is the active one.
+    cx.update_window(h.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    click(cx, &h, QUERY_LABEL);
+    assert_eq!(focused_label(cx, &h).as_deref(), Some(QUERY_LABEL));
+    assert!(focused.get(), "the docked query box's caret never started");
+    close(cx, h);
+}

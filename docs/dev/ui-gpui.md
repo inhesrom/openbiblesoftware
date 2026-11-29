@@ -391,7 +391,9 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   follows there at once. A floating window docking back keeps the main window's Tab views
   (what is half typed in a header box stays). A dock panel does not move from one window's
   `DockArea` to another's (`DockArea::move_panel` ignores a panel it does not own): a Tab
-  floated or docked gets a new `TabView` in its new window and keeps its reading pane. A floating window is in gpui-base's `Root`, as the main window.
+  floated or docked gets a new `TabView` in its new window and keeps its reading pane; a
+  Search Tab gets a new `SearchTool` made with that window (its fields' focus listeners are
+  the window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). A floating window is in gpui-base's `Root`, as the main window.
 - **Places** are kept in desktop units, as the egui app saves them, so a Layout or Last session
   of either app restores in the other: pixels on Windows and Linux, points on macOS
   (`DesktopUnits`); a window's inside is in egui points (GPUI pixels over the Interface size).

@@ -14,8 +14,8 @@ use gpui_kit::base::dock::DockArea;
 use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, canvas, div, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, EntityId, Render, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, canvas, div, px, size,
 };
 use obs_engine::Session;
 use obs_engine::launch::Launch;
@@ -180,8 +180,9 @@ pub struct Shell {
     pub(crate) tour_ui: tour::TourUi,
     /// A frame is asked for in [`BACKGROUND_SLOW`]: a Search index is being built (#394).
     slow_frame_pending: bool,
-    /// Each Search Tab's controls and results list (#394).
-    searches: std::collections::BTreeMap<obs_engine::TabId, Entity<search::SearchTool>>,
+    /// Each Search Tab's controls and results list (#394), and the Tab's view it was made for
+    /// ([`Self::sync_search_tools`]).
+    searches: std::collections::BTreeMap<obs_engine::TabId, (EntityId, Entity<search::SearchTool>)>,
     /// The floating windows (#152, #388), the displays and each window's last focused Tab.
     pub(crate) windows: floating::Windows,
     /// The main window, through which the Shell's changes are made outside its frames while
@@ -381,14 +382,23 @@ impl Shell {
         cx.notify();
     }
 
-    /// The Search Tab `tab`'s controls and results (#394), from its opening to its closing.
+    /// The Search Tab `tab`'s controls and results (#394), made by the window that draws it.
     pub fn search_tool(&self, tab: obs_engine::TabId) -> Option<&Entity<search::SearchTool>> {
-        self.searches.get(&tab)
+        self.searches.get(&tab).map(|(_, tool)| tool)
     }
 
-    /// Make a [`search::SearchTool`] for each Search Tab the Workspace has, and drop those of
-    /// closed Tabs.
-    pub(crate) fn sync_search_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Make a [`search::SearchTool`] for each Search Tab window `in_window` (none: the main
+    /// one) shows, with `window` (that window), and drop those of closed Tabs. A Tool is made
+    /// for the Tab's view in the window that draws it, as its text fields' focus, blur and
+    /// activation listeners belong to the window that made them: a Tab floated, docked or
+    /// rebuilt gets a new view in its window ([`floating`]), so its Tool is made again there,
+    /// its fields filled in from the engine's state (#388).
+    pub(crate) fn sync_search_tools(
+        &mut self,
+        in_window: Option<obs_engine::WindowId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let tabs: Vec<obs_engine::TabId> = self
             .session
             .workspace
@@ -397,12 +407,25 @@ impl Shell {
             .map(|t| t.id)
             .collect();
         self.searches.retain(|t, _| tabs.contains(t));
+        let views = match in_window {
+            None => &self.map.views,
+            Some(w) => match self.windows.docks.iter().find(|d| d.id == w) {
+                Some(d) => &d.map.views,
+                None => return,
+            },
+        };
+        let here: Vec<(obs_engine::TabId, EntityId)> = tabs
+            .iter()
+            .filter_map(|t| views.get(t).map(|v| (*t, v.entity_id())))
+            .collect();
         let settings = self.session.text;
-        for tab in tabs {
-            if let std::collections::btree_map::Entry::Vacant(e) = self.searches.entry(tab) {
-                let shell = cx.weak_entity();
-                e.insert(cx.new(|cx| search::SearchTool::new(shell, tab, settings, window, cx)));
+        for (tab, view) in here {
+            if self.searches.get(&tab).is_some_and(|(v, _)| *v == view) {
+                continue;
             }
+            let shell = cx.weak_entity();
+            let tool = cx.new(|cx| search::SearchTool::new(shell, tab, settings, window, cx));
+            self.searches.insert(tab, (view, tool));
         }
     }
 
@@ -482,9 +505,6 @@ impl Render for Shell {
             self.apply_effects(window, cx);
         }
         self.forget_closed_panes();
-        if self.catalogue.is_none() {
-            self.sync_search_tools(window, cx);
-        }
         #[cfg(feature = "test-support")]
         reading::observed::begin_frame();
         // What the pointer did in the panes (the reference preview, the right-click menu) is
@@ -492,6 +512,11 @@ impl Render for Shell {
         self.sync_panes(&look, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
+        // After the Effects: a Search Tab opened, floated, docked or rebuilt in this frame gets
+        // its Tool before its view draws.
+        if self.catalogue.is_none() {
+            self.sync_search_tools(None, window, cx);
+        }
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
         let side_room = size.height.as_f32() - look.pt(tokens::TITLE_BAR_HEIGHT);
