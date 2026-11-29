@@ -467,7 +467,7 @@ mod tests {
     fn the_reading_core_takes_no_ui_crate_and_is_wasm_checked() {
         let reading = LAYERS.iter().find(|(n, _)| *n == "obs-reading");
         assert_eq!(reading, Some(&("obs-reading", 5)));
-        assert!(5 < UI_LAYER);
+        assert!(reading.is_some_and(|(_, layer)| *layer < UI_LAYER));
 
         let core = |external: &[&str], transitive: &[&str]| {
             let mut pkgs = good();
