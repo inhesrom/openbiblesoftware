@@ -1795,3 +1795,37 @@ fn keyboard_only_floating_window(cx: &mut TestAppContext) {
     .unwrap();
     close(cx, handle, shell, lab);
 }
+
+/// #388 rebase review P2: a parallel Resource switched in (Ctrl+]) in a floating window's
+/// Tab, its text having the keyboard there, keeps the keyboard in the Tab's new text, in that
+/// window.
+#[gpui_kit::test]
+fn a_parallel_switch_in_a_floating_window_keeps_the_keyboard_in_the_tabs_text(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-switch-keyboard");
+    let old = cx.update(|cx| shell.read(cx).pane(heb).unwrap().clone());
+    cx.update_window(fh, |_, window, cx| {
+        let focus = old.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let had = cx
+        .update_window(fh, |_, window, cx| {
+            old.read(cx).focus_handle().contains_focused(window, cx)
+        })
+        .unwrap();
+    assert!(had, "the keyboard is in HEB's text");
+    run(cx, &shell, "tab.parallel_next", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    let new = cx.update(|cx| shell.read(cx).pane(heb).unwrap().clone());
+    assert_ne!(new, old, "the Tab reads its parallel Resource");
+    let kept = cx
+        .update_window(fh, |_, window, cx| {
+            new.read(cx).focus_handle().contains_focused(window, cx)
+        })
+        .unwrap();
+    assert!(kept, "the keyboard left the Tab's text");
+    close(cx, handle, shell, lab);
+}

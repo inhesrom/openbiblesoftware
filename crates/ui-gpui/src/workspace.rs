@@ -2208,8 +2208,19 @@ impl Shell {
                     // A parallel Resource switched in, or the Resource's file replaced: the
                     // pane reads it again, at the Tab's location.
                     Effect::Switched(tab) => {
+                        // In the window the Tab is in (#388).
+                        let floating = self
+                            .window_showing(tab)
+                            .and_then(|w| self.floating_window(w))
+                            .filter(|h| *h != window.window_handle());
                         let keyboard = self.pane(tab).is_some_and(|p| {
-                            p.read(cx).focus_handle().contains_focused(window, cx)
+                            let focus = p.read(cx).focus_handle().clone();
+                            match floating {
+                                Some(h) => h
+                                    .update(cx, |_, w, cx| focus.contains_focused(w, cx))
+                                    .unwrap_or(false),
+                                None => focus.contains_focused(window, cx),
+                            }
                         });
                         // Back or Forward returns to where it was scrolled here (#151).
                         self.park_scroll(tab, cx);
@@ -2218,7 +2229,12 @@ impl Shell {
                         // The keyboard stays in the Tab's text (Ctrl+] again goes on).
                         if keyboard && let Some(p) = self.pane(tab) {
                             let focus = p.read(cx).focus_handle().clone();
-                            window.focus(&focus, cx);
+                            match floating {
+                                Some(h) => {
+                                    let _ = h.update(cx, |_, w, cx| w.focus(&focus, cx));
+                                }
+                                None => window.focus(&focus, cx),
+                            }
                         }
                     }
                     Effect::Replaced(id) => {
