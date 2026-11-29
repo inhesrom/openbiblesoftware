@@ -159,6 +159,8 @@ fn ctrl() -> Modifiers {
     }
 }
 
+/// Press `key`, as GPUI writes it: `secondary-` is the app's Ctrl (Cmd on macOS, where the
+/// Control key is Ctrl only for Ctrl+Tab), so the tests run on every host.
 fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
     cx.update_window(handle, |_, window, cx| window.press(key, cx))
         .unwrap();
@@ -323,34 +325,34 @@ fn ctrl_1_to_9_put_the_keyboard_on_the_nth_panel_in_screen_order(cx: &mut TestAp
     assert_eq!(active(cx, 0), tb);
     assert_eq!(active(cx, 1), tabs[3]);
     keyboard_to(cx, handle, &shell, tb);
-    ctrl_key(cx, handle, "ctrl-1");
+    ctrl_key(cx, handle, "secondary-1");
     let first = active(cx, 0);
     assert_eq!(focused_tab(cx, &shell), Some(first));
     assert!(keyboard_on(cx, handle, &shell, first));
-    ctrl_key(cx, handle, "ctrl-3");
+    ctrl_key(cx, handle, "secondary-3");
     let third = active(cx, 2);
     assert_eq!(focused_tab(cx, &shell), Some(third));
     assert!(keyboard_on(cx, handle, &shell, third));
     // Digits need Shift on AZERTY: Ctrl+2 arrives as 2 with Shift held.
-    ctrl_key(cx, handle, "ctrl-shift-2");
+    ctrl_key(cx, handle, "secondary-shift-2");
     assert_eq!(focused_tab(cx, &shell), Some(active(cx, 1)));
     // Ctrl+Alt+1 is AltGr+1 on Windows, which types: not Ctrl+1.
-    ctrl_key(cx, handle, "ctrl-alt-1");
+    ctrl_key(cx, handle, "secondary-alt-1");
     assert_eq!(focused_tab(cx, &shell), Some(active(cx, 1)));
     // No fourth Panel: nothing happens.
-    ctrl_key(cx, handle, "ctrl-4");
+    ctrl_key(cx, handle, "secondary-4");
     assert_eq!(focused_tab(cx, &shell), Some(active(cx, 1)));
     // While a text field has the keyboard, Ctrl+1 still goes to Panel 1.
     cx.update_window(handle, |_, window, cx| {
         window.click_label("Go to a reference in TB", cx);
     })
     .unwrap();
-    ctrl_key(cx, handle, "ctrl-2");
+    ctrl_key(cx, handle, "secondary-2");
     cx.update_window(handle, |_, window, cx| {
         window.click_label("Go to a reference in TB", cx);
     })
     .unwrap();
-    ctrl_key(cx, handle, "ctrl-1");
+    ctrl_key(cx, handle, "secondary-1");
     assert!(keyboard_on(cx, handle, &shell, tb));
     close(cx, handle, shell, lab);
 }
@@ -387,11 +389,11 @@ fn ctrl_page_keys_move_a_bible_by_chapter_and_alt_arrows_go_back_and_forward(
         .unwrap();
     settle(cx, handle);
     assert_eq!(at(cx, &shell, tb), ge(30, 12));
-    press(cx, handle, "ctrl-pagedown");
+    press(cx, handle, "secondary-pagedown");
     assert_eq!(at(cx, &shell, tb), ge(31, 1));
-    press(cx, handle, "ctrl-pagedown");
+    press(cx, handle, "secondary-pagedown");
     assert_eq!(at(cx, &shell, tb), ge(32, 1));
-    press(cx, handle, "ctrl-pageup");
+    press(cx, handle, "secondary-pageup");
     assert_eq!(at(cx, &shell, tb), ge(31, 1));
     press(cx, handle, "alt-left");
     assert_eq!(at(cx, &shell, tb), ge(32, 1));
@@ -572,7 +574,12 @@ fn two_panels_with_motion(
     shell: &Entity<Shell>,
 ) -> (TabId, TabId) {
     settle(cx, handle);
-    let tb = tab_of(run(cx, shell, "resource.open", json!({ "id": "test-bible" })));
+    let tb = tab_of(run(
+        cx,
+        shell,
+        "resource.open",
+        json!({ "id": "test-bible" }),
+    ));
     settle(cx, handle);
     run(cx, shell, "view.reduce_motion", json!({ "on": false }));
     settle(cx, handle);
@@ -594,13 +601,27 @@ fn two_panels_with_motion(
 /// The egui `panel_motion::after_tree`, which settles in the frame the Panels change: a Tool
 /// split off starts settling in the very frame that lays the new arrangement out (no frame
 /// shows the new Panel uncovered first), and that frame asks for the frames the motion takes,
-/// so it plays out and ends without anything else drawing a frame.
+/// so it plays out and ends without anything else drawing a frame. Only Tools are open (the
+/// Library and Word info), so no reading pane asks for frames of its own.
 #[gpui_kit::test]
 fn a_panel_split_off_settles_from_the_frame_it_shows_in_with_the_frames_it_asks_for(
     cx: &mut TestAppContext,
 ) {
     let (handle, shell, lab) = open(cx, "motion-frame");
-    two_panels_with_motion(cx, handle, &shell);
+    settle(cx, handle);
+    run(cx, &shell, "view.reduce_motion", json!({ "on": false }));
+    run(cx, &shell, "library.open", json!({}));
+    settle(cx, handle);
+    std::thread::sleep(std::time::Duration::from_secs_f64(
+        obs_ui_gpui::tokens::motion::PANEL + 0.05,
+    ));
+    settle(cx, handle);
+    assert!(settling(cx, &shell).is_empty());
+    let library = cx.update(|cx| {
+        let panels = shell.read(cx).session().workspace.panels_in_order();
+        assert_eq!(panels.len(), 1);
+        panels[0]
+    });
     let now = settling_in_the_frame_of(
         cx,
         handle,
@@ -609,17 +630,17 @@ fn a_panel_split_off_settles_from_the_frame_it_shows_in_with_the_frames_it_asks_
         json!({ "split": true }),
     );
     let word_info = cx.update(|cx| {
-        let ws = &shell.read(cx).session().workspace;
-        let panels = ws.panels_in_order();
-        assert_eq!(panels.len(), 3);
-        panels[2]
+        let panels = shell.read(cx).session().workspace.panels_in_order();
+        assert_eq!(panels.len(), 2);
+        panels[1]
     });
     assert!(
         now.get(&word_info).is_some_and(|s| s.new),
         "the new Panel is covered, fading in, in the frame it first shows: {now:?}"
     );
     assert!(
-        now.values().any(|s| !s.new && s.from.size.width > s.to.size.width),
+        now.get(&library)
+            .is_some_and(|s| !s.new && s.from.size.width > s.to.size.width),
         "the Panel it was split from settles from its old bounds in that frame: {now:?}"
     );
     // Only the frames the motion asks for from here.
@@ -653,7 +674,10 @@ fn a_closed_panels_neighbour_settles_into_the_room_it_leaves(cx: &mut TestAppCon
         .get(&tb_panel)
         .unwrap_or_else(|| panic!("TB's Panel does not settle: {now:?}"));
     assert!(!s.new);
-    assert!(s.from.size.width < s.to.size.width, "TB's Panel grows: {s:?}");
+    assert!(
+        s.from.size.width < s.to.size.width,
+        "TB's Panel grows: {s:?}"
+    );
     assert!(!now.contains_key(&kjv_panel), "the closed Panel is gone");
     close(cx, handle, shell, lab);
 }
@@ -680,7 +704,7 @@ fn a_focused_text_field_keeps_alt_arrows_and_altgr_keys(cx: &mut TestAppContext)
         })
         .unwrap();
     settle(cx, handle);
-    press(cx, handle, "ctrl-pagedown");
+    press(cx, handle, "secondary-pagedown");
     assert_eq!(at(cx, &shell, tb), ge(31, 1));
     run(cx, &shell, "view.resource_text_larger", json!({}));
     settle(cx, handle);
@@ -693,21 +717,29 @@ fn a_focused_text_field_keeps_alt_arrows_and_altgr_keys(cx: &mut TestAppContext)
     for key in [
         "alt-left",
         "alt-right",
-        "ctrl-alt-0",
-        "ctrl-alt-minus",
-        "ctrl-alt-=",
+        "secondary-alt-0",
+        "secondary-alt-minus",
+        "secondary-alt-=",
     ] {
         press(cx, handle, key);
         assert_eq!(at(cx, &shell, tb), ge(31, 1), "{key} moved the Tab");
         assert_eq!(text_size_of(cx, &shell, "test-bible"), size, "{key}");
     }
     // Outside the box, the same keys are the shortcuts.
-    let pane = cx.update(|cx| shell.read(cx).pane(tb).unwrap().read(cx).focus_handle().clone());
+    let pane = cx.update(|cx| {
+        shell
+            .read(cx)
+            .pane(tb)
+            .unwrap()
+            .read(cx)
+            .focus_handle()
+            .clone()
+    });
     cx.update_window(handle, |_, window, cx| window.focus(&pane, cx))
         .unwrap();
     press(cx, handle, "alt-left");
     assert_eq!(at(cx, &shell, tb), ge(30, 12));
-    press(cx, handle, "ctrl-alt-0");
+    press(cx, handle, "secondary-alt-0");
     assert_ne!(text_size_of(cx, &shell, "test-bible"), size);
     close(cx, handle, shell, lab);
 }
@@ -737,12 +769,24 @@ fn text_fields_keep_their_keys_altgr_and_macos_option_letters() {
         assert!(yields_to_text_field(&key(s, None), bound, false), "{s}");
     }
     // AltGr+Q types @ on a German layout.
-    assert!(yields_to_text_field(&key("ctrl-alt-q", Some("@")), "Ctrl+Alt+Q", false));
+    assert!(yields_to_text_field(
+        &key("ctrl-alt-q", Some("@")),
+        "Ctrl+Alt+Q",
+        false
+    ));
     // Option+H types ˙ on macOS; elsewhere Alt+H is the shortcut.
-    assert!(yields_to_text_field(&key("alt-h", Some("˙")), "Alt+H", true));
+    assert!(yields_to_text_field(
+        &key("alt-h", Some("˙")),
+        "Alt+H",
+        true
+    ));
     assert!(!yields_to_text_field(&key("alt-h", None), "Alt+H", false));
     assert!(!yields_to_text_field(&key("ctrl-1", None), "Ctrl+1", false));
-    assert!(!yields_to_text_field(&key("cmd-alt-h", Some("˙")), "Ctrl+Alt+H", true));
+    assert!(!yields_to_text_field(
+        &key("cmd-alt-h", Some("˙")),
+        "Ctrl+Alt+H",
+        true
+    ));
 }
 
 /// The egui `pressed_as` (#137): Ctrl+Plus is pressed as Ctrl++, Ctrl+= and Ctrl+Shift+=, and
@@ -760,13 +804,13 @@ fn ctrl_plus_is_pressed_as_ctrl_equals_too(cx: &mut TestAppContext) {
     .unwrap();
     settle(cx, handle);
     let global = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().text.size);
-    for key in ["ctrl-+", "ctrl-=", "ctrl-shift-="] {
+    for key in ["secondary-+", "secondary-=", "secondary-shift-="] {
         let before = global(cx);
         press(cx, handle, key);
         assert!(global(cx) > before, "{key} did not make the text larger");
     }
     let before = text_size_of(cx, &shell, "test-bible");
-    press(cx, handle, "ctrl-alt-=");
+    press(cx, handle, "secondary-alt-=");
     assert!(text_size_of(cx, &shell, "test-bible") > before);
     use obs_ui_gpui::keyboard::shortcut_of;
     let plus = gpui_kit::Keystroke::parse("ctrl-+").unwrap();

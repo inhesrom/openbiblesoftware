@@ -187,12 +187,13 @@ fn ctrl_brackets_cycle_through_the_bibles_in_preferred_order(cx: &mut TestAppCon
     let (handle, shell, lab, tab) = bsb_at_ps_3_1(cx, "par-keys");
     let order = bibles(cx, &shell, tab);
     let at = order.iter().position(|b| b == "bsb").unwrap();
-    cx.update_window(handle, |_, window, cx| window.press("ctrl-]", cx))
+    // `secondary-` is the app's Ctrl: Cmd on macOS.
+    cx.update_window(handle, |_, window, cx| window.press("secondary-]", cx))
         .unwrap();
     settle(cx, handle);
     assert_eq!(shows(cx, &shell, tab).0, order[at + 1]);
     assert_eq!(shows(cx, &shell, tab).1, ps(3, 2));
-    cx.update_window(handle, |_, window, cx| window.press("ctrl-[", cx))
+    cx.update_window(handle, |_, window, cx| window.press("secondary-[", cx))
         .unwrap();
     settle(cx, handle);
     assert_eq!(shows(cx, &shell, tab), ("bsb".into(), ps(3, 1), ps(3, 1)));
