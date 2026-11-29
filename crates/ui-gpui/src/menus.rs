@@ -19,7 +19,7 @@ use obs_engine::{LayoutCard, MenuItem, Session, TabKind};
 use serde_json::{Value, json};
 
 use crate::Shell;
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::theme::Look;
 use crate::tokens::{rgba, size, space, stroke, text};
@@ -683,8 +683,7 @@ fn item_row(item: Item, host: &Host, look: &Look) -> Button {
 /// menu's `on_disabled_hover_text`).
 fn why_disabled(b: Button, note: String) -> Button {
     let tip: SharedString = note.into();
-    b.aria_description(tip.clone())
-        .tooltip(move |_, cx| cx.new(|_| components::Tip(tip.clone())).into())
+    b.aria_description(tip.clone()).with_tip(tip)
 }
 
 /// A menu's trigger as its popover holds it: marked selected, and expanded for a screen

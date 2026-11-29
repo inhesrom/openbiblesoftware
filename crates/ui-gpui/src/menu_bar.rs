@@ -18,7 +18,7 @@ use gpui_kit::{
 use obs_engine::{MENUS, PlanDate, TabKind, ToolbarPosition, TourTarget};
 use serde_json::json;
 
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::menus::{self, Host};
 use crate::theme::{self, Look};
@@ -159,7 +159,7 @@ impl Shell {
             look,
         )
         .gap(px(look.pt(space::XS)))
-        .tooltip(move |_, cx| cx.new(|_| components::Tip(tip.clone())).into())
+        .with_tip(tip)
         .child(icon.element(look.pt(size::ICON), rgba(ch.verdigris)))
         .child(div().child(shown.clone()).test_text(shown))
         .on_click(cx.listener(move |s, e: &gpui_kit::ClickEvent, _, cx| {
@@ -286,7 +286,7 @@ impl Shell {
         let home = menus::trigger("home-button", crate::home::HOME_BUTTON, look)
             .selected(home_open)
             .gap(px(look.pt(space::XS)))
-            .tooltip(move |_, cx| cx.new(|_| components::Tip(home_tip.clone().into())).into())
+            .with_tip(home_tip)
             .child(Icon::Home.element(look.pt(size::ICON), rgba(ch.muted)))
             .child("Home")
             // The tour's Home Coach mark points at it (#218).

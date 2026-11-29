@@ -96,7 +96,7 @@ pub fn primary_button(
 }
 
 /// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look.
-pub struct Tip(pub SharedString);
+struct Tip(SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

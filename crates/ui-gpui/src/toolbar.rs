@@ -35,7 +35,7 @@ use obs_engine::{Launcher, LauncherLabels, ToolbarPosition, ToolbarSettings};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::menus::{self, Entry, Host, Item};
 use crate::theme::Look;
@@ -541,10 +541,7 @@ impl Shell {
         )
         .h(px(look.pt(size::LAUNCHER)))
         .gap(px(look.pt(space::S)))
-        .tooltip(move |_, cx| {
-            cx.new(|_| crate::components::Tip(tip.clone().into()))
-                .into()
-        })
+        .with_tip(tip)
         .when_some(
             menus::shortcut_label(&self.session, which.command()),
             |b, k| b.aria_keyshortcuts(k),
@@ -684,10 +681,7 @@ impl Shell {
             } else {
                 gpui_kit::Toggled::False
             })
-            .tooltip(move |_, cx| {
-                cx.new(|_| crate::components::Tip(tip.clone().into()))
-                    .into()
-            })
+            .with_tip(tip)
             .child(chevrons.element(look.pt(size::ICON), rgba(ch.ink)))
             .when(expanded, |b| {
                 b.child(div().child(POP_OUT_COLLAPSE).test_text(POP_OUT_COLLAPSE))

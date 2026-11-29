@@ -12,7 +12,7 @@ use obs_engine::{HomeCard, PlanDate, QUICK_STARTS, Session, TabId, day_heading};
 use serde_json::{Value, json};
 
 use crate::Shell;
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::theme::{DISPLAY_FAMILY, Look};
 use crate::tokens::{rgba, size, space, text};
@@ -71,7 +71,7 @@ fn place_link(
 
 /// `b` with `hint` as its tooltip.
 fn with_hint(b: Button, hint: &'static str) -> Button {
-    b.tooltip(move |_, cx| cx.new(|_| components::Tip(hint.into())).into())
+    b.with_tip(hint)
 }
 
 /// A Home link's look, its label in `ink`.
