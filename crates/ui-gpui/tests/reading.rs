@@ -223,11 +223,17 @@ fn scroll_speed_scales_wheel_lines_and_trackpad_points_by_its_factor(cx: &mut Te
 }
 
 /// egui `motion_tests::ctrl_wheel_zoom_is_the_same_at_every_scroll_speed` (its scrolling
-/// half): Ctrl+wheel (Cmd+wheel on macOS) never scrolls the text.
+/// half): Ctrl+wheel (Cmd+wheel on macOS) never scrolls the text. GPUI's `command()` is Super
+/// on Linux and Windows, which is not the command key there
+/// (`selection.rs::the_wheel_with_cmd_or_super_scrolls_only_where_it_is_not_the_command_key`).
 #[gpui_kit::test]
 fn ctrl_or_cmd_with_the_wheel_never_scrolls(cx: &mut TestAppContext) {
     let o = open(cx, "ctrl-wheel", "long-psalm", "Ps 119:1", true);
-    for modifiers in [Modifiers::control(), Modifiers::command()] {
+    let mut held = vec![Modifiers::control()];
+    if cfg!(target_os = "macos") {
+        held.push(Modifiers::command());
+    }
+    for modifiers in held {
         let before = position(cx, &o);
         wheel(cx, &o, lines(2.0), modifiers);
         assert_eq!(position(cx, &o), before, "{modifiers:?}");

@@ -112,16 +112,39 @@ pub fn icon_button(
     name: impl Into<SharedString>,
     look: &Look,
 ) -> Button {
-    let ch = look.chrome;
     let name: SharedString = name.into();
-    let b = Button::new(id).accessibility_label(name.clone());
+    icon_button_with_tip(id, icon, name.clone(), name, look)
+}
+
+/// [`icon_button`] whose tooltip says more than its name (its key: "Next match (Enter)").
+pub fn icon_button_with_tip(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    name: impl Into<SharedString>,
+    tip: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let ch = look.chrome;
+    let b = Button::new(id).accessibility_label(name.into());
     control_frame(b, look)
         .w(px(look.pt(size::CONTROL)))
         .px(px(0.0))
         .bg(hsla(ch.surface))
         .border_color(hsla(ch.surface))
-        .tooltip(move |_, cx| cx.new(|_| TooltipView(name.clone())).into())
         .child(icon.element(look.pt(size::ICON), hsla(ch.ink)))
+        .with_tip(tip)
+}
+
+/// A tooltip on a control, shown while the pointer rests on it.
+pub trait WithTip {
+    fn with_tip(self, tip: impl Into<SharedString>) -> Self;
+}
+
+impl WithTip for Button {
+    fn with_tip(self, tip: impl Into<SharedString>) -> Self {
+        let tip: SharedString = tip.into();
+        self.tooltip(move |_, cx| cx.new(|_| TooltipView(tip.clone())).into())
+    }
 }
 
 /// Project the Look onto a text field's editing engine: its colours and accessible name.

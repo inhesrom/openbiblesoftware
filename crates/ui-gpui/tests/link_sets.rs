@@ -573,12 +573,13 @@ fn header_menus_take_the_keyboard_and_close_on_esc_or_a_click_away(cx: &mut Test
         0,
         "the chip did not close it"
     );
-    // ⋯ too.
+    // ⋯ too: its first item (Find…, a reading Tab's, #381) takes the keyboard.
     let more = format!("More for {name}");
     cx.update_window(handle, |_, window, cx| window.click_label(&more, cx))
         .unwrap();
     frame(cx, handle);
-    assert_eq!(focused(cx, handle, "Close Tab"), Some(true));
+    assert_eq!(focused(cx, handle, "Find…"), Some(true));
+    assert_eq!(count(cx, handle, "Close Tab"), 1);
     press(cx, handle, "escape");
     assert_eq!(count(cx, handle, "Close Tab"), 0);
     assert_eq!(focused(cx, handle, &more), Some(true));
