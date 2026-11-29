@@ -513,9 +513,10 @@ The pane opens with the keyboard.
 
 ## The chrome (#387)
 
-The menu bar, the toolbar, the Command box, Home, the Update notice and toasts: the egui app's
-`Shell::menu_bar`, `shell/toolbar*.rs`, `shell/command_box.rs`, `shell/home_tab.rs` and
-`shell/update_notice.rs`, drawn from the same engine data.
+The menu bar, the toolbar, the Command box, Home, the Update notice, toasts and the First-run
+tour: the egui app's `Shell::menu_bar`, `shell/toolbar*.rs`, `shell/command_box.rs`,
+`shell/home_tab.rs`, `shell/update_notice.rs` and `shell/tour_ui.rs`, drawn from the same engine
+data.
 
 - **The menu bar** (`menu_bar.rs`, `menus.rs`): the wordmark, the engine's `MENUS` (File · Edit
   · View · Go · Tools · Window · Help), the toolbar's Launchers when it is at the Top, then Home,
@@ -569,7 +570,9 @@ The menu bar, the toolbar, the Command box, Home, the Update notice and toasts: 
     resets the toolbar. Escape or Done closes it and the keyboard goes back.
   - A Launcher's command (Alt+L …, the Command box) opens its pane from its button, or from
     the toolbar's end when it is hidden or overflowed; run again, it closes the pane (egui's
-    `toolbar.toggle`). Customize toolbar… closes the open pane first.
+    `toolbar.toggle`). Customize toolbar… closes the open pane first. When Customize closes,
+    the keyboard goes back where it was if that is still drawn (not the pane it closed), else
+    to the window.
 - **The Command box** (`command_box.rs`, #139): on the menu bar's right. Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most
   60 % of it tall, inside the window. `command_box.focus`
@@ -602,6 +605,37 @@ The menu bar, the toolbar, the Command box, Home, the Update notice and toasts: 
   starts the new app without this run's automation settings (`relaunch_env`).
 - **Toasts:** an engine `Message` shows near the window's bottom for `TOAST_SECS` (4 s); a
   newer one replaces it.
+- **The First-run tour** (`tour.rs`, #218): the egui app's `shell/tour_ui.rs`. The engine's
+  `Tour` says which Coach mark shows; `Shell::restore_at_launch` starts it over Home at the first
+  launch with a User database (`start_tour_at_first_launch`), and Help → Take the tour
+  (`help.tour`) replays it.
+  - Each Coach mark rings what it explains (lapis, `stroke::HEAVY`, `space::XS` out) and its
+    card ("Tour · 2 of 6", the title, the text, Skip tour, Back, Next or Done on the last) sits
+    under it when there is room (`size::POPOVER_ROOM` twice), else above it, else to its right,
+    else in the middle of the window, inside the window. The targets: the menu bar with the
+    toolbar's band, the Library and Guides Launchers' buttons, the focused Tab's link chip and
+    Bible text (else another Bible Tab's), the menu bar's Home button. The engine shows a Bible
+    Tab for the Link sets and Word Study marks. A target not drawn (the toolbar Auto-hidden or
+    overflowed, no Bible open) puts the card in the middle of the window.
+  - Each target notes where it is laid out (`TourUi::mark`, a canvas of no size, only while the
+    tour runs); a Coach mark is placed by the frame before's layout, and a frame is asked for
+    when its target has moved since (`request_animation_frame`).
+  - Esc skips the tour (the root's capture listener, before a Tab's own Esc and any command
+    bound to Esc), unless something else takes Esc first: a menu or pop-up (a `gpui-base`
+    popover, a Tab header's menu, the + menu, the right-click menu), a Launcher's pane, a text
+    field with the keyboard (the Command box's too), Customize toolbar…, the Layout-name prompt
+    or the Tab switcher. The card does not block the window; it is a `Dialog` named by its
+    title, and its buttons are in the window's Tab order.
+  - `tests/tour.rs` ports the six egui `tour_tests.rs` tests under their names; the Esc test
+    uses Customize toolbar… where egui's uses the Fonts window (not on GPUI yet). Scenes:
+    `first-run-tour-light-2x` (the first launch, beside the gallery's `first-run-tour`) and
+    `tour-link-sets-light-2x`.
+  - **Intended differences:** the Coach mark follows a moved target one frame later (GPUI lays
+    a frame out after building it; egui notes its targets in the same frame); the card is a
+    popover wide (egui: at most); the card is an AccessKit `Dialog` (egui's area has no role).
+    The egui app skips the tour on scripted runs (`OBS_SCRIPT`, `OBS_STEPS`, …, unless
+    `OBS_TOUR=1`); the GPUI build has no scripted runs yet, so its smoke run shows the tour on a
+    User database that never has.
 - **Not yet:**
   - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
     item does not open the submenu (Enter does), it moves to the next menu;
@@ -622,5 +656,4 @@ The menu bar, the toolbar, the Command box, Home, the Update notice and toasts: 
     the chrome comes with #381);
   - Home keeps two columns in a narrow Panel (egui stacks the cards in one column below
     `size::TWO_COLUMNS`);
-  - the First-run tour (#218);
   - the macOS title bar has no screenshot from a Mac (#297's criterion).
