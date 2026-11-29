@@ -14,8 +14,9 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{Button, TestSupportExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, Context, Entity, Role, ScrollStrategy, SharedString,
-    UniformListScrollHandle, WeakEntity, Window, div, point, px, relative, uniform_list,
+    AnyElement, AnyWindowHandle, App, BoxShadow, Context, Entity, Role, ScrollStrategy,
+    SharedString, UniformListScrollHandle, WeakEntity, Window, div, point, px, relative,
+    uniform_list,
 };
 use obs_engine::contents::{Contents, ContentsTarget};
 use obs_engine::{JobEventKind, JobId, JobQueue, TabId, TabKind, WindowId};
@@ -158,6 +159,8 @@ impl ContentsCache {
 pub struct ContentsUi {
     /// The filter box (Lexicons and Dictionaries).
     pub filter: Entity<InputState>,
+    /// The window the filter box was made with.
+    window: AnyWindowHandle,
     /// Lines whose children show.
     pub expanded: BTreeSet<usize>,
     /// The highlighted line: the Current location's, as of this frame.
@@ -244,35 +247,33 @@ impl Shell {
                 continue;
             };
             let pane = pane.clone();
-            if let std::collections::btree_map::Entry::Vacant(entry) = self.contents.tabs.entry(tab)
-            {
-                let filter = cx.new(|cx| InputState::new(window, cx).placeholder(FILTER));
-                cx.subscribe_in(&filter, window, move |s: &mut Self, state, event, _, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        // Enter opens the first match.
-                        let text = state.read(cx).value().to_string();
-                        let target = (s.contents.tabs.get(&tab))
-                            .and_then(|c| c.contents.clone())
-                            .and_then(|c| {
-                                c.filter(&text)
-                                    .first()
-                                    .and_then(|&n| c.node(n).target.clone())
-                            });
-                        if let Some(target) = target {
-                            s.contents_go(tab, &target);
-                        }
-                    }
-                    cx.notify();
-                })
-                .detach();
-                entry.insert(ContentsUi {
-                    filter,
-                    expanded: BTreeSet::new(),
-                    current: None,
-                    contents: None,
-                    scroll: UniformListScrollHandle::new(),
-                    scroll_to: false,
-                });
+            // The filter box is made with the window showing the pane: its caret, its focus
+            // events and its Enter are that window's. A Tab floated or docked gets one made
+            // with its new window, its text kept (as `sync_search_tools` makes a Search Tab's
+            // fields, #388).
+            let here = window.window_handle();
+            match self.contents.tabs.get_mut(&tab) {
+                Some(state) if state.window == here => {}
+                Some(state) => {
+                    let value = state.filter.read(cx).value();
+                    state.filter = Self::contents_filter(tab, value, window, cx);
+                    state.window = here;
+                }
+                None => {
+                    let filter = Self::contents_filter(tab, SharedString::default(), window, cx);
+                    self.contents.tabs.insert(
+                        tab,
+                        ContentsUi {
+                            filter,
+                            window: here,
+                            expanded: BTreeSet::new(),
+                            current: None,
+                            contents: None,
+                            scroll: UniformListScrollHandle::new(),
+                            scroll_to: false,
+                        },
+                    );
+                }
             }
             let doc = Arc::clone(&pane.read(cx).view().doc);
             let contents = self.contents.cache.get(&doc, threaded);
@@ -330,6 +331,40 @@ impl Shell {
         if building && !self.contents.cache.hold {
             window.request_animation_frame();
         }
+    }
+
+    /// Tab `tab`'s Contents filter box, made with `window` and holding `value`: Enter in it
+    /// opens the first match.
+    fn contents_filter(
+        tab: TabId,
+        value: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let filter = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(FILTER)
+                .default_value(value)
+        });
+        cx.subscribe_in(&filter, window, move |s: &mut Self, state, event, _, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                // Enter opens the first match.
+                let text = state.read(cx).value().to_string();
+                let target = (s.contents.tabs.get(&tab))
+                    .and_then(|c| c.contents.clone())
+                    .and_then(|c| {
+                        c.filter(&text)
+                            .first()
+                            .and_then(|&n| c.node(n).target.clone())
+                    });
+                if let Some(target) = target {
+                    s.contents_go(tab, &target);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        filter
     }
 
     /// Go where a Contents line points, as a user's jump in the Tab.

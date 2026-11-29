@@ -1942,3 +1942,150 @@ fn a_floating_tabs_footnotes_and_contents_work_in_its_window(cx: &mut TestAppCon
     assert!(!drew(cx, handle, "Chapter 1", Some(&pane)));
     close(cx, handle, shell, lab);
 }
+
+/// The unit at the top of Tab `tab`'s pane.
+fn shown_unit(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> String {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).expect("the Tab's pane").clone();
+        pane.update(cx, |p, _| {
+            let view = p.view_mut();
+            let unit = view.top_unit().unwrap();
+            view.doc.units[unit].id.to_string()
+        })
+    })
+}
+
+/// Tab `tab`'s Contents filter box as it stands, and a flag set when it next takes the
+/// keyboard (its Focus event, which starts its caret).
+fn contents_filter_watched(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> (
+    Entity<gpui_kit::base::input::InputState>,
+    std::rc::Rc<std::cell::Cell<bool>>,
+) {
+    use gpui_kit::base::input::InputEvent;
+    let filter = cx.update(|cx| {
+        let s = shell.read(cx);
+        s.contents_panes().tabs.get(&tab).unwrap().filter.clone()
+    });
+    let focused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = focused.clone();
+    cx.update(|cx| {
+        cx.subscribe(&filter, move |_, ev: &InputEvent, _| {
+            if matches!(ev, InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    (filter, focused)
+}
+
+/// #383 rebase review B1: a Dictionary's Contents opened in the main window, its Tab then
+/// floated, has its filter box made again with the floating window, its text kept: a click
+/// in it there gives it the keyboard (its Focus event) and Enter opens the first match. Its
+/// window closed, the Tab docks back with a filter box of the main window's, whose Enter
+/// still works.
+#[gpui_kit::test]
+fn a_floated_tabs_contents_filter_takes_the_keyboard_in_its_window(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session("float-contents-filter");
+    support::add_resource(&mut session, &lab, &support::headword_dictionary());
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    let td = open_tab(cx, &shell, json!({ "id": "test-easton" }));
+    settle(cx, handle, &shell);
+    run(
+        cx,
+        &shell,
+        "tab.contents",
+        json!({ "tab": td.0, "on": true }),
+    );
+    for _ in 0..200 {
+        frame(cx, handle, &shell);
+        let built = cx.update(|cx| {
+            let s = shell.read(cx);
+            s.contents_panes()
+                .tabs
+                .get(&td)
+                .is_some_and(|c| c.contents.is_some())
+        });
+        if built {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let filter_label = obs_ui_gpui::contents::FILTER;
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click_label(filter_label, cx);
+        window.type_text("bet", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let (in_main, _) = contents_filter_watched(cx, &shell, td);
+
+    run(cx, &shell, "tab.float", json!({ "tab": td.0 }));
+    frames(cx, handle, &shell, 3);
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    // A window's fields take focus events only while it is the active one.
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let (floated, focused) = contents_filter_watched(cx, &shell, td);
+    assert_ne!(
+        floated, in_main,
+        "a filter box made with the floating window"
+    );
+    let kept = cx.update(|cx| floated.read(cx).value().to_string());
+    assert_eq!(kept, "bet", "its text is kept");
+    cx.update_window(fh, |_, window, cx| window.click_label(filter_label, cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(
+        focused.get(),
+        "the floating filter box's caret never started"
+    );
+    cx.update_window(fh, |_, window, cx| {
+        window.press("secondary-a", cx);
+        window.type_text("bethel", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    assert_eq!(shown_unit(cx, &shell, td), "Bethel", "Enter in its window");
+
+    // The user closes the floating window: the Tab docks back in the main window.
+    let mut vcx = VisualTestContext::from_window(fh, cx);
+    if vcx.simulate_close() {
+        cx.update_window(fh, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    frames(cx, handle, &shell, 3);
+    settle(cx, handle, &shell);
+    assert!(floating(cx, &shell).is_empty());
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let (docked, focused) = contents_filter_watched(cx, &shell, td);
+    assert_ne!(docked, floated, "a filter box made with the main window");
+    cx.update_window(handle, |_, window, cx| window.click_label(filter_label, cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(focused.get(), "the docked filter box's caret never started");
+    cx.update_window(handle, |_, window, cx| {
+        window.press("secondary-a", cx);
+        window.type_text("cain", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    assert_eq!(
+        shown_unit(cx, &shell, td),
+        "Cain",
+        "Enter once its window is gone"
+    );
+    close(cx, handle, shell, lab);
+}

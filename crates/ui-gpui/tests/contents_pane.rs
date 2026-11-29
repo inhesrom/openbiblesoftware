@@ -339,45 +339,6 @@ fn commentary() -> Resource {
     b.build().unwrap()
 }
 
-/// A Dictionary of headwords from A to E, with Abram as an alias of Abraham.
-fn dictionary() -> Resource {
-    let mut m = Manifest::new(
-        "test-easton",
-        "Test Bible Dictionary",
-        "TBD",
-        ResourceType::Dictionary,
-        "en",
-    );
-    m.key_schemes = vec![KeyScheme::Headword];
-    m.license = "CC0-1.0".into();
-    let mut b = ResourceBuilder::new(m);
-    for headword in [
-        "Aaron",
-        "Abaddon",
-        "Abel",
-        "Abraham",
-        "Abraham’s bosom",
-        "Adam",
-        "Babel",
-        "Bethel",
-        "Cain",
-        "David",
-        "Eden",
-    ] {
-        let unit = UnitId::new(headword).unwrap();
-        let text = format!("{headword}. {}", "An entry of the dictionary. ".repeat(30));
-        prose(&mut b, &unit, UnitKind::Entry, headword, &text);
-        b.add_key(Key::Headword(headword.into()), &unit, None, false);
-    }
-    b.add_key(
-        Key::Headword("Abram".into()),
-        &UnitId::new("Abraham").unwrap(),
-        None,
-        true,
-    );
-    b.build().unwrap()
-}
-
 /// The egui `shell_tests::linked_harness`: TB in Link set A, and the Hebrew-numbered HNUM
 /// opened from it in a new Panel, in the same Link set.
 fn linked(
@@ -586,7 +547,11 @@ fn hiding_the_contents_pane_keeps_its_filter_and_open_lines(cx: &mut TestAppCont
     );
     close(cx, handle, shell, lab);
 
-    let (handle, shell, lab) = open(cx, "contents-kept-filter", &[dictionary()]);
+    let (handle, shell, lab) = open(
+        cx,
+        "contents-kept-filter",
+        &[support::headword_dictionary()],
+    );
     let td = open_tab(cx, &shell, "test-easton", true);
     settle(cx, handle, &shell);
     click_contents(cx, handle, td);
@@ -699,7 +664,7 @@ fn a_commentarys_contents_has_volumes_books_chapters_and_sections_and_clicks_jum
 
 #[gpui_kit::test]
 fn a_dictionarys_contents_is_a_to_z_and_its_filter_finds_abraham(cx: &mut TestAppContext) {
-    let (handle, shell, lab) = open(cx, "contents-dictionary", &[dictionary()]);
+    let (handle, shell, lab) = open(cx, "contents-dictionary", &[support::headword_dictionary()]);
     let td = open_tab(cx, &shell, "test-easton", true);
     settle(cx, handle, &shell);
     click_contents(cx, handle, td);

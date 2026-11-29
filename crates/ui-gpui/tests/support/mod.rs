@@ -371,6 +371,62 @@ pub fn study_lexicon() -> obs_model::Resource {
     )
 }
 
+/// A Dictionary of headwords from A to E, with Abram as an alias of Abraham: each entry one
+/// prose paragraph.
+pub fn headword_dictionary() -> obs_model::Resource {
+    use obs_model::{
+        Key, KeyScheme, Manifest, ParaStyle, ResourceBuilder, ResourceType, SpanKind, UnitId,
+        UnitKind,
+    };
+    let mut m = Manifest::new(
+        "test-easton",
+        "Test Bible Dictionary",
+        "TBD",
+        ResourceType::Dictionary,
+        "en",
+    );
+    m.key_schemes = vec![KeyScheme::Headword];
+    m.license = "CC0-1.0".into();
+    let mut b = ResourceBuilder::new(m);
+    for headword in [
+        "Aaron",
+        "Abaddon",
+        "Abel",
+        "Abraham",
+        "Abraham’s bosom",
+        "Adam",
+        "Babel",
+        "Bethel",
+        "Cain",
+        "David",
+        "Eden",
+    ] {
+        let unit = UnitId::new(headword).unwrap();
+        let text = format!("{headword}. {}", "An entry of the dictionary. ".repeat(30));
+        b.add_unit(
+            unit.clone(),
+            UnitKind::Entry,
+            Some(headword.into()),
+            text.clone(),
+        );
+        b.add_span(
+            &unit,
+            0..text.len(),
+            SpanKind::Para {
+                style: ParaStyle::Prose,
+            },
+        );
+        b.add_key(Key::Headword(headword.into()), &unit, None, false);
+    }
+    b.add_key(
+        Key::Headword("Abram".into()),
+        &UnitId::new("Abraham").unwrap(),
+        None,
+        true,
+    );
+    b.build().unwrap()
+}
+
 /// The egui `resource_tabs_tests` study Commentary (`study_resource(ResourceType::Commentary)`,
 /// "TC"): sections on Gen 31:50-54 and Gen 32:5-9, each a heading and one prose paragraph.
 pub fn study_commentary() -> obs_model::Resource {

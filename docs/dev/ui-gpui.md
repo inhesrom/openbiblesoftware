@@ -341,7 +341,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 - **In a floating window** (#383 on #388): `tests/floating_windows.rs`
   (`a_floating_tabs_footnotes_and_contents_work_in_its_window`): a marker clicked in a floating
   window pins its popover, drawn there and not in the main window, Esc there closes it, and
-  the Tab's Contents pane shows and highlights its chapter there.
+  the Tab's Contents pane shows and highlights its chapter there;
+  `a_floated_tabs_contents_filter_takes_the_keyboard_in_its_window`: a Contents filter box
+  opened in the main window takes the keyboard in the window its Tab floats to, and Enter
+  there and, docked back, in the main window opens the first match.
 - **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
@@ -760,7 +763,10 @@ its pane's flash:
   says so with Close Contents; a filter matching nothing offers Clear the filter. A line
   that goes to a unit no Passage reaches (a Commentary's book introduction) moves the pane
   there (`Effect::NavigateText`, #436), and Back returns to where the Tab was. In a floating
-  window, that window keeps its Tabs' Contents up to date before it draws them (#388).
+  window, that window keeps its Tabs' Contents up to date before it draws them (#388). The
+  filter box is made with the window showing its Tab (its caret, focus events and Enter are
+  that window's): a Tab floated or docked gets one made with its new window, its text kept,
+  as a Search Tab's fields (`Shell::sync_search_tools`).
 - **The jump flash**: a jump (`tab.go`, the header box, Back, Forward), a Link set's follow of
   a jump and a parallel switch flash the Verse they land on, in the Page tone's flash colour,
   fading over `motion::FLASH`; with Reduce motion it holds, then goes at once (a timer on the
