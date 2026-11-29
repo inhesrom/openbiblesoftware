@@ -6,9 +6,13 @@
 
 mod support;
 
-use gpui_kit::{AnyWindowHandle, AppContext as _, Bounds, Entity, TestAppContext, point, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers, ScrollDelta,
+    ScrollEvent, TestAppContext, TouchPhase, point, px, size,
+};
 use obs_engine::testing::bibles::{bsb_psalm_3, tahot_psalms};
 use obs_engine::{TabId, TabKind};
+use obs_reading::view::TextAnchor;
 use obs_scripture::{Book, Verse};
 use obs_ui_gpui::Shell;
 use obs_ui_gpui::workspace::parallel_labels;
@@ -25,10 +29,20 @@ fn open_sized(
     name: &str,
     width: f32,
 ) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
+    open_with(cx, name, width, &[])
+}
+
+/// [`open_sized`], with `extra` in the Library too.
+fn open_with(
+    cx: &mut TestAppContext,
+    name: &str,
+    width: f32,
+    extra: &[obs_model::Resource],
+) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
     let (mut session, lab) = support::session(name);
     // The BSB's Psalm 3 in place of its Genesis 1, and TAHOT's Psalms (Hebrew numbering).
-    for r in [bsb_psalm_3(), tahot_psalms()] {
-        support::add_resource(&mut session, &lab, &r);
+    for r in [bsb_psalm_3(), tahot_psalms()].iter().chain(extra) {
+        support::add_resource(&mut session, &lab, r);
     }
     session.appearance.reduce_motion = true;
     let (handle, shell) = cx.update(|cx| {
@@ -397,5 +411,178 @@ fn the_reference_box_leaves_room_for_the_parallel_controls_in_a_narrow_panel(
         );
     })
     .unwrap();
+    close(cx, handle, shell, lab);
+}
+
+/// Where Tab `tab`'s pane is scrolled (the egui tests' `top_anchor`).
+fn top_anchor(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> TextAnchor {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).expect("the Tab's pane").clone();
+        pane.update(cx, |p, _| p.view_mut().text_anchor().unwrap())
+    })
+}
+
+/// The Tab's Resource and location.
+fn resource_at(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> (String, Option<Verse>) {
+    cx.update(|cx| {
+        let t = shell.read(cx).session().workspace.tab(tab).unwrap().clone();
+        let TabKind::Resource(id) = t.kind else {
+            panic!("not a Resource Tab");
+        };
+        (id, t.history.current())
+    })
+}
+
+/// The blocks laid out in view in Tab `tab`'s pane, with their tops (the egui tests'
+/// `texts_in`: what the pane draws).
+fn blocks_in_view(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> Vec<(usize, f32)> {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).expect("the Tab's pane").read(cx);
+        let height = f32::from(pane.bounds().size.height);
+        (pane.view().laid_in_view(height).into_iter())
+            .map(|(i, top, _)| (i, top))
+            .collect()
+    })
+}
+
+/// Turn the mouse wheel `dy` points (negative: down the text) over Tab `tab`'s pane, then draw
+/// a frame.
+fn wheel(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    tab: TabId,
+    dy: f32,
+) {
+    let at = cx.update(|cx| shell.read(cx).pane(tab).unwrap().read(cx).bounds().center());
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        window.dispatch_event(
+            ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+}
+
+/// Port of parallel_resources_tests
+/// `back_across_a_switch_returns_to_the_scroll_position_inside_a_long_commentary_section`
+/// (#386 review N3): a Commentary scrolled halfway down a long section switches to another
+/// Commentary with ▶, which opens at the section's start; Back returns to the first where it
+/// was scrolled, the same text in view, and Forward to the other where it was left.
+#[gpui_kit::test]
+fn back_across_a_switch_returns_to_the_scroll_position_inside_a_long_commentary_section(
+    cx: &mut TestAppContext,
+) {
+    let long: String = (1..=150)
+        .map(|n| format!("Remark {n} on the psalm of flight."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let commentaries: Vec<obs_model::Resource> = [
+        ("tc", "Test Commentary", "TC"),
+        ("oc", "Other Commentary", "OC"),
+    ]
+    .into_iter()
+    .map(|(id, title, abbreviation)| {
+        obs_engine::testing::commentary(
+            id,
+            title,
+            abbreviation,
+            &[
+                (
+                    obs_scripture::Passage::verse(ps(3, 1).unwrap()),
+                    Some("Psalm 3"),
+                    &long,
+                ),
+                (
+                    obs_scripture::Passage::verse(ps(4, 1).unwrap()),
+                    Some("Psalm 4"),
+                    "On the next psalm.",
+                ),
+            ],
+        )
+    })
+    .collect();
+    let (handle, shell, lab) = open_with(
+        cx,
+        "par-back-scroll",
+        obs_ui_gpui::tokens::WINDOW_WIDTH,
+        &commentaries,
+    );
+    settle(cx, handle);
+    let tab = cx
+        .update(|cx| {
+            shell.update(cx, |s, cx| {
+                cx.notify();
+                s.run("resource.open", &json!({ "id": "tc", "split": true }))
+            })
+        })
+        .and_then(|v| v["tab"].as_u64())
+        .map(TabId)
+        .unwrap();
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            cx.notify();
+            s.run("tab.go", &json!({ "tab": tab.0, "text": "Ps 3:1" }));
+        })
+    });
+    settle(cx, handle);
+    let start = top_anchor(cx, &shell, tab);
+    // Halfway down the section, with the wheel.
+    for _ in 0..6 {
+        wheel(cx, handle, &shell, tab, -230.0);
+    }
+    settle(cx, handle);
+    let scrolled = top_anchor(cx, &shell, tab);
+    assert_eq!(scrolled.unit, start.unit, "still in the Psalm 3 section");
+    assert!(
+        scrolled.byte > start.byte + 500,
+        "scrolled well into the section: {start:?} → {scrolled:?}"
+    );
+    assert!(
+        scrolled.into > 1.0,
+        "part of a line scrolled off: {scrolled:?}"
+    );
+    assert_eq!(resource_at(cx, &shell, tab), ("tc".into(), ps(3, 1)));
+    let seen = blocks_in_view(cx, &shell, tab);
+
+    click(cx, handle, &parallel_labels("Commentaries")[2]);
+    settle(cx, handle);
+    assert_eq!(resource_at(cx, &shell, tab), ("oc".into(), ps(3, 1)));
+    // A switch opens the other Commentary at the section's start.
+    assert_eq!(top_anchor(cx, &shell, tab).byte, start.byte);
+
+    click(cx, handle, "Back in OC");
+    settle(cx, handle);
+    assert_eq!(resource_at(cx, &shell, tab), ("tc".into(), ps(3, 1)));
+    let back = top_anchor(cx, &shell, tab);
+    assert_eq!((back.unit, back.byte), (scrolled.unit, scrolled.byte));
+    assert!(
+        (back.into - scrolled.into).abs() < 0.5,
+        "{scrolled:?} → {back:?}"
+    );
+    assert_eq!(
+        blocks_in_view(cx, &shell, tab),
+        seen,
+        "the same text is in view"
+    );
+
+    // Forward returns to the other Commentary where it was left.
+    click(cx, handle, "Forward in TC");
+    settle(cx, handle);
+    assert_eq!(resource_at(cx, &shell, tab).0, "oc");
+    assert_eq!(top_anchor(cx, &shell, tab).byte, start.byte);
     close(cx, handle, shell, lab);
 }

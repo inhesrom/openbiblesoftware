@@ -2072,6 +2072,18 @@ impl Shell {
                     // A member of the Link set the user scrolled or jumped follows (#19).
                     Effect::Follow { tab, verse, .. } => self.follow_pane(tab, verse, cx),
                     Effect::NavigateEntry { tab, key } => self.navigate_entry_pane(tab, &key, cx),
+                    // Moves into the text of the Tab's pane, landed when it is drawn (#436).
+                    Effect::NavigateText {
+                        tab,
+                        unit,
+                        range,
+                        key,
+                    } => self.navigate_text_pane(tab, &unit, range, key.as_ref(), cx),
+                    Effect::ShowUnit { tab, unit } => self.show_unit_pane(tab, &unit, cx),
+                    Effect::RevealText { tab, unit, byte } => {
+                        self.reveal_text_pane(tab, &unit, byte, cx);
+                    }
+                    Effect::RestoreScroll { tab, at } => self.restore_scroll_pane(tab, &at, cx),
                     Effect::NavigateStandard { tab, verse } => {
                         self.session.workspace.navigate_standard(tab, verse);
                     }
@@ -2090,6 +2102,8 @@ impl Shell {
                         let keyboard = self.pane(tab).is_some_and(|p| {
                             p.read(cx).focus_handle().contains_focused(window, cx)
                         });
+                        // Back or Forward returns to where it was scrolled here (#151).
+                        self.park_scroll(tab, cx);
                         self.panes.remove(&tab);
                         self.load_pane(tab, cx);
                         // The keyboard stays in the Tab's text (Ctrl+] again goes on).
@@ -2108,6 +2122,7 @@ impl Shell {
                             .collect();
                         for tab in tabs {
                             self.panes.remove(&tab);
+                            self.parked.remove(&tab);
                             self.load_pane(tab, cx);
                         }
                     }
@@ -2123,6 +2138,7 @@ impl Shell {
                     Effect::NextArea { forward } => self.next_area(forward, window, cx),
                     Effect::Closed(tab) => {
                         self.panes.remove(&tab);
+                        self.parked.remove(&tab);
                         self.remove_tab_view(tab, window, cx);
                     }
                     Effect::Rebuild => self.rebuild(window, cx),
@@ -2178,6 +2194,9 @@ impl Shell {
                 }
             }
         }
+        // The panes have moved: what each shows is where the next history entry is pushed
+        // from (#176).
+        self.report_view_units(cx);
         if changed {
             self.record_layout(cx);
             self.session.record_history();
@@ -2354,6 +2373,9 @@ impl Shell {
         {
             t.entry_history.scrolled_to(key);
         }
+        if arrived.is_none() {
+            self.restore_parked(tab, &pane, cx);
+        }
         cx.observe(&pane, |_, _, cx| cx.notify()).detach();
         self.panes.insert(tab, ResourcePane::Reading(pane));
     }
@@ -2393,7 +2415,7 @@ impl Shell {
         if let Some(ResourcePane::Reading(pane)) = self.panes.get(&tab) {
             pane.update(cx, |p, cx| {
                 cx.notify();
-                p.view_mut().jump_to_entry(key);
+                p.jump_to_entry(key);
             });
         }
     }
@@ -2433,22 +2455,34 @@ impl Shell {
                 });
                 let drawn = p.take_drawn();
                 let moved = p.take_user_moved();
+                // A move into the text waiting for this frame reports nothing yet.
+                let waiting = p.pending_jump().is_some();
+                let scroll = drawn.then(|| crate::text_jumps::scroll_report(p)).flatten();
                 let view = p.view_mut();
-                let following = view.is_following();
+                let following = view.is_following() || waiting;
                 let at = if drawn && !following {
                     view.current_location()
                 } else {
                     None
                 };
                 let entry = moved.then(|| view.current_entry()).flatten();
-                (*tab, at, entry, moved, following)
+                (*tab, at, entry, moved, following, scroll)
             });
             reports.push(report);
         }
         // The panes that moved by themselves first, then the ones the user moved: a follower
         // reporting where it still is must not undo where its leader just sent it.
         let ws = &mut self.session.workspace;
-        for (tab, at, _, moved, following) in &reports {
+        // Where each pane drawn is scrolled, which Recently closed takes if the user closes
+        // its Tab (#214). A reopened Tab not drawn yet still carries where it closed.
+        for (tab, .., scroll) in &reports {
+            if let Some(at) = scroll
+                && ws.tab(*tab).is_some_and(|t| t.scroll != *at)
+            {
+                ws.view_scrolled(*tab, at.clone());
+            }
+        }
+        for (tab, at, _, moved, following, _) in &reports {
             if let Some(at) = *at
                 && !moved
                 && !following
@@ -2459,7 +2493,7 @@ impl Shell {
                 ws.scrolled(*tab, at);
             }
         }
-        for (tab, at, entry, moved, _) in reports {
+        for (tab, at, entry, moved, ..) in reports {
             if let Some(key) = entry {
                 ws.user_scrolled_entry(tab, key);
             }
@@ -2645,6 +2679,7 @@ impl Shell {
         // The restored Tabs may reuse the ids of those they replace: every pane is read again,
         // at its Tab's location, as the egui Shell's `rebuild` does.
         self.panes.clear();
+        self.parked.clear();
         for t in ids {
             let view = cx.new(|cx| TabView::new(shell.clone(), t, window, cx));
             self.map.tabs.insert(DockPanelId::from(view.entity_id()), t);
