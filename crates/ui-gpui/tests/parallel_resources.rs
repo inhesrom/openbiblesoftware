@@ -231,6 +231,62 @@ fn the_dropdown_lists_the_tabs_resource_type_and_switches_to_the_one_chosen(
     close(cx, handle, shell, lab);
 }
 
+/// The egui menus (check 5 of the review of #386): the Parallel resources dropdown's menu
+/// takes the keyboard on its first Resource, the current one is its selected item, Down moves
+/// in it, and Esc closes it with the keyboard back on the dropdown, the Tab unchanged.
+#[gpui_kit::test]
+fn the_dropdowns_menu_takes_the_keyboard_and_esc_returns_it(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tab) = bsb_at_ps_3_1(cx, "par-dropdown-keys");
+    let dropdown = parallel_labels("Bibles")[1].clone();
+    let at_bsb = bibles(cx, &shell, tab)
+        .iter()
+        .position(|b| b == "bsb")
+        .unwrap();
+    // The menu's items, top to bottom: (focused, selected).
+    let rows = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let mut rows = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            rows.sort_by(|a, b| {
+                f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+            });
+            (rows.iter())
+                .map(|r| (r.focused() == Some(true), r.selected() == Some(true)))
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    click(cx, handle, &dropdown);
+    let open = rows(cx);
+    assert!(open.len() > 2);
+    assert!(
+        open[0].0,
+        "the keyboard is not on the first Resource: {open:?}"
+    );
+    let selected: Vec<_> = (0..open.len()).filter(|&i| open[i].1).collect();
+    assert_eq!(selected, [at_bsb], "the BSB is the selected item");
+    cx.update_window(handle, |_, window, cx| window.press("down", cx))
+        .unwrap();
+    assert!(rows(cx)[1].0, "Down did not move to the second Resource");
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    settle(cx, handle);
+    assert!(rows(cx).is_empty(), "Esc left the menu open");
+    let on_dropdown = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label(&dropdown).focused()
+        })
+        .unwrap();
+    assert_eq!(
+        on_dropdown,
+        Some(true),
+        "the keyboard is not back on the dropdown"
+    );
+    assert_eq!(shows(cx, &shell, tab), ("bsb".into(), ps(3, 1), ps(3, 1)));
+    close(cx, handle, shell, lab);
+}
+
 /// Port of parallel_resources_tests `a_type_with_one_resource_shows_the_control_disabled`:
 /// the only People & places index in the library: ◀, the dropdown and ▶ say there is no
 /// other, and do nothing.
