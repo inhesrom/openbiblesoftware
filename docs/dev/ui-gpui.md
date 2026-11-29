@@ -385,7 +385,7 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   through its own handle. The engine's job events (searches and their snippet pages, #394)
   are applied once a tick: in each main window frame, and, while jobs run, from a floating
   window's frame through the main window's handle when no main frame has applied them for
-  `JOBS_POLLED_EVERY` (40 ms, `Shell::poll_soon`), so a search run in a floating window
+  `JOBS_POLLED_EVERY` (150 ms, `Shell::poll_soon`), so a search run in a floating window
   finishes and draws while the main window is hidden. The main window is not slowed while it
   is inactive (`inactive_frame_interval: None`), so a Link set led from a floating window
   follows there at once. A floating window docking back keeps the main window's Tab views

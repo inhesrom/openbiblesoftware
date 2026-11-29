@@ -52,10 +52,12 @@ const SCREENS_EVERY: Duration = Duration::from_secs(2);
 const PLACES_SAVED_EVERY: Duration = Duration::from_secs(1);
 /// A floating window's frame has the engine's job events applied when they have not been for
 /// this long: the main window, which applies them in each of its frames, draws none while it
-/// is hidden. More than two frames at 60 Hz, so a main window that draws is always the one
-/// that applies them: once a tick (the engine cancels a Guide or Word Study job no Tab has
-/// asked for since the last time).
-pub const JOBS_POLLED_EVERY: Duration = Duration::from_millis(40);
+/// is hidden. Long enough that a main window that draws, even slowly, is always the one that
+/// applies them: the engine cancels a Guide or Word Study job no Tab has asked for since the
+/// last time, so a floating window polling between two slow main frames would cancel a main
+/// Guide's section. A hidden main window's floating results still update several times a
+/// second.
+pub const JOBS_POLLED_EVERY: Duration = Duration::from_millis(150);
 
 /// What the operating system measures window places in: the same units across all its
 /// displays (egui's `DesktopUnits`, so both apps save the same places). Pixels on Windows and
