@@ -203,12 +203,20 @@ impl Shell {
 
     /// Esc while the Tab switcher is up (the root's capture listener, before any control's own
     /// key handling): it closes the switcher and leaves things as they were, so the Tab's own
-    /// Esc (unpin Word Info, close the Find bar) does not take it first.
-    pub(crate) fn capture_key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    /// Esc (unpin Word Info, close the Find bar) does not take it first. Otherwise Esc may skip
+    /// the First-run tour (#218, [`Shell::tour_escape`]).
+    pub(crate) fn capture_key_down(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.switcher.is_some() && ev.keystroke.key == "escape" {
             self.switcher = None;
             cx.stop_propagation();
             cx.notify();
+        } else if self.tour_escape(ev, window, cx) {
+            cx.stop_propagation();
         }
     }
 

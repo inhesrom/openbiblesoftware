@@ -35,7 +35,7 @@ use gpui_kit::{
     KeyDownEvent, Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use obs_engine::persist::LayoutNode;
-use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind};
+use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind, TourTarget};
 use obs_model::{Key, ResourceType};
 use obs_reading::ReadingDoc;
 use obs_scripture::{Passage, RefStyle, Standard, format_passage};
@@ -48,6 +48,7 @@ use crate::icons::Icon;
 use crate::reading::{self, ReadingPane};
 use crate::theme::{self, Look};
 use crate::tokens::{self, rgba, size, space, text};
+use crate::tour::Spot;
 
 /// The dock id written into its own state (not used for persistence: the engine's
 /// [`LayoutNode`] is what Layouts and the Last session keep).
@@ -395,6 +396,18 @@ pub fn tab_content(
     let Some(t) = shell.session().workspace.tab(tab) else {
         return div().into_any_element();
     };
+    // The tour's Word Study Coach mark points at a Bible's text, the focused one's first (#218).
+    let word_study = match &t.kind {
+        TabKind::Resource(id)
+            if shell.tour_ui.running()
+                && (shell.session().library.get(id))
+                    .is_some_and(|e| e.manifest.resource_type == ResourceType::Bible) =>
+        {
+            let focused = shell.session().workspace.focused() == Some(tab);
+            (shell.tour_ui).mark(Spot::Target(TourTarget::WordStudy, focused))
+        }
+        _ => None,
+    };
     let body = match (&t.kind, shell.panes.get(&tab)) {
         (TabKind::Resource(_), Some(ResourcePane::Reading(pane))) => {
             let doc = Arc::clone(&pane.read(cx).view().doc);
@@ -406,6 +419,7 @@ pub fn tab_content(
                     .flex_1()
                     .min_h(px(0.0))
                     .child(pane.clone())
+                    .children(word_study)
                     .into_any_element();
             }
         }
@@ -426,6 +440,7 @@ pub fn tab_content(
         .flex_1()
         .min_h(px(0.0))
         .child(body)
+        .children(word_study)
         .into_any_element()
 }
 
@@ -1209,9 +1224,12 @@ impl TabView {
         });
     }
 
+    /// The Tab's header strip; `chip_mark` notes where its link chip is laid out, for the
+    /// tour's Link sets Coach mark (#218).
     fn header(
         &mut self,
         state: HeaderState,
+        chip_mark: Option<AnyElement>,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1266,7 +1284,8 @@ impl TabView {
                         .on_click(cx.listener(|this, _, window, cx| {
                             let opener = this.chip.clone();
                             this.toggle_menu(HeaderMenu::Link, opener, window, cx);
-                        })),
+                        }))
+                        .children(chip_mark),
                 )
             })
             .child(
@@ -1548,7 +1567,13 @@ impl Render for TabView {
         let Some(state) = HeaderState::of(shell.read(cx), self.tab) else {
             return div().into_any_element();
         };
-        let header = self.header(state, &look, window, cx);
+        // The tour's Link sets Coach mark points at the focused Tab's chip (#218).
+        let chip_mark = {
+            let s = shell.read(cx);
+            let focused = s.session().workspace.focused() == Some(self.tab);
+            (s.tour_ui).mark(Spot::Target(TourTarget::LinkSets, focused))
+        };
+        let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
         let find_row = pane.and_then(|p| self.find_row(&p, &look, window, cx));
         let content = tab_content(shell.read(cx), &self.shell, self.tab, &look, cx);
@@ -1966,7 +1991,8 @@ impl Shell {
 
     /// The Workspace at launch, as the egui Shell's `restore_at_launch`: the Last session,
     /// else the default arrangement, with Home on top when there was none or when "Open Home
-    /// at launch" is on (#178). The dock is built from it by the first frame.
+    /// at launch" is on (#178), and the First-run tour at the first launch (#218). The dock is
+    /// built from it by the first frame.
     pub fn restore_at_launch(&mut self) {
         let restored = self.session.restore_last_session();
         if !restored {
@@ -1978,6 +2004,8 @@ impl Shell {
         if !restored || self.session.home_opens_at_launch() {
             self.run("home.open", &json!({}));
         }
+        // The First-run tour (#218), over Home, at the first launch with this User database.
+        self.session.start_tour_at_first_launch();
     }
 
     /// Make the dock, once: it needs the window.

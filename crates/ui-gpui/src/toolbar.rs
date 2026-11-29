@@ -35,11 +35,12 @@ use obs_engine::{Launcher, LauncherLabels, ToolbarPosition, ToolbarSettings};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::menus::{self, Entry, Host, Item};
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, size, space, stroke, text};
+use crate::tour::Spot;
 
 /// The grip's accessible name.
 pub const GRIP_LABEL: &str = "Move the toolbar";
@@ -540,10 +541,7 @@ impl Shell {
         )
         .h(px(look.pt(size::LAUNCHER)))
         .gap(px(look.pt(space::S)))
-        .tooltip(move |_, cx| {
-            cx.new(|_| crate::components::Tip(tip.clone().into()))
-                .into()
-        })
+        .with_tip(tip)
         .when_some(
             menus::shortcut_label(&self.session, which.command()),
             |b, k| b.aria_keyshortcuts(k),
@@ -578,6 +576,8 @@ impl Shell {
                 b = b.child(div().child(title.clone()).test_text(title));
             }
         }
+        // The tour's Library and Passage Guide Coach marks ring their Launchers (#218).
+        let b = b.children(self.tour_ui.mark(Spot::Launcher(which)));
         self.launcher_pane_from(which, b, anchor, look, cx)
     }
 
@@ -681,10 +681,7 @@ impl Shell {
             } else {
                 gpui_kit::Toggled::False
             })
-            .tooltip(move |_, cx| {
-                cx.new(|_| crate::components::Tip(tip.clone().into()))
-                    .into()
-            })
+            .with_tip(tip)
             .child(chevrons.element(look.pt(size::ICON), rgba(ch.ink)))
             .when(expanded, |b| {
                 b.child(div().child(POP_OUT_COLLAPSE).test_text(POP_OUT_COLLAPSE))
@@ -737,6 +734,7 @@ impl Shell {
             .when(vertical && expanded, |d| d.w(px(look.pt(size::FIELD))))
             .when(vertical, |d| d.h_full())
             .child(strip)
+            .children(self.tour_ui.mark(Spot::ToolbarBar))
             .into_any_element()
     }
 
@@ -891,9 +889,12 @@ impl Shell {
         self.toolbar.customizing = Some(came_from.unwrap_or(handle));
     }
 
+    /// Close the window: the keyboard goes back where it was when that is still drawn (not a
+    /// Launcher pane Customize closed), else to the window, as in egui.
     fn close_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(back) = self.toolbar.customizing.take() {
-            if Some(&back) == self.customize_handle.as_ref() {
+            let drawn = (self.root_focus.as_ref()).is_some_and(|root| root.contains(&back, window));
+            if Some(&back) == self.customize_handle.as_ref() || !drawn {
                 window.blur(cx);
             } else {
                 back.focus(window, cx);

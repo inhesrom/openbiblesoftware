@@ -37,6 +37,7 @@ pub mod references;
 pub mod theme;
 pub mod tokens;
 pub mod toolbar;
+pub mod tour;
 pub mod word_info;
 pub mod workspace;
 
@@ -167,6 +168,8 @@ pub struct Shell {
     /// Where the keyboard goes back to in the next frame: the pane a closed menu was opened
     /// on.
     focus_after: Option<gpui_kit::FocusHandle>,
+    /// The First-run tour's Coach marks (#218): where their targets were laid out.
+    pub(crate) tour_ui: tour::TourUi,
 }
 
 impl Shell {
@@ -204,6 +207,7 @@ impl Shell {
             preview_cache: Default::default(),
             snippets: Default::default(),
             focus_after: None,
+            tour_ui: tour::TourUi::default(),
         }
     }
 
@@ -255,6 +259,15 @@ impl Shell {
                 None
             }
         }
+    }
+
+    /// Tests: whether the keyboard is in something the window drew in its last frame, or in
+    /// the window itself, not in a control no longer drawn (a closed pane's).
+    #[cfg(feature = "test-support")]
+    pub fn keyboard_is_drawn(&self, window: &Window, cx: &App) -> bool {
+        self.root_focus
+            .as_ref()
+            .is_some_and(|root| root.contains_focused(window, cx))
     }
 
     /// Whether the Quit button has been pressed.
@@ -311,6 +324,9 @@ impl Render for Shell {
         if let Some(focus) = self.focus_after.take() {
             window.focus(&focus, cx);
         }
+        // The tour's targets note where they are laid out again (#218).
+        let touring = self.catalogue.is_none() && self.session.tour().is_running();
+        self.tour_ui.begin_frame(touring);
         if self.catalogue.is_none() {
             self.ensure_dock(window, cx);
             self.apply_effects(window, cx);
@@ -365,13 +381,18 @@ impl Render for Shell {
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.notices_overlay(&look, window, cx));
+        // Last: laid out after every part of the window it can point at.
+        if touring {
+            overlays.extend(self.coach_mark(&look, window, cx));
+        }
         div()
             .track_focus(&root_focus)
             .relative()
             .size_full()
-            // The Tab switcher's Esc, before any control's own keys; then shortcuts and
-            // keyboard navigation (#215, #386), after the focused control's own key bindings.
-            .capture_key_down(cx.listener(|s, ev, _, cx| s.capture_key_down(ev, cx)))
+            // The Tab switcher's Esc and the tour's (#218), before any control's own keys;
+            // then shortcuts and keyboard navigation (#215, #386), after the focused control's
+            // own key bindings.
+            .capture_key_down(cx.listener(|s, ev, window, cx| s.capture_key_down(ev, window, cx)))
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
             .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
             .flex()

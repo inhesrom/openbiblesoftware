@@ -138,6 +138,11 @@ fn measurements_equal_the_egui_ones() {
         ("size::FIELD_WIDE", g::size::FIELD_WIDE, e::size::FIELD_WIDE),
         ("size::PROSE", g::size::PROSE, e::size::PROSE),
         ("size::POPOVER", g::size::POPOVER, e::size::POPOVER),
+        (
+            "size::POPOVER_ROOM",
+            g::size::POPOVER_ROOM,
+            e::size::POPOVER_ROOM,
+        ),
         ("size::TOAST_RISE", g::size::TOAST_RISE, e::size::TOAST_RISE),
         (
             "size::DIALOG_WIDTH",
