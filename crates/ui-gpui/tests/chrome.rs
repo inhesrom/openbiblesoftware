@@ -593,6 +593,59 @@ fn customize_toolbar_closes_the_open_launcher_pane_first(cx: &mut TestAppContext
     close(cx, handle, shell, lab);
 }
 
+/// When the Customize toolbar window closes, the keyboard goes back where it was (a Tab), but
+/// not to a Launcher pane Customize toolbar… closed, which is no longer drawn: then the window
+/// takes it (the egui Customize window gives it back where it was, else to the window). The
+/// #387 rebase review's P2.
+#[gpui_kit::test]
+fn customize_toolbar_closed_after_a_pane_gives_the_keyboard_to_something_drawn(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open_sized(cx, "chrome-customize-keyboard", 1600.0);
+    // From a Tab the keyboard is on (F6), it goes back there.
+    run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
+    settle(cx, handle);
+    press(cx, handle, "f6");
+    let keyboard_tab = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            shell.read(cx).keyboard_tab(window, cx)
+        })
+        .unwrap()
+    };
+    let tab = keyboard_tab(cx);
+    assert!(tab.is_some(), "F6 puts the keyboard on the Tab");
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    assert_eq!(keyboard_tab(cx), None, "the window has the keyboard");
+    press(cx, handle, "escape");
+    assert_eq!(keyboard_tab(cx), tab, "the keyboard goes back to the Tab");
+    // From a Launcher's pane Customize closed, it goes to the window.
+    run(cx, &shell, "toolbar.guides", json!({}));
+    settle(cx, handle);
+    assert!(!menu_items(cx, handle).is_empty(), "the Guides pane opens");
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_some()));
+    press(cx, handle, "escape");
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
+    let drawn = cx
+        .update_window(handle, |_, window, cx| {
+            shell.read(cx).keyboard_is_drawn(window, cx)
+        })
+        .unwrap();
+    assert!(drawn, "the keyboard went to the closed Guides pane");
+    // And from the window, Tab reaches the first control.
+    press(cx, handle, "tab");
+    assert!(
+        with_window(cx, handle, |w, _| w
+            .elements()
+            .iter()
+            .any(|e| e.focused() == Some(true))),
+        "Tab reaches no control"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// The Command box's key (Ctrl+L, Cmd+L on macOS) puts the keyboard in it through the
 /// window's shortcuts (#386); there its arrows and Escape are its own, before the shortcuts.
 #[gpui_kit::test]

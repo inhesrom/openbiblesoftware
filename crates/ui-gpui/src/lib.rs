@@ -261,6 +261,15 @@ impl Shell {
         }
     }
 
+    /// Tests: whether the keyboard is in something the window drew in its last frame, or in
+    /// the window itself, not in a control no longer drawn (a closed pane's).
+    #[cfg(feature = "test-support")]
+    pub fn keyboard_is_drawn(&self, window: &Window, cx: &App) -> bool {
+        self.root_focus
+            .as_ref()
+            .is_some_and(|root| root.contains_focused(window, cx))
+    }
+
     /// Whether the Quit button has been pressed.
     pub fn quit_requested(&self) -> bool {
         self.quit_requested

@@ -889,9 +889,12 @@ impl Shell {
         self.toolbar.customizing = Some(came_from.unwrap_or(handle));
     }
 
+    /// Close the window: the keyboard goes back where it was when that is still drawn (not a
+    /// Launcher pane Customize closed), else to the window, as in egui.
     fn close_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(back) = self.toolbar.customizing.take() {
-            if Some(&back) == self.customize_handle.as_ref() {
+            let drawn = (self.root_focus.as_ref()).is_some_and(|root| root.contains(&back, window));
+            if Some(&back) == self.customize_handle.as_ref() || !drawn {
                 window.blur(cx);
             } else {
                 back.focus(window, cx);
