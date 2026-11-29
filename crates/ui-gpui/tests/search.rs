@@ -690,9 +690,9 @@ fn covenant_in_library_mode_draws_commentary_and_dictionary_hits_grouped_by_reso
 }
 
 /// Ports `search_tests.rs::clicking_a_library_hit_opens_its_unit_scrolled_to_the_paragraph`:
-/// the hit's unit opens in its Commentary's Tab, and again from the Search Tab the same Tab
-/// goes there. (Scrolling to the paragraph inside the unit is the engine's `NavigateText`
-/// Effect, which the GPUI reading pane does not apply yet: docs/dev/ui-gpui.md.)
+/// the hit's unit opens in its Commentary's Tab at the top of the pane, and again from the
+/// Search Tab the same Tab goes there (no second Tab). The paragraph's place inside the unit is
+/// checked against the engine's jump in `tests/text_jumps.rs` (#436).
 #[gpui_kit::test]
 fn clicking_a_library_hit_opens_its_unit_scrolled_to_the_paragraph(cx: &mut TestAppContext) {
     let h = library_harness(cx, "library-open");
@@ -705,6 +705,24 @@ fn clicking_a_library_hit_opens_its_unit_scrolled_to_the_paragraph(cx: &mut Test
     let tcc = tab_titled(cx, &h, "TCC");
     let gen15_1 = Verse::new(Book::Genesis, 15, 1);
     assert_eq!(current(cx, &h, tcc), Some(gen15_1));
+    // The pane is scrolled into the hit's unit, past its start, to the paragraph with the hit
+    // (the engine's NavigateText, #436): the unit's first line is above the view, and the
+    // hit's word is drawn in it.
+    let hit_unit = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let pane = h.shell.read(cx).pane(tcc).expect("TCC's pane").clone();
+            pane.update(cx, |p, _| {
+                let height = f32::from(p.bounds().size.height);
+                let view = p.view_mut();
+                let top = view.top_unit()?;
+                let at = view.doc.units[top].text.find("furnace")?;
+                let start_in_view = view.text_top(top, 0, height).is_some();
+                let word_in_view = view.text_top(top, at, height).is_some();
+                Some(!start_in_view && word_in_view)
+            })
+        })
+    };
+    assert_eq!(hit_unit(cx), Some(true), "scrolled to the hit's paragraph");
     // Again from the Search Tab: the same TCC Tab goes there (no second Tab).
     focus_tab(cx, &h, tab);
     settle(cx, &h);
@@ -713,6 +731,11 @@ fn clicking_a_library_hit_opens_its_unit_scrolled_to_the_paragraph(cx: &mut Test
     settle(cx, &h);
     assert_eq!(tabs_of(cx, &h, "tcc"), 1);
     assert_eq!(current(cx, &h, tcc), Some(gen15_1));
+    assert_eq!(
+        hit_unit(cx),
+        Some(true),
+        "scrolled to the hit's paragraph again"
+    );
     close(cx, h);
 }
 

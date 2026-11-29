@@ -37,6 +37,7 @@ pub mod references;
 pub mod search;
 pub mod search_results;
 pub mod search_views;
+pub mod text_jumps;
 pub mod theme;
 pub mod tokens;
 pub mod toolbar;
@@ -117,6 +118,9 @@ pub struct Shell {
     /// Each Resource Tab's pane (#380), from its opening to its closing.
     /// In Tab order, so each frame asks them in the same order.
     pub(crate) panes: std::collections::BTreeMap<obs_engine::TabId, workspace::ResourcePane>,
+    /// Where each Resource Tab was scrolled in the places it switched away from to a parallel
+    /// Resource (#151), oldest first: Back or Forward to one scrolls there again.
+    parked: std::collections::BTreeMap<obs_engine::TabId, Vec<text_jumps::ParkedScroll>>,
     /// The Workspace's dock (#385), made with the first frame (it needs the window).
     dock: Option<Entity<DockArea>>,
     /// Which dock group is which engine Panel, and which dock panel which engine Tab.
@@ -189,6 +193,7 @@ impl Shell {
             session,
             catalogue: None,
             panes: std::collections::BTreeMap::new(),
+            parked: std::collections::BTreeMap::new(),
             look_asked: None,
             quit_requested: false,
             painted: Rc::new(Cell::new(None)),

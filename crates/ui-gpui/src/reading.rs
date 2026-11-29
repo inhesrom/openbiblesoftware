@@ -40,7 +40,7 @@ use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
 use obs_model::SpanKind;
 use obs_reading::reading_tokens::{motion, space};
 use obs_reading::selection::text_range_rects;
-use obs_reading::view::MARGIN;
+use obs_reading::view::{MARGIN, TextAnchor};
 use obs_reading::{
     DocPos, FrameStats, Granularity, ReadingDoc, ReadingView, SYNC_BUDGET, Selection, TonePalette,
     range_rects, selection_rects,
@@ -96,6 +96,36 @@ impl WordHit {
                 byte: self.range.end,
             },
         )
+    }
+}
+
+/// A move to a place in the text that the engine asked for: a Library search hit's paragraph
+/// (`Effect::NavigateText`, #60), a Text-range anchor (`Effect::RevealText`, #64), or where the
+/// Tab was scrolled (`Effect::ShowUnit` and a parallel switch's Back, #151 and #176;
+/// `Effect::RestoreScroll`, #214). Units are indexes into the document's units. It lands when
+/// the pane is next drawn, at its width ([`ReadingPane::jump_later`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TextJump {
+    /// The line holding `byte` to the top, kept there across relayouts until the user scrolls
+    /// (`ReadingView::jump_to_text`).
+    Text { unit: usize, byte: usize },
+    /// The line holding `byte` to the top (`ReadingView::jump_to_pos`).
+    Reveal { unit: usize, byte: usize },
+    /// Back to where a view of the document was scrolled, with `verse` its Current location
+    /// meanwhile (`ReadingView::restore_text_anchor`).
+    Restore {
+        at: TextAnchor,
+        verse: Option<Verse>,
+    },
+}
+
+impl TextJump {
+    /// The unit and byte it goes to.
+    pub fn target(&self) -> (usize, usize) {
+        match *self {
+            TextJump::Text { unit, byte } | TextJump::Reveal { unit, byte } => (unit, byte),
+            TextJump::Restore { at, .. } => (at.unit, at.byte),
+        }
     }
 }
 
@@ -222,6 +252,8 @@ pub struct ReadingPane {
     menu_request: Option<MenuRequest>,
     /// The Tab's Find bar, while it is open (#175).
     find: Option<FindBar>,
+    /// A move into the text waiting for the pane to be drawn ([`Self::jump_later`]).
+    pending_jump: Option<TextJump>,
 }
 
 impl ReadingPane {
@@ -251,6 +283,7 @@ impl ReadingPane {
             clicked_word: None,
             menu_request: None,
             find: None,
+            pending_jump: None,
         }
     }
 
@@ -581,6 +614,7 @@ impl ReadingPane {
     /// Current location until the user scrolls; the block it lands in is laid out at once. It
     /// eases into place unless motion is reduced, as the egui app's jumps do.
     pub fn jump_to(&mut self, verse: Verse) -> bool {
+        self.pending_jump = None;
         let now = self.now();
         self.view.set_clock(now);
         let from = self.view.shown_position();
@@ -596,6 +630,7 @@ impl ReadingPane {
     /// a placeholder, and the follow lands when a worker delivers it, at once; a block laid out
     /// already eases into place unless motion is reduced.
     pub fn follow(&mut self, verse: Verse) -> bool {
+        self.pending_jump = None;
         let now = self.now();
         self.view.set_clock(now);
         let from = self.view.shown_position();
@@ -604,6 +639,49 @@ impl ReadingPane {
             self.view.glide_from(from, motion::JUMP, motion::ease_out);
         }
         followed
+    }
+
+    /// Jump to entry `key` of a Lexicon or Dictionary (`ReadingView::jump_to_entry`).
+    pub fn jump_to_entry(&mut self, key: &obs_model::Key) -> bool {
+        self.pending_jump = None;
+        self.view.jump_to_entry(key)
+    }
+
+    /// Jump to a Verse without easing (`ReadingView::jump_to`): the Key a Text range falls back
+    /// on.
+    pub fn jump_to_now(&mut self, verse: Verse) -> bool {
+        self.pending_jump = None;
+        self.view.jump_to(verse)
+    }
+
+    /// Move to a place in the text when the pane is next drawn: in its prepaint, at its width,
+    /// before the frame is laid out. A pane not shown (a Tab behind another) waits until it is.
+    /// It replaces a move still waiting; a later jump, follow or scroll drops it. The block it
+    /// lands in is laid out then, at once, as any jump's is (ADR 0004, #19). Returns whether
+    /// the place is in the document; if not, nothing waits.
+    pub fn jump_later(&mut self, jump: TextJump) -> bool {
+        let (unit, byte) = jump.target();
+        let found = self.view.doc.block_at(unit, byte).is_some();
+        self.pending_jump = found.then_some(jump);
+        found
+    }
+
+    /// The move into the text waiting for the pane to be drawn.
+    pub fn pending_jump(&self) -> Option<TextJump> {
+        self.pending_jump
+    }
+
+    /// Land the move waiting for this frame. Returns whether one did.
+    fn land_pending_jump(&mut self) -> bool {
+        let Some(jump) = self.pending_jump.take() else {
+            return false;
+        };
+        match jump {
+            TextJump::Text { unit, byte } => self.view.jump_to_text(unit, byte),
+            TextJump::Reveal { unit, byte } => self.view.jump_to_pos(unit, byte),
+            TextJump::Restore { at, verse } => self.view.restore_text_anchor(at, verse),
+        };
+        true
     }
 
     /// Go to a Bible reference typed for this Resource, read in its own Versification.
@@ -627,6 +705,7 @@ impl ReadingPane {
     /// Scroll by `dy` points of input (positive: down the text) at the Scroll speed. An eased
     /// scroll (a key with motion) glides from where the text is drawn.
     fn scroll(&mut self, dy: f32, eased: bool) {
+        self.pending_jump = None;
         let now = self.now();
         self.view.set_clock(now);
         let shown = self.view.shown_position();
@@ -705,6 +784,7 @@ impl ReadingPane {
         }
         let frac = ((f32::from(y - bounds.origin.y)) / height).clamp(0.0, 1.0);
         let (_, total) = self.view.position();
+        self.pending_jump = None;
         self.view.scroll_to_position(f64::from(frac) * total);
         self.user_moved = true;
     }
@@ -1061,6 +1141,9 @@ impl Element for PaneElement {
                     .map_or(room, |ems| room.min(settings.size * ems));
                 let left = MARGIN + ((room - measure) / 2.0).floor();
                 pane.view.set_width(measure);
+                // A move into the text lands here, after the Shell asked where the pane is:
+                // the next frame tells the engine where it now is.
+                let landed = pane.land_pending_jump();
                 pane.view.text_origin = [
                     f32::from(bounds.origin.x) + left,
                     f32::from(bounds.origin.y),
@@ -1110,7 +1193,8 @@ impl Element for PaneElement {
                     })
                     .collect();
                 let thumb = pane.thumb(height, width).map(|(r, _)| r);
-                let animating = pane.view.is_gliding()
+                let animating = landed
+                    || pane.view.is_gliding()
                     || pane.view.has_pending()
                     || finding
                     || find_changed

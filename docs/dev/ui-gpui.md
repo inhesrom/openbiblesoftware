@@ -105,6 +105,8 @@ transport and the OS language.
   focused one first; the other Resource opens in the same Tab and Link set, at the same place
   in its own numbering. With no other Resource of the type, the three are disabled and say so.
   The pane is read again (`Effect::Switched`) and keeps the keyboard, so Ctrl+] again goes on.
+  Back or Forward across a switch returns to where the pane was scrolled, inside a long
+  Commentary section too (#436, below).
 - **Keyboard navigation and shortcuts** (`keyboard.rs`, the egui `shortcuts` and
   `keyboard_nav`, #215):
   - A key typed in the window runs the command bound to it (`Session::shortcut`, the user's
@@ -134,9 +136,6 @@ transport and the OS language.
   - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
     them), and Ctrl+1…9 to a Panel in a Floating window (#388);
   - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
-  - Back across a parallel switch returns to the switched Resource's location, not to where
-    inside a long unit (a Commentary section) it was scrolled: that needs `view_scrolled` and
-    `report_view_unit` (see the reading pane's "Not yet");
   - Lexicon and Dictionary followers lay their entry out on the UI thread
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
     `obs_reading` change, with its ticket;
@@ -274,7 +273,15 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 - **Parallel resources tests** (`tests/parallel_resources.rs`), ported from the egui
   `parallel_resources_tests`: ▶ from the BSB at Ps 3:1 lands on TAHOT at its Ps 3:2 and Back
   returns, Ctrl+] and Ctrl+[ cycle in Preferred order, the dropdown, the disabled control for
-  a type with one Resource, and the reference box beside the controls in a narrow Panel.
+  a type with one Resource, the reference box beside the controls in a narrow Panel, and Back
+  across a switch returning to where a long Commentary section was scrolled (#436).
+- **Text-jump tests** (`tests/text_jumps.rs`, #436), each naming the egui or engine test it
+  ports: a Library hit opening scrolled to its paragraph (the reading side: the hit's
+  `navigate_text`, without the Search Tool of #394), a Text-range anchor followed brought into
+  view, Back and Forward returning to the unit each history entry showed (without the
+  Contents pane's highlighted line), a closed Tab reopening scrolled where it closed whatever
+  happens after (a restart and a Layout too), and a reopened Tab not yet drawn following its
+  Link set. Also: a jump into a hidden pane's text waiting until it is shown.
 - **Keyboard navigation tests** (`tests/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
@@ -424,18 +431,42 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   - marks and highlights (#382), footnotes, the Note margin and the jump flash (#383);
   - faces loaded from the computer (#138): `obs-fonts` does not expose a loaded face's file
     yet, so their glyphs are not drawn;
-  - the engine's `ShowUnit`, `NavigateText` and `RevealText` Effects are not applied to the
-    pane: Back or Forward to a history entry that showed another unit at the same Verse or
-    Key (#176), a jump to a paragraph of a unit, and a text position brought into view (the
-    Notes Tool following a Text-range anchor, #64);
-  - `view_scrolled` (#214): where a pane is scrolled is not reported, so a Tab closed and
-    reopened from Recently closed starts at its location, not where it was scrolled;
-  - `report_view_unit` (#176): the unit at the top of a pane is not reported, so the history
-    entries a Lexicon, Dictionary or Commentary Tab pushes do not record it;
   - no document cache: each pane reads its Resource from its file, and two Tabs of one
     Resource read it twice;
   - the Interface size does not scale the reading text: only the Text size and the
     Resource's own text size do.
+
+### Moves into the text, and where the pane is (#436)
+
+`text_jumps.rs`: the egui Shell's handling of the engine's text-position Effects and its
+reports, on the same reading core:
+- **The Effects:** `NavigateText` (a Library search hit's paragraph, #60, or a Contents line
+  its Key alone does not reach; text the pane does not show falls back on the Key, else "“…”
+  is not shown in this Resource"), `RevealText` (the Notes Tool following a Text-range anchor,
+  #64; else "That text is no longer in this Resource"), `ShowUnit` (Back or Forward to a
+  history entry that showed another unit at the same Verse or Key, #176) and `RestoreScroll`
+  (a Tab reopened from Recently closed, #214).
+  - Each moves only the pane of the Tab it names, and lands when that pane is next drawn
+    (`ReadingPane::jump_later`): in its prepaint, at its width, before the frame. A pane not
+    shown waits until it is, and lays nothing out meanwhile. The block it lands in is laid out
+    then, at once, as any jump's is (ADR 0004, #19). The one exception: text the pane does not
+    show falls back on its Key at once (`NavigateText`), as Navigate does.
+  - A jump, a follow or a scroll before then wins, as in egui: a reopened Tab whose Link set
+    moves before it is drawn shows where the Link set went.
+- **Parked scroll positions (#151):** a Tab switched to a parallel Resource parks where its
+  pane was scrolled, one place per unit at a location (a book introduction and the section
+  sharing its first Verse apart, #176), at most `PARKED_LIMIT`; Back or Forward to that place
+  scrolls there again.
+- **Reports:**
+  - the unit at the top of each pane (`Workspace::view_shows`, #176), after each batch of
+    Effects; a Bible reports none, a move still waiting the unit it goes to;
+  - where each pane drawn is scrolled (`Workspace::view_scrolled`, #214), which Recently
+    closed keeps.
+
+  Neither lays text out: a pane whose top block is not laid out yet (a follow waiting for a
+  worker) reports where it is scrolled once it is, and parks nothing.
+- **Intended differences:** egui moves a hidden pane at once, laying its block out; GPUI waits
+  until it is drawn. egui flashes the place a text jump lands; GPUI does not yet (#383).
 
 ### Selection, copy, Find, Word Info hover and the context menu (#381)
 
@@ -754,8 +785,6 @@ goes through the engine (`search.*`), as in egui.
     first frame of a wide Tab draws without it), as egui's measured rows settle a frame later.
 - **Not yet:**
   - Notes mode's Export… menu (Notes export comes with the Notes Tool, #395);
-  - scrolling an opened Library hit to its paragraph: the engine's `NavigateText` Effect is
-    not applied to the pane yet (see the reading pane's "Not yet");
   - the Interface size does not scale the results list (its chrome labels and Resource text),
     as it does not scale the reading pane;
   - the egui `resource_text_size_tests` of Search
