@@ -35,7 +35,10 @@ struct H {
 
 impl Drop for H {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        // A floating window's ([`floated`]) folder is its main window's.
+        if !self.root.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
     }
 }
 
@@ -1910,5 +1913,107 @@ fn a_saved_searchs_right_click_menu_runs_it_in_a_split_or_deletes_it(cx: &mut Te
     settle(cx, &h);
     let saved = cx.update(|cx| h.shell.read(cx).session().saved_searches().len());
     assert_eq!(saved, 0);
+    close(cx, h);
+}
+
+/// Search Tab `tab` floated into a window of its own (#388): that window, driven as the main
+/// one is (its folder is the main window's).
+fn floated(cx: &mut TestAppContext, h: &H, tab: TabId) -> H {
+    run(cx, h, "tab.float", json!({ "tab": tab.0 }));
+    settle(cx, h);
+    let handle = cx.update(|cx| {
+        let s = h.shell.read(cx);
+        let w = s.floating_windows()[0];
+        s.floating_window(w).expect("its window is open")
+    });
+    let f = H {
+        handle,
+        shell: h.shell.clone(),
+        root: PathBuf::new(),
+    };
+    settle(cx, &f);
+    f
+}
+
+/// #388 rebase review B1: a search run in a floating window gets its results, and draws its
+/// rows, while only that window draws (macOS draws no frames in a hidden main window): the
+/// floating window's frames apply the job events when the main window has not for a while.
+/// Nothing here notifies the Shell, so the main window is not drawn until a poll does.
+#[gpui_kit::test]
+fn a_search_in_a_floating_window_draws_its_rows_with_only_that_window_drawing(
+    cx: &mut TestAppContext,
+) {
+    let h = harness(cx, "float-poll", 3);
+    run(cx, &h, "tool.search", json!({}));
+    let tab = search_tab(cx, &h);
+    let f = floated(cx, &h, tab);
+    let polls = obs_ui_gpui::job_polls();
+    cx.update(|cx| {
+        h.shell.update(cx, |s, _| {
+            let ran = s.run("search.run", &json!({ "tab": tab.0, "text": "neighbour" }));
+            assert!(ran.is_some());
+        })
+    });
+    for _ in 0..40 {
+        cx.update(|cx| h.shell.read(cx).session().jobs().pump(16));
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.update_window(f.handle, |_, window, cx| window.frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        if shows(cx, &f, "Leviticus 19:18") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        obs_ui_gpui::job_polls() > polls,
+        "the job events were applied"
+    );
+    assert_eq!(st(cx, &h, tab).query, "neighbour");
+    assert_shows(cx, &f, "Leviticus 19:18");
+    assert_shows(cx, &f, "Matthew 5:43");
+    drop(f);
+    close(cx, h);
+}
+
+/// #388 rebase review B1: while the main window draws, a floating window's frames apply no
+/// job events of their own: once a tick, as the engine wants (it cancels a Guide or Word Study
+/// job no Tab has asked for since the last time).
+#[gpui_kit::test]
+fn a_floating_window_applies_no_job_events_while_the_main_window_draws(cx: &mut TestAppContext) {
+    let h = harness(cx, "float-one-poll", 3);
+    run(cx, &h, "tool.search", json!({}));
+    let tab = search_tab(cx, &h);
+    let f = floated(cx, &h, tab);
+    // A search waits to be run (the jobs are not pumped): the windows are busy.
+    run(
+        cx,
+        &h,
+        "search.run",
+        json!({ "tab": tab.0, "text": "neighbour" }),
+    );
+    assert!(cx.update(|cx| h.shell.read(cx).session().bible_search_running()));
+    for tick in 0..5 {
+        let before = obs_ui_gpui::job_polls();
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.update_window(h.handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(f.handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            obs_ui_gpui::job_polls() - before,
+            1,
+            "tick {tick} applied the job events more than once"
+        );
+    }
+    drop(f);
     close(cx, h);
 }

@@ -50,6 +50,12 @@ const SCREENS_EVERY: Duration = Duration::from_secs(2);
 /// A floating window moved or resized is saved at most this often (as the egui app saves the
 /// Last session).
 const PLACES_SAVED_EVERY: Duration = Duration::from_secs(1);
+/// A floating window's frame has the engine's job events applied when they have not been for
+/// this long: the main window, which applies them in each of its frames, draws none while it
+/// is hidden. More than two frames at 60 Hz, so a main window that draws is always the one
+/// that applies them: once a tick (the engine cancels a Guide or Word Study job no Tab has
+/// asked for since the last time).
+pub const JOBS_POLLED_EVERY: Duration = Duration::from_millis(40);
 
 /// What the operating system measures window places in: the same units across all its
 /// displays (egui's `DesktopUnits`, so both apps save the same places). Pixels on Windows and
@@ -421,6 +427,8 @@ pub struct Windows {
     places_saved_at: Option<Instant>,
     /// A save of the windows' places waits for its second to be up.
     places_save_queued: bool,
+    /// [`Shell::poll_soon`] has asked for its turn (a main window frame cancels it).
+    pub(crate) poll_queued: bool,
 }
 
 impl Shell {
@@ -637,6 +645,62 @@ impl Shell {
                 shell.update(cx, |s, cx| s.settle_outside_frame(window, cx));
             });
         });
+    }
+
+    /// Floating window `window` draws a frame (#388 rebase review B1): while jobs run, it asks
+    /// for the frames that pick up their results, as the main window does, and the job events
+    /// are applied soon ([`Self::poll_soon`]), so a search run in it finishes and draws while
+    /// the main window draws nothing.
+    pub(crate) fn floating_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.jobs_busy() && !self.jobs_slow() {
+            return;
+        }
+        self.ask_job_frames(window, cx);
+        self.poll_soon(cx);
+    }
+
+    /// Apply the engine's job events soon, through the main window's handle, outside its
+    /// frames, unless they were applied less than [`JOBS_POLLED_EVERY`] ago, or a main window
+    /// frame applies them first: the main window may draw no frames (hidden), and the events
+    /// are applied once a tick.
+    fn poll_soon(&mut self, cx: &mut Context<Self>) {
+        if self.windows.poll_queued || self.catalogue.is_some() {
+            return;
+        }
+        let Some(main) = self.main_window else {
+            return;
+        };
+        let now = cx.background_executor().now();
+        if self
+            .jobs_polled_at
+            .is_some_and(|at| now.saturating_duration_since(at) < JOBS_POLLED_EVERY)
+        {
+            return;
+        }
+        self.windows.poll_queued = true;
+        let shell = cx.weak_entity();
+        cx.defer(move |cx| {
+            let Some(shell) = shell.upgrade() else {
+                return;
+            };
+            let polled = main.update(cx, |_, window, cx| {
+                shell.update(cx, |s, cx| s.poll_outside_frame(window, cx));
+            });
+            if polled.is_err() {
+                shell.update(cx, |s, _| s.windows.poll_queued = false);
+            }
+        });
+    }
+
+    /// [`Self::poll_soon`]'s turn, in the main window: the job events applied (unless a main
+    /// window frame has since), the Search Tabs' tools made, and every window drawn again.
+    fn poll_outside_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.windows.poll_queued) {
+            return;
+        }
+        let _other_jobs = self.poll_jobs_now(cx);
+        self.sync_search_tools(window, cx);
+        cx.notify();
     }
 
     /// What a frame of the main window does for the Workspace, in the main window but outside
@@ -1527,6 +1591,7 @@ impl Render for FloatingView {
         let dock = self.dock.clone();
         let overlays = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
+            s.floating_jobs(window, cx);
             s.floating_overlays(id, &look, window, cx)
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));

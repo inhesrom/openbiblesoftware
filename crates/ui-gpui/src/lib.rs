@@ -187,6 +187,9 @@ pub struct Shell {
     /// The main window, through which the Shell's changes are made outside its frames while
     /// floating windows are open (#388).
     main_window: Option<AnyWindowHandle>,
+    /// When the engine's job events were last applied in a frame or outside one, on the
+    /// executor's clock ([`Self::poll_jobs_now`]).
+    jobs_polled_at: Option<Instant>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -234,6 +237,7 @@ impl Shell {
             searches: std::collections::BTreeMap::new(),
             windows: floating::Windows::default(),
             main_window: None,
+            jobs_polled_at: None,
         }
     }
 
@@ -298,31 +302,33 @@ impl Shell {
 
     /// Apply the engine's job events, once a frame, never waiting (the egui Shell's
     /// `poll_imports` in `ui`): Bible, Library and Notes searches and their snippet pages
-    /// (#394), Search-index builds, Guides, Imports and the rest. Then, while jobs run on the
-    /// Session's worker threads, ask for the frames that pick up their results: every frame
-    /// for searches and the like, every [`BACKGROUND_SLOW`] while a Search index is built (the
-    /// egui Shell's `background_repaint`). Inline jobs (the tests') run only when pumped, so
-    /// they ask for none.
+    /// (#394), Search-index builds, Guides, Imports and the rest. Then ask for the frames that
+    /// pick up their results ([`Self::ask_job_frames`]). A floating window's poll queued for
+    /// this tick is not needed now ([`Self::poll_soon`], #388).
     pub(crate) fn poll_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _other_jobs = self.poll_session_jobs();
+        self.windows.poll_queued = false;
+        let _other_jobs = self.poll_jobs_now(cx);
+        self.ask_job_frames(window, cx);
+    }
+
+    /// [`Self::poll_session_jobs`], noting when (on the executor's clock).
+    pub(crate) fn poll_jobs_now(&mut self, cx: &App) -> Vec<obs_engine::JobEvent> {
+        self.jobs_polled_at = Some(cx.background_executor().now());
+        self.poll_session_jobs()
+    }
+
+    /// While jobs run on the Session's worker threads, ask `window` (in its frame) for the
+    /// frames that pick up their results: every frame for searches and the like
+    /// ([`Self::jobs_busy`]), every [`BACKGROUND_SLOW`] while a Search index is built
+    /// ([`Self::jobs_slow`]; the egui Shell's `background_repaint`). Inline jobs (the tests')
+    /// run only when pumped, so they ask for none.
+    pub(crate) fn ask_job_frames(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.session.jobs().is_threaded() {
             return;
         }
-        let s = &self.session;
-        let busy = s.imports.is_running()
-            || s.starter.download().is_some()
-            || s.starter.is_checking()
-            || s.guides.is_busy()
-            || s.bible_search_running()
-            || s.search_preview_running()
-            || s.word_study.is_busy()
-            || s.reanchoring.is_busy()
-            || s.factbooks.is_busy()
-            || s.topic_guides.is_busy()
-            || s.updates().is_downloading();
-        if busy {
+        if self.jobs_busy() {
             window.request_animation_frame();
-        } else if (s.search.is_building() || s.updates().is_busy()) && !self.slow_frame_pending {
+        } else if self.jobs_slow() && !self.slow_frame_pending {
             self.slow_frame_pending = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(BACKGROUND_SLOW).await;
@@ -333,6 +339,30 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// Jobs run whose results each frame picks up: searches and their snippet pages, Guides,
+    /// Imports, downloads.
+    pub(crate) fn jobs_busy(&self) -> bool {
+        let s = &self.session;
+        s.imports.is_running()
+            || s.starter.download().is_some()
+            || s.starter.is_checking()
+            || s.guides.is_busy()
+            || s.bible_search_running()
+            || s.search_preview_running()
+            || s.word_study.is_busy()
+            || s.reanchoring.is_busy()
+            || s.factbooks.is_busy()
+            || s.topic_guides.is_busy()
+            || s.updates().is_downloading()
+    }
+
+    /// Slow jobs run, picked up every [`BACKGROUND_SLOW`]: a Search index build, an update
+    /// check.
+    pub(crate) fn jobs_slow(&self) -> bool {
+        let s = &self.session;
+        s.search.is_building() || s.updates().is_busy()
     }
 
     /// Apply the engine's job events now (`Session::poll_imports`). The engine cancels a
@@ -358,7 +388,7 @@ impl Shell {
 
     /// Make a [`search::SearchTool`] for each Search Tab the Workspace has, and drop those of
     /// closed Tabs.
-    fn sync_search_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sync_search_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tabs: Vec<obs_engine::TabId> = self
             .session
             .workspace
