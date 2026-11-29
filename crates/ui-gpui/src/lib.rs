@@ -291,7 +291,7 @@ impl Shell {
     /// egui Shell's `background_repaint`). Inline jobs (the tests') run only when pumped, so
     /// they ask for none.
     pub(crate) fn poll_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _other_jobs = self.session.poll_imports();
+        let _other_jobs = self.poll_session_jobs();
         if !self.session.jobs().is_threaded() {
             return;
         }
@@ -320,6 +320,16 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// Apply the engine's job events now (`Session::poll_imports`). The engine cancels a
+    /// pending Guide or Word Study job no Tab has asked for since the last poll, so this runs
+    /// once a frame before the Tabs draw (`poll_jobs`); a second poll in the same frame, before
+    /// the Tabs ask again, would cancel them all.
+    pub(crate) fn poll_session_jobs(&mut self) -> Vec<obs_engine::JobEvent> {
+        #[cfg(feature = "test-support")]
+        JOB_POLLS.with(|c| c.set(c.get() + 1));
+        self.session.poll_imports()
     }
 
     /// Show `message` to the user as a toast, and draw it.
@@ -708,4 +718,16 @@ pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
             }
         });
     outcome.take().unwrap_or(Outcome::Closed)
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static JOB_POLLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Tests: how many times this thread has applied the engine's job events
+/// ([`Shell::poll_session_jobs`]).
+#[cfg(feature = "test-support")]
+pub fn job_polls() -> usize {
+    JOB_POLLS.with(|c| c.get())
 }
