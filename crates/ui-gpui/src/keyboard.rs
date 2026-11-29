@@ -4,7 +4,9 @@
 //! - **Shortcuts:** a key typed in the window runs the command bound to it
 //!   (`Session::shortcut`, the user's keys of #177, as Help → Keyboard shortcuts lists them),
 //!   on the Tab the keyboard is in. Keys a focused control uses itself (a text field's Ctrl+Z,
-//!   Alt+←, Esc) are its own: GPUI hands them to the control's key bindings first.
+//!   Esc) are its own: GPUI hands them to the control's key bindings first. While a text field
+//!   has the keyboard, the keys it uses but does not bind ([`TEXT_FIELD_KEYS`], AltGr, macOS
+//!   Option with a letter) run nothing either, as in egui (#292).
 //! - **The Tab switcher:** Ctrl+Tab and Ctrl+Shift+Tab list the Panel's Tabs, last used first,
 //!   while Ctrl is held; letting go shows the Tab picked, Esc leaves things as they were.
 //! - **The keyboard sent to a Tab** (Ctrl+1…9, the switcher, F6) lands on its tab in its
@@ -22,6 +24,42 @@ use crate::Shell;
 
 /// The commands whose key opens the Tab switcher.
 pub const SWITCHER_COMMANDS: [&str; 2] = ["tab.next_in_panel", "tab.previous_in_panel"];
+
+/// Shortcuts text fields use themselves (undo, redo, leaving the field, moving by word on
+/// macOS), the egui Shell's `TEXT_FIELD_KEYS` (#292): while a text field has the keyboard, the
+/// commands bound to them do not run. GPUI's text field binds only some of them (Alt+← moves
+/// by word on macOS only, redo is Ctrl+Y elsewhere), so the rest would reach the shortcuts.
+pub const TEXT_FIELD_KEYS: [&str; 8] = [
+    "Ctrl+Z",
+    "Ctrl+Shift+Z",
+    "Escape",
+    "Alt+Left",
+    "Alt+Right",
+    // Ctrl+Alt is AltGr on Windows, which types ~ \ } with these keys on some layouts (#292).
+    "Ctrl+Alt+Plus",
+    "Ctrl+Alt+Minus",
+    "Ctrl+Alt+0",
+];
+
+/// Whether `keystroke`, bound to shortcut `key` (as the engine writes keys), is left to a
+/// focused text field: a key of [`TEXT_FIELD_KEYS`], or one that types a character: AltGr
+/// (Ctrl+Alt with a character, as Windows reports it) or, on macOS, Option with a character.
+pub fn yields_to_text_field(keystroke: &Keystroke, key: &str, mac: bool) -> bool {
+    let m = &keystroke.modifiers;
+    let types = keystroke
+        .key_char
+        .as_deref()
+        .is_some_and(|c| !c.is_empty() && !c.chars().any(char::is_control));
+    let alt_gr = m.control && m.alt;
+    let option = mac && m.alt && !m.platform && !m.control;
+    TEXT_FIELD_KEYS.contains(&key) || (types && (alt_gr || option))
+}
+
+/// Whether a text field has the keyboard: the focused element is in a text input's key
+/// context (`gpui-base`'s `InputState` sets `Input`).
+pub fn typing(window: &Window) -> bool {
+    window.context_stack().iter().any(|c| c.contains("Input"))
+}
 
 /// The Tab switcher's heading, as the egui Shell's.
 pub const SWITCHER_TITLE: &str = "Tabs in this Panel, last used first";
@@ -70,6 +108,8 @@ fn key_name(key: &str) -> Option<String> {
         "pageup" => "PageUp",
         "pagedown" => "PageDown",
         "space" => "Space",
+        // `+` separates the engine's key parts, so the Plus key is written `Plus`.
+        "+" => "Plus",
         _ => "",
     };
     if !named.is_empty() {
@@ -128,6 +168,30 @@ impl Shell {
             .map(|spec| (spec.id, spec.params))
     }
 
+    /// The command a key pressed as `key` (from `keystroke`) runs, and the key it is bound
+    /// as: the key itself, else Ctrl+= (and Ctrl+Shift+=) as Ctrl+Plus when nothing has
+    /// Equals (#137, the egui `pressed_as`), else a digit with Shift as the digit alone (digits
+    /// need Shift on AZERTY: Ctrl+Shift+2 is Ctrl+2 when nothing has it).
+    fn command_pressed(
+        &self,
+        key: &str,
+        keystroke: &Keystroke,
+    ) -> Option<(String, (&'static str, &'static [obs_engine::ParamSpec]))> {
+        let found = |k: String| self.command_for(&k).map(|c| (k, c));
+        let digit = keystroke.key.len() == 1 && keystroke.key.chars().all(|c| c.is_ascii_digit());
+        found(key.to_string())
+            .or_else(|| {
+                let plus = key.strip_suffix("Equals")?;
+                let plus = obs_engine::key_bindings::canonical_key(&format!("{plus}Plus")).ok()?;
+                found(plus)
+            })
+            .or_else(|| {
+                (digit && keystroke.modifiers.shift)
+                    .then(|| found(key.replace("Shift+", "")))
+                    .flatten()
+            })
+    }
+
     /// The Tab whose view (its header, content or tab) has the keyboard.
     pub fn keyboard_tab(&self, window: &Window, cx: &App) -> Option<TabId> {
         self.map
@@ -156,18 +220,13 @@ impl Shell {
         let Some(key) = shortcut_of(&ev.keystroke, mac) else {
             return;
         };
-        // Digits need Shift on AZERTY: Ctrl+Shift+2 is Ctrl+2 when nothing has it.
-        let spec = self.command_for(&key).or_else(|| {
-            let digit =
-                ev.keystroke.key.len() == 1 && ev.keystroke.key.chars().all(|c| c.is_ascii_digit());
-            let unshifted = key.replace("Shift+", "");
-            (digit && ev.keystroke.modifiers.shift)
-                .then(|| self.command_for(&unshifted))
-                .flatten()
-        });
-        let Some((id, params)) = spec else {
+        let Some((bound, (id, params))) = self.command_pressed(&key, &ev.keystroke) else {
             return;
         };
+        // A text field keeps the keys it uses (#292).
+        if typing(window) && yields_to_text_field(&ev.keystroke, &bound, mac) {
+            return;
+        }
         let focused = self
             .keyboard_tab(window, cx)
             .or_else(|| self.session.workspace.focused());

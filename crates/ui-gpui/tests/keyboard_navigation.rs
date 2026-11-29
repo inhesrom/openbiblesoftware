@@ -492,7 +492,7 @@ fn with_motion_a_new_panel_settles_in_and_reduce_motion_makes_it_instant(cx: &mu
         let s = shell.read(cx);
         let ws = &s.session().workspace;
         (
-            s.panel_motion().settling.clone(),
+            s.panel_motion().settling(),
             ws.panel_of(tb).unwrap(),
             ws.panel_of(kjv).unwrap(),
         )
@@ -508,7 +508,7 @@ fn with_motion_a_new_panel_settles_in_and_reduce_motion_makes_it_instant(cx: &mu
     ));
     settle(cx, handle);
     assert!(
-        cx.update(|cx| shell.read(cx).panel_motion().settling.is_empty()),
+        cx.update(|cx| shell.read(cx).panel_motion().settling().is_empty()),
         "settled"
     );
     // Reduce motion: a Panel split off settles at once.
@@ -516,6 +516,283 @@ fn with_motion_a_new_panel_settles_in_and_reduce_motion_makes_it_instant(cx: &mu
     settle(cx, handle);
     run(cx, &shell, "tool.word_info", json!({ "split": true }));
     settle(cx, handle);
-    assert!(cx.update(|cx| shell.read(cx).panel_motion().settling.is_empty()));
+    assert!(cx.update(|cx| shell.read(cx).panel_motion().settling().is_empty()));
+    close(cx, handle, shell, lab);
+}
+
+/// Draw the frame GPUI would draw next, without forcing one: only what was notified or asked
+/// for with `request_animation_frame` is drawn again. Returns how many next-frame requests
+/// there were.
+fn scheduled_frame(cx: &mut TestAppContext, handle: AnyWindowHandle) -> usize {
+    let asked = cx
+        .update_window(handle, |_, window, cx| {
+            let asked = window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            asked
+        })
+        .unwrap();
+    cx.run_until_parked();
+    asked
+}
+
+/// Run command `id` and draw the one frame that shows it, nothing in between: what is
+/// settling as that frame is drawn.
+fn settling_in_the_frame_of(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    id: &str,
+    params: serde_json::Value,
+) -> HashMap<PanelId, obs_ui_gpui::workspace::Settling> {
+    let now = cx
+        .update_window(handle, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.run(id, &params).unwrap_or_else(|| panic!("{id} failed"));
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            shell.read(cx).panel_motion().settling()
+        })
+        .unwrap();
+    cx.run_until_parked();
+    now
+}
+
+fn settling(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+) -> HashMap<PanelId, obs_ui_gpui::workspace::Settling> {
+    cx.update(|cx| shell.read(cx).panel_motion().settling())
+}
+
+/// TB with motion on, and the KJV split off to its right: the two Panels settled.
+fn two_panels_with_motion(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) -> (TabId, TabId) {
+    settle(cx, handle);
+    let tb = tab_of(run(cx, shell, "resource.open", json!({ "id": "test-bible" })));
+    settle(cx, handle);
+    run(cx, shell, "view.reduce_motion", json!({ "on": false }));
+    settle(cx, handle);
+    let kjv = tab_of(run(
+        cx,
+        shell,
+        "resource.open",
+        json!({ "id": "kjv-strongs", "split": true }),
+    ));
+    settle(cx, handle);
+    std::thread::sleep(std::time::Duration::from_secs_f64(
+        obs_ui_gpui::tokens::motion::PANEL + 0.05,
+    ));
+    settle(cx, handle);
+    assert!(settling(cx, shell).is_empty());
+    (tb, kjv)
+}
+
+/// The egui `panel_motion::after_tree`, which settles in the frame the Panels change: a Tool
+/// split off starts settling in the very frame that lays the new arrangement out (no frame
+/// shows the new Panel uncovered first), and that frame asks for the frames the motion takes,
+/// so it plays out and ends without anything else drawing a frame.
+#[gpui_kit::test]
+fn a_panel_split_off_settles_from_the_frame_it_shows_in_with_the_frames_it_asks_for(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open(cx, "motion-frame");
+    two_panels_with_motion(cx, handle, &shell);
+    let now = settling_in_the_frame_of(
+        cx,
+        handle,
+        &shell,
+        "tool.word_info",
+        json!({ "split": true }),
+    );
+    let word_info = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        let panels = ws.panels_in_order();
+        assert_eq!(panels.len(), 3);
+        panels[2]
+    });
+    assert!(
+        now.get(&word_info).is_some_and(|s| s.new),
+        "the new Panel is covered, fading in, in the frame it first shows: {now:?}"
+    );
+    assert!(
+        now.values().any(|s| !s.new && s.from.size.width > s.to.size.width),
+        "the Panel it was split from settles from its old bounds in that frame: {now:?}"
+    );
+    // Only the frames the motion asks for from here.
+    let mut asked = 0;
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        let n = scheduled_frame(cx, handle);
+        if n == 0 {
+            break;
+        }
+        asked += n;
+    }
+    assert!(asked > 0, "the motion asked for no frame");
+    assert!(settling(cx, &shell).is_empty(), "the motion never ended");
+    close(cx, handle, shell, lab);
+}
+
+/// The egui `panel_motion` on a close ("a Tab split off, docked or closed"): when a Panel
+/// closes, its neighbour settles from its old bounds into the room left, from that frame on;
+/// the closed Panel's bounds are forgotten.
+#[gpui_kit::test]
+fn a_closed_panels_neighbour_settles_into_the_room_it_leaves(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "motion-close");
+    let (tb, kjv) = two_panels_with_motion(cx, handle, &shell);
+    let (tb_panel, kjv_panel) = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        (ws.panel_of(tb).unwrap(), ws.panel_of(kjv).unwrap())
+    });
+    let now = settling_in_the_frame_of(cx, handle, &shell, "tab.close", json!({ "tab": kjv.0 }));
+    let s = now
+        .get(&tb_panel)
+        .unwrap_or_else(|| panic!("TB's Panel does not settle: {now:?}"));
+    assert!(!s.new);
+    assert!(s.from.size.width < s.to.size.width, "TB's Panel grows: {s:?}");
+    assert!(!now.contains_key(&kjv_panel), "the closed Panel is gone");
+    close(cx, handle, shell, lab);
+}
+
+fn text_size_of(cx: &mut TestAppContext, shell: &Entity<Shell>, id: &str) -> f32 {
+    cx.update(|cx| shell.read(cx).session().text_size_of(id))
+}
+
+/// The egui `annotate::TEXT_FIELD_KEYS` (#292): while the reference box has the keyboard,
+/// Alt+← and Alt+→ (GPUI's field binds them on macOS only) do not go Back or Forward, and
+/// Ctrl+Alt+0, Ctrl+Alt+Minus and Ctrl+Alt+= (AltGr on Windows, which types } \ ~ on some
+/// layouts) do not change the Resource text size. Outside the box they do.
+#[gpui_kit::test]
+fn a_focused_text_field_keeps_alt_arrows_and_altgr_keys(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-text-field");
+    settle(cx, handle);
+    let tb = cx
+        .update_window(handle, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.open_reading("test-bible", Some("Gen 30:12"), window, cx)
+                    .unwrap();
+                s.session().workspace.focused().unwrap()
+            })
+        })
+        .unwrap();
+    settle(cx, handle);
+    press(cx, handle, "ctrl-pagedown");
+    assert_eq!(at(cx, &shell, tb), ge(31, 1));
+    run(cx, &shell, "view.resource_text_larger", json!({}));
+    settle(cx, handle);
+    let size = text_size_of(cx, &shell, "test-bible");
+    cx.update_window(handle, |_, window, cx| {
+        window.click_label("Go to a reference in TB", cx);
+        window.type_text("Gen", cx);
+    })
+    .unwrap();
+    for key in [
+        "alt-left",
+        "alt-right",
+        "ctrl-alt-0",
+        "ctrl-alt-minus",
+        "ctrl-alt-=",
+    ] {
+        press(cx, handle, key);
+        assert_eq!(at(cx, &shell, tb), ge(31, 1), "{key} moved the Tab");
+        assert_eq!(text_size_of(cx, &shell, "test-bible"), size, "{key}");
+    }
+    // Outside the box, the same keys are the shortcuts.
+    let pane = cx.update(|cx| shell.read(cx).pane(tb).unwrap().read(cx).focus_handle().clone());
+    cx.update_window(handle, |_, window, cx| window.focus(&pane, cx))
+        .unwrap();
+    press(cx, handle, "alt-left");
+    assert_eq!(at(cx, &shell, tb), ge(30, 12));
+    press(cx, handle, "ctrl-alt-0");
+    assert_ne!(text_size_of(cx, &shell, "test-bible"), size);
+    close(cx, handle, shell, lab);
+}
+
+/// The egui `TEXT_FIELD_KEYS` and #292: the keys a text field keeps, and keys that type a
+/// character: AltGr (Windows reports it as Ctrl+Alt with the character) and, on macOS, Option
+/// with a letter.
+#[test]
+fn text_fields_keep_their_keys_altgr_and_macos_option_letters() {
+    use obs_ui_gpui::keyboard::{TEXT_FIELD_KEYS, yields_to_text_field};
+    let key = |s: &'static str, typed: Option<&str>| {
+        let mut k = gpui_kit::Keystroke::parse(s).unwrap();
+        k.key_char = typed.map(str::to_string);
+        k
+    };
+    for (s, bound) in [
+        ("alt-left", "Alt+Left"),
+        ("alt-right", "Alt+Right"),
+        ("ctrl-z", "Ctrl+Z"),
+        ("ctrl-shift-z", "Ctrl+Shift+Z"),
+        ("escape", "Escape"),
+        ("ctrl-alt-0", "Ctrl+Alt+0"),
+        ("ctrl-alt-minus", "Ctrl+Alt+Minus"),
+        ("ctrl-alt-=", "Ctrl+Alt+Plus"),
+    ] {
+        assert!(TEXT_FIELD_KEYS.contains(&bound));
+        assert!(yields_to_text_field(&key(s, None), bound, false), "{s}");
+    }
+    // AltGr+Q types @ on a German layout.
+    assert!(yields_to_text_field(&key("ctrl-alt-q", Some("@")), "Ctrl+Alt+Q", false));
+    // Option+H types ˙ on macOS; elsewhere Alt+H is the shortcut.
+    assert!(yields_to_text_field(&key("alt-h", Some("˙")), "Alt+H", true));
+    assert!(!yields_to_text_field(&key("alt-h", None), "Alt+H", false));
+    assert!(!yields_to_text_field(&key("ctrl-1", None), "Ctrl+1", false));
+    assert!(!yields_to_text_field(&key("cmd-alt-h", Some("˙")), "Ctrl+Alt+H", true));
+}
+
+/// The egui `pressed_as` (#137): Ctrl+Plus is pressed as Ctrl++, Ctrl+= and Ctrl+Shift+=, and
+/// Ctrl+Alt+Plus (the Resource text size) as Ctrl+Alt+=.
+#[gpui_kit::test]
+fn ctrl_plus_is_pressed_as_ctrl_equals_too(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-plus");
+    settle(cx, handle);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |s, cx| {
+            s.open_reading("test-bible", Some("Gen 30:12"), window, cx)
+                .unwrap();
+        })
+    })
+    .unwrap();
+    settle(cx, handle);
+    let global = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().text.size);
+    for key in ["ctrl-+", "ctrl-=", "ctrl-shift-="] {
+        let before = global(cx);
+        press(cx, handle, key);
+        assert!(global(cx) > before, "{key} did not make the text larger");
+    }
+    let before = text_size_of(cx, &shell, "test-bible");
+    press(cx, handle, "ctrl-alt-=");
+    assert!(text_size_of(cx, &shell, "test-bible") > before);
+    use obs_ui_gpui::keyboard::shortcut_of;
+    let plus = gpui_kit::Keystroke::parse("ctrl-+").unwrap();
+    assert_eq!(shortcut_of(&plus, false).as_deref(), Some("Ctrl+Plus"));
+    close(cx, handle, shell, lab);
+}
+
+/// The Tab switcher closes when the window loses the keyboard: Ctrl let go of in another
+/// window never reaches it.
+#[gpui_kit::test]
+fn the_tab_switcher_closes_when_the_window_loses_the_keyboard(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-switcher-inactive");
+    let (_, tabs) = two_panels(cx, handle, &shell);
+    let history = tabs[3];
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    keyboard_to(cx, handle, &shell, history);
+    modifiers(cx, handle, ctrl());
+    press(cx, handle, "ctrl-tab");
+    assert!(cx.update(|cx| shell.read(cx).tab_switcher().is_some()));
+    gpui_kit::VisualTestContext::from_window(handle, cx).deactivate_window();
+    settle(cx, handle);
+    assert!(
+        cx.update(|cx| shell.read(cx).tab_switcher().is_none()),
+        "the switcher stays up in an inactive window"
+    );
     close(cx, handle, shell, lab);
 }

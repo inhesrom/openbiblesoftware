@@ -17,6 +17,7 @@
 //! the reading pane, #380, and the Tools plug into). Each dock tab group is one engine Panel;
 //! [`DockMap`] remembers which.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use gpui_kit::base::{Button, Placement as DockSide, TestSupportExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
+    KeyDownEvent, Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
 };
 use obs_engine::persist::LayoutNode;
 use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind};
@@ -652,6 +653,21 @@ pub struct TabView {
     reference: Entity<InputState>,
     /// The header menu that is open.
     menu: Option<HeaderMenu>,
+    /// The open menu's items, in order: the keyboard goes to the first when it opens, and Up
+    /// and Down move it between them.
+    menu_items: Vec<FocusHandle>,
+    /// How many items the open menu has.
+    menu_len: usize,
+    /// What opened the open menu: the keyboard goes back to it when the menu closes.
+    menu_opener: Option<FocusHandle>,
+    /// The menu whose opener the pointer went down on: that press toggles the menu, so the
+    /// menu's click-away does not close it first.
+    pressed_opener: Option<HeaderMenu>,
+    /// The link chip, the Parallel resources dropdown and ⋯: the controls that open the
+    /// header menus.
+    chip: FocusHandle,
+    parallel_button: FocusHandle,
+    more_button: FocusHandle,
     /// The Tab's tab in its Panel's tab bar: where the keyboard goes when it is sent to the
     /// Tab (Ctrl+1…9, the Tab switcher, F6, #215).
     pub tab_button: FocusHandle,
@@ -686,6 +702,13 @@ impl TabView {
             focus: cx.focus_handle(),
             reference,
             menu: None,
+            menu_items: Vec::new(),
+            menu_len: 0,
+            menu_opener: None,
+            pressed_opener: None,
+            chip: cx.focus_handle(),
+            parallel_button: cx.focus_handle(),
+            more_button: cx.focus_handle(),
             tab_button: cx.focus_handle(),
         }
     }
@@ -695,13 +718,94 @@ impl TabView {
         self.focus.contains_focused(window, cx) || self.tab_button.is_focused(window)
     }
 
-    /// Open header menu `menu` (or close it when it is open).
-    pub fn toggle_menu(&mut self, menu: HeaderMenu) {
-        self.menu = if self.menu == Some(menu) {
-            None
+    /// Open header menu `menu` from the control `opener` (or close it when it is open).
+    pub fn toggle_menu(
+        &mut self,
+        menu: HeaderMenu,
+        opener: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu == Some(menu) {
+            self.close_menu(window, cx);
         } else {
-            Some(menu)
+            self.open_menu_from(menu, opener, window, cx);
+        }
+    }
+
+    /// Open header menu `menu`, with the keyboard on its first item; `opener` gets the keyboard
+    /// back when it closes (as egui menus do).
+    pub fn open_menu_from(
+        &mut self,
+        menu: HeaderMenu,
+        opener: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(menu);
+        self.menu_opener = Some(opener);
+        self.pressed_opener = None;
+        let first = self.menu_item(0, cx);
+        window.focus(&first, cx);
+        cx.notify();
+    }
+
+    /// Close the open menu. If the keyboard was in it, it goes back to what opened it.
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        let opener = self.menu_opener.take();
+        let in_menu = self.menu_items.iter().any(|f| f.is_focused(window));
+        if in_menu && let Some(opener) = opener {
+            window.focus(&opener, cx);
+        }
+        cx.notify();
+    }
+
+    /// The focus handle of the open menu's item `i`.
+    fn menu_item(&mut self, i: usize, cx: &mut Context<Self>) -> FocusHandle {
+        while self.menu_items.len() <= i {
+            self.menu_items.push(cx.focus_handle());
+        }
+        self.menu_items[i].clone()
+    }
+
+    /// A key in the open menu: Esc closes it, Up and Down move between its items.
+    fn menu_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.menu_len.min(self.menu_items.len());
+        let at = self.menu_items[..n].iter().position(|f| f.is_focused(window));
+        let next = match (ev.keystroke.key.as_str(), at) {
+            ("escape", _) => {
+                self.close_menu(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ if n == 0 => return,
+            ("down", Some(i)) => (i + 1) % n,
+            ("down", None) => 0,
+            ("up", Some(i)) => (i + n - 1) % n,
+            ("up", None) => n - 1,
+            _ => return,
         };
+        let item = self.menu_items[next].clone();
+        window.focus(&item, cx);
+        cx.stop_propagation();
+    }
+
+    /// The pointer went down outside the open menu: it closes, unless the press is on its own
+    /// opener, which toggles it.
+    fn menu_clicked_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() && self.pressed_opener.take() != self.menu {
+            self.close_menu(window, cx);
+        }
+    }
+
+    /// The menu `menu` (its opener `opener`) as an element: it takes the keyboard's Esc, Up
+    /// and Down, and closes on a press outside it.
+    fn menu_frame(&self, menu: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        menu.on_key_down(cx.listener(Self::menu_key_down))
+            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                this.menu_clicked_away(window, cx);
+            }))
     }
 
     /// The header menu that is open.
@@ -769,10 +873,14 @@ impl TabView {
                 row.child(
                     components::button(("link-chip", tab.0), chip_text, look)
                         .accessibility_label(chip_label)
+                        .track_focus(&self.chip)
+                        .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                            this.pressed_opener = Some(HeaderMenu::Link);
+                        }))
                         // The egui chip's menu: Not linked, Link set A … D.
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_menu(HeaderMenu::Link);
-                            cx.notify();
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let opener = this.chip.clone();
+                            this.toggle_menu(HeaderMenu::Link, opener, window, cx);
                         })),
                 )
             })
@@ -831,9 +939,13 @@ impl TabView {
                     format!("More for {title}"),
                     look,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.toggle_menu(HeaderMenu::More);
-                    cx.notify();
+                .track_focus(&self.more_button)
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                    this.pressed_opener = Some(HeaderMenu::More);
+                }))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let opener = this.more_button.clone();
+                    this.toggle_menu(HeaderMenu::More, opener, window, cx);
                 })),
             )
     }
@@ -849,8 +961,8 @@ impl TabView {
             components::icon_button((id, tab.0), icon, name, look)
                 .disabled(!others)
                 .when(!others, |b| b.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_menu(window, cx);
                     this.run_focused(cx, id, json!({ "tab": tab.0 }));
                 }))
         };
@@ -870,9 +982,13 @@ impl TabView {
                     .accessibility_label(if others { choose } else { none.clone() })
                     .disabled(!others)
                     .when(!others, |b| b.opacity(0.4))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_menu(HeaderMenu::Parallel);
-                        cx.notify();
+                    .track_focus(&self.parallel_button)
+                    .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                        this.pressed_opener = Some(HeaderMenu::Parallel);
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let opener = this.parallel_button.clone();
+                        this.toggle_menu(HeaderMenu::Parallel, opener, window, cx);
                     })),
             )
             .child(step(
@@ -897,13 +1013,15 @@ impl TabView {
         });
     }
 
-    /// The open header menu, over the pane: a click on it goes to the menu only.
-    fn header_menu(&self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open header menu, over the pane: a click on it goes to the menu only. Its items
+    /// take the keyboard (the first when it opens); the current Link set or Resource is the
+    /// selected item, for screen readers too.
+    fn header_menu(&mut self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu?;
         let shell = self.shell.upgrade()?;
         let tab = self.tab;
         let top = px(look.pt(size::CONTROL) + look.pt(space::M));
-        let el = match menu {
+        let m = match menu {
             HeaderMenu::More => self.more_menu(look, cx),
             HeaderMenu::Link => {
                 let current = shell.read(cx).session().workspace.tab(tab)?.link;
@@ -912,19 +1030,24 @@ impl TabView {
                     .occlude()
                     .top(top)
                     .left(px(look.pt(space::S)));
-                for (l, label) in link_choices() {
+                let choices = link_choices();
+                self.menu_len = choices.len();
+                for (i, (l, label)) in choices.into_iter().enumerate() {
                     let set = l.map(String::from).unwrap_or_default();
                     let id = SharedString::from(format!("link-{}-{}", tab.0, l.unwrap_or('-')));
+                    let focus = self.menu_item(i, cx);
                     m = m.child(
                         components::menu_item(id, label, None, look)
+                            .track_focus(&focus)
+                            .aria_selected(current == l)
                             .when(current == l, |b| b.bg(rgba(look.chrome.selection)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.menu = None;
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_menu(window, cx);
                                 this.run(cx, "tab.link", json!({ "tab": tab.0, "set": set }));
                             })),
                     );
                 }
-                m.into_any_element()
+                m
             }
             HeaderMenu::Parallel => {
                 let p = Parallel::of(shell.read(cx), tab)?;
@@ -933,10 +1056,12 @@ impl TabView {
                     .occlude()
                     .top(top)
                     .right(px(look.pt(space::XXL)));
-                for (id, abbreviation, title) in &p.resources {
+                self.menu_len = p.resources.len();
+                for (i, (id, abbreviation, title)) in p.resources.iter().enumerate() {
                     let label = format!("{abbreviation} — {title}");
                     let chosen = *id == p.current;
                     let id = id.clone();
+                    let focus = self.menu_item(i, cx);
                     m = m.child(
                         components::menu_item(
                             SharedString::from(format!("parallel-{}-{id}", tab.0)),
@@ -944,25 +1069,28 @@ impl TabView {
                             None,
                             look,
                         )
+                        .track_focus(&focus)
+                        .aria_selected(chosen)
                         .when(chosen, |b| b.bg(rgba(look.chrome.selection)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.menu = None;
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_menu(window, cx);
                             if !chosen {
                                 let params = json!({ "tab": tab.0, "id": id });
                                 this.run_focused(cx, "tab.parallel", params);
                             }
-                            cx.notify();
                         })),
                     );
                 }
-                m.into_any_element()
+                m
             }
         };
-        Some(el)
+        Some(self.menu_frame(m, cx).into_any_element())
     }
 
-    fn more_menu(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+    fn more_menu(&mut self, look: &Look, cx: &mut Context<Self>) -> Stateful<Div> {
         let tab = self.tab;
+        self.menu_len = 2;
+        let (close, reopen) = (self.menu_item(0, cx), self.menu_item(1, cx));
         components::menu("Tab menu", look)
             .absolute()
             // Over the pane: a click on the menu goes to the menu only.
@@ -970,22 +1098,21 @@ impl TabView {
             .top(px(look.pt(size::CONTROL) + look.pt(space::M)))
             .right(px(look.pt(space::S)))
             .child(
-                components::menu_item(("close-tab", tab.0), "Close Tab", None, look).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.menu = None;
+                components::menu_item(("close-tab", tab.0), "Close Tab", None, look)
+                    .track_focus(&close)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close_menu(window, cx);
                         this.run(cx, "tab.close", json!({ "tab": tab.0 }));
-                    }),
-                ),
+                    })),
             )
             .child(
-                components::menu_item(("reopen", tab.0), "Reopen closed Tab", None, look).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.menu = None;
+                components::menu_item(("reopen", tab.0), "Reopen closed Tab", None, look)
+                    .track_focus(&reopen)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_menu(window, cx);
                         this.run(cx, "tab.reopen_closed", json!({}));
-                    }),
-                ),
+                    })),
             )
-            .into_any_element()
     }
 }
 
@@ -1168,12 +1295,26 @@ impl TabGroupRenderer for TabStrip {
                         });
                     }
                 });
-            // A right click on the tab offers its Link sets, as in egui.
+            // A right click on the tab offers its Link sets, as in egui: the tab is shown
+            // first, so its menu shows under it, with the keyboard in it.
+            let shown = group.clone();
+            let shell = self.shell.clone();
             let tab_el = tab_el.when(linkable, |b| {
-                b.on_mouse_down(gpui_kit::MouseButton::Right, move |_, _, cx| {
-                    view.update(cx, |v, cx| {
-                        v.menu = Some(HeaderMenu::Link);
-                        cx.notify();
+                b.on_mouse_down(gpui_kit::MouseButton::Right, move |_, window, cx| {
+                    shown.select_tab(ix, window, cx);
+                    let shell = shell.clone();
+                    cx.defer(move |cx| {
+                        if let Some(shell) = shell.upgrade() {
+                            shell.update(cx, |s, cx| s.tab_shown(tab, cx));
+                        }
+                    });
+                    // After the dock has given the shown Tab the keyboard.
+                    let view = view.clone();
+                    window.defer(cx, move |window, cx| {
+                        view.update(cx, |v, cx| {
+                            let opener = v.tab_button.clone();
+                            v.open_menu_from(HeaderMenu::Link, opener, window, cx);
+                        });
                     });
                 })
             });
@@ -1235,14 +1376,31 @@ impl TabGroupRenderer for TabStrip {
 /// change is then shown over [`tokens::motion::PANEL`]: an outline eases from each resized
 /// Panel's old bounds to its new ones, and a new Panel fades in. Nothing is drawn with motion
 /// reduced. A Panel resized by its divider, or the window, follows at once.
+///
+/// The change is seen in the frame that lays the new arrangement out: each Panel's frame
+/// records its bounds in prepaint, and the motion layer, prepainted after the dock, compares
+/// them with the last frame's there, before anything is painted.
 #[derive(Default)]
 pub struct PanelMotion {
-    /// Each Panel's bounds as the dock last laid it out (its frame records them in prepaint).
-    pub(crate) drawn: Rc<std::cell::RefCell<HashMap<PanelId, Bounds<Pixels>>>>,
+    /// Each Panel's bounds as the dock laid it out in this frame (its frame records them in
+    /// prepaint). Emptied as each frame starts, so a Panel closed is not in it.
+    pub(crate) drawn: Rc<RefCell<HashMap<PanelId, Bounds<Pixels>>>>,
+    state: Rc<RefCell<MotionState>>,
+}
+
+#[derive(Default)]
+struct MotionState {
     /// Each Panel's bounds the frame before.
     last: HashMap<PanelId, Bounds<Pixels>>,
     /// Panels settling into a change.
-    pub settling: HashMap<PanelId, Settling>,
+    settling: HashMap<PanelId, Settling>,
+}
+
+impl PanelMotion {
+    /// The Panels settling into a change, as of the last frame drawn.
+    pub fn settling(&self) -> HashMap<PanelId, Settling> {
+        self.state.borrow().settling.clone()
+    }
 }
 
 /// A Panel settling: its outline's start and end (a new Panel has none: it fades in), and when
@@ -1291,6 +1449,25 @@ fn lerp(a: Pixels, b: Pixels, t: f32) -> Pixels {
     a + (b - a) * t
 }
 
+/// What a settling Panel draws at `now`: its outline (eased from its old bounds to its new
+/// ones) or, for a new Panel, its cover, whether it is new, and the alpha it fades to.
+fn settling_shape(s: &Settling, now: Instant) -> (Bounds<Pixels>, bool, f32) {
+    let t = (now.duration_since(s.start).as_secs_f64() / tokens::motion::PANEL).clamp(0.0, 1.0)
+        as f32;
+    let e = obs_reading::reading_tokens::motion::ease_out(t);
+    let outline = Bounds::from_corners(
+        gpui_kit::point(
+            lerp(s.from.origin.x, s.to.origin.x, e),
+            lerp(s.from.origin.y, s.to.origin.y, e),
+        ),
+        gpui_kit::point(
+            lerp(s.from.bottom_right().x, s.to.bottom_right().x, e),
+            lerp(s.from.bottom_right().y, s.to.bottom_right().y, e),
+        ),
+    );
+    (if s.new { s.to } else { outline }, s.new, 1.0 - t)
+}
+
 /// The Workspace's side of the Shell: the dock kept in step with the engine.
 impl Shell {
     /// Panels settling into a new arrangement (#225).
@@ -1298,82 +1475,66 @@ impl Shell {
         &self.panel_motion
     }
 
-    /// Panel motion (#225) for this frame: Panels a change moved, from the bounds the dock
-    /// laid out in the last frame, start settling; those settling are drawn over the dock.
-    pub(crate) fn panel_motion_layer(
-        &mut self,
-        look: &Look,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let now = Instant::now();
-        let m = &mut self.panel_motion;
-        let rects = m.drawn.borrow().clone();
-        if cx.reduce_motion() {
-            m.settling.clear();
-        } else {
-            m.settling.extend(panel_changes(&m.last, &rects, now));
-        }
-        m.last = rects;
-        let duration = std::time::Duration::from_secs_f64(tokens::motion::PANEL);
-        let last = &m.last;
-        m.settling
-            .retain(|p, s| last.contains_key(p) && now.duration_since(s.start) < duration);
-        if m.settling.is_empty() {
-            return None;
-        }
-        window.request_animation_frame();
-        let shapes: Vec<(Bounds<Pixels>, bool, f32)> = m
-            .settling
-            .values()
-            .map(|s| {
-                let t = (now.duration_since(s.start).as_secs_f64() / tokens::motion::PANEL)
-                    .clamp(0.0, 1.0) as f32;
-                let e = obs_reading::reading_tokens::motion::ease_out(t);
-                let outline = Bounds::from_corners(
-                    gpui_kit::point(
-                        lerp(s.from.origin.x, s.to.origin.x, e),
-                        lerp(s.from.origin.y, s.to.origin.y, e),
-                    ),
-                    gpui_kit::point(
-                        lerp(s.from.bottom_right().x, s.to.bottom_right().x, e),
-                        lerp(s.from.bottom_right().y, s.to.bottom_right().y, e),
-                    ),
-                );
-                (if s.new { s.to } else { outline }, s.new, 1.0 - t)
-            })
-            .collect();
+    /// Panel motion (#225), drawn over the dock: its prepaint runs after every Panel's frame
+    /// has recorded where it is laid out in this frame, so a change starts settling in the
+    /// frame that shows it, and asks for the frames it settles over.
+    pub(crate) fn panel_motion_layer(&mut self, look: &Look) -> AnyElement {
+        let m = &self.panel_motion;
+        // This frame's Panels record themselves again: a closed one is gone.
+        m.drawn.borrow_mut().clear();
+        let drawn = Rc::clone(&m.drawn);
+        let state = Rc::clone(&m.state);
         let ch = look.chrome;
         let radius = px(look.pt(tokens::radius::S));
         let width = px(tokens::stroke::MEDIUM);
-        Some(
-            gpui_kit::canvas(
-                |_, _, _| (),
-                move |_, _, window, _| {
-                    for (bounds, new, fade) in shapes {
-                        let quad = if new {
-                            gpui_kit::fill(bounds, tokens::with_alpha(ch.shell, fade))
-                                .corner_radii(radius)
-                        } else {
-                            gpui_kit::quad(
-                                bounds,
-                                radius,
-                                gpui_kit::transparent_black(),
-                                width,
-                                tokens::with_alpha(ch.lapis, fade),
-                                gpui_kit::BorderStyle::default(),
-                            )
-                        };
-                        window.paint_quad(quad);
-                    }
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .into_any_element(),
+        gpui_kit::canvas(
+            move |_, window, cx| {
+                let now = Instant::now();
+                let rects = drawn.borrow().clone();
+                let mut st = state.borrow_mut();
+                if cx.reduce_motion() {
+                    st.settling.clear();
+                } else {
+                    let changes = panel_changes(&st.last, &rects, now);
+                    st.settling.extend(changes);
+                }
+                let duration = std::time::Duration::from_secs_f64(tokens::motion::PANEL);
+                st.settling.retain(|p, s| {
+                    rects.contains_key(p) && now.duration_since(s.start) < duration
+                });
+                st.last = rects;
+                if !st.settling.is_empty() {
+                    window.request_animation_frame();
+                }
+                st.settling
+                    .values()
+                    .map(|s| settling_shape(s, now))
+                    .collect::<Vec<_>>()
+            },
+            move |_, shapes, window, _| {
+                for (bounds, new, fade) in shapes {
+                    let quad = if new {
+                        gpui_kit::fill(bounds, tokens::with_alpha(ch.shell, fade))
+                            .corner_radii(radius)
+                    } else {
+                        gpui_kit::quad(
+                            bounds,
+                            radius,
+                            gpui_kit::transparent_black(),
+                            width,
+                            tokens::with_alpha(ch.lapis, fade),
+                            gpui_kit::BorderStyle::default(),
+                        )
+                    };
+                    window.paint_quad(quad);
+                }
+            },
         )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
     }
 
     /// Run a command from a control in the Workspace, then redraw (its Effects are applied
@@ -1765,12 +1926,13 @@ impl Shell {
     pub(crate) fn sync_panes(&mut self, look: &Look, cx: &mut Context<Self>) {
         let palette = reading::palette_for(&self.session, look);
         let reduce = cx.reduce_motion();
+        let mut reports = Vec::new();
         for (tab, pane) in &self.panes {
             let ResourcePane::Reading(pane) = pane else {
                 continue;
             };
             let session = &self.session;
-            let (at, entry, moved, following) = pane.update(cx, |p, _| {
+            let report = pane.update(cx, |p, _| {
                 p.sync(session, palette, reduce);
                 let drawn = p.take_drawn();
                 let moved = p.take_user_moved();
@@ -1782,22 +1944,30 @@ impl Shell {
                     None
                 };
                 let entry = moved.then(|| view.current_entry()).flatten();
-                (at, entry, moved, following)
+                (*tab, at, entry, moved, following)
             });
-            let ws = &mut self.session.workspace;
-            if let Some(key) = entry {
-                ws.user_scrolled_entry(*tab, key);
+            reports.push(report);
+        }
+        // The panes that moved by themselves first, then the ones the user moved: a follower
+        // reporting where it still is must not undo where its leader just sent it.
+        let ws = &mut self.session.workspace;
+        for (tab, at, _, moved, following) in &reports {
+            if let Some(at) = *at
+                && !moved
+                && !following
+                && ws.tab(*tab).is_some_and(|t| t.history.current() != Some(at))
+            {
+                ws.scrolled(*tab, at);
             }
-            if let Some(at) = at {
-                if moved {
-                    ws.user_scrolled(*tab, at);
-                } else if !following
-                    && ws
-                        .tab(*tab)
-                        .is_some_and(|t| t.history.current() != Some(at))
-                {
-                    ws.scrolled(*tab, at);
-                }
+        }
+        for (tab, at, entry, moved, _) in reports {
+            if let Some(key) = entry {
+                ws.user_scrolled_entry(tab, key);
+            }
+            if let Some(at) = at
+                && moved
+            {
+                ws.user_scrolled(tab, at);
             }
         }
     }

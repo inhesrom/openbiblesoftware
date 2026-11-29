@@ -101,7 +101,8 @@ pub struct Shell {
     #[cfg(feature = "test-support")]
     chrome_override: Option<tokens::Chrome>,
     /// Each Resource Tab's pane (#380), from its opening to its closing.
-    pub(crate) panes: std::collections::HashMap<obs_engine::TabId, workspace::ResourcePane>,
+    /// In Tab order, so each frame asks them in the same order.
+    pub(crate) panes: std::collections::BTreeMap<obs_engine::TabId, workspace::ResourcePane>,
     /// The Workspace's dock (#385), made with the first frame (it needs the window).
     dock: Option<Entity<DockArea>>,
     /// Which dock group is which engine Panel, and which dock panel which engine Tab.
@@ -131,7 +132,7 @@ impl Shell {
         Self {
             session,
             catalogue: None,
-            panes: std::collections::HashMap::new(),
+            panes: std::collections::BTreeMap::new(),
             look_asked: None,
             quit_requested: false,
             painted: Rc::new(Cell::new(None)),
@@ -273,7 +274,8 @@ impl Render for Shell {
         self.sync_panes(&look, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
-        let motion = self.panel_motion_layer(&look, window, cx);
+        // After the dock, so its prepaint sees where this frame lays every Panel out.
+        let motion = self.catalogue.is_none().then(|| self.panel_motion_layer(&look));
         // With nothing else focused, the window itself has the keyboard, so its shortcuts
         // still run (as in egui, where keys reach the app wherever focus is).
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -370,6 +372,14 @@ fn open_shell(
             // Follow system draws in the window's appearance: redraw when it changes.
             cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                 .detach();
+            // The Tab switcher closes when the window loses the keyboard: Ctrl let go of
+            // elsewhere never reaches it (#215).
+            cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
+                if !window.is_window_active() && s.switcher.take().is_some() {
+                    cx.notify();
+                }
+            })
+            .detach();
             Shell {
                 catalogue,
                 ..Shell::new(session)

@@ -344,10 +344,12 @@ fn the_link_chip_and_the_tab_title_change_the_link_set(cx: &mut TestAppContext) 
             .to_platform_input(),
             cx,
         );
-        window.frame(cx);
-        window.click_label("Link set A", cx);
     })
     .unwrap();
+    // The menu opens once the press is over (the tab is shown first).
+    frame(cx, handle);
+    cx.update_window(handle, |_, window, cx| window.click_label("Link set A", cx))
+        .unwrap();
     settle(cx, handle, &shell);
     assert_eq!(link_of(cx, &shell, hn), Some('A'));
     assert_eq!(location(cx, &shell, hn), ge(33, 1));
@@ -479,5 +481,143 @@ fn a_relaunch_restores_link_sets_and_they_still_follow(cx: &mut TestAppContext) 
     run(cx, &shell, "tab.go", json!({ "tab": hn.0, "text": "33:3" }));
     settle(cx, handle, &shell);
     assert_eq!(location(cx, &shell, tb), ge(33, 3));
+    close(cx, handle, shell, lab);
+}
+
+/// How many elements the last frame exposed with accessible name `label`.
+fn count(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) -> usize {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        (window.elements().iter())
+            .filter(|e| e.label() == Some(label))
+            .count()
+    })
+    .unwrap()
+}
+
+fn focused(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) -> Option<bool> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        window.find_by_label(label).focused()
+    })
+    .unwrap()
+}
+
+fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    cx.update_window(handle, |_, window, cx| window.press(key, cx))
+        .unwrap();
+    frame(cx, handle);
+}
+
+/// The egui menus (#215, check 5 of the review of #386): the link chip's menu takes the
+/// keyboard when it opens, from a click or from Enter on the chip; Up and Down move in it, and
+/// the current Link set is its selected item; Esc closes it with the keyboard back on the chip;
+/// a click outside closes it, and a second click on the chip too. ⋯ does the same.
+#[gpui_kit::test]
+fn header_menus_take_the_keyboard_and_close_on_esc_or_a_click_away(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _, hn) = linked(cx, "link-menu-keys");
+    let name = title(cx, &shell, hn);
+    let chip = format!("Link set A for {name}");
+    cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
+        .unwrap();
+    frame(cx, handle);
+    assert_eq!(focused(cx, handle, "Not linked"), Some(true));
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        assert_eq!(window.find_by_label("Link set A").selected(), Some(true));
+        assert_eq!(window.find_by_label("Link set B").selected(), Some(false));
+    })
+    .unwrap();
+    press(cx, handle, "down");
+    assert_eq!(focused(cx, handle, "Link set A"), Some(true));
+    press(cx, handle, "up");
+    press(cx, handle, "up");
+    assert_eq!(focused(cx, handle, "Link set D"), Some(true));
+    press(cx, handle, "escape");
+    assert_eq!(count(cx, handle, "Not linked"), 0, "Esc left the menu open");
+    assert_eq!(focused(cx, handle, &chip), Some(true));
+    // Enter on the chip opens it again, with the keyboard in it.
+    press(cx, handle, "enter");
+    assert_eq!(focused(cx, handle, "Not linked"), Some(true));
+    press(cx, handle, "escape");
+    assert_eq!(count(cx, handle, "Not linked"), 0);
+    assert_eq!(link_of(cx, &shell, hn), Some('A'), "Esc changed the Link set");
+    // A click outside it closes it.
+    cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
+        .unwrap();
+    assert_eq!(count(cx, handle, "Not linked"), 1);
+    let away = cx.update(|cx| shell.read(cx).pane(hn).unwrap().read(cx).bounds().center());
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(away, cx);
+        window.pointer_down(away, cx);
+        window.pointer_up(away, cx);
+    })
+    .unwrap();
+    assert_eq!(count(cx, handle, "Not linked"), 0, "a click away left it open");
+    // A second click on the chip closes it.
+    cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
+        .unwrap();
+    assert_eq!(count(cx, handle, "Not linked"), 1);
+    cx.update_window(handle, |_, window, cx| window.click_label(&chip, cx))
+        .unwrap();
+    assert_eq!(count(cx, handle, "Not linked"), 0, "the chip did not close it");
+    // ⋯ too.
+    let more = format!("More for {name}");
+    cx.update_window(handle, |_, window, cx| window.click_label(&more, cx))
+        .unwrap();
+    frame(cx, handle);
+    assert_eq!(focused(cx, handle, "Close Tab"), Some(true));
+    press(cx, handle, "escape");
+    assert_eq!(count(cx, handle, "Close Tab"), 0);
+    assert_eq!(focused(cx, handle, &more), Some(true));
+    close(cx, handle, shell, lab);
+}
+
+/// The egui tab's context menu shows on the tab right-clicked: a right click on a tab the
+/// Panel is not showing shows that Tab, with its Link set menu.
+#[gpui_kit::test]
+fn a_right_click_on_a_background_tab_shows_its_link_set_menu(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _, hn) = linked(cx, "link-menu-background");
+    let name = title(cx, &shell, hn);
+    let panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(hn).unwrap());
+    run(cx, &shell, "library.open", json!({ "panel": panel.0 }));
+    settle(cx, handle, &shell);
+    assert_eq!(count(cx, handle, &format!("Link set A for {name}")), 0);
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let tab = window
+            .find_all_by_role(gpui_kit::Role::Tab)
+            .into_iter()
+            .find(|e| e.label() == Some(name.as_str()))
+            .expect("HNUM's tab");
+        let at = tab.bounds().center();
+        window.pointer_move(at, cx);
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    assert_eq!(count(cx, handle, &format!("Link set A for {name}")), 1);
+    assert_eq!(count(cx, handle, "Not linked"), 1, "the menu is not shown");
+    assert_eq!(focused(cx, handle, "Not linked"), Some(true));
     close(cx, handle, shell, lab);
 }
