@@ -139,10 +139,21 @@ fn measurements_equal_the_egui_ones() {
         ("size::PROSE", g::size::PROSE, e::size::PROSE),
         ("size::POPOVER", g::size::POPOVER, e::size::POPOVER),
         (
+            "size::POPOVER_TEXT",
+            g::size::POPOVER_TEXT,
+            e::size::POPOVER_TEXT,
+        ),
+        (
             "size::POPOVER_ROOM",
             g::size::POPOVER_ROOM,
             e::size::POPOVER_ROOM,
         ),
+        (
+            "size::POPOVER_BODY_MIN",
+            g::size::POPOVER_BODY_MIN,
+            e::size::POPOVER_BODY_MIN,
+        ),
+        ("size::DISCLOSURE", g::size::DISCLOSURE, e::size::DISCLOSURE),
         ("size::TOAST_RISE", g::size::TOAST_RISE, e::size::TOAST_RISE),
         (
             "size::DIALOG_WIDTH",
@@ -190,6 +201,8 @@ fn measurements_equal_the_egui_ones() {
         ),
         ("mark::BAND_EMS", g::mark::BAND_EMS, e::mark::BAND_EMS),
         ("mark::LINE_MIN", g::mark::LINE_MIN, e::mark::LINE_MIN),
+        ("mark::HIT_SLOP", g::mark::HIT_SLOP, e::mark::HIT_SLOP),
+        ("share::SIDE_PANE", g::share::SIDE_PANE, e::share::SIDE_PANE),
     ];
     for (name, ours, theirs) in pairs {
         assert_eq!(ours, theirs, "{name}");

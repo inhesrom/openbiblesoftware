@@ -49,11 +49,17 @@ pub fn reference_targets(doc: &ReadingDoc, unit: usize, span: usize) -> Vec<Pass
     let Some(span) = doc.units.get(unit).and_then(|u| u.spans.get(span)) else {
         return Vec::new();
     };
-    let (written, native) = match &span.kind {
-        SpanKind::Xref { targets } => (targets, false),
-        SpanKind::ScriptureRef { targets } => (targets, true),
-        _ => return Vec::new(),
-    };
+    match &span.kind {
+        SpanKind::Xref { targets } => standard_targets(doc, targets, false),
+        SpanKind::ScriptureRef { targets } => standard_targets(doc, targets, true),
+        _ => Vec::new(),
+    }
+}
+
+/// `written`'s Passages in the Standard versification, one list each (the egui
+/// `standard_targets`): read in the Resource's own numbering through its Verse map when
+/// `native`, else Standard already.
+pub fn standard_targets(doc: &ReadingDoc, written: &PassageList, native: bool) -> Vec<PassageList> {
     let map = if native { doc.verse_map.as_ref() } else { None };
     written
         .iter()
@@ -108,6 +114,18 @@ impl ReferencePreview {
         cache: &mut BiblePreviewCache,
     ) -> Self {
         let targets = reference_targets(doc, span.0, span.1);
+        Self::of_targets(tab, span, at, &targets, library, cache)
+    }
+
+    /// The preview of `targets` (Standard Passage lists), known as `span` in Tab `tab`.
+    pub fn of_targets(
+        tab: TabId,
+        span: (usize, usize),
+        at: Point<Pixels>,
+        targets: &[PassageList],
+        library: &obs_engine::Library,
+        cache: &mut BiblePreviewCache,
+    ) -> Self {
         let mut parts = Vec::new();
         let mut shortened = targets.len() > PREVIEW_TARGETS;
         for passage in targets.iter().take(PREVIEW_TARGETS).flat_map(|t| t.iter()) {

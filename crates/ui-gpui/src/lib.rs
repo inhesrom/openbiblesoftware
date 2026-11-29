@@ -24,9 +24,11 @@ use serde_json::Value;
 pub mod catalogue;
 pub mod command_box;
 pub mod components;
+pub mod contents;
 pub mod context_menu;
 pub mod find;
 pub mod floating;
+pub mod footnotes;
 pub mod home;
 pub mod icons;
 pub mod keyboard;
@@ -191,6 +193,10 @@ pub struct Shell {
     /// When the engine's job events were last applied in a frame or outside one, on the
     /// executor's clock ([`Self::poll_jobs_now`]).
     jobs_polled_at: Option<Instant>,
+    /// Each Tab's Footnote popover (#208).
+    footnotes: footnotes::Footnotes,
+    /// Each Resource Tab's Contents pane, and the Contents they share (#176).
+    contents: contents::ContentsPanes,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -239,6 +245,8 @@ impl Shell {
             windows: floating::Windows::default(),
             main_window: None,
             jobs_polled_at: None,
+            footnotes: Default::default(),
+            contents: Default::default(),
         }
     }
 
@@ -510,6 +518,8 @@ impl Render for Shell {
         // What the pointer did in the panes (the reference preview, the right-click menu) is
         // taken before the overlays are built, so they show it in this frame.
         self.sync_panes(&look, cx);
+        self.footnotes_frame(None, window, cx);
+        self.contents_frame(None, window, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
         // After the Effects: a Search Tab opened, floated, docked or rebuilt in this frame gets
@@ -569,9 +579,9 @@ impl Render for Shell {
             .track_focus(&root_focus)
             .relative()
             .size_full()
-            // The Tab switcher's Esc and the tour's (#218), before any control's own keys;
-            // then shortcuts and keyboard navigation (#215, #386), after the focused control's
-            // own key bindings.
+            // The Tab switcher's Esc, the tour's (#218) and a Footnote popover's (#208), before
+            // any control's own keys; then shortcuts and keyboard navigation (#215, #386), after
+            // the focused control's own key bindings.
             .capture_key_down(cx.listener(|s, ev, window, cx| s.capture_key_down(ev, window, cx)))
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
             .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))

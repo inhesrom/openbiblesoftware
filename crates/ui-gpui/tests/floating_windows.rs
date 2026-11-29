@@ -1829,3 +1829,116 @@ fn a_parallel_switch_in_a_floating_window_keeps_the_keyboard_in_the_tabs_text(
     assert!(kept, "the keyboard left the Tab's text");
     close(cx, handle, shell, lab);
 }
+
+/// Whether window `handle`'s last frame drew an element labelled `label`, inside the element
+/// with id `inside` when one is given.
+fn drew(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    label: &str,
+    inside: Option<&str>,
+) -> bool {
+    cx.update_window(handle, |_, window, _| {
+        window.elements().iter().any(|e| {
+            e.label() == Some(label)
+                && e.visible()
+                && inside.is_none_or(|id| e.path().iter().any(|p| p.to_string() == id))
+        })
+    })
+    .unwrap()
+}
+
+/// The Footnote popover (#208) and the Contents pane (#176) of a Tab in a floating window
+/// work in that window (#383 rebased on #388): a click on a marker there, with that window's
+/// pointer, pins its popover, drawn in the floating window and not the main one; Esc there
+/// closes it; and the Tab's Contents pane shows beside its text there, its chapter
+/// highlighted.
+#[gpui_kit::test]
+fn a_floating_tabs_footnotes_and_contents_work_in_its_window(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session("float-footnotes");
+    support::add_resource(
+        &mut session,
+        &lab,
+        &obs_engine::testing::bibles::bsb_john_1(),
+    );
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+    let tab = open_tab(cx, &shell, json!({ "id": "bsb" }));
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tab.0, "text": "Jn 1:1" }),
+    );
+    settle(cx, handle, &shell);
+    run(cx, &shell, "tab.float", json!({ "tab": tab.0 }));
+    frames(cx, handle, &shell, 3);
+    settle(cx, handle, &shell);
+    let fh = first_window(cx, &shell);
+    let at = cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).unwrap().read(cx);
+        let doc = &pane.view().doc;
+        pane.footnote_markers()
+            .iter()
+            .find(|m| {
+                doc.footnote(&m.note)
+                    .is_some_and(|n| n.text.starts_with("Or comprehended"))
+            })
+            .map(|m| m.rect.center())
+            .expect("the marker is drawn in the floating window")
+    });
+    cx.update_window(fh, |_, window, cx| {
+        window.activate_window();
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 3);
+    let shown = cx.update(|cx| {
+        let s = shell.read(cx);
+        s.footnotes()
+            .shown()
+            .map(|(t, f)| (t, f.state.phase.pinned(), f.bounds.is_some()))
+    });
+    assert_eq!(shown, Some((tab, true, true)), "pinned and drawn");
+    let close_label = obs_ui_gpui::footnotes::CLOSE;
+    assert!(drew(cx, fh, close_label, None), "in the floating window");
+    assert!(!drew(cx, handle, close_label, None), "not in the main one");
+    cx.update_window(fh, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(
+        cx.update(|cx| shell.read(cx).footnotes().shown().is_none()),
+        "Esc in its window closes it"
+    );
+
+    run(
+        cx,
+        &shell,
+        "tab.contents",
+        json!({ "tab": tab.0, "on": true }),
+    );
+    let highlighted = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = shell.read(cx);
+            let c = s.contents_panes().tabs.get(&tab)?;
+            let line = c.current?;
+            Some(c.contents.as_ref()?.node(line).label.clone())
+        })
+    };
+    // Its Contents is built on a worker; the floating window draws until it shows.
+    for _ in 0..200 {
+        frame(cx, handle, &shell);
+        if highlighted(cx).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    frames(cx, handle, &shell, 2);
+    assert_eq!(highlighted(cx).as_deref(), Some("Chapter 1"));
+    let pane = format!("contents-pane-{}", tab.0);
+    assert!(drew(cx, fh, "Chapter 1", Some(&pane)));
+    assert!(!drew(cx, handle, "Chapter 1", Some(&pane)));
+    close(cx, handle, shell, lab);
+}

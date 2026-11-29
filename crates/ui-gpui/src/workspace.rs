@@ -1269,7 +1269,7 @@ impl TabView {
         let find_open = pane.as_ref().is_some_and(|p| {
             let p = p.read(cx);
             p.find().is_some()
-                && (p.focus_handle().is_focused(window) || self.focus.is_focused(window))
+                && (p.focus_handle().contains_focused(window, cx) || self.focus.is_focused(window))
         });
         if find_open {
             self.close_find(window, cx);
@@ -1355,6 +1355,7 @@ impl TabView {
                         .children(chip_mark),
                 )
             })
+            .children(crate::contents::contents_button(&self.shell, tab, look, cx))
             .child(
                 components::icon_button(
                     ("back", tab.0),
@@ -1676,6 +1677,7 @@ impl Render for TabView {
         let pane = shell.read(cx).pane(self.tab).cloned();
         let find_row = pane.and_then(|p| self.find_row(&p, &look, window, cx));
         let content = tab_content(shell.read(cx), &self.shell, self.tab, &look, cx);
+        let content = crate::contents::beside(content, &self.shell, self.tab, &look, window, cx);
         div()
             .id(("tab-view", self.tab.0))
             .track_focus(&self.focus)
@@ -2179,7 +2181,9 @@ impl Shell {
                     }
                     Effect::Navigate { tab, verse } => self.navigate_pane(tab, verse, cx),
                     // A member of the Link set the user scrolled or jumped follows (#19).
-                    Effect::Follow { tab, verse, .. } => self.follow_pane(tab, verse, cx),
+                    Effect::Follow { tab, verse, flash } => {
+                        self.follow_pane(tab, verse, flash, cx);
+                    }
                     Effect::NavigateEntry { tab, key } => self.navigate_entry_pane(tab, &key, cx),
                     // Moves into the text of the Tab's pane, landed when it is drawn (#436).
                     Effect::NavigateText {
@@ -2438,6 +2442,11 @@ impl Shell {
         let pane = cx.new(|cx| ReadingPane::with_doc(doc, settings, cx));
         // A new pane does not glide: it starts where it is put.
         let jumped = local.filter(|v| pane.update(cx, |p, _| p.jump_to(*v)));
+        // A parallel switch flashes where it lands (the egui Shell's `load`).
+        if let (Some(v), Some(_)) = (jumped, arrived) {
+            let now = cx.background_executor().now();
+            pane.update(cx, |p, _| p.flash(v, now));
+        }
         match (jumped, first) {
             (Some(v), _) => self.session.workspace.scrolled(tab, v),
             // Nowhere to start: a Bible starts at its first Verse, its location from now on.
@@ -2457,6 +2466,10 @@ impl Shell {
         }
         cx.observe(&pane, |_, _, cx| cx.notify()).detach();
         self.panes.insert(tab, ResourcePane::Reading(pane));
+        // A Tab a Footnote's link opened goes to the link's Passage (#208).
+        if let Some(standard) = self.footnotes.pending_navigation.remove(&tab) {
+            self.session.workspace.navigate_standard(tab, standard);
+        }
     }
 
     /// The engine moved a Tab (a jump, `tab.go`, Back or Forward): its pane goes there.
@@ -2464,9 +2477,14 @@ impl Shell {
         let Some(ResourcePane::Reading(pane)) = self.panes.get(&tab) else {
             return;
         };
+        let now = cx.background_executor().now();
         let jumped = pane.update(cx, |p, cx| {
             cx.notify();
-            p.jump_to(verse)
+            let jumped = p.jump_to(verse);
+            if jumped {
+                p.flash(verse, now);
+            }
+            jumped
         });
         if !jumped {
             self.show_toast(
@@ -2478,12 +2496,22 @@ impl Shell {
 
     /// The Link set of Tab `tab` moved (the user scrolled or jumped another member): its pane
     /// follows to `verse`, in its own numbering, without laying out on the UI thread; it lands
-    /// when its block arrives from the workers, a few frames later at most (#19 rule 3).
-    fn follow_pane(&mut self, tab: TabId, verse: obs_scripture::Verse, cx: &mut Context<Self>) {
+    /// when its block arrives from the workers, a few frames later at most (#19 rule 3). It
+    /// flashes there when the engine asks (a jump's followers do, a scroll's do not).
+    fn follow_pane(
+        &mut self,
+        tab: TabId,
+        verse: obs_scripture::Verse,
+        flash: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = cx.background_executor().now();
         if let Some(ResourcePane::Reading(pane)) = self.panes.get(&tab) {
             pane.update(cx, |p, cx| {
                 cx.notify();
-                p.follow(verse);
+                if p.follow(verse) && flash {
+                    p.flash(verse, now);
+                }
             });
         }
     }
@@ -2521,7 +2549,12 @@ impl Shell {
                 continue;
             };
             let session = &self.session;
+            let markers = session
+                .workspace
+                .tab(*tab)
+                .is_none_or(|t| t.footnote_markers);
             let report = pane.update(cx, |p, _| {
+                p.set_footnote_markers(markers);
                 p.sync(session, palette, reduce);
                 pointer.push(PanePointer {
                     tab: *tab,
@@ -2752,6 +2785,9 @@ impl Shell {
             return;
         }
         self.close_floating_windows(cx);
+        self.footnotes.workspace_rebuilt();
+        // The restored Tabs' ids may be the old ones': no Contents pane keeps another's lines.
+        self.contents.tabs.clear();
         // The restored Tabs may reuse the ids of those they replace: every pane is read again,
         // at its Tab's location, as the egui Shell's `rebuild` does.
         self.panes.clear();
@@ -3031,9 +3067,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        // The right-click menu and the reference preview of a Tab in a floating window are
-        // drawn in that window (#388).
+        // The right-click menu, the reference preview and the Footnote popover of a Tab in a
+        // floating window are drawn in that window (#388).
         let floating = |s: &Self, tab: TabId| s.window_showing(tab).is_some();
+        if !(self.footnotes.shown()).is_some_and(|(tab, _)| floating(self, tab)) {
+            out.extend(self.footnote_popover(look, window, cx));
+        }
         if !(self.reference_preview.as_ref()).is_some_and(|p| floating(self, p.tab)) {
             out.extend(self.reference_preview_popover(look, window, cx));
         }

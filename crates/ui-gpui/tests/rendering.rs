@@ -1208,6 +1208,168 @@ mod rendering {
         image
     }
 
+    /// The in-text extras and a Resource Tab's states drawn (#383), beside the egui gallery's
+    /// frames of the same names: golden name and what is done first.
+    const EXTRAS: [(&str, Setup); 6] = [
+        ("footnote-popover-light-2x", footnote_popover),
+        ("the-jump-flash-over-several-lines-light-2x", jump_flash),
+        ("contents-empty-light-2x", contents_empty),
+        ("contents-loading-light-2x", contents_loading),
+        (
+            "resource-nothing-to-read-light-2x",
+            resource_nothing_to_read,
+        ),
+        ("resource-error-light-2x", resource_error),
+    ];
+
+    /// Open Resource `id` in a Panel of its own, at `reference` if any, the Contents pane open
+    /// if `contents`: its Tab.
+    fn open_resource(
+        cx: &mut HeadlessAppContext,
+        shell: &Entity<Shell>,
+        id: &str,
+        reference: Option<&str>,
+        contents: bool,
+    ) -> obs_engine::TabId {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let tab = s
+                    .run("resource.open", &json!({ "id": id, "split": true }))
+                    .and_then(|v| v["tab"].as_u64())
+                    .unwrap_or_else(|| panic!("{id} did not open"));
+                if let Some(reference) = reference {
+                    assert!(
+                        s.run("tab.go", &json!({ "tab": tab, "text": reference }))
+                            .is_some()
+                    );
+                }
+                if contents {
+                    assert!(
+                        s.run("tab.contents", &json!({ "tab": tab, "on": true }))
+                            .is_some()
+                    );
+                }
+                cx.notify();
+                obs_engine::TabId(tab)
+            })
+        })
+    }
+
+    /// Frames until every pane's blocks are laid out and no Contents is being built (unless
+    /// held), with time for the workers between them.
+    fn settle_panes(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        for _ in 0..200 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            cx.run_until_parked();
+            let busy = cx.update(|cx| {
+                let s = shell.read(cx);
+                let held = s.contents_panes().cache.hold;
+                (s.contents_panes().cache.is_building() && !held)
+                    || s.session().workspace.tabs().any(|t| {
+                        s.pane(t.id)
+                            .is_some_and(|p| p.read(cx).view().has_pending())
+                    })
+            });
+            if !busy {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Past the jump flash of a Tab just put at its reference (the egui gallery's frames come
+    /// later than it): the executor's clock moved on, and the frame that shows it.
+    fn past_flash(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {
+        cx.advance_clock(std::time::Duration::from_secs_f64(
+            obs_reading::reading_tokens::motion::FLASH,
+        ));
+        cx.run_until_parked();
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// The BSB at Genesis 1:1 with the pointer on its Footnote's marker, past Word Info's
+    /// dwell: the popover shown on hover, its note laid out.
+    fn footnote_popover(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        let tab = open_resource(cx, shell, "bsb", Some("Gen 1:1"), false);
+        settle_panes(cx, handle, shell);
+        past_flash(cx, handle);
+        let at = cx.update(|cx| {
+            let pane = shell.read(cx).pane(tab).expect("a reading pane").read(cx);
+            (pane.footnote_markers().iter())
+                .find(|m| m.kind == obs_model::NoteKind::Footnote)
+                .map(|m| m.rect.center())
+                .expect("a Footnote's marker on screen")
+        });
+        cx.update_window(handle, |_, window, cx| window.pointer_move(at, cx))
+            .unwrap_or_else(|e| panic!("{e}"));
+        cx.advance_clock(
+            obs_ui_gpui::word_info::HOVER_DWELL + std::time::Duration::from_millis(20),
+        );
+        cx.run_until_parked();
+        frames_until(cx, handle, |_| {
+            obs_ui_gpui::reading::observed::snippets()
+                .iter()
+                .any(|t| t.starts_with("Cited in 2 Corinthians"))
+        });
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// The BSB jumped from Genesis 1:1 to 1:2: the flash on its Verse, at full strength
+    /// (motion is reduced, and the executor's clock stands still between frames).
+    fn jump_flash(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        let tab = open_resource(cx, shell, "bsb", Some("Gen 1:1"), false);
+        settle_panes(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tab.go", json!({ "tab": tab.0, "text": "Gen 1:2" }))],
+        );
+        settle_panes(cx, handle, shell);
+    }
+
+    /// TIPNR (no text) with its Contents pane open: it has none to list.
+    fn contents_empty(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        open_resource(cx, shell, "tipnr", None, true);
+        settle_panes(cx, handle, shell);
+    }
+
+    /// The KJV with its Contents pane open while its Contents is still being built.
+    fn contents_loading(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| shell.update(cx, |s, _| s.hold_contents(true)));
+        open_resource(cx, shell, "kjv-strongs", Some("Gen 1:1"), true);
+        settle_panes(cx, handle, shell);
+        past_flash(cx, handle);
+    }
+
+    /// TIPNR in a Resource Tab: no text to read, and where its data shows.
+    fn resource_nothing_to_read(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        open_resource(cx, shell, "tipnr", None, false);
+        settle_panes(cx, handle, shell);
+    }
+
+    /// Matthew Henry's Commentary with its file gone: it could not be opened.
+    fn resource_error(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        let path = cx.update(|cx| {
+            let s = shell.read(cx);
+            s.session().library.get("mhc").expect("mhc").path.clone()
+        });
+        std::fs::rename(&path, path.with_extension("obr-away")).unwrap_or_else(|e| panic!("{e}"));
+        open_resource(cx, shell, "mhc", None, false);
+        settle_panes(cx, handle, shell);
+    }
+
     /// The menu bar's strip at the top of `window`'s capture (2×).
     fn menu_bar_strip(window: &RgbaImage) -> RgbaImage {
         let height = (obs_ui_gpui::tokens::TITLE_BAR_HEIGHT * 2.0).ceil() as u32;
@@ -1314,6 +1476,11 @@ mod rendering {
         let strips: Vec<RgbaImage> = (0..3).map(|_| menu_bar_strip(&shoot("light"))).collect();
         check_surface("menu-bar-light-2x", &strips, &mut failures);
         for (name, setup) in CHROME {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // Footnotes, the jump flash, the Contents pane's states and a Resource Tab's (#383).
+        for (name, setup) in EXTRAS {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }

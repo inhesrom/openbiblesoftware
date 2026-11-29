@@ -467,3 +467,101 @@ fn a_pane_not_shown_lays_nothing_out_between_frames(cx: &mut TestAppContext) {
     drop(pane);
     close(cx, handle, shell, lab);
 }
+
+/// Port of resource_tabs_tests
+/// `commentary_tab_follows_bible_to_nearest_earlier_section_and_flashes_without_feedback`: a
+/// Commentary in the Bible's Link set shows the section at or before the Bible's Verse, and a
+/// jump in the Bible moves it to the next section with the jump flash (#383), on a Verse its
+/// text has; the Commentary's own box takes a Standard Verse with no exact section, and a
+/// relative reference, without moving the box off its section.
+#[gpui_kit::test]
+fn commentary_tab_follows_bible_to_nearest_earlier_section_and_flashes_without_feedback(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open_with(
+        cx,
+        "rt-commentary",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::study_commentary(),
+        ],
+    );
+    let bible = open_reading(cx, handle, &shell, "test-bible");
+    run(
+        cx,
+        &shell,
+        "tab.link",
+        json!({ "tab": bible.0, "set": "A" }),
+    );
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Gen 31:55" }),
+    );
+    settle(cx, handle);
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(bible)));
+    let commentary = open_tab(cx, &shell, "test-commentary");
+    settle(cx, handle);
+    let link = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .tab(commentary)
+            .unwrap()
+            .link
+    });
+    assert_eq!(link, Some('A'));
+    let location = |cx: &mut TestAppContext, tab| {
+        cx.update(|cx| obs_ui_gpui::workspace::location_text(shell.read(cx), tab))
+    };
+    assert_eq!(shown_unit(cx, &shell, commentary), "GEN.31.50");
+    assert_eq!(location(cx, commentary), "Genesis 31:50");
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Gen 32:6" }),
+    );
+    settle(cx, handle);
+    assert_eq!(shown_unit(cx, &shell, commentary), "GEN.32.5");
+    assert_eq!(at(cx, &shell, bible).1, genesis(32, 6));
+    let (flash, has_text) = cx.update(|cx| {
+        let pane = shell.read(cx).pane(commentary).unwrap().read(cx);
+        let doc = &pane.view().doc;
+        let (unit, byte) = doc.verse_position(genesis(32, 5).unwrap()).unwrap();
+        (
+            pane.flashing().cloned(),
+            doc.verse_range_at(unit, byte).is_some(),
+        )
+    });
+    assert_eq!(
+        flash,
+        genesis(32, 5).map(obs_ui_gpui::reading::Flash::Verse),
+        "the Commentary flashes where it lands"
+    );
+    assert!(has_text);
+    // The Commentary's box takes a Standard Verse with no exact section.
+    let label = format!("Go to a reference in {}", title(cx, &shell, commentary));
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        assert_eq!(window.find_by_label(&label).value(), Some("Genesis 32:5"));
+        window.click_label(&label, cx);
+        window.press("secondary-a", cx);
+        window.type_text("Gen 31:55", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx, handle);
+    assert_eq!(shown_unit(cx, &shell, commentary), "GEN.31.50");
+    assert_eq!(at(cx, &shell, bible).1, genesis(31, 55));
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": commentary.0, "text": "52" }),
+    );
+    assert_eq!(location(cx, commentary), "Genesis 31:50");
+    close(cx, handle, shell, lab);
+}

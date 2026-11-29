@@ -102,6 +102,12 @@ pub fn starter_subset() -> Vec<obs_model::Resource> {
 /// Genesis 1 in a Library in a scratch folder, a User database there, jobs run inline, and
 /// this thread's clock fixed at [`NOW_MS`].
 pub fn session(name: &str) -> (Session, Lab) {
+    session_with(name, JobMode::Inline)
+}
+
+/// [`session`], its jobs run as `mode` says (`JobMode::Threads` for work on worker threads,
+/// as on the desktop).
+pub fn session_with(name: &str, mode: JobMode) -> (Session, Lab) {
     obs_store::clock::fix(Some(NOW_MS));
     let root = std::env::temp_dir().join(format!(
         "obs-ui-gpui-{name}-{}-{:?}",
@@ -110,7 +116,7 @@ pub fn session(name: &str) -> (Session, Lab) {
     ));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("library")).unwrap();
-    let mut session = Session::new(JobMode::Inline);
+    let mut session = Session::new(mode);
     let (store, _) = obs_store::UserStore::open(&root.join("user.db")).unwrap();
     session.attach_user(Box::new(store));
     session.set_search_cache_dir(root.join("cache"));
@@ -363,6 +369,59 @@ pub fn study_lexicon() -> obs_model::Resource {
         &entries,
         &[("G26", "ἀγάπη")],
     )
+}
+
+/// The egui `resource_tabs_tests` study Commentary (`study_resource(ResourceType::Commentary)`,
+/// "TC"): sections on Gen 31:50-54 and Gen 32:5-9, each a heading and one prose paragraph.
+pub fn study_commentary() -> obs_model::Resource {
+    use obs_model::{
+        Key, KeyScheme, Manifest, ParaStyle, ResourceBuilder, ResourceType, SpanKind, UnitId,
+        UnitKind,
+    };
+    let ge = |c, v| Verse::new(Book::Genesis, c, v);
+    let mut manifest = Manifest::new(
+        "test-commentary",
+        "Test Commentary",
+        "TC",
+        ResourceType::Commentary,
+        "en",
+    );
+    manifest.key_schemes = vec![KeyScheme::Passage];
+    manifest.license = "CC0-1.0".into();
+    let mut b = ResourceBuilder::new(manifest);
+    for (unit, start, end, text) in [
+        (
+            "GEN.31.50",
+            ge(31, 50),
+            ge(31, 54),
+            "Genesis 31:50–54\nA witness between Jacob and Laban.",
+        ),
+        (
+            "GEN.32.5",
+            ge(32, 5),
+            ge(32, 9),
+            "Genesis 32:5–9\nJacob prepares to meet Esau.",
+        ),
+    ] {
+        let id = UnitId::new(unit).unwrap();
+        let split = text.find('\n').unwrap();
+        b.add_unit(id.clone(), UnitKind::Section, None, text.into());
+        b.add_span(&id, 0..split, SpanKind::Heading { level: 1 });
+        b.add_span(
+            &id,
+            split + 1..text.len(),
+            SpanKind::Para {
+                style: ParaStyle::Prose,
+            },
+        );
+        b.add_key(
+            Key::Passage(Passage::new(start, end).unwrap()),
+            &id,
+            None,
+            false,
+        );
+    }
+    b.build().unwrap()
 }
 
 /// A Lexicon of 80 entries, G1 to G80, many pages long: far down it, blocks are not laid out

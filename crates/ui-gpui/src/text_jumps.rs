@@ -22,7 +22,7 @@ use obs_reading::view::TextAnchor;
 use obs_scripture::Verse;
 
 use crate::Shell;
-use crate::reading::{ReadingPane, TextJump};
+use crate::reading::{Flash, ReadingPane, TextJump};
 use crate::workspace::ResourcePane;
 
 /// A Tab remembers at most this many parked scroll positions (the egui Shell's).
@@ -83,12 +83,21 @@ impl Shell {
         let Some(pane) = self.pane(tab).cloned() else {
             return;
         };
+        let now = cx.background_executor().now();
         let shown = pane.update(cx, |p, cx| {
             cx.notify();
-            let byte = range.start as usize;
+            let (byte, end) = (range.start as usize, range.end as usize);
             if let Some(unit) = unit_index(p, unit)
                 && p.jump_later(TextJump::Text { unit, byte })
             {
+                // The paragraph flashes where it lands, as egui's.
+                p.flash_on(
+                    Flash::Text {
+                        unit,
+                        range: byte..end,
+                    },
+                    now,
+                );
                 return true;
             }
             match key {
@@ -140,7 +149,10 @@ impl Shell {
                 },
                 None => TextJump::Text { unit: i, byte: 0 },
             };
-            p.jump_later(jump);
+            if p.jump_later(jump) {
+                // The location's flash marks a place in the unit the view has left (egui's).
+                p.end_flash();
+            }
             cx.notify();
         });
     }
@@ -154,11 +166,21 @@ impl Shell {
         byte: usize,
         cx: &mut Context<Self>,
     ) {
+        let now = cx.background_executor().now();
         let shown = self.pane(tab).cloned().is_some_and(|pane| {
             pane.update(cx, |p, cx| {
                 cx.notify();
-                unit_index(p, unit)
-                    .is_some_and(|unit| p.jump_later(TextJump::Reveal { unit, byte }))
+                let Some(unit) = unit_index(p, unit) else {
+                    return false;
+                };
+                if !p.jump_later(TextJump::Reveal { unit, byte }) {
+                    return false;
+                }
+                // The Verse holding the anchor flashes, as egui's.
+                if let Some(verse) = p.view().doc.verse_containing(unit, byte) {
+                    p.flash(verse, now);
+                }
+                true
             })
         });
         if !shown {

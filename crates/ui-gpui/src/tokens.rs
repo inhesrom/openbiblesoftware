@@ -62,6 +62,8 @@ pub mod mark {
     pub const BAND_EMS: f32 = 1.4;
     /// How far an underline sits above its line's bottom at the least, in points.
     pub const LINE_MIN: f32 = 1.5;
+    /// How far round a marker the pointer still hovers it.
+    pub const HIT_SLOP: f32 = 3.0;
 }
 
 /// Opacity factors for washes and tints.
@@ -91,9 +93,14 @@ pub mod size {
     pub const FIELD_WIDE: f32 = 280.0;
     pub const PROSE: f32 = 460.0;
     pub const POPOVER: f32 = 360.0;
+    /// The text column of a pop-up showing Resource text beside its marker (a Footnote).
+    pub const POPOVER_TEXT: f32 = 340.0;
     /// A pop-up's room for its header and the window's edges (the tour's Coach marks want
-    /// twice it under or over what they point at).
+    /// twice it under or over what they point at), and the shortest its scrolling text gets.
     pub const POPOVER_ROOM: f32 = 120.0;
+    pub const POPOVER_BODY_MIN: f32 = 60.0;
+    /// A disclosure triangle (the Contents pane's lines).
+    pub const DISCLOSURE: f32 = 9.0;
     pub const TOAST_RISE: f32 = super::space::XXXL + super::space::XL;
     pub const DIALOG_WIDTH: f32 = 480.0;
     pub const MENU_COLUMN: f32 = 160.0;
@@ -131,6 +138,8 @@ pub mod scale {
 pub mod share {
     /// A label column: at most this much of its row.
     pub const LABEL: f32 = 0.4;
+    /// A side pane beside text (Contents): about a third.
+    pub const SIDE_PANE: f32 = 0.36;
 }
 
 /// The Search Tool's results views (#146).

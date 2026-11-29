@@ -147,6 +147,13 @@ impl WithTip for Button {
     }
 }
 
+impl WithTip for Stateful<Div> {
+    fn with_tip(self, tip: impl Into<SharedString>) -> Self {
+        let tip: SharedString = tip.into();
+        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+    }
+}
+
 /// Project the Look onto a text field's editing engine: its colours and accessible name.
 pub fn style_text_state(
     state: &Entity<InputState>,
