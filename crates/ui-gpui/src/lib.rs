@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod catalogue;
 pub mod components;
 pub mod icons;
+pub mod keyboard;
 pub mod reading;
 pub mod theme;
 pub mod tokens;
@@ -100,7 +101,8 @@ pub struct Shell {
     #[cfg(feature = "test-support")]
     chrome_override: Option<tokens::Chrome>,
     /// Each Resource Tab's pane (#380), from its opening to its closing.
-    pub(crate) panes: std::collections::HashMap<obs_engine::TabId, workspace::ResourcePane>,
+    /// In Tab order, so each frame asks them in the same order.
+    pub(crate) panes: std::collections::BTreeMap<obs_engine::TabId, workspace::ResourcePane>,
     /// The Workspace's dock (#385), made with the first frame (it needs the window).
     dock: Option<Entity<DockArea>>,
     /// Which dock group is which engine Panel, and which dock panel which engine Tab.
@@ -109,6 +111,12 @@ pub struct Shell {
     shown: Vec<(obs_engine::PanelId, Vec<obs_engine::TabId>)>,
     /// The latest message for the user (a toast), until the next one.
     toast: Option<String>,
+    /// The window's own keyboard focus, for its shortcuts while no control has it.
+    focus: Option<gpui_kit::FocusHandle>,
+    /// The Tab switcher, while Ctrl+Tab's Ctrl is held (#215).
+    switcher: Option<keyboard::TabSwitcher>,
+    /// Panels settling into a new arrangement (#225).
+    pub(crate) panel_motion: workspace::PanelMotion,
     /// The + menu is open, for this dock group.
     pub(crate) plus_menu: Option<gpui_kit::base::dock::NodeId>,
     /// The Layout-name prompt: the Layout being renamed (none: saving a new one) and the box.
@@ -124,7 +132,7 @@ impl Shell {
         Self {
             session,
             catalogue: None,
-            panes: std::collections::HashMap::new(),
+            panes: std::collections::BTreeMap::new(),
             look_asked: None,
             quit_requested: false,
             painted: Rc::new(Cell::new(None)),
@@ -134,6 +142,9 @@ impl Shell {
             map: workspace::DockMap::default(),
             shown: Vec::new(),
             toast: None,
+            focus: None,
+            switcher: None,
+            panel_motion: workspace::PanelMotion::default(),
             plus_menu: None,
             layout_prompt: None,
             save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
@@ -261,9 +272,27 @@ impl Render for Shell {
         }
         let overlays = self.overlays(&look, window, cx);
         self.sync_panes(&look, cx);
+        // The Link sets the panes moved follow in this same frame (#19).
+        self.apply_effects(window, cx);
+        // After the dock, so its prepaint sees where this frame lays every Panel out.
+        let motion = self
+            .catalogue
+            .is_none()
+            .then(|| self.panel_motion_layer(&look));
+        // With nothing else focused, the window itself has the keyboard, so its shortcuts
+        // still run (as in egui, where keys reach the app wherever focus is).
+        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        if window.focused(cx).is_none() {
+            window.focus(&focus, cx);
+        }
         div()
+            .track_focus(&focus)
             .relative()
             .size_full()
+            // Shortcuts and keyboard navigation (#215, #386), after the focused control's own
+            // key bindings.
+            .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
+            .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
             .flex()
             .flex_col()
             .bg(tokens::rgba(ch.shell))
@@ -285,6 +314,7 @@ impl Render for Shell {
                         .children(self.dock.clone()),
                 ),
             })
+            .children(motion)
             .children(overlays)
             .child(
                 canvas(
@@ -345,6 +375,14 @@ fn open_shell(
             // Follow system draws in the window's appearance: redraw when it changes.
             cx.observe_window_appearance(window, |_, _, cx| cx.notify())
                 .detach();
+            // The Tab switcher closes when the window loses the keyboard: Ctrl let go of
+            // elsewhere never reaches it (#215).
+            cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
+                if !window.is_window_active() && s.switcher.take().is_some() {
+                    cx.notify();
+                }
+            })
+            .detach();
             Shell {
                 catalogue,
                 ..Shell::new(session)

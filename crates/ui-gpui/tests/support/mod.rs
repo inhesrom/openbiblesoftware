@@ -201,6 +201,109 @@ pub fn long_psalm() -> obs_model::Resource {
     paragraphed_bible("long-psalm", "LP", &verses, obs_model::Direction::Ltr)
 }
 
+const WORDS: &[&str] = &[
+    "And", "Laban", "said", "to", "Jacob", "behold", "this", "heap", "and", "pillar", "which", "I",
+    "have", "cast", "betwixt", "me", "and", "thee", "is", "a", "witness",
+];
+
+fn verse_text(n: u16) -> String {
+    let len = 18 + (n as usize * 7) % 23;
+    (0..len)
+        .map(|i| WORDS[(i + n as usize) % WORDS.len()])
+        .collect::<Vec<_>>()
+        .join(" ")
+        + "."
+}
+
+/// The egui tests' `numbered_bible_resource` (`crates/ui-egui/src/tests.rs`): Genesis 30–33,
+/// one paragraph per 6 verses, so verses start mid-line. `hebrew` numbers it the Hebrew way
+/// (KJV Gen 31:55 is 32:1 and KJV 32:n is 32:n+1), with the Verse map that says so: a Link
+/// set follows it through that map (#386).
+pub fn numbered_bible(id: &str, title: &str, abbrev: &str, hebrew: bool) -> obs_model::Resource {
+    use obs_model::{
+        KeyScheme, Manifest, ParaStyle, ResourceBuilder, ResourceType, SpanKind, TextAccumulator,
+        UnitId, UnitKind,
+    };
+    use obs_scripture::{Standard, VerseMap, VerseMapEntry};
+    let mut m = Manifest::new(id, title, abbrev, ResourceType::Bible, "en");
+    m.key_schemes = vec![KeyScheme::Passage];
+    m.license = "LicenseRef-PD".into();
+    let mut b = ResourceBuilder::new(m);
+    let genesis = UnitId::book(Book::Genesis);
+    let mut t = TextAccumulator::new();
+    let mut verses = Vec::new();
+    let mut paras = Vec::new();
+    let chapters: [(u16, u16); 4] = if hebrew {
+        [(30, 43), (31, 54), (32, 33), (33, 20)]
+    } else {
+        [(30, 43), (31, 55), (32, 32), (33, 20)]
+    };
+    let mut map = Vec::new();
+    for (chapter, count) in chapters {
+        let mut para_start = t.pos();
+        for v in 1..=count {
+            let native = Verse::new(Book::Genesis, chapter, v);
+            let std = match (hebrew, chapter, v) {
+                (true, 32, 1) => Verse::new(Book::Genesis, 31, 55),
+                (true, 32, n) => Verse::new(Book::Genesis, 32, n - 1),
+                _ => native,
+            };
+            map.push(VerseMapEntry {
+                verse: native,
+                last: v,
+                standard: Some(Passage::verse(std)),
+            });
+            if t.pos() > 0 && t.as_str().ends_with('.') {
+                t.push(" ");
+            }
+            let r = t.push(&verse_text(v));
+            verses.push((r.clone(), Verse::new(Book::Genesis, chapter, v)));
+            if v % 6 == 0 || v == count {
+                paras.push(para_start..r.end);
+                t.push("\n");
+                para_start = t.pos();
+            }
+        }
+    }
+    let text = t.into_string();
+    b.add_unit(
+        genesis.clone(),
+        UnitKind::BibleBook,
+        Some("Genesis".into()),
+        text,
+    );
+    for p in paras {
+        b.add_span(
+            &genesis,
+            p,
+            SpanKind::Para {
+                style: ParaStyle::Prose,
+            },
+        );
+    }
+    for (r, v) in verses {
+        b.add_verse(&genesis, r, v, v.verse);
+    }
+    if hebrew {
+        b.set_verse_map(VerseMap::new(map, vec![], &Standard));
+    }
+    b.build().unwrap()
+}
+
+/// [`long_lexicon`] under another id and title: a second Lexicon to link with the first.
+pub fn long_lexicon_as(id: &str, title: &str) -> obs_model::Resource {
+    let entries: Vec<(String, String)> = (1..=80)
+        .map(|n| {
+            let text = format!(
+                "G{n} — {title} {n}\nA definition long enough to wrap onto a second line of \
+                 the Reading column, as a Lexicon's entries do."
+            );
+            (format!("G{n}"), text)
+        })
+        .collect();
+    lexicon(id, title, &entries, &[])
+}
+
 /// The egui `resource_tabs_tests` study Lexicon (`study_resource(ResourceType::Lexicon)`):
 /// G25, G26 (also under its Lemma ἀγάπη) and G27, one entry unit each.
 pub fn study_lexicon() -> obs_model::Resource {
