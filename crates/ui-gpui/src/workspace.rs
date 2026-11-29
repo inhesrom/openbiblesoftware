@@ -417,6 +417,7 @@ pub fn tab_content(
                 .map_or_else(|| id.clone(), |e| e.manifest.abbreviation.clone());
             could_not_open(&name, error, *details, tab, this, look)
         }
+        (TabKind::Home, _) => return crate::home::content(shell, this, tab, look),
         _ => components::hint(format!("{} comes with its Tool's ticket.", t.title), look)
             .into_any_element(),
     };
@@ -2095,7 +2096,7 @@ impl Shell {
                         state.update(cx, |s, cx| s.set_value(text, window, cx));
                         self.layout_prompt = Some((rename, state));
                     }
-                    Effect::Message(m) => self.toast = Some(m),
+                    Effect::Message(m) => self.show_toast(m, cx),
                     // Find in Resource (#175, #381): the pane's Find bar opens or steps.
                     Effect::Find { tab, text } => {
                         if let Some(pane) = self.pane(tab).cloned() {
@@ -2116,6 +2117,16 @@ impl Shell {
                     Effect::CopyText(text) => {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
                     }
+                    // The menu bar's chrome (#387).
+                    Effect::FocusCommandBox => self.focus_command_box(false),
+                    Effect::ListCommands => self.list_commands(window, cx),
+                    Effect::OpenLauncher(which) => self.toolbar.toggle(which),
+                    // The open pane closes first, as in egui.
+                    Effect::CustomizeToolbar => {
+                        self.toolbar.open = None;
+                        self.open_customize(window, cx);
+                    }
+                    Effect::Restart(exe) => self.restart_into(&exe, cx),
                     // Floating windows come with #388: a Tab floated stays in the main
                     // window, docked by the engine at its right, and the dock follows.
                     Effect::Float { window: w, .. } => {
@@ -2317,7 +2328,10 @@ impl Shell {
             p.jump_to(verse)
         });
         if !jumped {
-            self.toast = Some(format!("No section or Verse for {verse} in this Resource"));
+            self.show_toast(
+                format!("No section or Verse for {verse} in this Resource"),
+                cx,
+            );
         }
     }
 
@@ -2724,7 +2738,7 @@ impl Shell {
         if self.save_session
             && let Err(e) = self.session.save_last_session()
         {
-            self.toast = Some(format!("Could not save the session: {e}"));
+            self.show_toast(format!("Could not save the session: {e}"), cx);
         }
     }
 

@@ -1,9 +1,9 @@
 //! The desktop UI on GPUI (ADR 0025), built beside `obs-ui-egui` until the cutover (#401).
 //!
-//! For now it opens the app window over the Session the egui app opens
-//! ([`obs_engine::launch::open_session`]) and draws an empty Workspace: the title bar and an
-//! empty Panel area (#377). The surfaces arrive with the map's tickets (#371). Build and run it
-//! with `cargo run -p openbible --features gpui` (docs/dev/ui-gpui.md).
+//! It opens the app window over the Session the egui app opens
+//! ([`obs_engine::launch::open_session`]) and draws the menu bar, the toolbar and the
+//! Workspace (#377, #385, #387). The other surfaces arrive with the map's tickets (#371). Build
+//! and run it with `cargo run -p openbible --features gpui` (docs/dev/ui-gpui.md).
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -14,23 +14,29 @@ use gpui_kit::base::dock::DockArea;
 use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, Entity, FontWeight, Render, TitlebarOptions, Window,
-    WindowBounds, WindowOptions, canvas, div, px, size,
+    AnyWindowHandle, App, Bounds, Context, Entity, Render, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, canvas, div, px, size,
 };
 use obs_engine::Session;
 use obs_engine::launch::Launch;
 use serde_json::Value;
 
 pub mod catalogue;
+pub mod command_box;
 pub mod components;
 pub mod context_menu;
 pub mod find;
+pub mod home;
 pub mod icons;
 pub mod keyboard;
+pub mod menu_bar;
+pub mod menus;
+pub mod notices;
 pub mod reading;
 pub mod references;
 pub mod theme;
 pub mod tokens;
+pub mod toolbar;
 pub mod word_info;
 pub mod workspace;
 
@@ -98,7 +104,7 @@ pub struct Shell {
     /// The Look the Session last asked for, so a change of appearance is made current once.
     look_asked: Option<theme::Look>,
     /// The Quit button was pressed (the app quits; the test platform's quit does nothing).
-    quit_requested: bool,
+    pub(crate) quit_requested: bool,
     /// Set when a frame has finished painting (a smoke run waits for it).
     painted: Rc<Cell<Option<Instant>>>,
     /// Tests: colours drawn instead of the theme's (the gallery's seeded change, #379).
@@ -115,20 +121,38 @@ pub struct Shell {
     shown: Vec<(obs_engine::PanelId, Vec<obs_engine::TabId>)>,
     /// The latest message for the user (a toast), until the next one.
     toast: Option<String>,
-    /// The window's own keyboard focus, for its shortcuts while no control has it.
-    focus: Option<gpui_kit::FocusHandle>,
+    /// The window's own keyboard focus, held when no control has it, so its shortcuts still
+    /// run and Tab and Shift+Tab (bound in `gpui-base`'s root) always reach the first and last
+    /// controls.
+    root_focus: Option<gpui_kit::FocusHandle>,
     /// The Tab switcher, while Ctrl+Tab's Ctrl is held (#215).
     switcher: Option<keyboard::TabSwitcher>,
     /// Panels settling into a new arrangement (#225).
     pub(crate) panel_motion: workspace::PanelMotion,
+    /// The menu bar is the window's title bar (#297): macOS's.
+    pub(crate) unified_title_bar: bool,
+    /// Where the traffic lights were last put (macOS, #297).
+    pub(crate) traffic_lights_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    /// The menu bar's menu that is open (an index into `obs_engine::MENUS`).
+    pub(crate) menu_bar_open: Option<usize>,
     /// The + menu is open, for this dock group.
     pub(crate) plus_menu: Option<gpui_kit::base::dock::NodeId>,
     /// The Layout-name prompt: the Layout being renamed (none: saving a new one) and the box.
     layout_prompt: Option<(Option<String>, Entity<InputState>)>,
+    /// The Command box on the menu bar (#139) and its dropdown.
+    pub(crate) command_box: command_box::CommandBox,
+    /// The toolbar's open Launcher and the Customize toolbar window (#140, #141).
+    pub(crate) toolbar: toolbar::Toolbar,
+    /// The Customize toolbar window's focus, made with its first showing.
+    pub(crate) customize_handle: Option<gpui_kit::FocusHandle>,
+    /// The Update notice and the toasts (#276).
+    pub(crate) notices: notices::Notices,
+    /// When the Shell first drew, on the executor's clock: the Search preview's clock.
+    pub(crate) started: Option<Instant>,
     /// Write the Last session as the Workspace changes. Off in the app unless
     /// `OBS_GPUI_SAVE_SESSION=1`: while egui ships, the GPUI app reads the egui app's Last
     /// session but does not overwrite it (docs/dev/ui-gpui.md).
-    save_session: bool,
+    pub(crate) save_session: bool,
     /// The Tagged word the pointer rests on, for Word Info's dwell (#381).
     dwell: Option<word_info::Dwell>,
     /// The right-click menu, while it is open (#381).
@@ -160,11 +184,19 @@ impl Shell {
             map: workspace::DockMap::default(),
             shown: Vec::new(),
             toast: None,
-            focus: None,
+            root_focus: None,
             switcher: None,
             panel_motion: workspace::PanelMotion::default(),
+            unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
+            traffic_lights_at: None,
+            menu_bar_open: None,
             plus_menu: None,
             layout_prompt: None,
+            command_box: command_box::CommandBox::default(),
+            toolbar: toolbar::Toolbar::default(),
+            customize_handle: None,
+            notices: notices::Notices::default(),
+            started: None,
             save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
             dwell: None,
             context_menu: None,
@@ -173,6 +205,16 @@ impl Shell {
             snippets: Default::default(),
             focus_after: None,
         }
+    }
+
+    /// The Command box's text, suggestions and highlighted row (#139).
+    pub fn command_box(&self) -> &command_box::CommandBox {
+        &self.command_box
+    }
+
+    /// The toolbar's open Launcher and Customize window (#140, #141).
+    pub fn toolbar(&self) -> &toolbar::Toolbar {
+        &self.toolbar
     }
 
     /// Whether the Workspace writes the Last session as it changes (see the field).
@@ -250,44 +292,20 @@ impl Shell {
         self.look_asked = Some(asked.clone());
         theme::set_look(asked, cx);
     }
-
-    fn title_bar(&self, look: &theme::Look, cx: &mut Context<Self>) -> impl IntoElement {
-        let ch = look.chrome;
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_none()
-            .h(px(look.pt(tokens::TITLE_BAR_HEIGHT)))
-            .px(px(look.pt(tokens::inset::MENU_BAR.0)))
-            .gap(px(look.pt(tokens::space::M)))
-            .bg(tokens::rgba(ch.surface))
-            .border_b_1()
-            .border_color(tokens::rgba(ch.rule))
-            .child(
-                div()
-                    .font_family(theme::DISPLAY_FAMILY)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(look.pt(tokens::text::TITLE)))
-                    .text_color(tokens::rgba(ch.ink))
-                    .child("Open Bible"),
-            )
-            .child(div().flex_1())
-            // The one control so far, so a screen reader has something to reach (#377).
-            .child(
-                components::button("quit", "Quit", look)
-                    .accessibility_label(QUIT_LABEL)
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.quit_requested = true;
-                        cx.quit();
-                    })),
-            )
-    }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let painted = self.painted.clone();
+        // With nothing else focused, the window itself has the keyboard, so its shortcuts
+        // still run (as in egui, where keys reach the app wherever focus is).
+        let root_focus = self
+            .root_focus
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
+        if window.focused(cx).is_none() {
+            root_focus.focus(window, cx);
+        }
         let look = self.look(window, cx);
         let ch = look.chrome;
         if let Some(focus) = self.focus_after.take() {
@@ -297,25 +315,58 @@ impl Render for Shell {
             self.ensure_dock(window, cx);
             self.apply_effects(window, cx);
         }
+        self.forget_closed_panes();
         // What the pointer did in the panes (the reference preview, the right-click menu) is
         // taken before the overlays are built, so they show it in this frame.
         self.sync_panes(&look, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
+        let menu_bar = self.menu_bar(&look, window, cx);
+        let size = window.viewport_size();
+        let side_room = size.height.as_f32() - look.pt(tokens::TITLE_BAR_HEIGHT);
+        let docked = |s: &mut Self, edge, room, window: &mut Window, cx: &mut Context<Self>| {
+            if s.catalogue.is_some() {
+                None
+            } else {
+                s.docked_toolbar(edge, room, &look, window, cx)
+            }
+        };
+        let left = docked(
+            self,
+            obs_engine::ToolbarPosition::Left,
+            side_room,
+            window,
+            cx,
+        );
+        let right = docked(
+            self,
+            obs_engine::ToolbarPosition::Right,
+            side_room,
+            window,
+            cx,
+        );
+        let bottom = docked(
+            self,
+            obs_engine::ToolbarPosition::Bottom,
+            size.width.as_f32(),
+            window,
+            cx,
+        );
         // After the dock, so its prepaint sees where this frame lays every Panel out.
         let motion = self
             .catalogue
             .is_none()
             .then(|| self.panel_motion_layer(&look));
-        // With nothing else focused, the window itself has the keyboard, so its shortcuts
-        // still run (as in egui, where keys reach the app wherever focus is).
-        let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-        if window.focused(cx).is_none() {
-            window.focus(&focus, cx);
+        let mut overlays: Vec<gpui_kit::AnyElement> = Vec::new();
+        if self.catalogue.is_none() {
+            overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
         }
-        let overlays = self.overlays(&look, window, cx);
+        overlays.extend(self.overlays(&look, window, cx));
+        overlays.extend(self.command_box_dropdown(&look, window, cx));
+        overlays.extend(self.customize_window(&look, window, cx));
+        overlays.extend(self.notices_overlay(&look, window, cx));
         div()
-            .track_focus(&focus)
+            .track_focus(&root_focus)
             .relative()
             .size_full()
             // The Tab switcher's Esc, before any control's own keys; then shortcuts and
@@ -330,20 +381,32 @@ impl Render for Shell {
             .font_weight(look.interface_weight)
             .text_size(px(look.pt(tokens::text::BODY)))
             .text_color(tokens::rgba(ch.ink))
-            .child(self.title_bar(&look, cx))
+            .child(menu_bar)
             .map(|this| match &self.catalogue {
                 Some(catalogue) => {
                     this.child(div().flex_1().min_h(px(0.0)).child(catalogue.clone()))
                 }
-                // The Workspace (#385): the engine's Panels and Tabs in the dock.
+                // The Workspace (#385): the engine's Panels and Tabs in the dock, between the
+                // toolbar's side columns (#141).
                 None => this.child(
                     div()
                         .flex_1()
                         .min_h(px(0.0))
-                        .p(px(look.pt(tokens::space::XS)))
-                        .children(self.dock.clone()),
+                        .flex()
+                        .flex_row()
+                        .children(left)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .h_full()
+                                .p(px(look.pt(tokens::space::XS)))
+                                .children(self.dock.clone()),
+                        )
+                        .children(right),
                 ),
             })
+            .children(bottom)
             .children(motion)
             .children(overlays)
             .child(
@@ -373,9 +436,13 @@ pub fn main_window_options(bounds: Option<Bounds<gpui_kit::Pixels>>, cx: &App) -
     });
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // macOS (#297): the menu bar is the title bar; the window keeps its title (for the
+        // Window menu, Mission Control, the Dock and VoiceOver) without showing it.
         titlebar: Some(TitlebarOptions {
             title: Some(APP_TITLE.into()),
-            ..Default::default()
+            appears_transparent: menu_bar::UNIFIED_TITLE_BAR,
+            traffic_light_position: menu_bar::UNIFIED_TITLE_BAR
+                .then(|| menu_bar::traffic_light_position(tokens::TITLE_BAR_HEIGHT)),
         }),
         ..Default::default()
     }
@@ -475,8 +542,12 @@ pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
                 }
             };
             // The Workspace comes back as it was: the Last session, else the default one.
+            // The launch Update check (#276) waits for the first frame, then a few seconds.
             if !catalogue {
-                shell.update(cx, |s, _| s.restore_at_launch());
+                shell.update(cx, |s, _| {
+                    s.restore_at_launch();
+                    s.arm_launch_update_check();
+                });
             }
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {

@@ -637,6 +637,148 @@ mod rendering {
         image
     }
 
+    /// What is done to the Light window before a chrome surface (#387) is captured.
+    type Setup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
+
+    /// The chrome surfaces drawn (#387): golden name and what is done first.
+    const CHROME: [(&str, Setup); 6] = [
+        ("menu-view-open-light-2x", open_view_menu),
+        ("toolbar-bottom-light-2x", toolbar_bottom),
+        ("toolbar-left-light-2x", toolbar_left),
+        ("toolbar-right-light-2x", toolbar_right),
+        ("toolbar-left-expanded-light-2x", toolbar_left_expanded),
+        ("home-light-2x", home),
+    ];
+
+    fn run_all(
+        cx: &mut HeadlessAppContext,
+        shell: &Entity<Shell>,
+        commands: &[(&str, serde_json::Value)],
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                for (id, params) in commands {
+                    assert!(s.run(id, params).is_some(), "{id}");
+                }
+                cx.notify();
+            })
+        });
+    }
+
+    /// The View menu, opened with a click on its trigger.
+    fn open_view_menu(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, _: &Entity<Shell>) {
+        let at = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|e| {
+                        e.label() == Some("View") && format!("{:?}", e.path()).contains("menu-View")
+                    })
+                    .expect("the View menu's trigger")
+                    .bounds()
+                    .center()
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn toolbar_bottom(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(
+            cx,
+            shell,
+            &[("view.toolbar_position", json!({ "value": "bottom" }))],
+        );
+    }
+
+    fn toolbar_left(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(
+            cx,
+            shell,
+            &[("view.toolbar_position", json!({ "value": "left" }))],
+        );
+    }
+
+    fn toolbar_right(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(
+            cx,
+            shell,
+            &[("view.toolbar_position", json!({ "value": "right" }))],
+        );
+    }
+
+    fn toolbar_left_expanded(
+        cx: &mut HeadlessAppContext,
+        _: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        run_all(
+            cx,
+            shell,
+            &[
+                ("view.toolbar_position", json!({ "value": "left" })),
+                ("view.toolbar_expanded", json!({ "on": true })),
+            ],
+        );
+    }
+
+    fn home(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("home.open", json!({}))]);
+    }
+
+    /// A fresh context and Light window, motion reduced, `setup` done, its frames settled; one
+    /// capture.
+    fn shoot_chrome(setup: Setup) -> RgbaImage {
+        let mut cx = context();
+        let (handle, shell, lab) = open(&mut cx, "light");
+        run_all(
+            &mut cx,
+            &shell,
+            &[("view.reduce_motion", json!({ "on": true }))],
+        );
+        let _ = frame(&mut cx, handle);
+        setup(&mut cx, handle, &shell);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
+    /// The menu bar's strip at the top of `window`'s capture (2×).
+    fn menu_bar_strip(window: &RgbaImage) -> RgbaImage {
+        let height = (obs_ui_gpui::tokens::TITLE_BAR_HEIGHT * 2.0).ceil() as u32;
+        image::imageops::crop_imm(window, 0, 0, window.width(), height.min(window.height()))
+            .to_image()
+    }
+
+    /// Three captures of `name`: saved for review, drawn, identical, and (on Linux) its golden.
+    fn check_surface(name: &str, shots: &[RgbaImage], failures: &mut Vec<String>) {
+        let first = &shots[0];
+        save(first, &support::frame_dir().join(format!("{name}.png")));
+        if !support::not_blank(first) {
+            failures.push(format!("{name}: the frame is blank"));
+        }
+        let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
+        if !identical {
+            failures.push(format!("{name}: the three captures differ"));
+        }
+        println!(
+            "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
+            first.width(),
+            first.height()
+        );
+        if GOLDENS && let Some(failure) = check_golden(name, first) {
+            failures.push(failure);
+        }
+    }
+
     fn frame(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) -> RgbaImage {
         cx.update_window(handle, |_, window, cx| window.frame(cx))
             .unwrap_or_else(|e| panic!("render_frame: {e}"));
@@ -708,6 +850,14 @@ mod rendering {
             if GOLDENS && let Some(failure) = check_golden(&name, first) {
                 failures.push(failure);
             }
+        }
+        // The chrome (#387): the menu bar (the top of the empty Light window), an open menu,
+        // the toolbar at the Bottom, Left (Collapsed and Expanded) and Right, and Home.
+        let strips: Vec<RgbaImage> = (0..3).map(|_| menu_bar_strip(&shoot("light"))).collect();
+        check_surface("menu-bar-light-2x", &strips, &mut failures);
+        for (name, setup) in CHROME {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
         }
         // The reading pane (#380): Latin, Hebrew (right to left, with points and
         // cantillation) and Greek, each through our layout and GPUI's glyph painter.

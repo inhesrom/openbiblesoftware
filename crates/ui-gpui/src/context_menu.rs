@@ -21,7 +21,7 @@ use std::sync::Arc;
 use gpui_kit::base::{FocusTrapElement, TestSupportExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    AnyElement, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Window, anchored, div, px,
 };
 use obs_engine::link::{ToStandard, to_standard};
@@ -542,7 +542,7 @@ impl Shell {
 
     /// Copy verses with formatting (#154): the Verses the selection reaches, from this Bible,
     /// laid out by the Copy verses options in use, as plain text.
-    fn copy_verses_with_formatting(&mut self, tab: TabId, m: &MenuTargets, cx: &mut App) {
+    fn copy_verses_with_formatting(&mut self, tab: TabId, m: &MenuTargets, cx: &mut Context<Self>) {
         let Some(list) = m.selected_verses.as_ref() else {
             return;
         };
@@ -552,7 +552,7 @@ impl Shell {
         let bibles: [&dyn CopiedBible; 1] = [doc.as_ref()];
         let copied = obs_engine::copy_verses(list, &bibles, self.session.copy_verses.options);
         if copied.blocks.is_empty() {
-            self.toast = Some("None of these Verses is in this Bible".into());
+            self.show_toast("None of these Verses is in this Bible".into(), cx);
             return;
         }
         cx.write_to_clipboard(ClipboardItem::new_string(copied.plain_text()));

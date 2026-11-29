@@ -97,6 +97,13 @@ pub mod size {
     /// A short label column (the Find bar's count, the right-click menu's targets).
     pub const LABEL_COLUMN: f32 = 72.0;
     pub const LABEL_COLUMN_WIDE: f32 = 120.0;
+    /// macOS (#297): the system's title bar, in its own points.
+    pub const TITLE_BAR: f32 = 32.0;
+    /// macOS (#297): from the window's left edge to past the traffic lights' zoom button, with
+    /// the gap before the close button kept after it too, in the system's own points.
+    pub const TRAFFIC_LIGHTS: f32 = 78.0;
+    /// A toolbar Launcher button's height.
+    pub const LAUNCHER: f32 = 30.0;
     pub const PAGE_MAX: f32 = 720.0;
 }
 

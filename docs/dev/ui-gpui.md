@@ -131,8 +131,8 @@ transport and the OS language.
   settles from the frame that shows it, and asks for the frames it settles over.
 - **Not yet:**
   - the flash on the place a jump or a parallel switch lands (#383);
-  - F6's other stops, the menu bar and the Toolbar, and Ctrl+1…9 to a Panel in a Floating
-    window (#388), with their tickets;
+  - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
+    them), and Ctrl+1…9 to a Panel in a Floating window (#388);
   - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
   - Back across a parallel switch returns to the switched Resource's location, not to where
     inside a long unit (a Commentary section) it was scrolled: that needs `view_scrolled` and
@@ -242,6 +242,12 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     be identical. The egui app's counterparts are the gallery's reading surfaces in
     `docs/previews/gallery/`.
 
+  - the chrome (#387) in Light: `menu-bar-light-2x` (the top strip of the empty window),
+    `menu-view-open-light-2x` (the View menu open), `toolbar-bottom-light-2x`,
+    `toolbar-left-light-2x`, `toolbar-left-expanded-light-2x` (#291), `toolbar-right-light-2x`
+    and `home-light-2x`. The toolbar at the Top is in every other frame. Motion is reduced, and
+    each is drawn three times from a fresh context and must be identical.
+
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
 - **Workspace tests** (`tests/workspace.rs`, #385): on the TestPlatform, ported from the egui
@@ -285,6 +291,13 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   Hebrew. The pane records what it painted with its text (the selection, the matches, the
   underline: `reading::observed::overlays`). Word Info's dwell is driven by the TestPlatform's
   clock (`advance_clock`).
+- **Chrome tests** (`tests/chrome.rs`, #387): the menu bar, the toolbar, the Command box,
+  Home and toasts on the TestPlatform. Each names the egui test it ports (`menu_audit_tests`,
+  `toolbar_tests`, `toolbar_position_tests`, `command_box_tests`, `home_tests`), or the egui
+  Shell code it follows (a Launcher's key toggling its pane, Customize toolbar… closing it).
+- **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
+  one for one and by the same names, against the engine's mock release source with jobs on a
+  worker thread. The launch check's delay passes on the executor's simulated clock.
 - **Fonts:** the Shell draws its chrome in the default Interface font (egui's Ubuntu Light,
   asked for by its Light weight, so an installed Ubuntu Regular is not drawn instead) and its
   wordmark in Gentium Plus. Both are bundled, so frames are the same on every computer.
@@ -498,3 +511,116 @@ OBS_GPUI_READ='tahot@Gen 1:1' cargo run -p openbible --features gpui          # 
 The reference is typed as into the header box (`tab.go`), in the Resource's own numbering.
 The pane opens with the keyboard.
 
+## The chrome (#387)
+
+The menu bar, the toolbar, the Command box, Home, the Update notice and toasts: the egui app's
+`Shell::menu_bar`, `shell/toolbar*.rs`, `shell/command_box.rs`, `shell/home_tab.rs` and
+`shell/update_notice.rs`, drawn from the same engine data.
+
+- **The menu bar** (`menu_bar.rs`, `menus.rs`): the wordmark, the engine's `MENUS` (File · Edit
+  · View · Go · Tools · Window · Help), the toolbar's Launchers when it is at the Top, then Home,
+  Today's reading, the Command box and Quit.
+  - **Today's reading (#147):** with a Reading plan, the first plan with something to read
+    today (or missed): "Today: Gen 1-3" opens it in the plan's Bible with one click
+    (Ctrl/Cmd-click: in a new split); once read, "Today's reading" with a check opens Reading
+    plans; "Behind by N days", in the warning colour, opens Reading plans.
+  - Every item is its engine command, with its label, its Keyboard shortcut as the platform
+    writes it (`Ctrl+W`, `⌘W`), a toggle's or a choice's check, and, when it cannot run, why
+    (its tooltip and accessible description). A command that needs a Tab runs on the focused one.
+    Choices (Theme, Page tone…), Reading layout, Notebooks in text, Recently closed and Go to
+    Panel are submenus that open beside their item.
+  - Each menu is a `gpui-base` `Popover`: a click, Enter or Space on its trigger opens it and
+    the keyboard goes in; ↑ and ↓ (and Tab) move through its items; Enter or Space runs one;
+    ← and → close the menu and open the one beside it, wrapping at the ends; Escape, or a press
+    outside, closes it and the keyboard goes back. Running an item closes its menu and every
+    menu it was opened from.
+  - Its role is `MenuBar`; items are `MenuItem` or `MenuItemCheckBox`, with their shortcut
+    as `aria-keyshortcuts`; a menu's trigger (a submenu's too) is expanded while its menu is
+    open.
+- **macOS (#297):** the menu bar is the window's title bar. The window's title bar is
+  transparent (`TitlebarOptions::appears_transparent`), the traffic lights sit centred on the
+  menu bar at its start, which leaves them room (none in full screen), and the menu bar's
+  empty space drags the window, and a double-click on it zooms or minimizes, as the system
+  setting says. The window keeps its title for the Window menu, Mission Control and VoiceOver.
+  This needs no change in `apps/openbible`. Elsewhere the window keeps the system's title bar.
+  The traffic lights are moved to stay centred on the menu bar as the Interface size changes
+  its height (`Window::set_traffic_light_position`). `Shell::set_unified_title_bar` draws
+  either layout on any platform, so `tests/chrome.rs` checks the macOS one on Linux too (the
+  title_bar_tests ports); the window's own title bar is still made as the platform's
+  `UNIFIED_TITLE_BAR` says. Dragging and double-clicking are the system's and are checked by
+  hand on a Mac.
+- **The toolbar** (`toolbar.rs`): the grip (the toolbar's menu: Position, Expanded and
+  Collapsed, Auto-hide, Customize…), the Launchers (Library, Guides, Tools, Layouts) and, at a
+  side, the pop-out control.
+  - **Positions:** Top (in the menu bar, after the menus), Bottom (a band under the
+    Workspace), Left and Right (a column beside it, icons only, the names in tooltips).
+  - **Auto-hide:** the toolbar leaves its edge (and the menu bar) and the Workspace takes its
+    room. It shows over the Workspace at its edge (under the menu bar at the Top) while the
+    pointer is at that edge, and stays while the pointer is on it; while Alt is held; and
+    while one of its panes or menus is open, so a Launcher's command opens its pane by its
+    button.
+  - **Expanded (#291):** at the Left or Right, the pop-out control (named for what it does and
+    the state it is in) flips the column between icons only and each Launcher's icon, label
+    and detail line (its shortcut, the Library's updates): `view.toolbar_expanded`.
+  - **Overflow:** Launchers the window has no room for go into the » button's menu ("More
+    launchers"), which opens their panes.
+  - **Customize toolbar…** (`view.toolbar_customize`): a dialog that shows or hides each
+    Launcher, moves it up or down, picks icons and labels, icons only or labels only, and
+    resets the toolbar. Escape or Done closes it and the keyboard goes back.
+  - A Launcher's command (Alt+L …, the Command box) opens its pane from its button, or from
+    the toolbar's end when it is hidden or overflowed; run again, it closes the pane (egui's
+    `toolbar.toggle`). Customize toolbar… closes the open pane first.
+- **The Command box** (`command_box.rs`, #139): on the menu bar's right. Its dropdown opens
+  under it, its right edge under the box's, half the window wide (at most 640 pt) and at most
+  60 % of it tall, inside the window. `command_box.focus`
+  (Ctrl+L) puts the keyboard in it with its text selected. The engine ranks the suggestions
+  (`Session::command_box_suggestions`), and they are drawn under their headings; under the
+  Search row comes the Search preview (#295): the matching Verses in the ★ Bible once the typing
+  stops (`update_search_preview`, debounced on the executor's clock), Show all, or why there
+  are none. ↑ ↓, Page Up and Page Down (by the rows that fit), Home and End move the highlight,
+  and the list scrolls to keep it in view (made again, the list shows from its top); each
+  option's name says where it is ("Close Tab, 3 of 99"). Enter runs it, Alt+Enter in a new
+  Tab; a click runs a row; Escape leaves the box and the keyboard goes back. A command's key is
+  written as the platform writes it (`⌘W` on macOS). An empty box lists the recent entries, and
+  `>` lists every command (Help → All commands). The box takes its keys (the arrows, Page Up
+  and Down, Home, End, Enter, Escape) before the window's shortcuts (`keyboard.rs`, #386); only
+  the Tab switcher's Esc comes first.
+- **Shortcuts:** the keys the menus, the Launchers' tooltips and the box's placeholder show run
+  through the window's shortcuts (`keyboard.rs`, #386), as every other key does.
+- **Home** (`home.rs`, #178): the Home Tab's page, with Today's reading, Continue where you left
+  off, History and Favorites, the Verse of the day, Quick start and the library summary, in two
+  columns. Each card's header moves it up or down or hides it; the line under the title turns
+  Open Home at launch on or off, resets the cards and shows hidden ones again. The menu bar's
+  Home button opens it. A row opens its place with one click, a Ctrl/Cmd-click in a new split
+  (as its tooltip says); "Behind by N days" is in the warning colour.
+- **The Update notice** (`notices.rs`, #276): the launch Update check starts
+  `LAUNCH_CHECK_DELAY_SECS` after the first frame (`Shell::arm_launch_update_check`, which
+  `run` calls), on a worker. The notice sits at the window's bottom right and does not block:
+  the new version and its release notes, Update now, Later and Skip this version, the
+  download's progress with Cancel, then Restart now. A failure says what went wrong and offers
+  the download page. The first launch that checks says so once, with Turn off. Restart now
+  starts the new app without this run's automation settings (`relaunch_env`).
+- **Toasts:** an engine `Message` shows near the window's bottom for `TOAST_SECS` (4 s); a
+  newer one replaces it.
+- **Not yet:**
+  - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
+    item does not open the submenu (Enter does), it moves to the next menu;
+  - menu items have no icons (egui shows each command's icon beside its label);
+  - the Launchers' panes are menus of the Launcher's items, not the egui panes: the
+    Library's search field and its Recent and Preferred rows, the Guides' reference box, the
+    Layouts' thumbnails with Rename and Delete; so `toolbar_tests`' pane tests are not ported;
+  - the Command box's suggestions have no icons and the Search preview's snippets are plain
+    text (Resource text through our pipeline comes with #381);
+  - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
+    `rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow`);
+  - a long label cut with "…" has no hover tooltip showing it whole (egui:
+    `long_labels_are_cut_and_shown_whole_on_hover`);
+  - the toolbar has no right-click menu and its grip cannot be dragged to an edge; the grip
+    only opens the toolbar's menu (egui:
+    `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge`);
+  - Home's Verse of the day shows its reference only, not the Verse's text (Resource text in
+    the chrome comes with #381);
+  - Home keeps two columns in a narrow Panel (egui stacks the cards in one column below
+    `size::TWO_COLUMNS`);
+  - the First-run tour (#218);
+  - the macOS title bar has no screenshot from a Mac (#297's criterion).
