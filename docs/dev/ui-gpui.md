@@ -429,19 +429,19 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 - **No window has to draw:** macOS draws no frames in a hidden window (covered, minimized, on
   another Space), so nothing waits for one. While floating windows are open, each Shell change
   is settled through the main window's handle outside its frames (`Shell::settle_soon`: the
-  panes synced, the Effects applied), and each floating window's queued changes are made
-  through its own handle. The engine's job events (searches and their snippet pages, #394;
-  Guide and Word Study sections, #390) are applied once a tick: in each main window frame, and, while jobs run, from a floating
-  window's frame through the main window's handle when no main frame has applied them for
-  `JOBS_POLLED_EVERY` (150 ms, `Shell::poll_soon`), so a search run in a floating window
-  finishes and draws while the main window is hidden. The main window is not slowed while it
-  is inactive (`inactive_frame_interval: None`), so a Link set led from a floating window
-  follows there at once. A floating window docking back keeps the main window's Tab views
-  (what is half typed in a header box stays). A dock panel does not move from one window's
-  `DockArea` to another's (`DockArea::move_panel` ignores a panel it does not own): a Tab
-  floated or docked gets a new `TabView` in its new window and keeps its reading pane; a
-  Search Tab gets a new `SearchTool` made with that window (its fields' focus listeners are
-  the window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). Word
+  panes synced, the Effects applied), and each floating window's queued changes are made through
+  its own handle. The engine's job events (searches and their snippet pages, #394; Guide and
+  Word Study sections, #390) are applied once a tick: in each main window frame, and, while jobs
+  run, from a floating window's frame through the main window's handle when no main frame has
+  applied them for `JOBS_POLLED_EVERY` (150 ms, `Shell::poll_soon`), so a search run in a
+  floating window finishes and draws while the main window is hidden. The main window is not
+  slowed while it is inactive (`inactive_frame_interval: None`), so a Link set led from a
+  floating window follows there at once. A floating window docking back keeps the main window's
+  Tab views (what is half typed in a header box stays). A dock panel does not move from one
+  window's `DockArea` to another's (`DockArea::move_panel` ignores a panel it does not own): a
+  Tab floated or docked gets a new `TabView` in its new window and keeps its reading pane; a
+  Search Tab gets a new `SearchTool` made with that window (its fields' focus listeners are the
+  window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). Word
   Info and a Word Study keep their page per Tab (`Shell::tab_pages`), drawn by whichever window
   shows the Tab; they make no text field of their own (the chooser's words are in the Tab's
   header box, its `TabView`'s). A floating window is in gpui-base's `Root`, as the main window.
@@ -1132,5 +1132,5 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   - the Collection filter of a filterable section (#153: the Passage Guide's Commentaries) comes
     with #391;
   - Import a file… asks for a file through `Effect::PickImport`, which the GPUI Shell does not
-    apply yet (#389); the Get Resources and Starter library Tabs it opens are #389's;
+    apply yet (#389); the Get Resources and Starter library Tabs it opens are #389's.
 
