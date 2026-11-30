@@ -2187,3 +2187,215 @@ fn esc_in_the_main_window_leaves_a_floating_windows_footnote_popover_open(cx: &m
     );
     close(cx, handle, shell, lab);
 }
+
+/// A flag set when `field` next takes the keyboard (its Focus event, which starts its caret).
+fn focus_watched(
+    cx: &mut TestAppContext,
+    field: &Entity<gpui_kit::base::input::InputState>,
+) -> std::rc::Rc<std::cell::Cell<bool>> {
+    use gpui_kit::base::input::InputEvent;
+    let focused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = focused.clone();
+    cx.update(|cx| {
+        cx.subscribe(field, move |_, ev: &InputEvent, _| {
+            if matches!(ev, InputEvent::Focus) {
+                seen.set(true);
+            }
+        })
+        .detach();
+    });
+    focused
+}
+
+/// The open Tab of kind `kind`.
+fn tab_of_kind(cx: &mut TestAppContext, shell: &Entity<Shell>, kind: obs_engine::TabKind) -> TabId {
+    cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs().find(|t| t.kind == kind).map(|t| t.id)
+    })
+    .unwrap_or_else(|| panic!("{kind:?} is open"))
+}
+
+/// Float Tab `tab` and draw until its floating window shows it: that window.
+fn float_tab(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> AnyWindowHandle {
+    run(cx, shell, "tab.float", json!({ "tab": tab.0 }));
+    frames(cx, handle, shell, 3);
+    settle(cx, handle, shell);
+    let fh = first_window(cx, shell);
+    // A window's fields take focus events only while it is the active one.
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    frames(cx, handle, shell, 2);
+    fh
+}
+
+/// #389 on #388: Get Resources' search, typed into in the main window, its Tab then floated,
+/// is made again with the floating window, its text kept: a click in it there gives it the
+/// keyboard and what is typed searches.
+#[gpui_kit::test]
+fn a_floated_get_resources_tabs_search_takes_the_keyboard_in_its_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-get-resources");
+    run(cx, &shell, "library.get_resources", json!({}));
+    settle(cx, handle, &shell);
+    let label = obs_ui_gpui::resources::SEARCH_LABEL;
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click_label(label, cx);
+        window.type_text("nas", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let field = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let view = shell
+                .read(cx)
+                .get_resources()
+                .expect("Get Resources")
+                .clone();
+            view.read(cx).query_field().clone()
+        })
+    };
+    let in_main = field(cx);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::GetBibles);
+    let fh = float_tab(cx, handle, &shell, tab);
+    let floated = field(cx);
+    assert_ne!(
+        floated, in_main,
+        "a search field made with the floating window"
+    );
+    assert_eq!(
+        cx.update(|cx| floated.read(cx).value().to_string()),
+        "nas",
+        "its text is kept"
+    );
+    let focused = focus_watched(cx, &floated);
+    click_label(cx, fh, label);
+    frames(cx, handle, &shell, 2);
+    assert!(
+        focused.get(),
+        "the floating search field's caret never started"
+    );
+    cx.update_window(fh, |_, window, cx| window.type_text("b", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    let typed = cx.update(|cx| {
+        let view = shell.read(cx).get_resources().unwrap().clone();
+        view.read(cx).query_text(cx)
+    });
+    assert_eq!(typed, "nasb");
+    close(cx, handle, shell, lab);
+}
+
+/// #389 on #388: an About Tab floated has its Tags field made again with the floating window,
+/// what is typed kept, and it saves the Tags when it loses the keyboard there.
+#[gpui_kit::test]
+fn a_floated_about_tabs_tags_field_takes_the_keyboard_in_its_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-about-tags");
+    run(cx, &shell, "resource.about", json!({ "id": "test-bible" }));
+    settle(cx, handle, &shell);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::About("test-bible".into()));
+    let field = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = shell.read(cx);
+            let view = s.library_ui().about.get(&tab).expect("its About").clone();
+            view.read(cx).tags.clone()
+        })
+    };
+    let in_main = field(cx);
+    let fh = float_tab(cx, handle, &shell, tab);
+    let floated = field(cx);
+    assert_ne!(
+        floated, in_main,
+        "a Tags field made with the floating window"
+    );
+    let focused = focus_watched(cx, &floated);
+    click_label(cx, fh, "Tags");
+    frames(cx, handle, &shell, 2);
+    assert!(
+        focused.get(),
+        "the floating Tags field's caret never started"
+    );
+    cx.update_window(fh, |_, window, cx| {
+        window.type_text("older", cx);
+        window.press("tab", cx);
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    let tags = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .library
+            .tags_of("test-bible")
+            .to_vec()
+    });
+    assert_eq!(
+        tags,
+        vec!["older".to_string()],
+        "saved on leaving the field"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// #389 on #388: a Library Tab floated keeps its filter in the new window's Filter box, and
+/// its New Collection… opens the Collection window in the main window, whose Name field,
+/// made with the main window, takes the keyboard there and what is typed.
+#[gpui_kit::test]
+fn a_floated_library_keeps_its_filter_and_opens_its_collection_window_in_the_main_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open(cx, "float-library");
+    run(cx, &shell, "library.open", json!({}));
+    settle(cx, handle, &shell);
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click_label("Filter Library", cx);
+        window.type_text("heb", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::Library);
+    let filter = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let s = shell.read(cx);
+            s.library_tab(tab)
+                .expect("its list")
+                .read(cx)
+                .filter
+                .clone()
+        })
+    };
+    assert_eq!(filter(cx), "heb");
+    let fh = float_tab(cx, handle, &shell, tab);
+    assert_eq!(filter(cx), "heb", "the floated Tab keeps its filter");
+    click_label(cx, fh, obs_ui_gpui::library::NEW_COLLECTION);
+    frames(cx, handle, &shell, 2);
+    settle(cx, handle, &shell);
+    let name = cx
+        .update(|cx| (shell.read(cx).library_ui().editor.as_ref()).map(|e| e.name.clone()))
+        .expect("the Collection window opened");
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    // Out of the Name field (it took the keyboard as the window opened) and back in.
+    click_label(cx, handle, "Rules");
+    frames(cx, handle, &shell, 2);
+    let focused = focus_watched(cx, &name);
+    click_label(cx, handle, "Name");
+    frames(cx, handle, &shell, 2);
+    assert!(
+        focused.get(),
+        "the Name field's caret never started in the main window"
+    );
+    cx.update_window(handle, |_, window, cx| window.type_text("Older", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(cx.update(|cx| name.read(cx).value().to_string()), "Older");
+    close(cx, handle, shell, lab);
+}

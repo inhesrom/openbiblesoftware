@@ -29,8 +29,7 @@ use gpui_kit::{
     Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
 };
 use obs_engine::{
-    Guide, GuideSection, MissingResource, SectionData, SectionStatus, StarterOffer, TabId, TabKind,
-    Tool,
+    Guide, GuideSection, MissingResource, SectionData, SectionStatus, TabId, TabKind, Tool,
 };
 use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
 use obs_model::Key;
@@ -46,10 +45,6 @@ use crate::theme::Look;
 use crate::tokens::{Chrome, inset, radius, rgba, scale, size, space, stroke, text, with_alpha};
 use crate::workspace::{RETRY, command_held};
 
-/// The Starter library button's label (the egui `missing_resource::ADD_STARTER`).
-pub const ADD_STARTER: &str = "Add the Starter library…";
-/// The secondary Import link's label (the egui `missing_resource::IMPORT_FILE`).
-pub const IMPORT_FILE: &str = "Import a file…";
 /// The line "Every section is hidden." of a Guide whose sections are all hidden.
 pub const ALL_HIDDEN: &str = "Every section is hidden.";
 /// The ⋯ menu's item that puts a Guide's sections back as at first.
@@ -312,8 +307,6 @@ pub(crate) enum Action {
         verse: obs_scripture::Verse,
         new_tab: bool,
     },
-    /// An empty state's button (#135): Get Resources, the Starter library or Import.
-    Command(&'static str, Value),
 }
 
 /// A section header being dragged to another place.
@@ -964,7 +957,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let guide = Guide::WordStudy;
         let data = match status {
             SectionStatus::Loading => return loading(loading_text(section), look),
             SectionStatus::Failed(e) => {
@@ -975,7 +967,7 @@ impl Shell {
         };
         if data.is_empty() {
             let empty = self.session.guide_empty_state(key, section);
-            return self.missing_resource(tab, guide, empty.message, &empty.missing, look, cx);
+            return self.missing_resource(tab, empty.message, &empty.missing, look, cx);
         }
         let number = match key {
             Key::StrongsNumber(n) => Some(*n),
@@ -1059,97 +1051,25 @@ impl Shell {
             .into_any_element()
     }
 
-    /// `message` and the buttons that would fill it (#135, the egui `missing_resource_ui`):
-    /// Get Resources at the right filter, the Starter library when it has one, and Import a
-    /// file… as a secondary link.
+    /// `message` and the buttons that would fill it (#135, `crate::missing`'s state), each
+    /// button kept in view while focused by the Tab's page scroll.
     pub(crate) fn missing_resource(
         &mut self,
         tab: TabId,
-        guide: Guide,
         message: &str,
         missing: &MissingResource,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = |what: &str| SharedString::from(format!("{what}-{}-{message}", tab.0));
+        let id = format!("missing-{}-{message}", tab.0);
         let scroll = self.tab_page(tab).scroll.clone();
-        let mut row = wrapped(look);
-        if let (Some(get), Some(filter)) = (
-            missing.get_label(),
-            missing.get_resources.and_then(|f| f.id()),
-        ) {
-            let button = components::button(id("get"), get, look)
-                .with_tip("Open Get Resources: download one in a click")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let params = json!({ "type": filter });
-                    this.guide_act(
-                        tab,
-                        guide,
-                        Action::Command("library.get_resources", params),
-                        cx,
-                    );
-                }));
-            row = row.child(scroll.keep(id("get"), button, cx));
-        }
-        if missing.offers_starter() {
-            let button = components::button(id("starter"), ADD_STARTER, look)
-                .with_tip(self.starter_hover(&missing.starter))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let action = Action::Command("library.starter", json!({}));
-                    this.guide_act(tab, guide, action, cx);
-                }));
-            row = row.child(scroll.keep(id("starter"), button, cx));
-        }
-        if missing.import && self.session.is_enabled("library.import") {
-            let button = link(id("import"), IMPORT_FILE, look)
-                .text_size(px(look.pt(text::SMALL)))
-                .with_tip("Import a USFM or SWORD file you already have")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let action = Action::Command("library.import", json!({}));
-                    this.guide_act(tab, guide, action, cx);
-                }));
-            row = row.child(scroll.keep(id("import"), button, cx));
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(look.pt(space::S)))
-            .child(
-                div()
-                    .id(id("empty"))
-                    .role(Role::Label)
-                    .aria_label(SharedString::from(message.to_string()))
-                    .child(label(
-                        message.to_string(),
-                        look.chrome.muted,
-                        look.pt(text::BODY),
-                    ))
-                    .test_support(),
-            )
-            .child(row)
-            .into_any_element()
-    }
-
-    /// What the Starter library button would add, by abbreviation.
-    fn starter_hover(&self, offer: &StarterOffer) -> String {
-        let StarterOffer::Resources(ids) = offer else {
-            return "Open the Starter library: the open Resources made for this app".into();
-        };
-        let manifest = self.session.starter.manifest();
-        let names: Vec<&str> = ids
-            .iter()
-            .map(|id| {
-                manifest
-                    .and_then(|m| m.get(id))
-                    .map(|i| i.abbreviation.as_str())
-                    .filter(|a| !a.is_empty())
-                    .unwrap_or(id)
-            })
+        let this = cx.weak_entity();
+        let offers = crate::missing::offer_buttons(&id, missing, &self.session, &this, tab, look);
+        let offers: Vec<Button> = offers
+            .into_iter()
+            .map(|(control, button)| scroll.keep(control, button, cx))
             .collect();
-        format!(
-            "Open the Starter library, which has {} for this",
-            names.join(", ")
-        )
+        crate::missing::missing_state(&id, message, offers, look)
     }
 
     /// Apply what the user did on a Guide's page, as the egui guide page does after drawing.
@@ -1183,9 +1103,6 @@ impl Shell {
                 );
             }
             Action::Retry => self.session.retry_failed(),
-            Action::Command(command, params) => {
-                self.run(command, &params);
-            }
             action => self.word_study_act(tab, action, cx),
         }
         cx.notify();

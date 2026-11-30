@@ -21,6 +21,7 @@ use obs_engine::Session;
 use obs_engine::launch::Launch;
 use serde_json::Value;
 
+pub mod about;
 pub mod catalogue;
 pub mod command_box;
 pub mod components;
@@ -32,12 +33,16 @@ pub mod footnotes;
 pub mod guide;
 pub mod home;
 pub mod icons;
+pub mod import;
 pub mod keyboard;
+pub mod library;
 pub mod menu_bar;
 pub mod menus;
+pub mod missing;
 pub mod notices;
 pub mod reading;
 pub mod references;
+pub mod resources;
 pub mod search;
 pub mod search_results;
 pub mod search_views;
@@ -202,6 +207,8 @@ pub struct Shell {
     contents: contents::ContentsPanes,
     /// The Word Info and Guide Tabs' pages (#390): what each Tab's page keeps between frames.
     pub(crate) tab_pages: std::collections::BTreeMap<obs_engine::TabId, guide::TabPage>,
+    /// The Library Tabs' lists and the Library's dialogs (#389).
+    pub(crate) library: library::LibraryUi,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -253,6 +260,7 @@ impl Shell {
             footnotes: Default::default(),
             contents: Default::default(),
             tab_pages: std::collections::BTreeMap::new(),
+            library: library::LibraryUi::default(),
         }
     }
 
@@ -323,6 +331,9 @@ impl Shell {
     pub(crate) fn poll_jobs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.windows.poll_queued = false;
         let _other_jobs = self.poll_jobs_now(cx);
+        // A Starter library Tab restored with the session needs the released list too (#389);
+        // here, not at restore, so it comes through the app's transport.
+        self.session.load_starter_manifest_for_open_tab();
         self.ask_job_frames(window, cx);
     }
 
@@ -357,12 +368,13 @@ impl Shell {
     }
 
     /// Jobs run whose results each frame picks up: searches and their snippet pages, Guides,
-    /// Imports, downloads.
+    /// Imports, downloads, Get Resources' catalog refresh (#389).
     pub(crate) fn jobs_busy(&self) -> bool {
         let s = &self.session;
         s.imports.is_running()
             || s.starter.download().is_some()
             || s.starter.is_checking()
+            || s.get_bibles.is_refreshing()
             || s.guides.is_busy()
             || s.bible_search_running()
             || s.search_preview_running()
@@ -521,6 +533,9 @@ impl Render for Shell {
         self.forget_closed_panes();
         #[cfg(feature = "test-support")]
         reading::observed::begin_frame();
+        if self.catalogue.is_none() {
+            self.library_frame(None, &look, window, cx);
+        }
         // What the pointer did in the panes (the reference preview, the right-click menu) is
         // taken before the overlays are built, so they show it in this frame.
         self.sync_panes(&look, cx);
@@ -574,6 +589,7 @@ impl Render for Shell {
             overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
         }
         overlays.extend(self.overlays(&look, window, cx));
+        overlays.extend(self.library_overlays(&look, window, cx));
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.notices_overlay(&look, window, cx));
@@ -593,6 +609,10 @@ impl Render for Shell {
             )
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
             .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
+            // A Resource file dropped on the window from the system joins the library (#389).
+            .on_drop(cx.listener(|s, paths: &gpui_kit::ExternalPaths, _, cx| {
+                s.files_dropped(paths.paths(), cx);
+            }))
             .flex()
             .flex_col()
             .bg(tokens::rgba(ch.shell))

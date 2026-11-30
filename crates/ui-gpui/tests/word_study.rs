@@ -865,10 +865,10 @@ fn the_chooser_goes_back_with_cancel_or_esc(cx: &mut TestAppContext) {
 // ---------------------------------------------------------------------------------------
 // The Word Study's empty states (#135): the egui `missing_resource_tests.rs` tests of the
 // Word Study, checking what each button opens in the engine (the Get Resources and Starter
-// library Tabs are #389's).
+// library Tabs and the Import… window are #389's; the state is `crate::missing`'s).
 
-const ADD_STARTER: &str = obs_ui_gpui::guide::ADD_STARTER;
-const IMPORT: &str = obs_ui_gpui::guide::IMPORT_FILE;
+const ADD_STARTER: &str = obs_ui_gpui::library::ADD_STARTER;
+const IMPORT: &str = obs_ui_gpui::missing::IMPORT_FILE;
 
 /// Where the element labelled `label` is under `section`'s header in Word Study `tab` (above
 /// the next section's).
@@ -957,9 +957,26 @@ fn expect_starter_library(
     run(cx, o, "tab.close", json!({ "tab": tab.0 }));
 }
 
+/// Click Import a file… under `section`, check it asked for a file (the Import… window, the
+/// engine's `PickImport`), and close that window (the egui `expect_import`).
+fn expect_import(
+    cx: &mut TestAppContext,
+    o: &Open,
+    study: TabId,
+    section: obs_engine::GuideSection,
+) {
+    let at = in_section(cx, o, study, section, IMPORT)
+        .unwrap_or_else(|| panic!("no {IMPORT:?} under {section:?}"));
+    click_at(cx, o, at, Modifiers::default());
+    let asked = |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.library_ui().pick_import);
+    assert!(asked(cx), "Import a file… did not ask for a file");
+    click_label(cx, o, "Cancel");
+    assert!(!asked(cx), "the Import… window stayed open");
+}
+
 /// Ports `missing_resource_tests.rs::every_word_study_section_empty_state_has_a_working_action`:
 /// with an empty Library, each section's empty state offers Get Resources at its filter, the
-/// Starter library and Import a file….
+/// Starter library and Import a file…, each doing what it says.
 #[gpui_kit::test]
 fn every_word_study_section_empty_state_has_a_working_action(cx: &mut TestAppContext) {
     use obs_engine::GuideSection::*;
@@ -1034,6 +1051,7 @@ fn every_word_study_section_empty_state_has_a_working_action(cx: &mut TestAppCon
     );
     for section in [LexiconEntries, TranslatedAs, Occurrences, Forms] {
         expect_starter_library(cx, &o, study, section);
+        expect_import(cx, &o, study, section);
     }
     close(cx, o);
 }
