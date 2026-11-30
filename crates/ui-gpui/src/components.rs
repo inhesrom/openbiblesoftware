@@ -53,6 +53,11 @@ fn control_frame<E: Styled + InteractiveElement>(e: E, look: &Look) -> E {
         .focus_visible(move |s| s.border(px(ring_width)).border_color(ring))
 }
 
+/// A button's frame, for a button with more than a text label (an icon and a label, #390).
+pub fn button_frame(b: Button, look: &Look) -> Button {
+    control_frame(b, look)
+}
+
 /// A button with a text label.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
     let label = label.into();

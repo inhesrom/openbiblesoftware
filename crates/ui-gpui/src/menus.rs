@@ -679,9 +679,9 @@ fn item_row(item: Item, host: &Host, look: &Look) -> Button {
     b.on_click(move |_, window, cx| host.run(command, &params, window, cx))
 }
 
-/// A disabled row says why: to a screen reader as its description, and on hover (the egui
-/// menu's `on_disabled_hover_text`).
-fn why_disabled(b: Button, note: String) -> Button {
+/// A disabled row (or Word Info's buttons) says why: to a screen reader as its description,
+/// and on hover (the egui menu's `on_disabled_hover_text`).
+pub(crate) fn why_disabled(b: Button, note: String) -> Button {
     let tip: SharedString = note.into();
     b.aria_description(tip.clone()).with_tip(tip)
 }

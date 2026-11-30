@@ -29,6 +29,7 @@ pub mod context_menu;
 pub mod find;
 pub mod floating;
 pub mod footnotes;
+pub mod guide;
 pub mod home;
 pub mod icons;
 pub mod keyboard;
@@ -46,6 +47,8 @@ pub mod tokens;
 pub mod toolbar;
 pub mod tour;
 pub mod word_info;
+pub mod word_info_tab;
+pub mod word_study;
 pub mod workspace;
 
 /// Window title until the product is named (the egui app's `APP_TITLE`).
@@ -197,6 +200,8 @@ pub struct Shell {
     footnotes: footnotes::Footnotes,
     /// Each Resource Tab's Contents pane, and the Contents they share (#176).
     contents: contents::ContentsPanes,
+    /// The Word Info and Guide Tabs' pages (#390): what each Tab's page keeps between frames.
+    pub(crate) tab_pages: std::collections::BTreeMap<obs_engine::TabId, guide::TabPage>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -247,6 +252,7 @@ impl Shell {
             jobs_polled_at: None,
             footnotes: Default::default(),
             contents: Default::default(),
+            tab_pages: std::collections::BTreeMap::new(),
         }
     }
 

@@ -904,6 +904,332 @@ mod rendering {
         );
     }
 
+    /// What is done to the Light window before a Word Info or Word Study surface (#390) is
+    /// captured; whether the jobs then run (false: they are held, for a loading state).
+    type StudySetup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>) -> bool;
+
+    /// A Word Info or Word Study surface: golden name, the window's size (the default when
+    /// `None`) and what is done first.
+    type StudySurface = (&'static str, Option<(f32, f32)>, StudySetup);
+
+    /// The Word Info and Word Study surfaces drawn (#390), beside the egui gallery's
+    /// `tab-word-info`, `front-page-word-info`, `tab-word-study` and the Word Study's pane
+    /// states: golden name, the window's size (the default when `None`) and what is done first.
+    const STUDY: [StudySurface; 8] = [
+        ("tab-word-info-light-2x", None, word_info_tab),
+        (
+            "front-page-word-info-light-2x",
+            Some((1000.0, 625.0)),
+            word_info_on_created,
+        ),
+        ("tab-word-study-light-2x", None, word_study_g26),
+        ("word-study-empty-light-2x", None, word_study_unkeyed),
+        ("word-study-loading-light-2x", None, word_study_held),
+        ("word-study-error-light-2x", None, word_study_failed),
+        ("word-study-chooser-loading-light-2x", None, chooser_held),
+        ("word-study-chooser-error-light-2x", None, chooser_failed),
+    ];
+
+    /// Genesis 1:1-3 in the KJV with Strong's numbers on its words (the egui front page's KJV).
+    fn kjv_tagged() -> obs_model::Resource {
+        use obs_engine::testing::bibles::{bible, v};
+        use obs_scripture::Book;
+        let verses = [
+            (
+                v(Book::Genesis, 1, 1),
+                "In the beginning God created the heaven and the earth.",
+            ),
+            (
+                v(Book::Genesis, 1, 2),
+                "And the earth was without form, and void; and darkness was upon the face of \
+                 the deep. And the Spirit of God moved upon the face of the waters.",
+            ),
+            (
+                v(Book::Genesis, 1, 3),
+                "And God said, Let there be light: and there was light.",
+            ),
+        ];
+        let tagged = [
+            ("beginning", "H7225"),
+            ("God", "H430"),
+            ("created", "H1254"),
+            ("heaven", "H8064"),
+        ];
+        bible("kjv-tagged", "KJV", &verses, None, &tagged)
+    }
+
+    /// The egui pane states' error detail.
+    const DETAIL: &str = "disk read error at block 7";
+
+    /// Guide sections that fail (the egui `pane_states_tests`' `FailingSections`).
+    #[derive(Debug)]
+    struct FailingSections;
+
+    impl obs_engine::SectionSource for FailingSections {
+        fn compute(
+            &self,
+            _: &obs_engine::Library,
+            _: &obs_model::Key,
+            _: obs_engine::GuideSection,
+            _: &obs_engine::JobContext,
+        ) -> Result<obs_engine::SectionData, String> {
+            Err(DETAIL.into())
+        }
+    }
+
+    /// The default layout (the ★ Bible, then the Library and Word Info), as a first launch
+    /// without Home.
+    fn default_layout(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// Focus the Tab of `kind`.
+    fn focus_kind(cx: &mut HeadlessAppContext, shell: &Entity<Shell>, kind: obs_engine::TabKind) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let tab = s
+                    .session()
+                    .workspace
+                    .tabs()
+                    .find(|t| t.kind == kind)
+                    .map(|t| t.id);
+                if let Some(tab) = tab {
+                    s.session_mut().workspace.focus(tab);
+                }
+                cx.notify();
+            })
+        });
+    }
+
+    /// Word Info in the default layout, with nothing shown yet.
+    fn word_info_tab(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        focus_kind(
+            cx,
+            shell,
+            obs_engine::TabKind::Tool(obs_engine::Tool::WordInfo),
+        );
+        true
+    }
+
+    /// Word Info on "created" in Genesis 1:1 beside the Bible, the pointer resting on it (the
+    /// egui front page's `word_info`).
+    fn word_info_on_created(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let library = s
+                    .session()
+                    .workspace
+                    .tabs()
+                    .find(|t| t.kind == obs_engine::TabKind::Library)
+                    .map(|t| t.id);
+                if let Some(l) = library {
+                    s.run("tab.close", &json!({ "tab": l.0 }));
+                }
+                cx.notify();
+            })
+        });
+        focus_kind(
+            cx,
+            shell,
+            obs_engine::TabKind::Tool(obs_engine::Tool::WordInfo),
+        );
+        let pane = cx.update(|cx| {
+            let s = shell.read(cx);
+            let kjv = s
+                .session()
+                .workspace
+                .tabs()
+                .find(|t| t.kind == obs_engine::TabKind::Resource("kjv-tagged".into()))
+                .map(|t| t.id)
+                .expect("the KJV");
+            s.pane(kjv).expect("the KJV's pane").clone()
+        });
+        for _ in 0..200 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            if !cx.update(|cx| pane.read(cx).view().has_pending()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let at = word_spot(cx, &pane, "created", 0);
+        let _ = cx.update_window(handle, |_, window, cx| window.pointer_move(at, cx));
+        // Past Word Info's dwell (the headless executor's clock).
+        for _ in 0..3 {
+            cx.advance_clock(obs_ui_gpui::word_info::HOVER_DWELL);
+            cx.run_until_parked();
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        true
+    }
+
+    /// A Word Study of G26 beside the default layout's Bible.
+    fn word_study_g26(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[(
+                "guide.word_study",
+                json!({ "strongs": "G26", "split": true }),
+            )],
+        );
+        true
+    }
+
+    /// A Word Study with no Strong's number yet, opened from the Library (no Link set).
+    fn word_study_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &mut s.session_mut().workspace;
+                let library = (ws.tabs())
+                    .find(|t| t.kind == obs_engine::TabKind::Library)
+                    .map(|t| t.id);
+                if let Some(l) = library {
+                    ws.user_focused(l);
+                }
+                let request = obs_engine::OpenRequest {
+                    panel: None,
+                    split: true,
+                };
+                let kind = obs_engine::TabKind::Guide(obs_engine::Guide::WordStudy);
+                let tab = ws.open(kind, "Word Study".into(), request);
+                ws.user_focused(tab);
+                cx.notify();
+            })
+        });
+        true
+    }
+
+    /// A Word Study of G26 whose header and sections are still computing.
+    fn word_study_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        word_study_g26(cx, handle, shell);
+        false
+    }
+
+    /// A Word Study of G26 whose sections failed.
+    fn word_study_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                s.session_mut()
+                    .guides
+                    .set_source(std::sync::Arc::new(FailingSections));
+            })
+        });
+        word_study_g26(cx, handle, shell)
+    }
+
+    /// The English-word chooser for "love", still looking it up.
+    fn chooser_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[(
+                "word_study.choose",
+                json!({ "words": "love", "split": true }),
+            )],
+        );
+        false
+    }
+
+    /// The English-word chooser for "love", whose lookup failed.
+    fn chooser_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        chooser_held(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.session_mut().fail_pending_word_studies(DETAIL);
+                cx.notify();
+            })
+        });
+        false
+    }
+
+    /// A fresh context and Light window (`window`'s size, else the default), motion reduced,
+    /// `setup` done; the jobs run (unless it holds them) and the Resource text laid out; one
+    /// capture.
+    fn shoot_study(window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-study");
+        // The ★ Bible is the KJV with Strong's numbers in Genesis 1 (the egui gallery's KJV; the
+        // Starter subset's KJV has none).
+        support::add_resource(&mut session, &lab, &kjv_tagged());
+        let mut order = vec!["kjv-tagged".to_string()];
+        order.extend(session.library.preferred_order());
+        session.library.set_preferred_order(order);
+        let (w, h) = window.unwrap_or((
+            obs_ui_gpui::tokens::WINDOW_WIDTH,
+            obs_ui_gpui::tokens::WINDOW_HEIGHT,
+        ));
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(px(w), px(h)),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        run_all(
+            &mut cx,
+            &shell,
+            &[
+                ("view.theme", json!({ "value": "light" })),
+                ("view.reduce_motion", json!({ "on": true })),
+            ],
+        );
+        let _ = frame(&mut cx, handle);
+        let run_jobs = setup(&mut cx, handle, &shell);
+        for _ in 0..300 {
+            if run_jobs {
+                cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            }
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// A fresh context and Light window, motion reduced, `setup` done, its frames settled; one
     /// capture.
     fn shoot_chrome(setup: Setup) -> RgbaImage {
@@ -1499,6 +1825,11 @@ mod rendering {
         // Footnotes, the jump flash, the Contents pane's states and a Resource Tab's (#383).
         for (name, setup) in EXTRAS {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // Word Info and the Word Study Guide (#390).
+        for (name, window, setup) in STUDY {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_study(window, setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
         // The reading pane (#380): Latin, Hebrew (right to left, with points and

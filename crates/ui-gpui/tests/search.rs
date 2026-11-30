@@ -139,7 +139,9 @@ fn frames(cx: &mut TestAppContext, h: &H, n: usize) {
     }
 }
 
-/// Run queued engine jobs (Inline mode) and draw until nothing is pending.
+/// Run queued engine jobs (Inline mode) and draw until nothing is pending: `h`'s window and
+/// every floating window, as a Search Tool's list collects its finished layouts only when its
+/// own window draws (the layout workers may finish after that window's last frame).
 fn settle(cx: &mut TestAppContext, h: &H) {
     for _ in 0..2000 {
         cx.update(|cx| {
@@ -148,6 +150,18 @@ fn settle(cx: &mut TestAppContext, h: &H) {
             })
         });
         frame(cx, h);
+        let floating: Vec<AnyWindowHandle> = cx.update(|cx| {
+            let s = h.shell.read(cx);
+            (s.floating_windows().into_iter())
+                .filter_map(|w| s.floating_window(w))
+                .filter(|w| *w != h.handle)
+                .collect()
+        });
+        for w in floating {
+            cx.update_window(w, |_, window, cx| window.frame(cx))
+                .unwrap();
+            cx.run_until_parked();
+        }
         let busy = cx.update(|cx| {
             let shell = h.shell.read(cx);
             let s = shell.session();
@@ -2098,5 +2112,32 @@ fn a_floated_search_tabs_fields_take_the_keyboard_in_its_window(cx: &mut TestApp
     click(cx, &h, QUERY_LABEL);
     assert_eq!(focused_label(cx, &h).as_deref(), Some(QUERY_LABEL));
     assert!(focused.get(), "the docked query box's caret never started");
+    close(cx, h);
+}
+
+/// Ports `search_tests.rs::word_info_search_this_word_searches_its_bible` (#59, #390): Word
+/// Info's Search this word searches the shown word's Bible (TAHOT) for its number: Genesis 1:1
+/// and 1:27, one highlight each (בָּרָא in 1:1, only the root of וַיִּבְרָא in 1:27).
+#[gpui_kit::test]
+fn word_info_search_this_word_searches_its_bible(cx: &mut TestAppContext) {
+    let h = harness(cx, "word-info", 3);
+    let mut part = obs_model::MorphemePart::new("H1254A".parse().unwrap());
+    part.lemma = Some("בָּרָא".into());
+    let mut word =
+        obs_engine::ShownWord::new("בָּרָ֣א", true, "Genesis 1:1 (TAHOT)".into(), &[part], |_| None)
+            .unwrap();
+    word.bible = Some("tahot".into());
+    cx.update(|cx| {
+        h.shell
+            .update(cx, |s, _| s.session_mut().word_info.pin(word))
+    });
+    run(cx, &h, "tool.word_info", json!({}));
+    settle(cx, &h);
+    click(cx, &h, "Search this word");
+    settle(cx, &h);
+    for text in ["2 verses · TAHOT 2", "Genesis 1:1", "Genesis 1:27"] {
+        assert_shows(cx, &h, text);
+    }
+    assert_eq!(tints().len(), 2, "{:?}", tints());
     close(cx, h);
 }
