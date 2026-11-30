@@ -139,7 +139,9 @@ fn frames(cx: &mut TestAppContext, h: &H, n: usize) {
     }
 }
 
-/// Run queued engine jobs (Inline mode) and draw until nothing is pending.
+/// Run queued engine jobs (Inline mode) and draw until nothing is pending: `h`'s window and
+/// every floating window, as a Search Tool's list collects its finished layouts only when its
+/// own window draws (the layout workers may finish after that window's last frame).
 fn settle(cx: &mut TestAppContext, h: &H) {
     for _ in 0..2000 {
         cx.update(|cx| {
@@ -148,6 +150,18 @@ fn settle(cx: &mut TestAppContext, h: &H) {
             })
         });
         frame(cx, h);
+        let floating: Vec<AnyWindowHandle> = cx.update(|cx| {
+            let s = h.shell.read(cx);
+            (s.floating_windows().into_iter())
+                .filter_map(|w| s.floating_window(w))
+                .filter(|w| *w != h.handle)
+                .collect()
+        });
+        for w in floating {
+            cx.update_window(w, |_, window, cx| window.frame(cx))
+                .unwrap();
+            cx.run_until_parked();
+        }
         let busy = cx.update(|cx| {
             let shell = h.shell.read(cx);
             let s = shell.session();
