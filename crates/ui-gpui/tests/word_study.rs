@@ -384,6 +384,8 @@ fn word_info_and_strongs_links_open_word_study(cx: &mut TestAppContext) {
     o.shell
         .update(cx, |s, _| s.session_mut().word_info.pin(word));
     run(cx, &o, "tool.word_info", json!({ "split": true }));
+    // The Lemma is laid out by the workers: nothing moves under the click.
+    settle(cx, &o);
     click_label(cx, &o, "Word Study of this word");
     let (study, kind) = o.shell.read_with(cx, |s, _| {
         let ws = &s.session().workspace;
