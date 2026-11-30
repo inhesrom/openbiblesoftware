@@ -8,7 +8,9 @@
 //! pane, scrolling by wheel, trackpad and keyboard at the Scroll speed (#293), keyboard
 //! scrolling and jumps easing unless motion is reduced (#225), the scroll bar, and one
 //! AccessKit paragraph node per laid block with its Tagged words and references as link
-//! children (#19). Marks and highlights come with #382.
+//! children (#19). Highlights, Note markers and Visual filters' matches are drawn with the
+//! text (#382, [`crate::marks`]), and the Tab's interlinear lines are laid out under its
+//! Tagged words (`ReadingView::set_interlinear`).
 //!
 //! Selection, copy, Find, the Tagged word under the pointer and the right-click (#381), as the
 //! egui pane's `handle_selection` and its overlays: a drag selects, a double-click selects a
@@ -34,7 +36,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString,
     Style, Window, accesskit, div, fill, font, point, px, relative, size,
 };
-use obs_engine::Session;
+use obs_engine::{NoteDisplay, Session};
 use obs_fonts::FaceId;
 use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
 use obs_model::SpanKind;
@@ -42,13 +44,15 @@ use obs_reading::reading_tokens::{motion, space};
 use obs_reading::selection::text_range_rects;
 use obs_reading::view::{MARGIN, TextAnchor};
 use obs_reading::{
-    DocPos, FrameStats, Granularity, ReadingDoc, ReadingView, SYNC_BUDGET, Selection, TonePalette,
-    range_rects, selection_rects,
+    DocPos, FrameStats, Granularity, Mark, ReadingDoc, ReadingView, SYNC_BUDGET, Selection,
+    TonePalette, range_rects, selection_rects,
 };
 use obs_scripture::Verse;
 
+use crate::filters::{FilterPainter, FilterSource};
 use crate::find::FindBar;
 use crate::footnotes::FootnoteHit;
+use crate::marks::{MarkLayer, NoteMarker};
 use crate::tokens::{mark, stroke};
 
 /// How far an arrow key scrolls at a Scroll speed of 1×, in points (the egui pane's
@@ -288,7 +292,29 @@ pub struct ReadingPane {
     clicked_footnote: Option<(FootnoteHit, bool)>,
     /// The Footnote marker the left button went down on: a click if it comes up on it.
     pressed_marker: Option<FootnoteHit>,
+    /// The Highlights and Notes it shows, oldest first (#382), as the Shell last gave them.
+    marks: Arc<Vec<Mark>>,
+    /// The Tab's Visual filters' matches (#211).
+    filters: FilterPainter,
+    /// What the last frame drew of the Marks and filters: its Note markers are hovered and
+    /// clicked.
+    mark_layer: MarkLayer,
+    /// The selection toolbar shows over this pane's selection: from a selection made until
+    /// the next press, right-click or Esc.
+    toolbar: bool,
+    /// The Note marker under the pointer (its preview shows).
+    hovered_note: Option<NoteMarker>,
+    /// The Note marker clicked since the Shell last asked, and whether Ctrl or Cmd was held.
+    clicked_note: Option<(String, bool)>,
 }
+
+/// What the pointer is on ([`ReadingPane::hover_state`]).
+type HoverState = (
+    Option<WordHit>,
+    Option<(usize, usize)>,
+    Option<MarkerKey>,
+    Option<String>,
+);
 
 /// A Footnote marker's place: its unit, its anchor in the unit, its note.
 type MarkerKey = (usize, usize, obs_model::UnitId);
@@ -334,6 +360,12 @@ impl ReadingPane {
             hovered_footnote: None,
             clicked_footnote: None,
             pressed_marker: None,
+            marks: Arc::new(Vec::new()),
+            filters: FilterPainter::default(),
+            mark_layer: MarkLayer::default(),
+            toolbar: false,
+            hovered_note: None,
+            clicked_note: None,
         }
     }
 
@@ -401,6 +433,88 @@ impl ReadingPane {
     /// What the flash is on, while it shows.
     pub fn flashing(&self) -> Option<&Flash> {
         self.flash.as_ref().map(|(f, _)| f)
+    }
+
+    /// Show `marks` (the Highlights and Notes in this Resource, oldest first) with the Tab's
+    /// Note display (#210): Hidden draws no Notes. The text leaves room for each Note marker
+    /// shown (#305).
+    pub fn set_marks(&mut self, marks: &Arc<Vec<Mark>>, display: NoteDisplay) {
+        let shown = match display {
+            NoteDisplay::Hidden if marks.iter().any(|m| m.kind.is_note()) => {
+                Arc::new(crate::marks::shown(marks, display))
+            }
+            _ => Arc::clone(marks),
+        };
+        self.view.set_note_ends(crate::marks::note_ends(&shown));
+        self.marks = shown;
+    }
+
+    /// The Page tone's palette it draws in.
+    pub fn palette(&self) -> TonePalette {
+        self.palette
+    }
+
+    /// The Marks it shows, oldest first.
+    pub fn marks(&self) -> &[Mark] {
+        &self.marks
+    }
+
+    /// Match the Tab's Visual filters with `wanted`'s source (none: no filters), when its key
+    /// differs from the one matched so far (#211).
+    pub fn set_filters(&mut self, wanted: Option<(u64, FilterSource)>) {
+        // The matches are for these filters in this document.
+        let doc_key = Arc::as_ptr(&self.view.doc) as usize as u64;
+        self.filters
+            .set(wanted.map(|(key, source)| (key ^ doc_key.rotate_left(17), source)));
+    }
+
+    /// The Visual filters' painter.
+    pub fn filters(&self) -> &FilterPainter {
+        &self.filters
+    }
+
+    /// What the last frame drew of the Marks and the Visual filters.
+    pub fn mark_layer(&self) -> &MarkLayer {
+        &self.mark_layer
+    }
+
+    /// Whether the selection toolbar shows over the selection.
+    pub fn toolbar(&self) -> bool {
+        self.toolbar
+            && self
+                .view
+                .selection
+                .is_some_and(|s| has_text(&self.view, &s))
+    }
+
+    /// Hide the selection toolbar (an action ran from it, or Esc).
+    pub fn hide_toolbar(&mut self) {
+        self.toolbar = false;
+    }
+
+    /// The Note marker under the pointer.
+    pub fn hovered_note(&self) -> Option<&NoteMarker> {
+        self.hovered_note.as_ref()
+    }
+
+    /// The Note marker clicked since this was last asked, and whether Ctrl or Cmd was held.
+    pub fn take_clicked_note(&mut self) -> Option<(String, bool)> {
+        self.clicked_note.take()
+    }
+
+    /// The selection's rectangles in window points, as the last frame drew them (the
+    /// selection toolbar sits above them).
+    pub fn selection_bounds(&self) -> Option<Bounds<Pixels>> {
+        let sel = self.view.selection.filter(|s| has_text(&self.view, s))?;
+        let [ox, oy] = self.view.text_origin;
+        let height = f32::from(self.bounds.size.height);
+        selection_rects(&self.view, &sel, height)
+            .into_iter()
+            .map(|[x0, y0, x1, y1]| Bounds {
+                origin: point(px(ox + x0), px(oy + y0)),
+                size: size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))),
+            })
+            .reduce(|a, b| a.union(&b))
     }
 
     /// The selection, if any.
@@ -482,13 +596,24 @@ impl ReadingPane {
 
     /// The Tagged word at window point `p`, when its block is laid out.
     fn word_at(&self, p: Point<Pixels>) -> Option<WordHit> {
+        self.word_or_cell_at(p).map(|(w, _)| w)
+    }
+
+    /// The Tagged word at window point `p`, on its text or on one of its interlinear lines
+    /// (#143: a line stands for its whole word), and whether it is on a line.
+    fn word_or_cell_at(&self, p: Point<Pixels>) -> Option<(WordHit, bool)> {
         let (x, y) = self.text_point(p);
         let (unit, pos) = self.view.hit_in_unit_at(x, y)?;
-        let UnitPos::Text(byte) = pos else {
-            return None;
+        let (byte, on_cell) = match pos {
+            UnitPos::Text(byte) => (byte, false),
+            UnitPos::Object {
+                anchor,
+                object: obs_layout::InlineObject::InterlinearCell { .. },
+            } => (anchor, true),
+            UnitPos::Object { .. } => return None,
         };
         let (range, _) = self.view.doc.tagged_word_at(unit, byte)?;
-        Some(WordHit { unit, range })
+        Some((WordHit { unit, range }, on_cell))
     }
 
     /// The left button went down on the text, the `count`th click in a row: one starts a
@@ -503,12 +628,13 @@ impl ReadingPane {
             self.pressed_marker = Some(m);
             return;
         }
+        self.toolbar = false;
         let Some(at) = self.pos_at(p) else {
             return;
         };
         if count >= 2 {
             self.pressed = None;
-            self.view.selection = Some(Selection {
+            let sel = Selection {
                 anchor: at,
                 head: at,
                 granularity: if count >= 3 {
@@ -516,7 +642,9 @@ impl ReadingPane {
                 } else {
                     Granularity::Word
                 },
-            });
+            };
+            self.view.selection = Some(sel);
+            self.made_selection();
             return;
         }
         self.pressed = Some((p, false));
@@ -584,9 +712,22 @@ impl ReadingPane {
         self.pressed.take().is_some()
     }
 
+    /// A selection was made: the selection toolbar shows, when it has text.
+    fn made_selection(&mut self) {
+        if self
+            .view
+            .selection
+            .is_some_and(|s| has_text(&self.view, &s))
+        {
+            self.toolbar = true;
+        }
+    }
+
     /// The left button came up at `p`, with Ctrl or Cmd held or not (`command`). A press that
-    /// never moved is a click: it clears the selection, and on a Tagged word it is that word's
-    /// click (Word Info pins it).
+    /// never moved is a click: it clears the selection; on a Note marker in the text it opens the
+    /// Note; on an interlinear line it opens its Tagged word's right-click menu, acting on the
+    /// whole word (#143, #142); on a Tagged word it is that word's click (Word Info pins it). A
+    /// drag let go makes a selection.
     pub fn release(&mut self, p: Point<Pixels>, command: bool) {
         self.drag_at = None;
         if let Some(m) = self.pressed_marker.take() {
@@ -601,9 +742,31 @@ impl ReadingPane {
         let Some((_, moved)) = self.pressed.take() else {
             return;
         };
-        if !moved {
+        if moved {
+            self.made_selection();
+            return;
+        }
+        // A marker beside a verse number (a Note made in another Resource) only previews, as
+        // in egui.
+        if let Some(note) = self.mark_layer.note_at(p).filter(|n| !n.at_verse_number) {
             self.view.selection = None;
-            self.clicked_word = self.word_at(p).map(|w| (w, command));
+            self.clicked_note = Some((note.id.clone(), command));
+            return;
+        }
+        match self.word_or_cell_at(p) {
+            Some((word, true)) => {
+                select_tagged_word_for_menu(&mut self.view, word.span());
+                self.menu_request = Some(MenuRequest {
+                    at: p,
+                    pointer_at: Some(word.span().0),
+                    word: Some(word),
+                    reference: None,
+                });
+            }
+            hit => {
+                self.view.selection = None;
+                self.clicked_word = hit.map(|(w, _)| (w, command));
+            }
         }
     }
 
@@ -619,6 +782,18 @@ impl ReadingPane {
         let (x, y) = self.text_point(p);
         self.hovered_reference = self.view.reference_at(x, y);
         self.hovered_footnote = self.marker_at(p).cloned();
+        self.hovered_note = self.mark_layer.note_at(p).cloned();
+    }
+
+    /// What the pointer is on: the Tagged word, the reference, the Footnote marker (#208) and
+    /// the Note marker (#382).
+    fn hover_state(&self) -> HoverState {
+        (
+            self.hovered_word.clone(),
+            self.hovered_reference,
+            self.hovered_footnote.as_ref().map(marker_key),
+            self.hovered_note.as_ref().map(|n| n.id.clone()),
+        )
     }
 
     /// The pointer left the pane.
@@ -627,6 +802,7 @@ impl ReadingPane {
         self.hovered_word = None;
         self.hovered_reference = None;
         self.hovered_footnote = None;
+        self.hovered_note = None;
     }
 
     /// A right-click at `p`: the menu acts on the selection under it, else on the word there
@@ -634,6 +810,7 @@ impl ReadingPane {
     /// pane, the position is the text nearest the pointer (`pos_at`), so a click below the
     /// text acts on its last Verse.
     pub fn context_click(&mut self, p: Point<Pixels>) {
+        self.toolbar = false;
         self.hover(p);
         let pointer_at = self.pos_at(p);
         if let Some(at) = pointer_at {
@@ -651,6 +828,7 @@ impl ReadingPane {
     /// selection; with neither, on the Verse at the top of the view, selected so it shows what
     /// the menu is for (the egui Shell's `reading_menu`).
     pub fn keyboard_menu(&mut self) {
+        self.toolbar = false;
         if let Some(p) = self.pointer
             && self.word_at(p).is_some()
         {
@@ -711,6 +889,11 @@ impl ReadingPane {
     /// The pane's bounds as last drawn, in window points.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    /// Whether the pane was drawn since the Shell last asked ([`Self::take_drawn`]).
+    pub(crate) fn drawn(&self) -> bool {
+        self.drawn
     }
 
     /// Whether the pane was drawn since this was last asked.
@@ -1006,10 +1189,11 @@ impl ReadingPane {
         Some(1.0)
     }
 
-    /// The jump flash, the Find matches, the selection and the hovered word's underline in the blocks laid
-    /// out in a viewport `height` tall, in window points; `origin` is the text's left edge
-    /// and the viewport top.
-    fn overlay(&self, [ox, oy]: [f32; 2], height: f32, flash: Option<f32>) -> Overlay {
+    /// The jump flash, the Highlights and Visual filters (into [`Self::mark_layer`]), the Find
+    /// matches, the selection and the hovered word's underline in the blocks laid out in a
+    /// viewport `height` tall, in window points; `origin` is the text's left edge and the
+    /// viewport top.
+    fn overlay(&mut self, [ox, oy]: [f32; 2], height: f32, flash: Option<f32>) -> Overlay {
         let to_window = |[x0, y0, x1, y1]: [f32; 4]| Bounds {
             origin: point(px(ox + x0), px(oy + y0)),
             size: size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))),
@@ -1024,6 +1208,8 @@ impl ReadingPane {
                 underline: hsla(p.underline),
                 flash: hsla(p.flash).opacity(flash.unwrap_or(0.0)),
             },
+            page: hsla(p.page),
+            note_marker: hsla(p.note_marker),
             ..Overlay::default()
         };
         if let (Some((on, _)), Some(_)) = (&self.flash, flash) {
@@ -1033,12 +1219,31 @@ impl ReadingPane {
                 .collect();
         }
         let text_size = self.view.settings().size;
+        // Highlights, Note markers and the Visual filters' matches (#382).
+        let filtered = self.filters.rects(&self.view, height);
+        let b = self.bounds;
+        self.mark_layer = crate::marks::layer(
+            &self.view,
+            &self.marks,
+            &filtered,
+            p,
+            crate::marks::Room {
+                origin: [ox, oy],
+                height,
+                pane_left: f32::from(b.origin.x),
+                track_left: f32::from(b.origin.x + b.size.width) - SCROLLBAR,
+            },
+        );
+        out.marks = self.mark_layer.clone();
+        out.grounds = out.marks.backgrounds.clone();
         if let Some(bar) = &self.find {
             for (k, rects) in found_rects(&self.view, bar, height) {
                 let current = bar.current == Some(k);
                 for r in rects {
-                    out.found
-                        .push((to_window(text_band(r, text_size)), current));
+                    let r = to_window(text_band(r, text_size));
+                    out.found.push((r, current));
+                    out.grounds
+                        .push((r, if current { p.search_hit } else { p.find_match }));
                 }
             }
         }
@@ -1047,6 +1252,8 @@ impl ReadingPane {
                 .into_iter()
                 .map(to_window)
                 .collect();
+            out.grounds
+                .extend(out.selection.iter().map(|r| (*r, p.selection)));
         }
         if let Some(w) = &self.hovered_word {
             // A hairline just above the line's bottom, as the egui pane draws it.
@@ -1227,6 +1434,24 @@ pub fn select_for_menu(view: &mut ReadingView, at: DocPos) {
     view.selection = has_text(view, &word).then_some(word);
 }
 
+/// The menu of an interlinear line acts on the selection when it covers the line's whole
+/// Tagged word `word`, else on that word's full range (which becomes the selection), as the
+/// egui pane's `select_tagged_word_for_menu`.
+fn select_tagged_word_for_menu(view: &mut ReadingView, word: (DocPos, DocPos)) {
+    if view.selection.is_some_and(|s| {
+        let (a, b) = s.range(&view.doc);
+        has_text(view, &s) && a <= word.0 && word.1 <= b
+    }) {
+        return;
+    }
+    let sel = Selection {
+        anchor: word.0,
+        head: word.1,
+        granularity: Granularity::Grapheme,
+    };
+    view.selection = has_text(view, &sel).then_some(sel);
+}
+
 /// Whether a selection covers any text other than white space (stopping at the first such
 /// character), as the egui pane's `has_text`.
 pub fn has_text(view: &ReadingView, sel: &Selection) -> bool {
@@ -1287,6 +1512,11 @@ impl Render for ReadingPane {
                     }
                     return;
                 }
+                // Esc puts the selection toolbar away; the key goes on to the Tab (#382).
+                if ks.key == "escape" && pane.toolbar {
+                    pane.toolbar = false;
+                    cx.notify();
+                }
                 if ks.key == "f10" && ks.modifiers.shift {
                     pane.keyboard_menu();
                     cx.stop_propagation();
@@ -1334,16 +1564,9 @@ impl Render for ReadingPane {
             // A change of what is hovered draws a frame (GPUI draws none for a hit-test
             // change): the Footnote marker's too, so its dwell starts in untagged text.
             .on_mouse_move(cx.listener(|pane, ev: &MouseMoveEvent, _, cx| {
-                let hovered = |p: &ReadingPane| {
-                    (
-                        p.hovered_word.clone(),
-                        p.hovered_reference,
-                        p.hovered_footnote.as_ref().map(marker_key),
-                    )
-                };
-                let before = hovered(pane);
+                let before = pane.hover_state();
                 pane.hover(ev.position);
-                if before != hovered(pane) {
+                if before != pane.hover_state() {
                     cx.notify();
                 }
             }))
@@ -1405,6 +1628,22 @@ pub(crate) struct Overlay {
     /// The jump flash's rectangles, in `colors.flash`.
     pub flash: Vec<Bounds<Pixels>>,
     pub colors: OverlayColors,
+    /// The Highlights, Note markers and Visual filters' matches (#382).
+    pub marks: MarkLayer,
+    /// Everything painted under the glyphs above the page, in paint order, with its colour:
+    /// a recoloured glyph must read on the last one under it.
+    pub grounds: Vec<(Bounds<Pixels>, obs_engine::Rgb)>,
+    /// The page and the Note markers' colour.
+    pub page: Hsla,
+    pub note_marker: Hsla,
+}
+
+/// What a text-colour Highlight does to the glyphs under it (#181): its rectangles, and what
+/// is painted under the glyphs, in window points.
+#[derive(Default)]
+pub(crate) struct GlyphColors {
+    pub recolour: Vec<(Bounds<Pixels>, obs_engine::Rgb)>,
+    pub grounds: Vec<(Bounds<Pixels>, obs_engine::Rgb)>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -1526,11 +1765,11 @@ impl Element for PaneElement {
                 // Find step, a drag past the edge): what it is on is hit-tested again each
                 // frame, as the egui pane does with `hover_pos`. The Shell read the hover
                 // before this pane was drawn: when it changes, another frame shows it.
-                let hovered = (pane.hovered_word.clone(), pane.hovered_reference);
+                let hovered = pane.hover_state();
                 if let Some(p) = pane.pointer {
                     pane.hover(p);
                 }
-                let hover_changed = hovered != (pane.hovered_word.clone(), pane.hovered_reference);
+                let hover_changed = hovered != pane.hover_state();
                 pane.last_frame = Some(frame.stats);
                 let blocks: Vec<DrawBlock> = frame
                     .blocks
@@ -1545,6 +1784,8 @@ impl Element for PaneElement {
                 let thumb = pane.thumb(height, width).map(|(r, _)| r);
                 let flash = pane.flash_strength(clock, cx);
                 let fading = flash.is_some() && !pane.reduce_motion;
+                // A Visual filter's matches still being found on its worker (#211) show in a
+                // later frame.
                 let animating = landed
                     || fading
                     || pane.view.is_gliding()
@@ -1552,7 +1793,8 @@ impl Element for PaneElement {
                     || finding
                     || find_changed
                     || drag_scrolled
-                    || hover_changed;
+                    || hover_changed
+                    || pane.filters.is_pending();
                 let origin = [
                     f32::from(bounds.origin.x) + left,
                     f32::from(bounds.origin.y),
@@ -1572,6 +1814,10 @@ impl Element for PaneElement {
             });
         let fonts = Arc::new(fonts);
         let palette = Arc::new(palette);
+        let colors = Arc::new(GlyphColors {
+            recolour: overlay.marks.recolour.clone(),
+            grounds: overlay.grounds.clone(),
+        });
         let mut out = PanePrepaint {
             placeholder_color: Some(hsla(palette.ink).opacity(0.06)),
             thumb_color: Some(hsla(palette.ink).opacity(0.25)),
@@ -1596,6 +1842,7 @@ impl Element for PaneElement {
                         doc: Arc::clone(&doc),
                         unit: block.unit,
                         unit_range: block.source.range.clone(),
+                        colors: Arc::clone(&colors),
                     }
                     .into_any_element();
                     el.prepaint_as_root(
@@ -1669,12 +1916,18 @@ impl Element for PaneElement {
                 underline: o.underline.clone(),
                 flash: o.flash.clone(),
                 flash_alpha: o.colors.flash.a,
+                marks: o.marks.clone(),
+                pane: bounds,
             });
             // The jump flash under everything else over the page, as the egui pane paints it.
             for r in &o.flash {
                 window.paint_quad(
                     fill(*r, o.colors.flash).corner_radii(px(crate::tokens::radius::XS)),
                 );
+            }
+            // Highlights' and Visual filters' backgrounds (#382), under the Find matches.
+            for (r, c) in &o.marks.backgrounds {
+                window.paint_quad(fill(*r, hsla(*c)).corner_radii(px(mark::RADIUS)));
             }
             // Find matches (#175) under the selection: the current one in the search-hit
             // colour with an outline, the others in the paler find-match colour.
@@ -1700,11 +1953,13 @@ impl Element for PaneElement {
             for el in &mut pp.paras {
                 el.paint(window, cx);
             }
-            for el in &mut pp.markers {
-                el.paint(window, cx);
-            }
             for r in &o.underline {
                 window.paint_quad(fill(*r, o.colors.underline));
+            }
+            paint_marks(&o.marks, o.page, o.note_marker, window);
+            // The Footnote markers' controls over the marks, as the egui pane draws them last.
+            for el in &mut pp.markers {
+                el.paint(window, cx);
             }
             if let (Some(thumb), Some(color)) = (pp.thumb, pp.thumb_color) {
                 window.paint_quad(fill(thumb, color).corner_radii(px(SCROLLBAR / 2.0)));
@@ -1726,6 +1981,8 @@ pub struct ParaElement {
     doc: Arc<ReadingDoc>,
     unit: usize,
     unit_range: Range<usize>,
+    /// What text-colour Highlights do to its glyphs.
+    colors: Arc<GlyphColors>,
 }
 
 pub struct ParaPrepaint {
@@ -1846,6 +2103,7 @@ impl Element for ParaElement {
             self.visible,
             &self.fonts,
             &self.palette,
+            Some(&self.colors),
             window,
         );
         #[cfg(feature = "test-support")]
@@ -1855,7 +2113,8 @@ impl Element for ParaElement {
             rtl: self.laid.rtl,
             links: self.links(),
             bounds,
-            glyphs: painted,
+            glyphs: painted.len(),
+            glyph_colors: painted,
         });
         let _ = painted;
     }
@@ -1894,18 +2153,21 @@ impl Element for ParaElement {
 }
 
 /// Paint `laid`'s glyphs with its top left at `origin`, the lines reaching into `visible`
-/// (top, bottom, in block points) only. Returns how many were painted.
+/// (top, bottom, in block points) only, each in its role's colour unless a text-colour
+/// Highlight in `colors` holds it (#181). Returns where each painted glyph is (just inside
+/// its start, a third of an em over its baseline) and its colour.
 fn paint_laid(
     laid: &LaidBlock,
     origin: Point<Pixels>,
     (top, bottom): (f32, f32),
     fonts: &ReadingFonts,
     palette: &TonePalette,
+    colors: Option<&GlyphColors>,
     window: &mut Window,
-) -> usize {
+) -> Vec<(Point<Pixels>, obs_engine::Rgb)> {
     let ox = f32::from(origin.x);
     let oy = f32::from(origin.y);
-    let mut painted = 0usize;
+    let mut painted = Vec::new();
     for (line, item, x, y, glyph) in laid.glyphs() {
         let size = item.style.size;
         // A line's ink can reach past its box (marks, descenders): a text size of slack.
@@ -1915,21 +2177,65 @@ fn paint_laid(
         let Some(font_id) = fonts.get(item.style.face) else {
             continue;
         };
-        let color = hsla(palette.color(item.style.role));
+        // Just inside the glyph's start, a third of an em over its baseline: inside the band
+        // a Highlight covers, on a line of text or of an interlinear line alike.
+        let at = point(px(ox + x + 1.0), px(oy + y - size * 0.3));
+        let rgb = match colors {
+            Some(c) if !c.recolour.is_empty() => {
+                crate::marks::glyph_color(palette, item.style.role, at, &c.recolour, &c.grounds)
+            }
+            _ => palette.color(item.style.role),
+        };
         if window
             .paint_glyph(
                 point(px(ox + x), px(oy + y)),
                 font_id,
                 GlyphId(glyph),
                 px(size),
-                color,
+                hsla(rgb),
             )
             .is_ok()
         {
-            painted += 1;
+            painted.push((at, rgb));
         }
     }
     painted
+}
+
+/// Over the glyphs: the Highlights' and Visual filters' underlines and boxes, the margin marks
+/// beside verse numbers, and the Note markers (a small card with two ruled lines in the page
+/// colour), as the egui pane draws them.
+fn paint_marks(layer: &MarkLayer, page: Hsla, note: Hsla, window: &mut Window) {
+    for (r, c) in &layer.underlines {
+        window.paint_quad(fill(*r, hsla(*c)));
+    }
+    for (r, c, w) in &layer.boxes {
+        window.paint_quad(gpui_kit::quad(
+            *r,
+            px(crate::tokens::radius::XS),
+            gpui_kit::transparent_black(),
+            px(*w),
+            hsla(*c),
+            gpui_kit::BorderStyle::Solid,
+        ));
+    }
+    for (r, c, round) in &layer.margins {
+        window.paint_quad(fill(*r, hsla(*c)).corner_radii(px(*round)));
+    }
+    for n in &layer.notes {
+        let r = n.bounds;
+        window.paint_quad(fill(r, note).corner_radii(px(mark::RADIUS)));
+        for f in mark::NOTE_RULES {
+            let y = r.origin.y + r.size.height * f;
+            window.paint_quad(fill(
+                Bounds {
+                    origin: point(r.origin.x + px(space::XXS), y - px(stroke::HAIR / 2.0)),
+                    size: size(r.size.width - px(2.0 * space::XXS), px(stroke::HAIR)),
+                },
+                page,
+            ));
+        }
+    }
 }
 
 /// Resource text outside a reading pane (a reference's preview): one paragraph laid out by our
@@ -2063,6 +2369,7 @@ impl Element for SnippetElement {
                 (0.0, self.height),
                 &self.fonts,
                 &self.palette,
+                None,
                 window,
             );
         });
@@ -2151,6 +2458,10 @@ pub mod observed {
         pub bounds: Bounds<Pixels>,
         /// Glyphs painted.
         pub glyphs: usize,
+        /// Where each glyph painted is (just inside its start, a third of an em over its
+        /// baseline), in window points, and its colour (#382: text-colour Highlights recolour
+        /// glyphs).
+        pub glyph_colors: Vec<(gpui_kit::Point<Pixels>, obs_engine::Rgb)>,
     }
 
     /// What a pane painted with its text (#381), in window points.
@@ -2164,6 +2475,10 @@ pub mod observed {
         /// The jump flash's rectangles, and its colour's alpha (it fades out).
         pub flash: Vec<Bounds<Pixels>>,
         pub flash_alpha: f32,
+        /// The Highlights, Note markers and Visual filters' matches (#382).
+        pub marks: crate::marks::MarkLayer,
+        /// The pane's bounds, in window points: which pane painted it.
+        pub pane: Bounds<Pixels>,
     }
 
     thread_local! {

@@ -58,12 +58,41 @@ pub mod stroke {
 
 /// The marks drawn over Resource text (the egui app's `tokens::mark`, the parts #381 uses).
 pub mod mark {
-    /// A Find match's band: this many ems tall round the line's middle.
+    /// A Find match's and a Highlight's band: this many ems tall round the line's middle.
     pub const BAND_EMS: f32 = 1.4;
-    /// How far an underline sits above its line's bottom at the least, in points.
+    /// How far an underline sits above its line's bottom at the least, in points; and the
+    /// thinnest a Highlight's line or box gets.
     pub const LINE_MIN: f32 = 1.5;
+    /// A Background Highlight's corners, and a Note marker's (#382).
+    pub const RADIUS: f32 = 1.5;
+    /// Words this close (ems) on one line share one underline or box.
+    pub const JOIN_EMS: f32 = 0.6;
+    /// An Underline Highlight: how far above the band's bottom, and how thick.
+    pub const UNDERLINE_DROP_EMS: f32 = 0.1;
+    pub const UNDERLINE_EMS: f32 = 0.09;
+    /// A Box Highlight's line.
+    pub const BOX_EMS: f32 = 0.08;
+    /// The gap between margin marks beside a verse number, and its floor in points.
+    pub const GAP_EMS: f32 = 0.12;
+    pub const GAP_MIN: f32 = 2.0;
+    /// A margin mark's width, and its floor in points.
+    pub const MARGIN_EMS: f32 = 0.16;
+    pub const MARGIN_MIN: f32 = 2.5;
+    /// A Note marker: a small card raised like a superscript.
+    pub const NOTE_WIDTH_EMS: f32 = 0.42;
+    pub const NOTE_HEIGHT_EMS: f32 = 0.48;
+    /// Its two ruled lines, as fractions of its height.
+    pub const NOTE_RULES: [f32; 2] = [0.38, 0.66];
     /// How far round a marker the pointer still hovers it.
     pub const HIT_SLOP: f32 = 3.0;
+    /// A Highlight's sample in the chrome (an underline swatch's padding), in points.
+    pub const SAMPLE_PAD: (f32, f32) = (3.0, 1.0);
+    /// A Highlight style's swatch (the selection toolbar, the Filters menu), in fractions of
+    /// its height: a Box's inset, an Underline's height above the bottom, a Text colour's
+    /// letter.
+    pub const SWATCH_INSET: f32 = 0.22;
+    pub const SWATCH_UNDERLINE: f32 = 0.28;
+    pub const SWATCH_LETTER: f32 = 0.7;
 }
 
 /// Opacity factors for washes and tints.

@@ -255,6 +255,281 @@ mod rendering {
         ),
     ];
 
+    /// The Highlights, Visual filters and interlinear surfaces of #382, beside the egui
+    /// gallery's frames of the same names.
+    const ANNOTATION_SURFACES: [Surface; 8] = [
+        (
+            "selection-toolbar-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            selection_toolbar,
+        ),
+        (
+            "a-highlight-over-several-lines-light-2x",
+            &[("bsb", "Gen 1:1")],
+            highlight_verse_2,
+        ),
+        (
+            "a-note-marker-before-the-next-verse-number-light-2x",
+            &[("bsb", "Gen 1:1")],
+            note_on_verse_2,
+        ),
+        (
+            "workspace-margin-marks-light-2x",
+            &[("kjv-strongs", "Gen 1:1"), ("bsb", "Gen 1:1")],
+            margin_mark_in_bsb,
+        ),
+        (
+            "filters-menu-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            open_filters_menu,
+        ),
+        (
+            "reading-visual-filters-light-2x",
+            &[("tagnt-grace", "Lk 1:30")],
+            divine_names_filter,
+        ),
+        (
+            "tab-resource-interlinear-light-2x",
+            &[("tagnt-grace", "Lk 1:30")],
+            interlinear_on,
+        ),
+        (
+            "interlinear-lines-menu-light-2x",
+            &[("tagnt-grace", "Lk 1:30")],
+            open_interlinear_lines_menu,
+        ),
+    ];
+
+    /// The Tab whose pane is `pane`.
+    fn tab_of(
+        cx: &mut HeadlessAppContext,
+        shell: &Entity<Shell>,
+        pane: &Entity<ReadingPane>,
+    ) -> obs_engine::TabId {
+        cx.update(|cx| {
+            let s = shell.read(cx);
+            s.session()
+                .workspace
+                .tabs()
+                .map(|t| t.id)
+                .find(|t| s.pane(*t) == Some(pane))
+                .expect("the pane's Tab")
+        })
+    }
+
+    /// Frames until every pane's layouts and Visual filters have settled, then one more (#382).
+    fn settle_marked_panes(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        frames_until(cx, handle, |cx| {
+            cx.update(|cx| {
+                panes.iter().all(|p| {
+                    let p = p.read(cx);
+                    !p.view().has_pending() && !p.filters().is_pending()
+                })
+            })
+        });
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// The `count`th click in a row at `at`, then the pointer away (no hover shows).
+    fn click_at(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        at: Point<Pixels>,
+        count: usize,
+    ) {
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(at, cx);
+            for n in 1..=count {
+                let modifiers = Modifiers::default();
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers,
+                        click_count: n,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: at,
+                        modifiers,
+                        click_count: n,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+            }
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Click the element labelled `label`, then move the pointer away.
+    fn click_label(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, label: &str) {
+        let at = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.label() == Some(label))
+                    .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                    .bounds()
+                    .center()
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        click_at(cx, handle, at, 1);
+    }
+
+    /// The BSB's Genesis 1:2 as command params.
+    fn bsb_verse_2(cx: &mut HeadlessAppContext, pane: &Entity<ReadingPane>) -> serde_json::Value {
+        cx.update(|cx| {
+            let doc = &pane.read(cx).view().doc;
+            let verse = obs_scripture::Verse::new(obs_scripture::Book::Genesis, 1, 2);
+            let (unit, byte) = doc.verse_position(verse).unwrap();
+            let range = doc.verse_range_at(unit, byte).unwrap();
+            json!({
+                "resource": doc.manifest.resource_id,
+                "start_unit": doc.units[unit].id.as_str(),
+                "start": range.start,
+                "end": range.end,
+                "revision": doc.manifest.content_hash,
+            })
+        })
+    }
+
+    /// "beginning" in Genesis 1:1 double-clicked: the selection toolbar over it (the egui
+    /// gallery's `selection_toolbar`).
+    fn selection_toolbar(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        _: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let at = word_spot(cx, &panes[0], "beginning", 0);
+        click_at(cx, handle, at, 2);
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// The BSB's Genesis 1:2, over several lines, highlighted in the palette's first style.
+    fn highlight_verse_2(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let mut params = bsb_verse_2(cx, &panes[0]);
+        params["style"] = json!("yellow");
+        run_all(cx, shell, &[("annotation.highlight", params)]);
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// A Note on the BSB's Genesis 1:2: its marker before the 3.
+    fn note_on_verse_2(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let mut params = bsb_verse_2(cx, &panes[0]);
+        params["body"] = json!("The Spirit hovering.");
+        run_all(cx, shell, &[("annotation.note", params)]);
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// "God created" of the KJV's Genesis 1:1 highlighted: the BSB beside it shows a margin
+    /// mark at its 1 (#63).
+    fn margin_mark_in_bsb(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let params = cx.update(|cx| {
+            let doc = &panes[0].read(cx).view().doc;
+            let text = &doc.units[0].text;
+            let at = text.find("God created").unwrap();
+            json!({
+                "resource": doc.manifest.resource_id,
+                "start_unit": doc.units[0].id.as_str(),
+                "start": at,
+                "end": at + "God created".len(),
+                "style": "green",
+            })
+        });
+        run_all(cx, shell, &[("annotation.highlight", params)]);
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// The KJV header's Filters menu (the egui gallery's `filters-menu`).
+    fn open_filters_menu(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        _: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        click_label(cx, handle, obs_ui_gpui::filters::FILTERS_IN_TAB);
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// The built-in Divine names filter on in TAGNT at Luke 1:30: θεῷ and θεοῦ (G2316) boxed.
+    fn divine_names_filter(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let tab = tab_of(cx, shell, &panes[0]);
+        run_all(
+            cx,
+            shell,
+            &[(
+                "tab.visual_filter",
+                json!({ "tab": tab.0, "id": "divine-names", "on": true }),
+            )],
+        );
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// TAGNT at Luke 1:30 with its interlinear lines (the egui gallery's Resource Tab).
+    fn interlinear_on(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let tab = tab_of(cx, shell, &panes[0]);
+        run_all(
+            cx,
+            shell,
+            &[("tab.interlinear", json!({ "tab": tab.0, "on": true }))],
+        );
+        settle_marked_panes(cx, handle, panes);
+    }
+
+    /// The interlinear lines menu beside the Interlinear toggle (the egui gallery's
+    /// `interlinear-lines-menu`).
+    fn open_interlinear_lines_menu(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        interlinear_on(cx, handle, shell, panes);
+        click_label(cx, handle, "Choose the interlinear lines");
+        settle_marked_panes(cx, handle, panes);
+    }
+
     /// Where the `nth` (from 0) `word` of `pane`'s text is drawn: the middle of its first
     /// cluster, in window points.
     fn word_spot(
@@ -2254,8 +2529,9 @@ mod rendering {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_floating(shot)).collect();
             check_surface(name, &shots, &mut failures);
         }
-        // Selection and its menu, Find and the reference preview (#381).
-        for (name, panels, after) in SURFACES {
+        // Selection and its menu, Find and the reference preview (#381); Highlights, the
+        // selection toolbar, Visual filters and interlinear lines (#382).
+        for (name, panels, after) in SURFACES.into_iter().chain(ANNOTATION_SURFACES) {
             let shots: Vec<RgbaImage> =
                 (0..3).map(|_| shoot_surface(panels, Some(after))).collect();
             let first = &shots[0];

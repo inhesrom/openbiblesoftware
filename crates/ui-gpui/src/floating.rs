@@ -1393,7 +1393,8 @@ impl Shell {
     }
 
     /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
-    /// menu, reference preview and Footnote popover of one of its Tabs.
+    /// menu, reference preview, Footnote popover, selection toolbar and Note preview of one of
+    /// its Tabs.
     fn floating_overlays(
         &mut self,
         id: WindowId,
@@ -1420,6 +1421,8 @@ impl Shell {
         {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
+        // The selection toolbar and the Note preview of its Tabs (#382).
+        out.extend(self.annotation_overlays(Some(id), look, cx));
         out.extend(self.plus_menu_overlay(Some(id), look, cx));
         out
     }

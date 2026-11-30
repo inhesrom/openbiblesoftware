@@ -22,11 +22,13 @@ use obs_engine::launch::Launch;
 use serde_json::Value;
 
 pub mod about;
+pub mod annotate;
 pub mod catalogue;
 pub mod command_box;
 pub mod components;
 pub mod contents;
 pub mod context_menu;
+pub mod filters;
 pub mod find;
 pub mod floating;
 pub mod footnotes;
@@ -34,8 +36,10 @@ pub mod guide;
 pub mod home;
 pub mod icons;
 pub mod import;
+pub mod interlinear;
 pub mod keyboard;
 pub mod library;
+pub mod marks;
 pub mod menu_bar;
 pub mod menus;
 pub mod missing;
@@ -209,6 +213,10 @@ pub struct Shell {
     pub(crate) tab_pages: std::collections::BTreeMap<obs_engine::TabId, guide::TabPage>,
     /// The Library Tabs' lists and the Library's dialogs (#389).
     pub(crate) library: library::LibraryUi,
+    /// The Highlights and Notes shown in text, and the Highlight styles (#382).
+    pub(crate) marks: annotate::MarkCache,
+    /// The Lexicons interlinear lines are looked up in (#143).
+    pub(crate) interlinear: interlinear::InterlinearDocs,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -261,6 +269,8 @@ impl Shell {
             contents: Default::default(),
             tab_pages: std::collections::BTreeMap::new(),
             library: library::LibraryUi::default(),
+            marks: annotate::MarkCache::default(),
+            interlinear: interlinear::InterlinearDocs::default(),
         }
     }
 
@@ -590,6 +600,8 @@ impl Render for Shell {
         }
         overlays.extend(self.overlays(&look, window, cx));
         overlays.extend(self.library_overlays(&look, window, cx));
+        // The selection toolbar and the Note preview (#382).
+        overlays.extend(self.annotation_overlays(None, &look, cx));
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.notices_overlay(&look, window, cx));

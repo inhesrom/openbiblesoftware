@@ -16,7 +16,9 @@ obs-reading.workspace = true
 obs-layout.workspace = true
 obs-model.workspace = true
 obs-scripture.workspace = true
-# The clock Get Resources says "3 hours ago" by (`obs_store::clock`, fixed in tests).
+# The clock Get Resources says "3 hours ago" by (`obs_store::clock`, fixed in tests); Visual
+# filters' (#211) `lemma:` transliterations through a Lexicon's own index, and the built-in
+# Highlight styles, as the egui app reads them.
 obs-store.workspace = true
 # Find in Resource (#381): the Search normalizer's Finder, as the egui Find bar uses.
 obs-search.workspace = true

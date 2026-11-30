@@ -8,6 +8,7 @@
 
 #![allow(dead_code)] // Each test binary uses part of it.
 
+pub mod marks;
 pub mod pane;
 
 use std::path::{Path, PathBuf};

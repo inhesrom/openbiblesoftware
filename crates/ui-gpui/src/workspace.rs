@@ -424,7 +424,11 @@ pub fn tab_content(
                     .id(("tab-content", tab.0))
                     .flex_1()
                     .min_h(px(0.0))
-                    .child(pane.clone())
+                    .flex()
+                    .flex_col()
+                    // The interlinear lines' hint over the text (#243).
+                    .children(crate::interlinear::hint(shell, this, tab, look, cx))
+                    .child(div().flex_1().min_h(px(0.0)).child(pane.clone()))
                     .children(word_study)
                     .into_any_element();
             }
@@ -815,6 +819,10 @@ pub enum HeaderMenu {
     Parallel,
     /// ⋯: Close Tab, Reopen closed Tab.
     More,
+    /// A Resource Tab's Visual filters (#211), under its Filters button.
+    Filters,
+    /// A Bible Tab's interlinear lines (#143), under its ⏷ button.
+    InterlinearLines,
 }
 
 /// `key` (an engine key, "Shift+Enter") as people read it on this computer: "⇧Return" on
@@ -916,7 +924,7 @@ pub fn shortcut_matches_on(shortcut: &str, keystroke: &gpui_kit::Keystroke, mac:
 
 /// One engine Tab in the dock: its header strip and its content.
 pub struct TabView {
-    shell: WeakEntity<Shell>,
+    pub(crate) shell: WeakEntity<Shell>,
     pub tab: TabId,
     focus: FocusHandle,
     /// The header's reference or Key box.
@@ -927,17 +935,20 @@ pub struct TabView {
     /// and Down move it between them.
     menu_items: Vec<FocusHandle>,
     /// How many items the open menu has.
-    menu_len: usize,
+    pub(crate) menu_len: usize,
     /// What opened the open menu: the keyboard goes back to it when the menu closes.
     menu_opener: Option<FocusHandle>,
     /// The menu whose opener the pointer went down on: that press toggles the menu, so the
     /// menu's click-away does not close it first.
-    pressed_opener: Option<HeaderMenu>,
+    pub(crate) pressed_opener: Option<HeaderMenu>,
     /// The link chip, the Parallel resources dropdown and ⋯: the controls that open the
     /// header menus.
     chip: FocusHandle,
     parallel_button: FocusHandle,
     more_button: FocusHandle,
+    /// A Resource Tab's Filters button and a Bible Tab's interlinear lines button (#382).
+    pub(crate) filters_opener: FocusHandle,
+    pub(crate) lines_opener: FocusHandle,
     /// The Tab's tab in its Panel's tab bar: where the keyboard goes when it is sent to the
     /// Tab (Ctrl+1…9, the Tab switcher, F6, #215).
     pub tab_button: FocusHandle,
@@ -989,6 +1000,8 @@ impl TabView {
             chip: cx.focus_handle(),
             parallel_button: cx.focus_handle(),
             more_button: cx.focus_handle(),
+            filters_opener: cx.focus_handle(),
+            lines_opener: cx.focus_handle(),
             tab_button: cx.focus_handle(),
             find_field: None,
         }
@@ -1032,7 +1045,7 @@ impl TabView {
     }
 
     /// Close the open menu. If the keyboard was in it, it goes back to what opened it.
-    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         let opener = self.menu_opener.take();
         let in_menu = self.menu_items.iter().any(|f| f.is_focused(window));
@@ -1043,7 +1056,7 @@ impl TabView {
     }
 
     /// The focus handle of the open menu's item `i`.
-    fn menu_item(&mut self, i: usize, cx: &mut Context<Self>) -> FocusHandle {
+    pub(crate) fn menu_item(&mut self, i: usize, cx: &mut Context<Self>) -> FocusHandle {
         while self.menu_items.len() <= i {
             self.menu_items.push(cx.focus_handle());
         }
@@ -1084,7 +1097,7 @@ impl TabView {
 
     /// The menu `menu` (its opener `opener`) as an element: it takes the keyboard's Esc, Up
     /// and Down, and closes on a press outside it.
-    fn menu_frame(&self, menu: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn menu_frame(&self, menu: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         menu.on_key_down(cx.listener(Self::menu_key_down))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 this.menu_clicked_away(window, cx);
@@ -1317,9 +1330,9 @@ impl TabView {
     }
 
     /// A key in the Tab: its Find shortcut (`tab.find`, Ctrl+F unless rebound) opens the Find
-    /// bar through the engine; Esc closes the Find bar while no field has the keyboard (the
-    /// pane or the Tab itself has it) and unpins Word Info (`word_info.unpin`), as in the egui
-    /// app.
+    /// bar through the engine; Esc puts the selection toolbar away, closes the Find bar while
+    /// no field has the keyboard (the pane or the Tab itself has it) and unpins Word Info
+    /// (`word_info.unpin`), as in the egui app.
     fn tab_key(
         &mut self,
         ev: &gpui_kit::KeyDownEvent,
@@ -1345,6 +1358,16 @@ impl TabView {
         // A Word Study's chooser goes back to the number shown before (#390).
         let stop_choosing = crate::word_study::can_stop_choosing(session, self.tab);
         let pane = shell.read(cx).pane(self.tab).cloned();
+        // Esc puts the selection toolbar away wherever in the Tab the keyboard is, as egui's
+        // does (#382); the key goes on.
+        if let Some(p) = &pane {
+            p.update(cx, |p, cx| {
+                if p.toolbar() {
+                    p.hide_toolbar();
+                    cx.notify();
+                }
+            });
+        }
         let find_open = pane.as_ref().is_some_and(|p| {
             let p = p.read(cx);
             p.find().is_some()
@@ -1504,7 +1527,11 @@ impl TabView {
                     .text_size(px(look.pt(text::SMALL)))
                     .child(SharedString::from(title.clone())),
             )
+            // In egui's order on screen (its right-to-left `resource_controls`): the parallel
+            // resources, a Bible Tab's Interlinear controls, a Resource Tab's Filters (#382).
             .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
+            .children(self.interlinear_controls(look, cx))
+            .children(self.filters_button(look, cx))
             .child(
                 components::button(("aa", tab.0), "Aa", look)
                     .accessibility_label(format!("Text size and layout for {title}")),
@@ -1577,7 +1604,7 @@ impl TabView {
     }
 
     /// Run command `id` on this Tab as the focused one, as the egui header's controls do.
-    fn run_focused(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
+    pub(crate) fn run_focused(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
         let shell = self.shell.clone();
         let tab = self.tab;
         cx.defer(move |cx| {
@@ -1599,6 +1626,8 @@ impl TabView {
         let tab = self.tab;
         let top = px(look.pt(size::CONTROL) + look.pt(space::M));
         let m = match menu {
+            // Drawn under their buttons, in the header (`crate::filters`, `crate::interlinear`).
+            HeaderMenu::Filters | HeaderMenu::InterlinearLines => return None,
             HeaderMenu::More => self.more_menu(look, cx),
             HeaderMenu::Link | HeaderMenu::TabLink | HeaderMenu::Window => {
                 let ws = &shell.read(cx).session().workspace;
@@ -2451,6 +2480,8 @@ impl Shell {
                         }
                         // Its About Tabs read the new revision (#389).
                         self.forget_about(&id, cx);
+                        // Its Marks, and the interlinear lines that look words up in it (#382).
+                        self.resource_replaced(&id, cx);
                     }
                     Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
@@ -2746,6 +2777,8 @@ impl Shell {
     /// - a Lexicon or Dictionary the user scrolled records the entry at its top, and its Link
     ///   set follows (`Workspace::user_scrolled_entry`).
     pub(crate) fn sync_panes(&mut self, look: &Look, cx: &mut Context<Self>) {
+        // The Marks, Visual filters and interlinear lines each pane draws (#382).
+        self.sync_reading_extras(cx);
         let palette = reading::palette_for(&self.session, look);
         let reduce = cx.reduce_motion();
         let mut reports = Vec::new();
@@ -2834,6 +2867,7 @@ impl Shell {
             }
         }
         self.preview_reference(previewing);
+        self.note_markers_clicked(cx);
     }
 
     /// The preview of the reference under the pointer: read once per reference hovered, and
@@ -2945,6 +2979,24 @@ impl Shell {
         window.focus(&focus, cx);
         cx.notify();
         Ok(pane)
+    }
+
+    /// The Tabs the docks' tab groups show now (each group's active one), the floating
+    /// windows' too (#388); `None` without a dock.
+    pub(crate) fn dock_shown_tabs(&self, cx: &App) -> Option<HashSet<TabId>> {
+        let tree = self.dock.as_ref()?.read(cx).layout(DockPlacement::Center)?;
+        let mut shown = HashSet::new();
+        active_tabs(tree.root(), &self.map, &mut shown);
+        for id in self.floating_windows() {
+            let (Some(dock), Some(map)) = (self.floating_dock(id), self.floating_dock_map(id))
+            else {
+                continue;
+            };
+            if let Some(tree) = dock.read(cx).layout(DockPlacement::Center) {
+                active_tabs(tree.root(), map, &mut shown);
+            }
+        }
+        Some(shown)
     }
 
     /// Show a Tab in its group.
@@ -3459,6 +3511,13 @@ pub(crate) fn insert_view(
             .and_then(|t| t.find_panel_node(id))
     {
         map.groups.entry(node).or_insert(panel);
+    }
+}
+
+/// The Tab each tab group below `root` shows now (its active one), added to `shown`.
+fn active_tabs(root: &PaneNode, map: &DockMap, shown: &mut HashSet<TabId>) {
+    for (_, panels, active) in groups_below(root) {
+        shown.extend(panels.get(active).and_then(|p| map.tabs.get(p)).copied());
     }
 }
 

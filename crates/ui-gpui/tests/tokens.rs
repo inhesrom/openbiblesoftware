@@ -226,6 +226,48 @@ fn measurements_equal_the_egui_ones() {
         ("mark::LINE_MIN", g::mark::LINE_MIN, e::mark::LINE_MIN),
         ("mark::HIT_SLOP", g::mark::HIT_SLOP, e::mark::HIT_SLOP),
         ("share::SIDE_PANE", g::share::SIDE_PANE, e::share::SIDE_PANE),
+        ("mark::RADIUS", g::mark::RADIUS, e::mark::RADIUS),
+        ("mark::JOIN_EMS", g::mark::JOIN_EMS, e::mark::JOIN_EMS),
+        (
+            "mark::UNDERLINE_DROP_EMS",
+            g::mark::UNDERLINE_DROP_EMS,
+            e::mark::UNDERLINE_DROP_EMS,
+        ),
+        (
+            "mark::UNDERLINE_EMS",
+            g::mark::UNDERLINE_EMS,
+            e::mark::UNDERLINE_EMS,
+        ),
+        ("mark::BOX_EMS", g::mark::BOX_EMS, e::mark::BOX_EMS),
+        ("mark::GAP_EMS", g::mark::GAP_EMS, e::mark::GAP_EMS),
+        ("mark::GAP_MIN", g::mark::GAP_MIN, e::mark::GAP_MIN),
+        ("mark::MARGIN_EMS", g::mark::MARGIN_EMS, e::mark::MARGIN_EMS),
+        ("mark::MARGIN_MIN", g::mark::MARGIN_MIN, e::mark::MARGIN_MIN),
+        (
+            "mark::NOTE_WIDTH_EMS",
+            g::mark::NOTE_WIDTH_EMS,
+            e::mark::NOTE_WIDTH_EMS,
+        ),
+        (
+            "mark::NOTE_HEIGHT_EMS",
+            g::mark::NOTE_HEIGHT_EMS,
+            e::mark::NOTE_HEIGHT_EMS,
+        ),
+        (
+            "mark::SWATCH_INSET",
+            g::mark::SWATCH_INSET,
+            e::mark::SWATCH_INSET,
+        ),
+        (
+            "mark::SWATCH_UNDERLINE",
+            g::mark::SWATCH_UNDERLINE,
+            e::mark::SWATCH_UNDERLINE,
+        ),
+        (
+            "mark::SWATCH_LETTER",
+            g::mark::SWATCH_LETTER,
+            e::mark::SWATCH_LETTER,
+        ),
     ];
     for (name, ours, theirs) in pairs {
         assert_eq!(ours, theirs, "{name}");
@@ -234,6 +276,12 @@ fn measurements_equal_the_egui_ones() {
     assert_eq!(
         g::chart::ANALYSIS_COLUMNS_LEAST,
         e::chart::ANALYSIS_COLUMNS_LEAST
+    );
+    assert_eq!(g::mark::NOTE_RULES, e::mark::NOTE_RULES, "mark::NOTE_RULES");
+    assert_eq!(
+        g::mark::SAMPLE_PAD,
+        (e::mark::SAMPLE_PAD.x, e::mark::SAMPLE_PAD.y),
+        "mark::SAMPLE_PAD"
     );
 }
 
