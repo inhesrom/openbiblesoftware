@@ -1393,7 +1393,7 @@ impl Shell {
     }
 
     /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
-    /// menu and reference preview of one of its Tabs.
+    /// menu, reference preview and Footnote popover of one of its Tabs.
     fn floating_overlays(
         &mut self,
         id: WindowId,
@@ -1403,6 +1403,9 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
         let here = |s: &Self, tab: TabId| s.window_showing(tab) == Some(id);
+        if (self.footnotes.shown()).is_some_and(|(tab, _)| here(self, tab)) {
+            out.extend(self.footnote_popover(look, window, cx));
+        }
         if self
             .reference_preview
             .as_ref()
@@ -1595,6 +1598,8 @@ impl Render for FloatingView {
         let dock = self.dock.clone();
         let overlays = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
+            s.footnotes_frame(Some(id), window, cx);
+            s.contents_frame(Some(id), window, cx);
             s.floating_jobs(window, cx);
             s.floating_overlays(id, &look, window, cx)
         });
@@ -1607,7 +1612,7 @@ impl Render for FloatingView {
             .relative()
             .size_full()
             .capture_key_down(move |ev, window, cx| {
-                let _ = capture.update(cx, |s, cx| s.capture_key_down(ev, window, cx));
+                let _ = capture.update(cx, |s, cx| s.capture_key_down(Some(id), ev, window, cx));
             })
             .on_key_down(move |ev, window, cx| {
                 let _ = keys.update(cx, |s, cx| s.key_down_in(Some(id), ev, window, cx));

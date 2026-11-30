@@ -48,6 +48,7 @@ use obs_reading::{
 use obs_scripture::Verse;
 
 use crate::find::FindBar;
+use crate::footnotes::FootnoteHit;
 use crate::tokens::{mark, stroke};
 
 /// How far an arrow key scrolls at a Scroll speed of 1×, in points (the egui pane's
@@ -127,6 +128,17 @@ impl TextJump {
             TextJump::Restore { at, .. } => (at.unit, at.byte),
         }
     }
+}
+
+/// What the jump flash is on (the egui pane's `Flash`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Flash {
+    /// A Verse's text: where a jump, a Link set's follow, a parallel switch or a revealed
+    /// Text-range anchor lands.
+    Verse(Verse),
+    /// Bytes `range` of unit `unit`: the paragraph a Library search hit goes to
+    /// (`Effect::NavigateText`).
+    Text { unit: usize, range: Range<usize> },
 }
 
 /// The right-click menu asked for on a pane (a right-click, or Shift+F10): what it opens on.
@@ -226,6 +238,8 @@ pub struct ReadingPane {
     /// (a Tab behind another in its Panel) is never asked where it is, so it never lays out
     /// outside a frame's budget.
     drawn: bool,
+    /// What [`Self::take_drawn`] last found.
+    was_drawn: bool,
     /// The user scrolled the pane (wheel, keys, scroll bar) since the Shell last asked
     /// ([`Self::take_user_moved`]).
     user_moved: bool,
@@ -254,6 +268,33 @@ pub struct ReadingPane {
     find: Option<FindBar>,
     /// A move into the text waiting for the pane to be drawn ([`Self::jump_later`]).
     pending_jump: Option<TextJump>,
+    /// The jump flash: what a jump, a follow, a parallel switch or a move into the text landed
+    /// on, and when it began on the executor's clock. It fades out over [`motion::FLASH`];
+    /// with motion reduced it holds, then goes at once (#225).
+    flash: Option<(Flash, Instant)>,
+    /// Wakes the pane when a held (Reduce motion) flash is over.
+    flash_timer: Option<gpui_kit::Task<()>>,
+    /// The Tab shows its Footnote markers (`view.footnote_markers`, #208).
+    footnote_markers: bool,
+    /// The Footnote markers in view as the last frame laid them out, in window points.
+    markers: Vec<FootnoteHit>,
+    /// Each marker's keyboard focus, by its place: kept while it is in view or has the
+    /// keyboard, so Tab reaches the markers in text order, after the pane.
+    marker_focus: HashMap<MarkerKey, FocusHandle>,
+    /// The Footnote marker under the pointer.
+    hovered_footnote: Option<FootnoteHit>,
+    /// The Footnote marker clicked (or Enter or Space pressed on it) since the Shell last
+    /// asked, and whether the keyboard did it.
+    clicked_footnote: Option<(FootnoteHit, bool)>,
+    /// The Footnote marker the left button went down on: a click if it comes up on it.
+    pressed_marker: Option<FootnoteHit>,
+}
+
+/// A Footnote marker's place: its unit, its anchor in the unit, its note.
+type MarkerKey = (usize, usize, obs_model::UnitId);
+
+fn marker_key(m: &FootnoteHit) -> MarkerKey {
+    (m.unit, m.anchor, m.note.clone())
 }
 
 impl ReadingPane {
@@ -272,6 +313,7 @@ impl ReadingPane {
             height: 0.0,
             dragging: false,
             drawn: false,
+            was_drawn: false,
             user_moved: false,
             bounds: Bounds::default(),
             last_frame: None,
@@ -284,7 +326,81 @@ impl ReadingPane {
             menu_request: None,
             find: None,
             pending_jump: None,
+            flash: None,
+            flash_timer: None,
+            footnote_markers: true,
+            markers: Vec::new(),
+            marker_focus: HashMap::new(),
+            hovered_footnote: None,
+            clicked_footnote: None,
+            pressed_marker: None,
         }
+    }
+
+    /// Show the Footnote markers or not (the Tab's `view.footnote_markers`); applied with the
+    /// next [`Self::sync`].
+    pub fn set_footnote_markers(&mut self, on: bool) {
+        self.footnote_markers = on;
+    }
+
+    /// The Footnote markers in view, as the last frame laid them out (in window points).
+    pub fn footnote_markers(&self) -> &[FootnoteHit] {
+        &self.markers
+    }
+
+    /// The Footnote marker under the pointer.
+    pub fn hovered_footnote(&self) -> Option<&FootnoteHit> {
+        self.hovered_footnote.as_ref()
+    }
+
+    /// The Footnote marker with the keyboard.
+    pub fn focused_footnote(&self, window: &Window) -> Option<&FootnoteHit> {
+        self.markers.iter().find(|m| {
+            self.marker_focus
+                .get(&marker_key(m))
+                .is_some_and(|h| h.is_focused(window))
+        })
+    }
+
+    /// The Footnote marker clicked (or activated from the keyboard, `true`) since this was
+    /// last asked.
+    pub fn take_clicked_footnote(&mut self) -> Option<(FootnoteHit, bool)> {
+        self.clicked_footnote.take()
+    }
+
+    /// Footnote marker `m`'s keyboard focus, while it is in view.
+    pub fn marker_focus(&self, m: &FootnoteHit) -> Option<FocusHandle> {
+        self.marker_focus.get(&marker_key(m)).cloned()
+    }
+
+    /// The Footnote marker at window point `p`, with [`mark::HIT_SLOP`] round it.
+    fn marker_at(&self, p: Point<Pixels>) -> Option<&FootnoteHit> {
+        self.markers
+            .iter()
+            .find(|m| m.rect.dilate(px(mark::HIT_SLOP)).contains(&p))
+    }
+
+    /// Flash `verse` (the Resource's own numbering), from `now` on the executor's clock: where
+    /// a jump, a Link set's follow or a parallel switch lands (the egui Shell's `t.flash`).
+    pub fn flash(&mut self, verse: Verse, now: Instant) {
+        self.flash_on(Flash::Verse(verse), now);
+    }
+
+    /// Flash `flash` from `now` on the executor's clock.
+    pub fn flash_on(&mut self, flash: Flash, now: Instant) {
+        self.flash = Some((flash, now));
+        self.flash_timer = None;
+    }
+
+    /// The flash goes at once.
+    pub fn end_flash(&mut self) {
+        self.flash = None;
+        self.flash_timer = None;
+    }
+
+    /// What the flash is on, while it shows.
+    pub fn flashing(&self) -> Option<&Flash> {
+        self.flash.as_ref().map(|(f, _)| f)
     }
 
     /// The selection, if any.
@@ -380,6 +496,13 @@ impl ReadingPane {
     /// `handle_selection`).
     pub fn press(&mut self, p: Point<Pixels>, count: usize) {
         self.drag_at = None;
+        // A Footnote marker is a control of its own (#208): a click on it (down and up on it)
+        // pins its popover.
+        if let Some(m) = self.marker_at(p).cloned() {
+            self.pressed = None;
+            self.pressed_marker = Some(m);
+            return;
+        }
         let Some(at) = self.pos_at(p) else {
             return;
         };
@@ -456,6 +579,7 @@ impl ReadingPane {
     /// The left button came up outside the pane: a drag (of the thumb or a selection) ends.
     fn release_outside(&mut self) -> bool {
         self.dragging = false;
+        self.pressed_marker = None;
         self.drag_at = None;
         self.pressed.take().is_some()
     }
@@ -465,6 +589,15 @@ impl ReadingPane {
     /// click (Word Info pins it).
     pub fn release(&mut self, p: Point<Pixels>, command: bool) {
         self.drag_at = None;
+        if let Some(m) = self.pressed_marker.take() {
+            if self
+                .marker_at(p)
+                .is_some_and(|at| marker_key(at) == marker_key(&m))
+            {
+                self.clicked_footnote = Some((m, false));
+            }
+            return;
+        }
         let Some((_, moved)) = self.pressed.take() else {
             return;
         };
@@ -485,6 +618,7 @@ impl ReadingPane {
         self.hovered_word = self.word_at(p);
         let (x, y) = self.text_point(p);
         self.hovered_reference = self.view.reference_at(x, y);
+        self.hovered_footnote = self.marker_at(p).cloned();
     }
 
     /// The pointer left the pane.
@@ -492,6 +626,7 @@ impl ReadingPane {
         self.pointer = None;
         self.hovered_word = None;
         self.hovered_reference = None;
+        self.hovered_footnote = None;
     }
 
     /// A right-click at `p`: the menu acts on the selection under it, else on the word there
@@ -580,7 +715,14 @@ impl ReadingPane {
 
     /// Whether the pane was drawn since this was last asked.
     pub(crate) fn take_drawn(&mut self) -> bool {
-        std::mem::take(&mut self.drawn)
+        self.was_drawn = std::mem::take(&mut self.drawn);
+        self.was_drawn
+    }
+
+    /// Whether the pane was drawn in the frame before this one (as [`Self::take_drawn`] last
+    /// found): a pane not shown (a Tab behind another) shows no Footnote popover.
+    pub fn was_drawn(&self) -> bool {
+        self.was_drawn
     }
 
     /// Whether the user scrolled the pane since this was last asked.
@@ -593,8 +735,9 @@ impl ReadingPane {
     /// the Scroll speed and whether motion is reduced. New settings lay the text out again with
     /// the Current location kept ([`ReadingView::set_settings`]).
     pub fn sync(&mut self, session: &Session, palette: TonePalette, reduce_motion: bool) {
-        self.view
-            .set_settings(session.text_settings_of(&self.resource));
+        let mut settings = session.text_settings_of(&self.resource);
+        settings.footnote_markers = self.footnote_markers;
+        self.view.set_settings(settings);
         self.palette = palette;
         self.scroll_speed = session.appearance.scroll_speed;
         self.reduce_motion = reduce_motion;
@@ -791,10 +934,82 @@ impl ReadingPane {
 }
 
 impl ReadingPane {
-    /// The Find matches, the selection and the hovered word's underline in the blocks laid
+    /// The Footnote markers in this frame's view, in window points (the pane at `bounds`,
+    /// `height` tall), each with its keyboard focus and its note's text. A marker's focus is
+    /// kept while it is in view or has the keyboard.
+    fn lay_markers(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        height: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(FootnoteHit, FocusHandle, Option<String>)> {
+        let [ox, oy] = self.view.text_origin;
+        let resource = self.resource.clone();
+        self.markers = (self.view.footnote_markers(height).into_iter())
+            .filter_map(|m| {
+                let [x0, y0, x1, y1] = m.rect;
+                let rect = Bounds::from_corners(
+                    point(px(ox + x0), px(oy + y0)),
+                    point(px(ox + x1), px(oy + y1)),
+                );
+                bounds.intersects(&rect).then(|| FootnoteHit {
+                    resource: resource.clone(),
+                    unit: m.unit,
+                    anchor: m.anchor,
+                    note: m.note,
+                    kind: m.kind,
+                    label: m.label,
+                    rect,
+                })
+            })
+            .collect();
+        let keys: Vec<MarkerKey> = self.markers.iter().map(marker_key).collect();
+        self.marker_focus
+            .retain(|k, h| keys.contains(k) || h.is_focused(window));
+        let doc = Arc::clone(&self.view.doc);
+        (self.markers.iter())
+            .map(|m| {
+                let focus = self
+                    .marker_focus
+                    .entry(marker_key(m))
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true))
+                    .clone();
+                let note = doc.footnote(&m.note).map(|u| u.text.clone());
+                (m.clone(), focus, note)
+            })
+            .collect()
+    }
+
+    /// How strong the jump flash is at `now` (1 at its start), or `None` once it is over. It
+    /// fades out unless motion is reduced; then it holds, and a timer wakes the pane when it
+    /// goes.
+    fn flash_strength(&mut self, now: Instant, cx: &mut Context<Self>) -> Option<f32> {
+        let (_, start) = self.flash.as_ref()?;
+        let start = *start;
+        let age = now.saturating_duration_since(start).as_secs_f64();
+        if age >= motion::FLASH {
+            self.flash = None;
+            self.flash_timer = None;
+            return None;
+        }
+        if !self.reduce_motion {
+            return Some(motion::remaining(age, 0.0, motion::FLASH));
+        }
+        if self.flash_timer.is_none() {
+            let left = std::time::Duration::from_secs_f64(motion::FLASH - age);
+            self.flash_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        Some(1.0)
+    }
+
+    /// The jump flash, the Find matches, the selection and the hovered word's underline in the blocks laid
     /// out in a viewport `height` tall, in window points; `origin` is the text's left edge
     /// and the viewport top.
-    fn overlay(&self, [ox, oy]: [f32; 2], height: f32) -> Overlay {
+    fn overlay(&self, [ox, oy]: [f32; 2], height: f32, flash: Option<f32>) -> Overlay {
         let to_window = |[x0, y0, x1, y1]: [f32; 4]| Bounds {
             origin: point(px(ox + x0), px(oy + y0)),
             size: size(px((x1 - x0).max(0.0)), px((y1 - y0).max(0.0))),
@@ -807,9 +1022,16 @@ impl ReadingPane {
                 find_current: hsla(p.find_current),
                 selection: hsla(p.selection),
                 underline: hsla(p.underline),
+                flash: hsla(p.flash).opacity(flash.unwrap_or(0.0)),
             },
             ..Overlay::default()
         };
+        if let (Some((on, _)), Some(_)) = (&self.flash, flash) {
+            out.flash = flash_rects(&self.view, on, height)
+                .into_iter()
+                .map(to_window)
+                .collect();
+        }
         let text_size = self.view.settings().size;
         if let Some(bar) = &self.find {
             for (k, rects) in found_rects(&self.view, bar, height) {
@@ -838,6 +1060,118 @@ impl ReadingPane {
         }
         out
     }
+}
+
+/// Each Footnote marker in view (#208) is a control of its own over the text, so the keyboard
+/// reaches it (Tab to it; Enter or Space pins its popover) and a screen reader names it ("Footnote
+/// a", "Cross-reference note") and reads its note, as the egui pane's `footnote_markers`. The
+/// pointer's hover and click on it are the pane's own ([`ReadingPane::hover`],
+/// [`ReadingPane::press`]).
+fn marker_elements(
+    pane: &gpui_kit::Entity<ReadingPane>,
+    markers: Vec<(FootnoteHit, FocusHandle, Option<String>)>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    let look = crate::theme::look(cx);
+    let ring = crate::tokens::rgba(look.chrome.lapis);
+    let ring_width = look.focus_width();
+    let mut out = Vec::new();
+    for (i, (hit, focus, note)) in markers.into_iter().enumerate() {
+        let r = hit.rect.dilate(px(mark::HIT_SLOP)).intersect(&bounds);
+        let pane = pane.clone();
+        let name = SharedString::from(hit.name());
+        let activate = move |cx: &mut App| {
+            pane.update(cx, |p, cx| {
+                p.clicked_footnote = Some((hit.clone(), true));
+                cx.notify();
+            });
+        };
+        let mut el = marker_control(i, name, note, &focus, activate)
+            .w(r.size.width)
+            .h(r.size.height)
+            .cursor_pointer()
+            .rounded(px(crate::tokens::radius::XS))
+            .focus_visible(move |s| s.border(px(ring_width)).border_color(ring))
+            .into_any_element();
+        el.prepaint_as_root(
+            r.origin,
+            size(
+                AvailableSpace::Definite(r.size.width),
+                AvailableSpace::Definite(r.size.height),
+            ),
+            window,
+            cx,
+        );
+        out.push(el);
+    }
+    out
+}
+
+/// One Footnote marker's control: a Button named for its Footnote, its note as its
+/// description, that `activate`s (pins its popover, the keyboard going into it) on Enter or
+/// Space and on a screen reader's click (AccessKit `Click`, VoiceOver's VO+Space), as egui
+/// takes "a screen reader's click" as Enter. It has no click listener of its own: the
+/// pointer's press and release are the pane's ([`ReadingPane::press`]), and a click listener
+/// would fire with them. A listener for `Click` also keeps GPUI from turning the screen
+/// reader's click into a pointer press on the marker.
+fn marker_control(
+    i: usize,
+    name: SharedString,
+    note: Option<String>,
+    focus: &FocusHandle,
+    activate: impl Fn(&mut App) + Clone + 'static,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
+    let on_key = activate.clone();
+    div()
+        .id(ElementId::NamedInteger("footnote-marker".into(), i as u64))
+        .role(Role::Button)
+        .aria_label(name)
+        .when_some(note, |d, note| d.aria_description(SharedString::from(note)))
+        .test_support()
+        .track_focus(focus)
+        .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+            let m = &ev.keystroke.modifiers;
+            let activates = matches!(ev.keystroke.key.as_str(), "enter" | "space")
+                && !(m.control || m.alt || m.platform || m.shift);
+            if activates {
+                // Its own key: the pane under it does not page on Space.
+                cx.stop_propagation();
+                on_key(cx);
+            }
+        })
+        .on_a11y_action(accesskit::Action::Click, move |_, _, cx| activate(cx))
+}
+
+/// The rectangles of the jump flash on `on` in the blocks laid out in a viewport `height`
+/// tall: a Verse's text or a range of a unit, as a selection of it would cover (the egui
+/// pane's `Flash`).
+fn flash_rects(view: &ReadingView, on: &Flash, height: f32) -> Vec<[f32; 4]> {
+    let (unit, range) = match on {
+        Flash::Verse(verse) => {
+            let Some((unit, byte)) = view.doc.verse_position(*verse) else {
+                return Vec::new();
+            };
+            let Some(range) = view.doc.verse_range_at(unit, byte) else {
+                return Vec::new();
+            };
+            (unit, range)
+        }
+        Flash::Text { unit, range } => (*unit, range.clone()),
+    };
+    let sel = Selection {
+        anchor: DocPos {
+            unit,
+            byte: range.start,
+        },
+        head: DocPos {
+            unit,
+            byte: range.end,
+        },
+        granularity: Granularity::Grapheme,
+    };
+    selection_rects(view, &sel, height)
 }
 
 /// The Find matches (#175) in the blocks laid out in a viewport `height` tall, by index, with
@@ -997,10 +1331,19 @@ impl Render for ReadingPane {
             )
             // A drag (the thumb's or a selection's) follows the pointer through the window's
             // own listener (`PaneElement::paint`), over the pane and outside it.
+            // A change of what is hovered draws a frame (GPUI draws none for a hit-test
+            // change): the Footnote marker's too, so its dwell starts in untagged text.
             .on_mouse_move(cx.listener(|pane, ev: &MouseMoveEvent, _, cx| {
-                let before = (pane.hovered_word.clone(), pane.hovered_reference);
+                let hovered = |p: &ReadingPane| {
+                    (
+                        p.hovered_word.clone(),
+                        p.hovered_reference,
+                        p.hovered_footnote.as_ref().map(marker_key),
+                    )
+                };
+                let before = hovered(pane);
                 pane.hover(ev.position);
-                if before != (pane.hovered_word.clone(), pane.hovered_reference) {
+                if before != hovered(pane) {
                     cx.notify();
                 }
             }))
@@ -1042,6 +1385,8 @@ struct PaneElement {
 #[derive(Default)]
 struct PanePrepaint {
     paras: Vec<AnyElement>,
+    /// The Footnote markers' controls, over the text (#208).
+    markers: Vec<AnyElement>,
     placeholders: Vec<Bounds<Pixels>>,
     thumb: Option<Bounds<Pixels>>,
     placeholder_color: Option<Hsla>,
@@ -1057,6 +1402,8 @@ pub(crate) struct Overlay {
     pub found: Vec<(Bounds<Pixels>, bool)>,
     pub selection: Vec<Bounds<Pixels>>,
     pub underline: Vec<Bounds<Pixels>>,
+    /// The jump flash's rectangles, in `colors.flash`.
+    pub flash: Vec<Bounds<Pixels>>,
     pub colors: OverlayColors,
 }
 
@@ -1067,6 +1414,7 @@ pub(crate) struct OverlayColors {
     pub find_current: Hsla,
     pub selection: Hsla,
     pub underline: Hsla,
+    pub flash: Hsla,
 }
 
 impl IntoElement for PaneElement {
@@ -1123,8 +1471,9 @@ impl Element for PaneElement {
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
         let fonts = cx.try_global::<ReadingFonts>().cloned().unwrap_or_default();
-        let (doc, palette, left, measure, blocks, thumb, animating, overlay) =
-            self.pane.update(cx, |pane, _| {
+        let clock = cx.background_executor().now();
+        let (doc, palette, left, measure, blocks, thumb, animating, overlay, markers) =
+            self.pane.update(cx, |pane, cx| {
                 pane.bounds = bounds;
                 pane.height = height;
                 pane.drawn = true;
@@ -1172,6 +1521,7 @@ impl Element for PaneElement {
                 if drag_scrolled {
                     pane.follow_drag();
                 }
+                let markers = pane.lay_markers(bounds, height, window, cx);
                 // The text may have moved under a pointer that did not (the wheel, a key, a
                 // Find step, a drag past the edge): what it is on is hit-tested again each
                 // frame, as the egui pane does with `hover_pos`. The Shell read the hover
@@ -1193,7 +1543,10 @@ impl Element for PaneElement {
                     })
                     .collect();
                 let thumb = pane.thumb(height, width).map(|(r, _)| r);
+                let flash = pane.flash_strength(clock, cx);
+                let fading = flash.is_some() && !pane.reduce_motion;
                 let animating = landed
+                    || fading
                     || pane.view.is_gliding()
                     || pane.view.has_pending()
                     || finding
@@ -1204,7 +1557,7 @@ impl Element for PaneElement {
                     f32::from(bounds.origin.x) + left,
                     f32::from(bounds.origin.y),
                 ];
-                let overlay = pane.overlay(origin, height);
+                let overlay = pane.overlay(origin, height, flash);
                 (
                     Arc::clone(&pane.view.doc),
                     pane.palette,
@@ -1214,6 +1567,7 @@ impl Element for PaneElement {
                     thumb,
                     animating,
                     overlay,
+                    markers,
                 )
             });
         let fonts = Arc::new(fonts);
@@ -1262,6 +1616,7 @@ impl Element for PaneElement {
                 }),
             }
         }
+        out.markers = marker_elements(&self.pane, markers, bounds, window, cx);
         out.thumb = thumb.map(|[x, y, w, h]| Bounds {
             origin: point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
             size: size(px(w), px(h)),
@@ -1312,7 +1667,15 @@ impl Element for PaneElement {
                 found: o.found.clone(),
                 selection: o.selection.clone(),
                 underline: o.underline.clone(),
+                flash: o.flash.clone(),
+                flash_alpha: o.colors.flash.a,
             });
+            // The jump flash under everything else over the page, as the egui pane paints it.
+            for r in &o.flash {
+                window.paint_quad(
+                    fill(*r, o.colors.flash).corner_radii(px(crate::tokens::radius::XS)),
+                );
+            }
             // Find matches (#175) under the selection: the current one in the search-hit
             // colour with an outline, the others in the paler find-match colour.
             for (r, current) in &o.found {
@@ -1335,6 +1698,9 @@ impl Element for PaneElement {
                 window.paint_quad(fill(*r, o.colors.selection));
             }
             for el in &mut pp.paras {
+                el.paint(window, cx);
+            }
+            for el in &mut pp.markers {
                 el.paint(window, cx);
             }
             for r in &o.underline {
@@ -1795,6 +2161,9 @@ pub mod observed {
         pub selection: Vec<Bounds<Pixels>>,
         /// The hovered Tagged word's underline.
         pub underline: Vec<Bounds<Pixels>>,
+        /// The jump flash's rectangles, and its colour's alpha (it fades out).
+        pub flash: Vec<Bounds<Pixels>>,
+        pub flash_alpha: f32,
     }
 
     thread_local! {
@@ -1858,5 +2227,27 @@ pub mod observed {
     /// The paragraphs the last frame's reading panes painted, top to bottom.
     pub fn paragraphs() -> Vec<Paragraph> {
         FRAME.with(|f| f.borrow().clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen reader can press a Footnote marker: its node offers AccessKit `Click` (GPUI
+    /// offers it only for an element with a click listener or a `Click` listener), and
+    /// `Focus`. Headless windows build no AccessKit tree (#374), so the node is read from the
+    /// element itself, as GPUI writes it.
+    #[gpui_kit::test]
+    fn a_footnote_marker_offers_a_screen_reader_click(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let focus = cx.focus_handle();
+            let el = marker_control(0, "Footnote a".into(), None, &focus, |_| {});
+            let mut node = accesskit::Node::new(Role::Button);
+            el.write_a11y_info(&mut node);
+            assert_eq!(node.label(), Some("Footnote a"));
+            assert!(node.supports_action(accesskit::Action::Click));
+            assert!(node.supports_action(accesskit::Action::Focus));
+        });
     }
 }

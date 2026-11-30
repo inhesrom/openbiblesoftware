@@ -126,6 +126,28 @@ fn location(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> Optio
     })
 }
 
+/// The Verse Tab `tab`'s pane flashes, while it does.
+fn flashing(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> Option<Verse> {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab)?.read(cx);
+        match pane.flashing()? {
+            obs_ui_gpui::reading::Flash::Verse(v) => Some(*v),
+            obs_ui_gpui::reading::Flash::Text { .. } => None,
+        }
+    })
+}
+
+/// The alpha of the jump flash Tab `tab`'s pane painted in the last frame (0: none), as the
+/// egui `motion_tests::flash_alpha` reads it.
+fn flash_alpha(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> f32 {
+    let bounds = cx.update(|cx| shell.read(cx).pane(tab).unwrap().read(cx).bounds());
+    obs_ui_gpui::reading::observed::overlays()
+        .into_iter()
+        .filter(|o| o.flash.iter().any(|r| bounds.contains(&r.center())))
+        .map(|o| o.flash_alpha)
+        .fold(0.0, f32::max)
+}
+
 /// The follower has its target block laid out and is showing it (the egui tests' `settled`).
 fn settled(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> bool {
     cx.update(|cx| {
@@ -244,11 +266,11 @@ fn scrolling_to_gen_31_55_moves_a_linked_hebrew_numbered_bible_to_32_1(cx: &mut 
     close(cx, handle, shell, lab);
 }
 
-/// Port of shell_tests `a_jump_moves_every_member_and_flashes_the_target` (the flash comes
-/// with #383): a jump in TB moves HNUM within 3 frames; a jump in HNUM moves TB back the other
-/// way; Back in HNUM moves the set back too, and following adds no history.
+/// Port of shell_tests `a_jump_moves_every_member_and_flashes_the_target`: a jump in TB moves
+/// HNUM within 3 frames, and both flash the target (#383); a jump in HNUM moves TB back the
+/// other way; Back in HNUM moves the set back too, and following adds no history.
 #[gpui_kit::test]
-fn a_jump_moves_every_member(cx: &mut TestAppContext) {
+fn a_jump_moves_every_member_and_flashes_the_target(cx: &mut TestAppContext) {
     let (handle, shell, lab, tb, hn) = linked(cx, "link-jump");
     run(
         cx,
@@ -261,6 +283,13 @@ fn a_jump_moves_every_member(cx: &mut TestAppContext) {
         paced_frame(cx, handle);
         frames += 1;
         assert!(frames <= 3, "HNUM at {:?}", location(cx, &shell, hn));
+    }
+    for (t, verse) in [(tb, ge(32, 10)), (hn, ge(32, 11))] {
+        assert_eq!(flashing(cx, &shell, t), verse, "no flash in {t:?}");
+        assert!(
+            flash_alpha(cx, &shell, t) > 0.0,
+            "{t:?}: the flash is drawn"
+        );
     }
     run(cx, &shell, "tab.go", json!({ "tab": hn.0, "text": "33:3" }));
     settle(cx, handle, &shell);
@@ -632,5 +661,122 @@ fn a_right_click_on_a_background_tab_shows_its_link_set_menu(cx: &mut TestAppCon
     assert_eq!(count(cx, handle, &format!("Link set A for {name}")), 1);
     assert_eq!(count(cx, handle, "Not linked"), 1, "the menu is not shown");
     assert_eq!(focused(cx, handle, "Not linked"), Some(true));
+    close(cx, handle, shell, lab);
+}
+
+/// Where Tab `tab`'s pane is drawn (it may be easing towards its place), and its place.
+fn shown_and_place(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> (f64, f64) {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).unwrap().clone();
+        pane.update(cx, |p, _| {
+            let view = p.view_mut();
+            (view.shown_position(), view.position().0)
+        })
+    })
+}
+
+fn gliding(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> bool {
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(tab).unwrap().clone();
+        pane.read(cx).view().is_gliding()
+    })
+}
+
+/// A frame 1/60 s after the last, on the wall clock (the glide's) and the executor's (the
+/// flash's).
+fn sixtieth(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    let tick = std::time::Duration::from_secs_f64(1.0 / 60.0);
+    std::thread::sleep(tick);
+    cx.executor().advance_clock(tick);
+    frame(cx, handle);
+}
+
+/// Port of motion_tests `with_motion_a_link_set_jump_eases_into_place_and_flashes_the_target_verse`:
+/// with motion, a jump in TB is at its new place at once and drawn easing there, every frame
+/// closer and none past it, landing where it jumped; the flash on the target verse fades out,
+/// and HNUM, following, flashes too. The egui test counts the glide's frames on its simulated
+/// clock; the glide here runs on the wall clock, so its length is
+/// `reading.rs`'s `keyboard_scrolling_and_jumps_ease_unless_motion_is_reduced`.
+#[gpui_kit::test]
+fn with_motion_a_link_set_jump_eases_into_place_and_flashes_the_target_verse(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, tb, hn) = linked(cx, "link-motion");
+    run(cx, &shell, "view.reduce_motion", json!({ "on": false }));
+    settle(cx, handle, &shell);
+    let (start, _) = shown_and_place(cx, &shell, tb);
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 30:12" }),
+    );
+    let (_, to) = shown_and_place(cx, &shell, tb);
+    assert!(to > start + 20.0, "a jump down the page: {start} → {to}");
+    assert_eq!(location(cx, &shell, tb), ge(30, 12));
+    let mut shown = vec![start];
+    let mut flashes = Vec::new();
+    for _ in 0..200 {
+        sixtieth(cx, handle);
+        shown.push(shown_and_place(cx, &shell, tb).0);
+        flashes.push(flash_alpha(cx, &shell, tb));
+        if !gliding(cx, &shell, tb) {
+            break;
+        }
+    }
+    assert!(shown.len() > 2, "it eased over frames: {shown:?}");
+    assert!(shown.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{shown:?}");
+    assert!(shown.iter().all(|y| *y <= to + 1e-3), "{shown:?}");
+    assert!(
+        (shown.last().unwrap() - to).abs() < 0.5,
+        "lands where it jumped: {shown:?}"
+    );
+    assert!(flashes[0] > 0.0, "no flash drawn: {flashes:?}");
+    for _ in 0..10 {
+        sixtieth(cx, handle);
+        flashes.push(flash_alpha(cx, &shell, tb));
+    }
+    assert!(flashes.last() < flashes.first(), "it fades: {flashes:?}");
+    assert!(
+        flashing(cx, &shell, hn).is_some(),
+        "the follower flashes too"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Port of motion_tests `reduce_motion_makes_every_change_instant`, its jump flash: with Reduce
+/// motion the flash holds at full strength, then goes at once, woken by its timer. (The egui
+/// test also checks that no frame is asked for meanwhile: GPUI's window asks for frames for
+/// its own controls too, so that is not checkable here.)
+/// (Its jump and Page Down landing in their frame are `reading.rs`'s
+/// `keyboard_scrolling_and_jumps_ease_unless_motion_is_reduced`, its new Panel
+/// `keyboard_navigation.rs`'s `with_motion_a_new_panel_settles_in_and_reduce_motion_makes_it_instant`;
+/// a wheel step and a menu's scale have no GPUI counterpart: the wheel is not smoothed, and
+/// menus do not scale in.)
+#[gpui_kit::test]
+fn reduce_motion_makes_every_change_instant(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, _hn) = linked(cx, "link-reduced");
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({ "tab": tb.0, "text": "Gen 30:12" }),
+    );
+    frame(cx, handle);
+    assert!(!gliding(cx, &shell, tb));
+    let (shown, place) = shown_and_place(cx, &shell, tb);
+    assert_eq!(shown, place, "the jump lands at once");
+    let full = flash_alpha(cx, &shell, tb);
+    assert!(full > 0.0, "the target verse is flashed");
+    let step = std::time::Duration::from_secs_f64(obs_reading::reading_tokens::motion::FLASH / 4.0);
+    cx.executor().advance_clock(step);
+    frame(cx, handle);
+    assert_eq!(flash_alpha(cx, &shell, tb), full, "the flash does not fade");
+    // Its timer wakes the pane when the flash is over.
+    cx.executor().advance_clock(step * 3);
+    cx.run_until_parked();
+    frame(cx, handle);
+    assert_eq!(flash_alpha(cx, &shell, tb), 0.0, "then it goes at once");
+    assert_eq!(flashing(cx, &shell, tb), None);
     close(cx, handle, shell, lab);
 }

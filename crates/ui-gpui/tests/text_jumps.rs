@@ -21,6 +21,7 @@ use obs_model::{
 use obs_reading::view::TextAnchor;
 use obs_scripture::{Book, Passage, Verse};
 use obs_ui_gpui::Shell;
+use obs_ui_gpui::reading::Flash;
 use serde_json::json;
 use support::Driver;
 
@@ -185,6 +186,11 @@ fn tab_titled(cx: &mut TestAppContext, shell: &Entity<Shell>, title: &str) -> Ta
     })
 }
 
+/// What Tab `tab`'s pane flashes, while it does.
+fn flashing(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> Option<Flash> {
+    cx.update(|cx| shell.read(cx).pane(tab)?.read(cx).flashing().cloned())
+}
+
 /// The pane's height, as last drawn.
 fn pane_height(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> f32 {
     cx.update(|cx| {
@@ -252,6 +258,15 @@ fn clicking_a_library_hit_opens_its_unit_scrolled_to_the_paragraph(cx: &mut Test
         let at = at.expect("the paragraph is in view");
         assert!((0.0..=4.0).contains(&at), "paragraph drawn at {at}");
         assert!(unit_start.is_none());
+        // The paragraph flashes, as the egui Shell's `Flash::Text`.
+        let paragraph = range.start as usize..range.end as usize;
+        assert_eq!(
+            flashing(cx, &shell, tcc),
+            Some(Flash::Text {
+                unit: i,
+                range: paragraph
+            })
+        );
         // Somewhere else before the second time.
         go(cx, handle, &shell, tcc, "Gen 9:8");
     }
@@ -332,6 +347,13 @@ fn following_a_text_range_anchor_reveals_it_in_its_resource(cx: &mut TestAppCont
             view.text_top(i, range.start as usize - 2, height)
         });
         assert!(above.is_none(), "{above:?}");
+        // The Verse holding the anchor flashes, as in egui.
+        let verse = with_view(cx, &shell, tab, |view| {
+            let i = view.doc.units.iter().position(|u| u.id == unit).unwrap();
+            view.doc.verse_containing(i, at)
+        });
+        assert!(verse.is_some());
+        assert_eq!(flashing(cx, &shell, tab), verse.map(Flash::Verse));
         go(cx, handle, &shell, tab, "Gen 9:8");
     }
     close(cx, handle, shell, lab);

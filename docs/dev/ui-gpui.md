@@ -131,7 +131,6 @@ transport and the OS language.
   motion layer, prepainted after the dock, compares them with the last frame's there: a change
   settles from the frame that shows it, and asks for the frames it settles over.
 - **Not yet:**
-  - the flash on the place a jump or a parallel switch lands (#383);
   - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
     them);
   - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
@@ -257,6 +256,15 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     gallery frame: the egui previews `search-grid-g26` and `library-search-in-a-side-panel`
     are the nearest). The Search indexes are built once per run into a scratch cache.
 
+  - the in-text extras and a Resource Tab's states (#383) in Light, beside the egui gallery's
+    frames of the same names: `footnote-popover-light-2x` (the BSB's Footnote shown on hover),
+    `the-jump-flash-over-several-lines-light-2x` (the BSB jumped to Gen 1:2),
+    `contents-empty-light-2x` (TIPNR's Contents pane), `contents-loading-light-2x` (the KJV's,
+    its build held), `resource-nothing-to-read-light-2x` (TIPNR) and `resource-error-light-2x`
+    (MHC with its file gone). The executor's clock stands still between frames, so the flash is
+    at full strength; the other frames move it past the flash first. Their Linux goldens are
+    blessed on Linux.
+
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
 - **Workspace tests** (`tests/workspace.rs`, #385): on the TestPlatform, ported from the egui
@@ -290,7 +298,8 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   view, Back and Forward returning to the unit each history entry showed (without the
   Contents pane's highlighted line), a closed Tab reopening scrolled where it closed whatever
   happens after (a restart and a Layout too), and a reopened Tab not yet drawn following its
-  Link set. Also: a jump into a hidden pane's text waiting until it is shown.
+  Link set. Also: a jump into a hidden pane's text waiting until it is shown, and the jump
+  flash on a Library hit's paragraph and a revealed anchor's Verse (#383).
 - **Keyboard navigation tests** (`tests/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
@@ -318,6 +327,26 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   Home and toasts on the TestPlatform. Each names the egui test it ports (`menu_audit_tests`,
   `toolbar_tests`, `toolbar_position_tests`, `command_box_tests`, `home_tests`), or the egui
   Shell code it follows (a Launcher's key toggling its pane, Customize toolbar… closing it).
+- **Footnote tests** (`tests/footnotes.rs`, #383): the egui `footnotes_tests.rs`, and the
+  state machine's tests in the egui `shell/footnotes.rs`, by the same names, on the
+  TestPlatform; Word Info's dwell passes on its clock (`advance_clock`).
+- **Contents pane tests** (`tests/contents_pane.rs`, #383): the egui `contents_pane_tests.rs`
+  by the same names.
+- **Pane state tests** (`tests/pane_states.rs`, #383): the egui `pane_states_tests.rs`'s
+  Resource Tab and Contents states.
+- **The jump flash** (#383): `tests/link_sets.rs` (`a_jump_moves_every_member_and_flashes_the_target`,
+  `with_motion_a_link_set_jump_eases_into_place_and_flashes_the_target_verse`,
+  `reduce_motion_makes_every_change_instant`) and `tests/resource_tabs.rs`
+  (`commentary_tab_follows_bible_to_nearest_earlier_section_and_flashes_without_feedback`).
+- **In a floating window** (#383 on #388): `tests/floating_windows.rs`
+  (`a_floating_tabs_footnotes_and_contents_work_in_its_window`): a marker clicked in a floating
+  window pins its popover, drawn there and not in the main window, Esc there closes it, and
+  the Tab's Contents pane shows and highlights its chapter there;
+  `a_floated_tabs_contents_filter_takes_the_keyboard_in_its_window`: a Contents filter box
+  opened in the main window takes the keyboard in the window its Tab floats to, and Enter
+  there and, docked back, in the main window opens the first match;
+  `esc_in_the_main_window_leaves_a_floating_windows_footnote_popover_open`: Esc in the main
+  window closes its Tab's Find bar and leaves a popover pinned in a floating window open.
 - **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
@@ -545,7 +574,7 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   `Role::Paragraph`, its text and its direction. Its Tagged words and references are synthetic
   `Role::Link` children, with bounds relative to the window in device pixels.
 - **Not yet:**
-  - marks and highlights (#382), footnotes, the Note margin and the jump flash (#383);
+  - marks and highlights (#382), and the Note margin (#210, below);
   - faces loaded from the computer (#138): `obs-fonts` does not expose a loaded face's file
     yet, so their glyphs are not drawn;
   - no document cache: each pane reads its Resource from its file, and two Tabs of one
@@ -583,7 +612,7 @@ reports, on the same reading core:
   Neither lays text out: a pane whose top block is not laid out yet (a follow waiting for a
   worker) reports where it is scrolled once it is, and parks nothing.
 - **Intended differences:** egui moves a hidden pane at once, laying its block out; GPUI waits
-  until it is drawn. egui flashes the place a text jump lands; GPUI does not yet (#383).
+  until it is drawn.
 
 ### Selection, copy, Find, Word Info hover and the context menu (#381)
 
@@ -676,6 +705,102 @@ OBS_GPUI_READ='tahot@Gen 1:1' cargo run -p openbible --features gpui          # 
 
 The reference is typed as into the header box (`tab.go`), in the Resource's own numbering.
 The pane opens with the keyboard.
+
+## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
+
+The reading pane's in-text extras, as the egui Shell's `footnotes.rs`, `contents_pane.rs` and
+its pane's flash:
+- **Footnote and cross-reference markers** (`footnotes.rs`, #208): the pane finds the markers in
+  view (`ReadingView::footnote_markers`) and makes each a control of its own over the text: a
+  `Button` named "Footnote a" (a cross-reference note: "Cross-reference note"), its note as
+  its description, reached by Tab after the pane, in text order, with its focus ring. A screen
+  reader's click on it (AccessKit `Click`, VoiceOver's VO+Space) is its Enter, as egui's; the
+  marker has no click listener of its own, so the pointer's press and release stay the pane's
+  and nothing fires twice. Moving the pointer onto or off a marker redraws the pane (GPUI
+  draws no frame for a hit-test change), so the dwell starts in untagged text too. Resting
+  the pointer (or the keyboard) on one for Word Info's dwell (150 ms, on the executor's clock)
+  shows its popover; a click, Enter or Space pins it until Esc, its × ("Close footnote"), a
+  click elsewhere or another click on the marker. A dismissed marker stays dismissed while the
+  pointer or keyboard rests on it; one popover is pinned at a time, and a pin keeps the other
+  Tabs' markers from showing one on hover. The state machine (`footnotes::next`) is the egui
+  app's, table and all.
+  - **The popover**, beside its marker and kept inside the window: the line naming it
+    ("Footnote a · John 1:5"), the note laid out by our pipeline on the layout workers at the
+    popover's text width inside its padding, its page-coloured box reaching `XS` past the text
+    (egui's page fill, `rect.expand(XS)`), and painted with `paint_glyph`, scrolling past a popover's height (or the window's room), and,
+    shown on hover, "Click the marker to keep this open". Its Bible references (marked by the
+    importer, or found in its text) are read in the Bible's own numbering for the books it has
+    and in the Standard for the others, item by item; each is a `Link`: the pointer or the
+    keyboard on it previews it (as a reference in the text does), and a click, Enter or Space
+    goes there (the Tab's Link set follows, else a Bible opens there) and closes the popover;
+    with Ctrl held, or Cmd on macOS (`command_held`, egui's `command || ctrl`), a new Tab
+    opens there.
+    Pinned from the keyboard, the keyboard goes to its first link (its ×, with none) once the
+    note is laid out.
+  - **Esc** on a popover on screen closes it before anything else bound to Esc (Word Info's
+    pin, the Find bar), from the Shell's capture listener, after the Tab switcher's and the
+    First-run tour's (egui skips the tour at the frame's start, before any pane's popover
+    sees the key); a pinned one gives the keyboard back
+    to its marker. With no popover on screen, Esc dismisses a marker still in its dwell (in a
+    pane drawn last frame), as egui sends Esc to any phase with a marker, and goes on to the
+    rest. Esc is read per window, as egui reads it per viewport: only the popovers and
+    markers of the Tabs in the window it is pressed in see it.
+  - **View → Footnote markers** (`view.footnote_markers`) hides and shows them per Tab.
+  - **In a floating window** (#388): each window follows the markers of the panes it shows,
+    with its own pointer and keyboard, before it draws them, and draws their popover over its
+    dock (`Shell::footnotes_frame` for that window, `floating_overlays`).
+- **The Contents pane** (`contents.rs`, #176): the header's Contents button (after the link
+  chip) shows or hides it (`tab.contents`) beside the text: a Bible's books and chapters, a
+  Commentary's volumes, books, chapters and sections, a Lexicon's or Dictionary's entries A–Z
+  with a filter box ("Filter A–Z"; Enter opens the first match). The Current location's line is
+  highlighted (selected, for screen readers) and brought to the middle of the list when it is
+  out of view, among the matches while filtering; a click, or Enter or Space on a line Tabbed
+  to, jumps the Tab (and its Link set), and a line with children opens. The lines and their
+  disclosure triangles are gpui-base `Button`s (egui's selectable buttons), reached by Tab,
+  with an inset focus ring. Hidden, the pane keeps its filter and its open lines for its Tab
+  (egui's Tab `contents`); a Layout restored drops them. Only a pane drawn last frame is asked
+  where it is (#380): a Tab behind another lays no text out for its Contents. The outline
+  (`obs_engine::contents::Contents`) is built on a worker the first time, and shared by every
+  Tab of that Resource; the build records the document it was asked for, so one that finishes
+  after its panes closed is dropped. "Loading contents…" while it is built; with nothing to list, it
+  says so with Close Contents; a filter matching nothing offers Clear the filter. A line
+  that goes to a unit no Passage reaches (a Commentary's book introduction) moves the pane
+  there (`Effect::NavigateText`, #436), and Back returns to where the Tab was. In a floating
+  window, that window keeps its Tabs' Contents up to date before it draws them (#388). The
+  filter box is made with the window showing its Tab (its caret, focus events and Enter are
+  that window's): a Tab floated or docked gets one made with its new window, its text kept,
+  as a Search Tab's fields (`Shell::sync_search_tools`).
+- **The jump flash**: a jump (`tab.go`, the header box, Back, Forward), a Link set's follow of
+  a jump and a parallel switch flash the Verse they land on, in the Page tone's flash colour,
+  fading over `motion::FLASH`; with Reduce motion it holds, then goes at once (a timer on the
+  executor wakes the pane). A scroll's followers do not flash. A move into the text (#436)
+  flashes as egui's: a Library search hit's paragraph (`Effect::NavigateText`, the range
+  itself) and a revealed Text-range anchor (`Effect::RevealText`, the Verse holding it);
+  Back or Forward to another unit (`Effect::ShowUnit`) ends the flash, as it marks a place in
+  the unit left.
+- **A Resource Tab's states** (#223, since #380): nothing to read (where the Resource's data
+  shows, and a button that goes there) and could not be opened (Retry and Details).
+- **Intended differences:**
+  - keys go to the control with the keyboard: Space pages the pane the user clicked or Tabbed
+    to, not the pane under the pointer (the egui pane takes Space under the pointer). The ported
+    tests click the pane first;
+  - the pointer on a shown popover keeps it, even when the popover covers a dismissed marker
+    that has the keyboard (the egui popover gives way to it);
+  - a click on a marker is a press and a release on it (as egui's), but the click away from a
+    popover is the press, as GPUI's `on_mouse_down_out` reports it;
+  - the Contents pane is about a third of the Tab, between 180 and 280 points; in a Tab
+    narrower than 360 points egui caps it at half the Tab, GPUI at 180 points;
+  - the Contents' disclosure triangles are buttons named "Expand Genesis" or "Collapse
+    Genesis" (egui's have no accessible name);
+  - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
+    of the Resource (no document cache yet).
+- **Not yet:**
+  - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) moves into
+    `obs_reading::note_margin` with #376 (PR #438); the GPUI margin is drawn once that has
+    merged. Notes are drawn with #382, and edited with #395;
+  - a link focused in a long Footnote is not scrolled into view inside the popover (the
+    wheel scrolls it);
+  - the Contents' loading state has no placeholder bars (the shared loading component's).
 
 ## The chrome (#387)
 

@@ -484,19 +484,12 @@ fn a_layout_saved_by_the_egui_shell_restores_in_gpui(cx: &mut TestAppContext) {
     };
     let ratio = children[0].1 / children[1].1;
     assert!((ratio - 2.0).abs() < 0.1, "shares {children:?}");
-    let title_b = cx.update(|cx| {
-        let ws = &shell.read(cx).session().workspace;
-        ws.tab(TabId(b)).unwrap().title.clone()
-    });
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
-        let x = f32::from(
-            window
-                .find_by_label(&format!("Back in {title_b}"))
-                .bounds()
-                .origin
-                .x,
-        );
+        // Where B's reading pane starts: its Panel's left edge (its header's first controls
+        // are the link chip and, since #383, the Contents button).
+        let pane = shell.read(cx).pane(TabId(b)).expect("B's pane").clone();
+        let x = f32::from(pane.read(cx).bounds().origin.x);
         let width = obs_ui_gpui::tokens::WINDOW_WIDTH;
         assert!(
             (x / width - 2.0 / 3.0).abs() < 0.05,

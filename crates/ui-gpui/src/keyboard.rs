@@ -202,18 +202,24 @@ impl Shell {
     /// Esc while the Tab switcher is up (the root's capture listener, before any control's own
     /// key handling): it closes the switcher and leaves things as they were, so the Tab's own
     /// Esc (unpin Word Info, close the Find bar) does not take it first. Otherwise Esc may skip
-    /// the First-run tour (#218, [`Shell::tour_escape`]).
+    /// the First-run tour (#218, [`Shell::tour_escape`]), which egui checks at the frame's
+    /// start, before any pane; then a Footnote popover on screen in this window (`in_window`;
+    /// none: the main one) takes it (#208).
     pub(crate) fn capture_key_down(
         &mut self,
+        in_window: Option<obs_engine::WindowId>,
         ev: &KeyDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.switcher.is_some() && ev.keystroke.key == "escape" {
+        if ev.keystroke.key != "escape" {
+            return;
+        }
+        if self.switcher.is_some() {
             self.switcher = None;
             cx.stop_propagation();
             cx.notify();
-        } else if self.tour_escape(ev, window, cx) {
+        } else if self.tour_escape(ev, window, cx) || self.footnote_escape(in_window, window, cx) {
             cx.stop_propagation();
         }
     }

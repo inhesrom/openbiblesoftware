@@ -49,14 +49,27 @@ pub fn open_session(
     resource: &str,
     reference: &str,
 ) -> Open {
+    let window = (
+        obs_ui_gpui::tokens::WINDOW_WIDTH,
+        obs_ui_gpui::tokens::WINDOW_HEIGHT,
+    );
+    open_session_in(cx, session, lab, resource, reference, window)
+}
+
+/// [`open_session`] in a window `window` (width, height) points in size.
+pub fn open_session_in(
+    cx: &mut TestAppContext,
+    session: Session,
+    lab: super::Lab,
+    resource: &str,
+    reference: &str,
+    window: (f32, f32),
+) -> Open {
     let (handle, shell) = cx.update(|cx| {
         obs_ui_gpui::install(cx);
         let bounds = Bounds {
             origin: point(px(0.), px(0.)),
-            size: size(
-                px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-            ),
+            size: size(px(window.0), px(window.1)),
         };
         let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
         obs_ui_gpui::open_main_window(session, options, cx).unwrap()
