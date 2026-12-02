@@ -1333,7 +1333,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   library open.
 - **Tests** (`tests/resources.rs`): `starter_library_tests` (the list and Add back, the
   one-click download, a failed verification and Retry, Retry after a failed Add back, a
-  restored Tab loading the released list), `library_wording_tests`' Starter library and Get
+  restored Tab loading the released list, a downloaded revision reloading the open Tab with
+  its Highlight, #382), `library_wording_tests`' Starter library and Get
   Resources tests (section gaps, rows clear of the scroll bar), every `open_catalogue_tests`
   test, and `shell_tests::get_bibles` (the NASB flow, search and language, the searchable
   language filter, a row's language code on hover, offline, the filters combining and Show

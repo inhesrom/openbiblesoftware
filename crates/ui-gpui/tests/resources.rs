@@ -442,6 +442,137 @@ fn retry_after_a_failed_add_back_adds_that_resource_back(cx: &mut TestAppContext
     close(cx, o);
 }
 
+/// A Starter KJV at `revision`: revision 1 has a typo before "God created", so the fixed
+/// text moves that Highlight one byte left.
+fn kjv(revision: u32) -> obs_model::Resource {
+    use obs_engine::testing::bibles::{bible, v};
+    use obs_scripture::Book;
+    let first = if revision == 1 {
+        "In the beginnning God created the heaven and the earth."
+    } else {
+        "In the beginning God created the heaven and the earth."
+    };
+    let mut r = bible(
+        "kjv-strongs",
+        "KJV",
+        &[
+            (v(Book::Genesis, 1, 1), first),
+            (
+                v(Book::Genesis, 1, 2),
+                "And the earth was without form, and void.",
+            ),
+        ],
+        None,
+        &[],
+    );
+    r.manifest.origin = obs_model::Origin::Starter;
+    r.manifest.revision = revision;
+    r.manifest.license = "LicenseRef-PublicDomain".into();
+    r
+}
+
+/// The text of the open KJV Tab, and the text under the one Highlight its pane draws.
+fn kjv_tab(cx: &mut TestAppContext, o: &Open, tab: u64) -> (String, String) {
+    // Re-anchoring after a revision runs as jobs; the Shell applies them in its frames.
+    for _ in 0..20 {
+        let busy = cx.update(|cx| o.shell.read(cx).session().reanchoring.is_busy());
+        if !busy {
+            break;
+        }
+        settle(cx, o);
+    }
+    settle(cx, o);
+    cx.update(|cx| {
+        let pane = o.shell.read(cx).pane(obs_engine::TabId(tab)).unwrap();
+        let p = pane.read(cx);
+        let doc = &p.view().doc;
+        let highlights: Vec<_> = (p.marks().iter())
+            .filter(|m| matches!(m.kind, obs_reading::marks::MarkKind::Highlight(_)))
+            .collect();
+        assert_eq!(highlights.len(), 1, "{:?}", p.marks());
+        let m = highlights[0];
+        assert_eq!(m.start.unit, m.end.unit);
+        let text = &doc.units[m.start.unit].text;
+        (
+            doc.units.iter().map(|u| u.text.as_str()).collect(),
+            text[m.start.byte..m.end.byte].to_string(),
+        )
+    })
+}
+
+/// Port of starter_library_tests `a_downloaded_revision_reloads_the_open_tab_and_its_highlight`
+/// (#382 on #389): a Starter KJV's next revision downloaded while its Tab is open reloads the
+/// Tab, its Highlight still over the same words; opened again, it reads the new text.
+#[gpui_kit::test]
+fn a_downloaded_revision_reloads_the_open_tab_and_its_highlight(cx: &mut TestAppContext) {
+    let root = scratch("starter-revision");
+    let release = root.join("release");
+    write_starter_bundle(&release, &[kjv(1)]);
+    let mut session = session_in(&root);
+    session
+        .starter
+        .set_download_base(&obs_engine::sword_repo::file_url(&release));
+    let o = open_window(cx, session, root);
+    open_starter_library(cx, &o);
+    run(cx, &o, "starter.add", json!({}));
+    settle(cx, &o);
+    let open = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            o.shell.update(cx, |s, cx| {
+                cx.notify();
+                s.run("resource.open", &json!({ "id": "kjv-strongs" }))
+                    .unwrap()["tab"]
+                    .as_u64()
+                    .unwrap()
+            })
+        })
+    };
+    let tab = open(cx);
+    let v1 = kjv(1);
+    let at = v1.units[0].text.find("God created").unwrap();
+    run(
+        cx,
+        &o,
+        "annotation.highlight",
+        json!({
+            "resource": "kjv-strongs",
+            "start_unit": v1.units[0].id.as_str(),
+            "start": at,
+            "end": at + "God created".len(),
+        }),
+    );
+    settle(cx, &o);
+    let (text, marked) = kjv_tab(cx, &o, tab);
+    assert!(text.contains("beginnning"), "{text}");
+    assert_eq!(marked, "God created");
+
+    // Revision 2 is released and downloaded while the Tab is open.
+    write_starter_bundle(&release, &[kjv(2)]);
+    run(cx, &o, "starter.check", json!({}));
+    settle(cx, &o);
+    run(cx, &o, "starter.add", json!({}));
+    settle(cx, &o);
+    let revision = cx.update(|cx| {
+        let s = o.shell.read(cx).session();
+        s.library.get("kjv-strongs").unwrap().manifest.revision
+    });
+    assert_eq!(revision, 2);
+    // The open Tab reads the new text, and the Highlight is still over "God created".
+    let (text, marked) = kjv_tab(cx, &o, tab);
+    assert!(text.contains("In the beginning God"), "{text}");
+    assert!(!text.contains("beginnning"), "{text}");
+    assert_eq!(marked, "God created");
+
+    // Closed and opened again: the new text, not a copy loaded before the revision.
+    run(cx, &o, "tab.close", json!({ "tab": tab }));
+    settle(cx, &o);
+    let tab = open(cx);
+    let (text, marked) = kjv_tab(cx, &o, tab);
+    assert!(!text.contains("beginnning"), "{text}");
+    assert_eq!(marked, "God created");
+    close(cx, o);
+}
+
 /// Port of library_wording_tests
 /// `the_starter_library_says_it_is_missing_only_when_it_is_and_its_feature_lines_are_hints`.
 #[gpui_kit::test]
