@@ -2141,3 +2141,140 @@ fn word_info_search_this_word_searches_its_bible(cx: &mut TestAppContext) {
     assert_eq!(tints().len(), 2, "{:?}", tints());
     close(cx, h);
 }
+
+/// Each hit drawn in row `row` last frame: its Resource and bounds (`targets`).
+fn hits_in_row(
+    cx: &mut TestAppContext,
+    h: &H,
+    tab: TabId,
+    row: usize,
+) -> Vec<(String, Bounds<Pixels>)> {
+    let s = st(cx, h, tab);
+    let results = s.results.expect("Bible results");
+    list(cx, h, tab, |l| {
+        (l.targets.iter())
+            .filter(|t| t.row == row)
+            .filter_map(|t| {
+                let hit = results.rows.get(t.row)?.hits.get(t.hit)?;
+                Some((results.bibles.get(hit.bible)?.id.clone(), t.bounds))
+            })
+            .collect()
+    })
+}
+
+fn text_size_of(cx: &mut TestAppContext, h: &H, resource: &str) -> f32 {
+    cx.update(|cx| h.shell.read(cx).session().text_size_of(resource))
+}
+
+fn text_size_resource(cx: &mut TestAppContext, h: &H, tab: TabId) -> Option<String> {
+    cx.update(|cx| h.shell.read(cx).session().text_size_resource(tab))
+}
+
+/// The centre of the Aa button named `name` in Search Tab `tab`'s Panel (over its results
+/// list), not another Tab's.
+fn aa_in_search_tab(cx: &mut TestAppContext, h: &H, tab: TabId, name: &str) -> Point<Pixels> {
+    let list_bounds = list(cx, h, tab, |l| l.bounds);
+    let (left, right) = (list_bounds.left(), list_bounds.right());
+    all(cx, h, name)
+        .into_iter()
+        .map(|e| e.bounds().center())
+        .find(|c| c.x >= left && c.x <= right)
+        .unwrap_or_else(|| panic!("{name} in the Search Tab's header"))
+}
+
+/// Port of resource_text_size_tests `a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`
+/// (#292, left for #396 by #394): the Search Tab's Aa changes the first Bible searched until a
+/// hit of another is clicked into, and only that Bible's hits are laid out again at its size.
+#[gpui_kit::test]
+fn a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into(
+    cx: &mut TestAppContext,
+) {
+    use obs_ui_gpui::text_size::aa_name;
+    let h = harness(cx, "resource-text-size", 3);
+    run(cx, &h, "tool.search", json!({}));
+    click(cx, &h, "+ Bible");
+    click(cx, &h, "WEB — WEB (test)");
+    type_query(cx, &h, "love");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    let s = st(cx, &h, tab);
+    let bibles = cx.update(|cx| s.bibles(&h.shell.read(cx).session().library));
+    assert_eq!(bibles, ["kjv", "web"]);
+    // The first Bible searched until a hit is clicked into.
+    assert_eq!(text_size_resource(cx, &h, tab).as_deref(), Some("kjv"));
+    assert_shows(cx, &h, &aa_name("KJV"));
+
+    // Click into WEB's hit in the first row (Leviticus 19:18): the Aa button now names WEB.
+    let row = hits_in_row(cx, &h, tab, 0);
+    let web = (row.iter().find(|(r, _)| r == "web"))
+        .map(|(_, b)| *b)
+        .expect("WEB's hit in the first row");
+    click_at(cx, &h, web.center());
+    settle(cx, &h);
+    assert_eq!(text_size_resource(cx, &h, tab).as_deref(), Some("web"));
+    let heights = |cx: &mut TestAppContext| {
+        let row = hits_in_row(cx, &h, tab, 0);
+        ["kjv", "web"].map(|b| {
+            let (_, r) = row.iter().find(|(r, _)| r == b).expect(b);
+            f32::from(r.size.height)
+        })
+    };
+    let before = heights(cx);
+    // The Search Tab's Aa (WEB's own Tab, opened by the click, has one too).
+    let aa = aa_in_search_tab(cx, &h, tab, &aa_name("WEB"));
+    click_at(cx, &h, aa);
+    assert_shows(cx, &h, "Larger text for WEB");
+    for _ in 0..8 {
+        click(cx, &h, "Larger text for WEB");
+    }
+    settle(cx, &h);
+    let default = cx.update(|cx| h.shell.read(cx).session().text.size);
+    assert_eq!(text_size_of(cx, &h, "web"), default + 8.0);
+    assert_eq!(text_size_of(cx, &h, "kjv"), default, "only WEB");
+    let sizes = list(cx, &h, tab, |l| {
+        (l.settings_of("web").size, l.settings_of("kjv").size)
+    });
+    assert_eq!(sizes, (default + 8.0, default));
+    // WEB's hits are laid out again, taller; KJV's are as they were.
+    let after = heights(cx);
+    assert_eq!(after[0], before[0], "KJV's hit: {before:?} → {after:?}");
+    assert!(after[1] > before[1], "WEB's hit: {before:?} → {after:?}");
+    close(cx, h);
+}
+
+/// Port of resource_text_size_tests `a_library_search_sizes_the_resource_clicked_into` (#292,
+/// left for #396 by #394): in Library mode the Aa button changes the first Resource's group
+/// until a hit of another Resource is clicked into, and only that Resource's hits change size.
+#[gpui_kit::test]
+fn a_library_search_sizes_the_resource_clicked_into(cx: &mut TestAppContext) {
+    use obs_ui_gpui::text_size::aa_name;
+    let h = library_harness(cx, "resource-text-size-library");
+    type_query_in(cx, &h, SearchMode::Library, "covenant");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    assert_eq!(
+        text_size_resource(cx, &h, tab).as_deref(),
+        Some("tcc"),
+        "the first group's Resource"
+    );
+    assert_shows(cx, &h, &aa_name("TCC"));
+    // TCC has rows 0–2, TC2 row 3: click into TC2's.
+    let row = list(cx, &h, tab, |l| {
+        (l.row_rects.iter()).find(|(i, _)| *i == 3).map(|(_, r)| *r)
+    })
+    .expect("TC2's row in view");
+    click_at(cx, &h, row.center());
+    settle(cx, &h);
+    assert_eq!(text_size_resource(cx, &h, tab).as_deref(), Some("tc2"));
+    let aa = aa_in_search_tab(cx, &h, tab, &aa_name("TC2"));
+    click_at(cx, &h, aa);
+    click(cx, &h, "Larger text for TC2");
+    settle(cx, &h);
+    let default = cx.update(|cx| h.shell.read(cx).session().text.size);
+    assert_eq!(text_size_of(cx, &h, "tc2"), default + 1.0);
+    let sizes = list(cx, &h, tab, |l| {
+        (l.settings_of("tc2").size, l.settings_of("tcc").size)
+    });
+    assert_eq!(sizes, (default + 1.0, default));
+    close(cx, h);
+}

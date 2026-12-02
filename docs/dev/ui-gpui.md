@@ -1153,11 +1153,6 @@ goes through the engine (`search.*`), as in egui.
   - Notes mode's Export… menu (Notes export comes with the Notes Tool, #395);
   - the Interface size does not scale the results list (its chrome labels and Resource text),
     as it does not scale the reading pane;
-  - the egui `resource_text_size_tests` of Search
-    (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
-    `a_library_search_sizes_the_resource_clicked_into`, #292) are not ported yet: the Aa
-    control works since #396, but they need this file's search harness; the list's `settings_of` and the engine's
-    `clicked_into` they rely on are in;
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
     by the windowed bench (#384).
@@ -1498,7 +1493,9 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   `resource_text_size_tests.rs` (4: the ⋯ row, Aa and its keyboard, the Ctrl+Alt keys, Settings'
   own sizes), by the same names. `every_tab_of_the_resource_keeps_its_current_location` is in
   `tests/reading.rs` (#380). Not ported: `a_text_comparison_draws_each_row_…` (no Text
-  Comparison on GPUI, #391) and the two Search ones (see the Search Tool's Not yet). From the
+  Comparison on GPUI, #391). Its two Search ones
+  (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
+  `a_library_search_sizes_the_resource_clicked_into`) are in `tests/search.rs`. From the
   #396 review: `notebooks_in_text_shows_its_reset_and_outside_changes_at_once`,
   `the_slider_still_works_after_the_dock_is_rebuilt` and
   `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. From the rebase onto
