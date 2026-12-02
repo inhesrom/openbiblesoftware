@@ -5272,6 +5272,7 @@ dependencies = [
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
+ "gpui-pre-wgpu",
  "image",
  "log",
  "obs-engine",

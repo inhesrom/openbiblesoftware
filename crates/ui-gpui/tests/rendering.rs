@@ -3,7 +3,8 @@
 //! Its own harness, because GPUI's headless renderer runs on the main thread (as GPUI Kit's
 //! own rendering tests do). `cargo test -p obs-ui-gpui --test rendering`:
 //! - **Linux:** frames from GPUI's headless renderer (wgpu, Mesa lavapipe on a computer with no
-//!   GPU) are compared with the PNG goldens in `goldens/linux/` under ADR 0019's tolerance.
+//!   GPU), drawn with the bundled fonts only (no system fonts), are compared with the PNG
+//!   goldens in `goldens/linux/` under ADR 0019's tolerance.
 //!   `UPDATE_GOLDEN=1` writes goldens that are missing or off; without it a missing golden
 //!   fails.
 //! - **macOS:** no goldens (its text rasterizer differs from Linux's): each surface is drawn
@@ -132,16 +133,33 @@ mod rendering {
     /// Goldens are compared on Linux only (ADR 0019 as amended by #374).
     const GOLDENS: bool = cfg!(target_os = "linux");
 
-    /// The platform's text system, built once for the run and shared by every context (as
-    /// GPUI's `bench_text_system`): a platform built per context only to take its text system
-    /// leaks its dispatcher's threads, and their file descriptors on Linux, so the run's
-    /// contexts passed a soft limit of 1024 open files.
+    /// The text system, built once for the run and shared by every context (as GPUI's
+    /// `bench_text_system`): a platform built per context only to take its text system leaks
+    /// its dispatcher's threads, and their file descriptors on Linux, so the run's contexts
+    /// passed a soft limit of 1024 open files.
+    ///
+    /// On Linux it has no system fonts, only the bundled ones `obs_ui_gpui::install` adds: a
+    /// glyph those lack (the empty Library's "→" in Ubuntu Light) would otherwise be drawn
+    /// from whichever fallback font the computer has, and the goldens would differ between
+    /// computers.
     fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
         thread_local! {
-            static TEXT_SYSTEM: Arc<dyn gpui_kit::PlatformTextSystem> =
-                gpui_kit::platform::current_platform(true).text_system();
+            static TEXT_SYSTEM: Arc<dyn gpui_kit::PlatformTextSystem> = platform_text_system();
         }
         TEXT_SYSTEM.with(Arc::clone)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn platform_text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+        // The system UI font falls back to the app's bundled interface font.
+        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            obs_ui_gpui::theme::DEFAULT_INTERFACE_FAMILY,
+        ))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn platform_text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+        gpui_kit::platform::current_platform(true).text_system()
     }
 
     fn context() -> HeadlessAppContext {

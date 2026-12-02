@@ -62,6 +62,12 @@ toml = "1"
 obs-ui-egui.workspace = true
 egui.workspace = true
 
+# The rendering test's text system on Linux (tests/rendering.rs): GPUI's cosmic-text system with
+# no system fonts, so a glyph the bundled fonts lack is not drawn from whatever fonts the
+# computer has. Already in the build through gpui-pre-platform on Linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.12"
+
 # Interaction tests run on GPUI's TestPlatform with `#[gpui_kit::test]`.
 [[test]]
 name = "interaction"
