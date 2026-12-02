@@ -8,7 +8,7 @@
 //! accessible name and a visible keyboard focus ring.
 
 use gpui_kit::base::input::{InputAccessibility, InputEditorStyle, InputState};
-use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt};
+use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight,
@@ -63,6 +63,18 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &L
     let label = label.into();
     let b = Button::new(id).accessibility_label(label.clone());
     control_frame(b, look).child(label)
+}
+
+/// A [`button`] whose label UI tests read as the text it draws: for a label that changes with
+/// what it counts (the Filters button's number, #382), where the accessible name stays put.
+pub fn counting_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let label = label.into();
+    let b = Button::new(id).accessibility_label(label.clone());
+    control_frame(b, look).child(label.clone().test_text(label))
 }
 
 /// The colour drawn on the lapis fill: a primary button's label and its inner focus ring.

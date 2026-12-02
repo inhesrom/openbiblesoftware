@@ -44,7 +44,8 @@ transport and the OS language.
   Recently closed, #214) and records the arrangement for Layouts and the Last session. A dock
   tab group is an engine Panel (`DockMap::groups`); a dock panel is a `TabView`, one per Tab.
 - **A Tab:** its header strip (link chip, ‹ ›, the reference or Key box running `tab.go`,
-  title, the Parallel resources switcher, Aa, ⋯ with Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
+  title, the Parallel resources switcher, Interlinear and its lines menu, Filters, Aa (egui's order
+  on screen, so Tab follows it), ⋯ with Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
   narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
@@ -238,6 +239,14 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     `reading-greek-john-1` (John 1:1-5). Each is drawn three times from a fresh context and must
     be identical. The egui app's counterparts are the gallery's reading surfaces in
     `docs/previews/gallery/`.
+  - Highlights, the selection toolbar, Visual filters and interlinear lines (#382), beside the
+    egui gallery's frames of the same names: `selection-toolbar-light-2x`,
+    `a-highlight-over-several-lines-light-2x`,
+    `a-note-marker-before-the-next-verse-number-light-2x`, `filters-menu-light-2x`,
+    `interlinear-lines-menu-light-2x` and `tab-resource-interlinear-light-2x` (the gallery's
+    Resource Tab, TAGNT at Luke 1:30 with its lines); and `workspace-margin-marks-light-2x`
+    (a part-verse Highlight in the KJV, a margin mark in the BSB) and
+    `reading-visual-filters-light-2x` (Divine names boxed in TAGNT).
 
   - a floating window (#388): `floating-window-light-2x` (HNUM floated into a 700 × 500
     window, following TB in Link set A to its own Gen 32:1) and
@@ -423,9 +432,9 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   (`Shell::record_layout`, with every window's Panels in `sync_panels`), so Layouts and the
   Last session save each window's arrangement and place, and `Effect::Rebuild` opens them
   again. A dock's `DockArea` and `TabView`s belong to their window: the Shell queues the
-  changes (`DockOp`: insert, remove, show, keyboard to a Tab) and the window makes them in its
-  own frame (`FloatingView`), or through its window handle outside its frames
-  (`wake_floating_windows`); until it has, the engine is told nothing.
+  changes (`DockOp`: insert, remove, show, keyboard to a Tab or to one of its controls) and
+  the window makes them in its own frame (`FloatingView`), or through its window handle
+  outside its frames (`wake_floating_windows`); until it has, the engine is told nothing.
 - **No window has to draw:** macOS draws no frames in a hidden window (covered, minimized, on
   another Space), so nothing waits for one. While floating windows are open, each Shell change
   is settled through the main window's handle outside its frames (`Shell::settle_soon`: the
@@ -487,7 +496,14 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   Ctrl+1…9 and F6 reach a floating window's Panels and bring its window to the front, and back.
   The Command box and the Launchers asked for from a floating window bring the main window to
   the front and act on the floating Tab (#256). The right-click menu and the reference preview
-  of a Tab in a floating window are drawn in its window.
+  of a Tab in a floating window are drawn in its window; so are its selection toolbar and its
+  Note markers' preview (#382, `Shell::annotation_overlays` for that window), and its
+  Selection keys act on that window's Tab, even with the focused Tab in another window
+  (`a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window`). After the
+  toolbar or the right-click menu acts, the keyboard goes back to the pane in its own window
+  (`Shell::focus_after_in`: a `DockOp::Focus` for a floating window;
+  `a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_window`).
+  Highlights add no text field (the Note editor is #395's).
 - **Differences from egui:**
   - GPUI cannot move a window once it is open: a window the system opens somewhere other than
     asked (at another display's scale) stays there; egui moves it, up to three times.
@@ -502,7 +518,7 @@ so Link sets, focus, commands, History and saving work across windows with no ex
     title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
   - the Tab switcher, toasts, the Layout-name prompt, Customize toolbar and the Update notice
     show in the main window only;
-  - the Note editor and the Move Note box (#382), a Resource dragged out of a floating Library
+  - the Note editor and the Move Note box (#395), a Resource dragged out of a floating Library
     (#389) and the Keyboard shortcuts Tab's recording come with their surfaces (the egui
     `a_note_on_a_floating_bible_is_written_in_its_window`,
     `the_move_note_box_for_a_floating_bible_is_shown_in_its_window`,
@@ -602,7 +618,7 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   `Role::Paragraph`, its text and its direction. Its Tagged words and references are synthetic
   `Role::Link` children, with bounds relative to the window in device pixels.
 - **Not yet:**
-  - marks and highlights (#382), and the Note margin (#210, below);
+  - the Note margin (#210, below);
   - faces loaded from the computer (#138): `obs-fonts` does not expose a loaded face's file
     yet, so their glyphs are not drawn;
   - no document cache: each pane reads its Resource from its file, and two Tabs of one
@@ -710,8 +726,8 @@ menu do, on the same reading core:
   egui app copies Verses only from Edit → Copy verses…, #154); kept because the GPUI build has
   no Copy verses window yet.
 - **Not yet:**
-  - the menu's Highlight styles, Note… and Add Note on verse come with Highlights and Notes
-    (#382); the selection toolbar with them;
+  - the menu's Note… and Add Note on verse come with the Note editor (#395); its Highlight
+    styles came with #382 (below);
   - the Copy verses window (Edit → Copy verses…, `ShowCopyVerses`) and rich-text (HTML)
     copies: the system rich clipboard's trait is still in `obs-ui-egui`;
   - a drag that carries a reference or the selection out of the pane (#216); the Menu key
@@ -733,6 +749,87 @@ OBS_GPUI_READ='tahot@Gen 1:1' cargo run -p openbible --features gpui          # 
 
 The reference is typed as into the header box (`tab.go`), in the Resource's own numbering.
 The pane opens with the keyboard.
+
+### Highlights, the selection toolbar, Visual filters and interlinear lines (#382)
+
+What the egui pane draws with its text besides it, and the controls round it, on the same
+reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interlinear`):
+- **The Marks** (`annotate.rs`, `marks.rs`): the Shell's `MarkCache` reads the Annotations
+  shown in text and the Highlight styles from the User database only when the engine's
+  annotation revision moves (an Annotation made, edited, undone or redone; a Notebook's Show in
+  text; View → Show Highlights; a style or palette edited or switched), and makes each
+  Resource's Marks once (`marks_for`); a Resource being re-anchored (#65) shows none until the
+  job is applied. Each frame, before the panes are drawn, `Shell::sync_reading_extras` hands
+  every pane drawn (last frame, or its tab group's shown Tab now) its Marks, its Tab's Note
+  display, Visual filters and interlinear lines; a Tab behind another gets them when shown, as
+  egui syncs only the panes it draws.
+- **Painting** (`marks::layer`, as the egui `reading_pane`): Visual filters' and Highlights'
+  backgrounds under the glyphs, oldest first (filters first), over the text's band of the line;
+  text-colour Highlights recolour the glyphs inside them, deepened to read on whatever is painted
+  under each glyph (`TonePalette::text_on`); underlines and boxes over the glyphs, unbroken along
+  each line of their range; a Highlight made over part of a Verse in another Bible as a margin
+  mark beside the number of each Verse it touches, and a Note from another Bible as its marker
+  there, laid outward from the column (right of it in right-to-left text), inside the pane and
+  clear of the scroll bar. Every colour is the Page tone's (`TonePalette::paint`), so a tone or
+  theme switch lays nothing out again.
+- **Note markers** (Note display Icons; Hidden draws none): just past the Note's last word, in
+  room the text leaves there (`ReadingView::set_note_ends`, #305). The pointer on one previews
+  the Note (its Notebook, its first lines, "Click to open it in Notes"); a click on one in the
+  text runs `notes.open` (a new split with Ctrl/Cmd); one beside a verse number (a Note from
+  another Bible) only previews, as in egui.
+- **The selection toolbar:** a selection made in the focused Tab (a drag let go, a word or Verse
+  double- or triple-clicked) shows it just above the selection, or below it at the top of the
+  pane, kept inside the pane on both sides: the active palette's swatches ("Highlight: Yellow", the key in the tooltip), Highlight
+  styles (…), Note, Copy (with the interlinear lines, #143) and Search this (Ctrl/Cmd: a new
+  Tab). A press on the text, a right-click, Shift+F10 or Esc (with the keyboard anywhere in the
+  Tab) puts it away. A Highlight clears the
+  selection, so its colour shows at once.
+- **The Selection keys** (`Shell::selection_key`, from `keyboard.rs`): Alt+1…9 (as the user has
+  them bound, #177) highlight the selection with the active palette's first nine styles, before
+  any command's key; a key with nothing selected, a place with no style, or a text field with
+  the keyboard leaves the key to the shortcuts. Ctrl+= runs a key bound to Ctrl+Plus, and a
+  digit with Shift runs the digit's key (AZERTY), as for commands.
+- **The right-click menu's Selection** lists the active palette's styles (a swatch of the
+  style's colour, its name underlined for an underline style, its key), then Highlight styles,
+  before Copy (#181).
+- **Visual filters** (`filters.rs`, #211): each pane matches its Tab's filters on a worker
+  (`obs_engine::block_hits`, Strong's alignment through the first Hebrew or Greek Bible in
+  Preferred order, ADR 0017) for the blocks in view and a few round them, keeps each block's
+  rectangles for its layout, and asks for frames while matches are being found. A Resource
+  Tab's header has the Filters button ("Filters 2" when two show), whose menu switches each
+  filter for the Tab (`tab.visual_filter`), then Visual filters (unable until its window, #396).
+- **Interlinear lines** (`interlinear.rs`, #143, #243, ADR 0015): a Bible Tab with Tagged words
+  has the Interlinear toggle (`tab.interlinear`) and after it the lines menu (⌄: a switch per
+  line; the last line picked stays) in its header. The lines are built again only when the lines, or the
+  Lexicons they are looked up in (or their revisions or files), change, or a Lexicon is replaced
+  in place (`Effect::Replaced`); each Lexicon is read once. When a line has shown nothing under
+  any word, a hint over the text says what is missing, with the #135 buttons (Get …, Add the
+  Starter library…, Import a file…: `missing.rs`'s missing-resource state) and Close, which
+  keeps it closed on that Tab. A click on a
+  line opens its Tagged word's right-click menu, acting on the whole word.
+- **Tests:** `tests/annotations.rs`, `tests/highlight_styles.rs`, `tests/annotations_across.rs`,
+  `tests/visual_filters.rs`, `tests/interlinear.rs`, each naming the egui test it ports. The pane
+  records what it painted of its Marks (`reading::observed::overlays()[i].marks`, with the pane's
+  bounds) and each glyph's colour (`observed::Paragraph::glyph_colors`).
+- **Intended differences:**
+  - the Visual filters painter (`filters.rs`) is a copy of the egui crate's without egui: on
+    `master` it is only in `obs-ui-egui`; it moves to `obs-reading` with #376 (PR #438), and
+    this copy then gives way to `obs_reading::filters`. Its pane asks for frames while matches
+    are pending instead of being woken by the worker;
+  - the Filters button stays in the header in a narrow Panel (wrapped to its second line with
+    the other controls, #303), where egui moves it into the ⋯ menu; the Interlinear toggle is
+    always "Interlinear" (egui shortens it to "Int." when narrow);
+  - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
+  - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
+- **Not yet:**
+  - the popup Note editor (#395): the toolbar's Note is there, unable; Ctrl+Shift+N and the
+    menu's Note… and Add Note on verse wait for it;
+  - the Highlight styles window and the Visual filters window (#396): the toolbar's Highlight
+    styles (…), the right-click menu's Highlight styles and the Filters menu's Visual filters
+    are there, unable, saying so on hover and to a screen reader (as the menu bar's items not
+    built yet do); the View menu's two still run `view.highlight_styles` and
+    `view.visual_filters`, which open nothing yet;
+  - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
 
 ## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
 
@@ -1236,7 +1333,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   library open.
 - **Tests** (`tests/resources.rs`): `starter_library_tests` (the list and Add back, the
   one-click download, a failed verification and Retry, Retry after a failed Add back, a
-  restored Tab loading the released list), `library_wording_tests`' Starter library and Get
+  restored Tab loading the released list, a downloaded revision reloading the open Tab with
+  its Highlight, #382), `library_wording_tests`' Starter library and Get
   Resources tests (section gaps, rows clear of the scroll bar), every `open_catalogue_tests`
   test, and `shell_tests::get_bibles` (the NASB flow, search and language, the searchable
   language filter, a row's language code on hover, offline, the filters combining and Show
@@ -1326,9 +1424,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   Starter library… (its tooltip names what it would add, `starter_hover`) and the Import a
   file… link; each runs its command on the Shell. The Word Study's empty sections and its
   chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
-  focused, `PageScroll::keep`); the other Tools that show it (the other Guides' empty sections,
-  the Cross-references Tool, the Factbook, the Atlas and the Timeline) use it with their
-  tickets. A Resource Tab's own states (nothing to read; could not
+  focused, `PageScroll::keep`), and so does the interlinear lines' hint (#382); the other
+  Tools that show it (the other Guides' empty sections, the Cross-references Tool, the
+  Factbook, the Atlas and the Timeline) use it with their tickets. A Resource Tab's own states (nothing to read; could not
   be opened, with Retry and Details) are `workspace.rs`'s (#380), drawn in #383's scenes
   (`resource-nothing-to-read-light-2x`, `resource-error-light-2x`).
 - **Tests** (`tests/missing.rs`): the state hosted in a window of its own over the Shell's

@@ -522,3 +522,42 @@ pub fn click_label_with(cx: &mut TestAppContext, o: &Open, label: &str, modifier
         .unwrap();
     click_with(cx, o, at, MouseButton::Left, 1, modifiers);
 }
+
+/// The label of the element with the keyboard in the last frame, if it has one.
+pub fn focused_label(cx: &mut TestAppContext, o: &Open) -> Option<String> {
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window
+            .elements()
+            .into_iter()
+            .filter(|e| e.focused() == Some(true) && e.label().is_some())
+            // The innermost: a container holding the keyboard reports it too.
+            .max_by_key(|e| e.path().len())
+            .and_then(|e| e.label().map(str::to_string))
+    })
+    .unwrap()
+}
+
+/// Press Tab until the element labelled `label` has the keyboard (the egui a11y audit's
+/// `tab_to`); panics after 80 presses.
+pub fn tab_to(cx: &mut TestAppContext, o: &Open, label: &str) {
+    tab_with(cx, o, "tab", label);
+}
+
+/// Press Shift+Tab until the element labelled `label` has the keyboard.
+pub fn tab_back_to(cx: &mut TestAppContext, o: &Open, label: &str) {
+    tab_with(cx, o, "shift-tab", label);
+}
+
+fn tab_with(cx: &mut TestAppContext, o: &Open, key: &str, label: &str) {
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        let now = focused_label(cx, o);
+        if now.as_deref() == Some(label) {
+            return;
+        }
+        seen.push(now);
+        press(cx, o, key);
+    }
+    panic!("{key} never reached {label:?}: {seen:?}");
+}

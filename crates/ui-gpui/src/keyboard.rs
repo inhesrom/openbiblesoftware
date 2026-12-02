@@ -249,6 +249,12 @@ impl Shell {
         let Some(key) = shortcut_of(&ev.keystroke, mac) else {
             return;
         };
+        // The Selection keys (Alt+1…9) act on the selection first (#382).
+        if self.selection_key(in_window, &key, &ev.keystroke, window, cx) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         let Some((bound, (id, params))) = self.command_pressed(&key, &ev.keystroke) else {
             return;
         };

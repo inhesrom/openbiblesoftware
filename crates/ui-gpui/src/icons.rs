@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::{AssetSource, Hsla, IntoElement, SharedString, Styled, px, svg};
 
 macro_rules! icons {
@@ -136,6 +137,17 @@ impl Icon {
             .size(px(size))
             .flex_none()
             .text_color(color.into())
+    }
+
+    /// How UI tests read the icon where it stands for something (a Highlight style's swatch,
+    /// #382): `[file]`, the text the egui test harness reads for an icon.
+    pub fn alt_text(self) -> String {
+        format!("[{}]", self.file())
+    }
+
+    /// [`Self::element`], recorded for UI tests as its [`Self::alt_text`].
+    pub fn element_with_alt(self, size: f32, color: impl Into<Hsla>) -> impl IntoElement {
+        self.element(size, color).test_alt_text(self.alt_text())
     }
 }
 

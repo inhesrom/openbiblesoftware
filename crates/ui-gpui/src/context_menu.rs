@@ -5,7 +5,7 @@
 //!
 //! | Target | Actions |
 //! |---|---|
-//! | Selection | Copy, Copy verses with formatting, Search this, Look up in Dictionary, Word Study… |
+//! | Selection | the active palette's Highlight styles, Highlight styles, Copy, Copy verses with formatting, Search this, Look up in Dictionary, Word Study… |
 //! | Verse | Passage Guide, Exegetical Guide, Cross-references, Text Comparison, Copy with reference |
 //! | Lemma, Strong's number | Word Study, Open in preferred Lexicon, Pin in Word Info, Search Bible for it |
 //! | Morphology | Copy, Pin in Word Info |
@@ -15,8 +15,9 @@
 //! Bible's own numbering.
 //!
 //! Actions run engine commands (`word_study.open`, `search.run`, …); with Ctrl/Cmd held they
-//! open a new Tab. Shift+F10 opens it from the keyboard. The Highlight styles, Note… and Add
-//! Note on verse come with Highlights and Notes (#382). Copy verses with formatting copies the
+//! open a new Tab. Shift+F10 opens it from the keyboard. The Highlight styles (#382) highlight
+//! the selection; Note… and Add Note on verse come with the Note editor (#395). Copy verses
+//! with formatting copies the
 //! Verses the selection reaches through the engine's `copy_verses` (#154), with the Copy verses
 //! options in use.
 
@@ -132,6 +133,19 @@ pub struct MenuTargets {
     pub resource: Option<(String, ResourceType)>,
     /// The target whose actions the right column shows.
     pub chosen: Target,
+    /// The active Highlight palette's styles, in its order (#181), for the selection.
+    pub styles: Vec<StyleItem>,
+    /// There is a User database to keep Annotations in.
+    pub can_annotate: bool,
+}
+
+/// A Highlight style as the menu offers it: its id, name, look and Selection key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyleItem {
+    pub id: String,
+    pub label: String,
+    pub appearance: obs_engine::StyleAppearance,
+    pub key: String,
 }
 
 impl MenuTargets {
@@ -149,6 +163,8 @@ impl MenuTargets {
             word,
             resource,
             chosen: Target::Selection,
+            styles: Vec::new(),
+            can_annotate: false,
         };
         // A Tagged word's study comes first; then the selection; then the Verse.
         let targets = m.targets();
@@ -228,6 +244,20 @@ impl MenuTargets {
         let mut out = Vec::new();
         match self.chosen {
             Target::Selection => {
+                // The active Highlight palette, in its order (#181).
+                for (i, style) in self.styles.iter().enumerate() {
+                    out.push((
+                        MenuAction::Highlight(i),
+                        style.label.clone(),
+                        self.can_annotate,
+                    ));
+                }
+                // Its window comes with #396.
+                out.push((
+                    MenuAction::HighlightStyles,
+                    "Highlight styles".into(),
+                    false,
+                ));
                 out.push((MenuAction::Copy, "Copy".into(), true));
                 out.push((
                     MenuAction::CopyVerses,
@@ -290,6 +320,10 @@ impl MenuTargets {
 /// Something done from the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuAction {
+    /// Highlight the selection with the menu's style at this place.
+    Highlight(usize),
+    /// Open the Highlight styles window (#181).
+    HighlightStyles,
     Copy,
     CopyVerses,
     SearchThis,
@@ -404,6 +438,22 @@ impl Shell {
         )
     }
 
+    /// The active palette's styles, as the menu offers them (#181).
+    fn menu_styles(&mut self) -> Vec<StyleItem> {
+        let keys = crate::annotate::SelectionKeyText::of(&self.session);
+        let book = self.marks.styles(&self.session);
+        book.active_styles()
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| StyleItem {
+                id: s.id.clone(),
+                label: obs_engine::style_label(s, &book.all),
+                appearance: s.appearance,
+                key: keys.slot(i).to_string(),
+            })
+            .collect()
+    }
+
     /// Open Tab `tab`'s menu for what its pane asked: with nothing to act on, it stays shut
     /// (and never shows the last menu).
     pub(crate) fn open_context_menu(
@@ -413,7 +463,9 @@ impl Shell {
         req: MenuRequest,
         cx: &mut Context<Self>,
     ) {
-        let targets = self.reading_targets(pane.read(cx), &req);
+        let mut targets = self.reading_targets(pane.read(cx), &req);
+        targets.styles = self.menu_styles();
+        targets.can_annotate = self.session.is_enabled("annotation.highlight");
         let return_focus = pane.read(cx).focus_handle().clone();
         self.context_menu = (!targets.targets().is_empty()).then(|| ContextMenu {
             tab,
@@ -435,7 +487,7 @@ impl Shell {
     /// Close the menu; the keyboard goes back to the pane it was opened on.
     pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(menu) = self.context_menu.take() {
-            self.focus_after = Some(menu.return_focus);
+            self.focus_after_in(menu.tab, menu.return_focus);
             cx.notify();
         }
     }
@@ -451,7 +503,7 @@ impl Shell {
             return;
         };
         cx.notify();
-        self.focus_after = Some(menu.return_focus.clone());
+        self.focus_after_in(menu.tab, menu.return_focus.clone());
         let tab = menu.tab;
         let m = &menu.targets;
         self.session.workspace.user_focused(tab);
@@ -469,6 +521,17 @@ impl Shell {
             .map(|(id, _)| id.clone());
         let open_at = |id: &'static str| (id, json!({ "passage": passage, "new_tab": new_tab }));
         let run: Option<(&'static str, serde_json::Value)> = match action {
+            MenuAction::Highlight(i) => {
+                if let Some(style) = m.styles.get(i) {
+                    let style = style.id.clone();
+                    self.annotate(tab, crate::annotate::Annotate::Highlight(style), false, cx);
+                }
+                None
+            }
+            MenuAction::HighlightStyles => {
+                self.run_in(cx, "view.highlight_styles", &json!({}));
+                None
+            }
             MenuAction::Copy => {
                 if let Some(text) = self.pane(tab).and_then(|p| p.read(cx).copy_text()) {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -754,21 +817,32 @@ impl Shell {
         }
         let mut right = div().flex().flex_col();
         for (i, (action, label, enabled)) in m.actions().into_iter().enumerate() {
+            let id = SharedString::from(format!("menu-action-{i}"));
+            let item = match action {
+                // A swatch of the style's colour, its name and its Selection key (#181).
+                MenuAction::Highlight(s) => match m.styles.get(s) {
+                    Some(style) => crate::annotate::style_menu_item(
+                        id,
+                        &style.label,
+                        &style.appearance,
+                        &style.key,
+                        look,
+                    ),
+                    None => components::menu_item(id, label, None, look),
+                },
+                MenuAction::HighlightStyles => crate::menus::why_disabled(
+                    components::menu_item(id, label, None, look),
+                    crate::annotate::STYLES_NOT_YET.to_string(),
+                ),
+                _ => components::menu_item(id, label, None, look),
+            };
             right = right.child(
-                components::menu_item(
-                    SharedString::from(format!("menu-action-{i}")),
-                    label,
-                    None,
-                    look,
-                )
-                .disabled(!enabled)
-                .when(!enabled, |b| b.text_color(tokens::rgba(ch.muted)))
-                .on_click(cx.listener(
-                    move |s, ev: &gpui_kit::ClickEvent, _, cx| {
+                item.disabled(!enabled)
+                    .when(!enabled, |b| b.text_color(tokens::rgba(ch.muted)))
+                    .on_click(cx.listener(move |s, ev: &gpui_kit::ClickEvent, _, cx| {
                         let m = ev.modifiers();
                         s.menu_action(action, crate::workspace::command_held(&m), cx);
-                    },
-                )),
+                    })),
             );
         }
         let at = menu.at;

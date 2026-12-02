@@ -2399,3 +2399,311 @@ fn a_floated_library_keeps_its_filter_and_opens_its_collection_window_in_the_mai
     assert_eq!(cx.update(|cx| name.read(cx).value().to_string()), "Older");
     close(cx, handle, shell, lab);
 }
+
+/// The first word of five letters or more drawn in Tab `tab`'s text, in window points (left,
+/// top, right, bottom).
+fn a_word_in_view(cx: &mut TestAppContext, shell: &Entity<Shell>, tab: TabId) -> [f32; 4] {
+    cx.update(|cx| {
+        let p = shell.read(cx).pane(tab).unwrap().read(cx);
+        let v = p.view();
+        let [ox, oy] = v.text_origin;
+        let height = f32::from(p.bounds().size.height);
+        for (index, _, _) in v.laid_in_view(height) {
+            let block = &v.doc.blocks[index];
+            let text = &v.doc.units[block.unit].text;
+            let range = block.source.range.clone();
+            let mut at = range.start;
+            for w in text[range.clone()].split(|c: char| !c.is_alphabetic()) {
+                let start = at;
+                at += w.len() + 1;
+                if w.chars().count() < 5 {
+                    continue;
+                }
+                let a = obs_reading::DocPos {
+                    unit: block.unit,
+                    byte: start,
+                };
+                let b = obs_reading::DocPos {
+                    byte: start + w.len(),
+                    ..a
+                };
+                if let [[x0, y0, x1, y1]] = obs_reading::range_rects(v, &[(a, b)], height)[0][..] {
+                    return [ox + x0, oy + y0, ox + x1, oy + y1];
+                }
+            }
+        }
+        panic!("no word in view")
+    })
+}
+
+/// A double click at `at` in window `handle`.
+fn double_click_in(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    at: Point<Pixels>,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        for n in 1..=2 {
+            let modifiers = Modifiers::default();
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    modifiers,
+                    click_count: n,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: at,
+                    modifiers,
+                    click_count: n,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        }
+    })
+    .unwrap();
+    frames(cx, handle, shell, 2);
+}
+
+/// The selection toolbar, the Selection keys and a Note marker's preview of a Bible in a
+/// floating window work in that window (#382 rebased on #388): a word double-clicked there
+/// brings the toolbar up in the floating window, not the main one; Alt+1 typed there
+/// highlights it; and the pointer on a Note marker there previews the Note in the floating
+/// window.
+#[gpui_kit::test]
+fn a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-annotate");
+    click_tab(cx, fh, &shell, "HEB");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().workspace.focused()),
+        Some(heb)
+    );
+    let [x0, y0, x1, y1] = a_word_in_view(cx, &shell, heb);
+    let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
+    double_click_in(cx, fh, &shell, word);
+    assert!(cx.update(|cx| shell.read(cx).has_selection(heb, cx)));
+    let swatch = "Highlight: Yellow";
+    assert!(
+        drew(cx, fh, swatch, None),
+        "the toolbar in the floating window"
+    );
+    assert!(!drew(cx, handle, swatch, None), "not in the main one");
+
+    cx.update_window(fh, |_, window, cx| window.press("alt-1", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    let highlights = cx.update(|cx| {
+        let s = shell.read(cx);
+        s.session().annotations(None).unwrap().len()
+    });
+    assert_eq!(
+        highlights, 1,
+        "Alt+1 typed in the floating window highlights"
+    );
+    assert!(!drew(cx, fh, swatch, None), "the toolbar makes way for it");
+
+    // A Note on the word: its marker's preview shows in the floating window.
+    let params = cx.update(|cx| {
+        let p = shell.read(cx).pane(heb).unwrap().read(cx);
+        let doc = &p.view().doc;
+        let (unit, byte) = doc
+            .verse_position(Verse::new(Book::Genesis, 30, 2))
+            .unwrap();
+        let range = doc.verse_range_at(unit, byte).unwrap();
+        let sel = obs_reading::Selection {
+            anchor: obs_reading::DocPos {
+                unit,
+                byte: range.start,
+            },
+            head: obs_reading::DocPos {
+                unit,
+                byte: range.end,
+            },
+            granularity: Default::default(),
+        };
+        obs_ui_gpui::annotate::selection_params(doc, &sel).unwrap()
+    });
+    let mut params = params;
+    params["body"] = json!("Seen in its window.");
+    run(cx, &shell, "annotation.note", params);
+    settle(cx, handle, &shell);
+    frames(cx, fh, &shell, 2);
+    let marker = cx.update(|cx| {
+        let p = shell.read(cx).pane(heb).unwrap().read(cx);
+        p.mark_layer().notes.first().map(|n| n.bounds.center())
+    });
+    let marker = marker.expect("the Note's marker is drawn in the floating window");
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(marker, cx);
+        window.frame(cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    let line = "Seen in its window.";
+    assert!(
+        drew(cx, fh, line, None),
+        "the preview in the floating window"
+    );
+    assert!(!drew(cx, handle, line, None), "not in the main one");
+    close(cx, handle, shell, lab);
+}
+
+/// A right click at `at` in window `handle`.
+fn right_click_in(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    at: Point<Pixels>,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        let modifiers = Modifiers::default();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    frames(cx, handle, shell, 2);
+}
+
+/// Whether Tab `tab`'s pane has the keyboard in window `handle`.
+fn pane_focused(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> bool {
+    cx.update_window(handle, |_, window, cx| {
+        let pane = shell.read(cx).pane(tab).unwrap().read(cx);
+        pane.focus_handle().is_focused(window)
+    })
+    .unwrap()
+}
+
+/// #382 review N1: the keyboard goes back to the pane in the floating window its selection
+/// toolbar or right-click menu acted in, not to the main window: a toolbar swatch clicked
+/// there, then a right-click menu's Copy there, each leave that window's pane with the
+/// keyboard. Then (review N2) with the focused Tab in the main window, Alt+1 typed in the
+/// floating window acts on that window's Tab, the one last focused there.
+#[gpui_kit::test]
+fn a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-annotate-focus");
+    click_tab(cx, fh, &shell, "HEB");
+    let [x0, y0, x1, y1] = a_word_in_view(cx, &shell, heb);
+    let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
+    double_click_in(cx, fh, &shell, word);
+    assert!(drew(cx, fh, "Highlight: Yellow", None), "the toolbar");
+    let swatch = cx
+        .update_window(fh, |_, window, _| {
+            window.find_by_label("Highlight: Yellow").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(swatch, cx);
+        window.pointer_down(swatch, cx);
+    })
+    .unwrap();
+    // Away from the pane: the swatch pressed has it.
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    cx.update_window(fh, |_, window, cx| window.pointer_up(swatch, cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    frames(cx, fh, &shell, 2);
+    let highlights = cx.update(|cx| (shell.read(cx).session().annotations(None).unwrap()).len());
+    assert_eq!(highlights, 1, "the swatch highlights");
+    assert!(
+        pane_focused(cx, fh, &shell, heb),
+        "the floating pane has the keyboard after the toolbar"
+    );
+
+    // The right-click menu's Copy, on a selection there.
+    double_click_in(cx, fh, &shell, word);
+    right_click_in(cx, fh, &shell, word);
+    let selection = cx
+        .update_window(fh, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label().is_some_and(|l| l.starts_with("Selection: ")))
+                .map(|e| e.bounds().center())
+        })
+        .unwrap()
+        .expect("the menu's Selection in the floating window");
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(selection, cx);
+        window.frame(cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    // Away from the pane: the menu's item has it.
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    click_label(cx, fh, "Copy");
+    frames(cx, handle, &shell, 2);
+    frames(cx, fh, &shell, 2);
+    assert!(
+        cx.update(|cx| shell.read(cx).context_menu().is_none()),
+        "the menu closed"
+    );
+    assert!(cx.read_from_clipboard().is_some(), "Copy copied");
+    assert!(
+        pane_focused(cx, fh, &shell, heb),
+        "the floating pane has the keyboard after the menu"
+    );
+
+    // N2: the focused Tab is in the main window; the floating window's keyboard is in no
+    // Tab. Alt+1 there acts on its own Tab's selection.
+    double_click_in(cx, fh, &shell, word);
+    assert!(cx.update(|cx| shell.read(cx).has_selection(heb, cx)));
+    click_tab(cx, handle, &shell, "TB");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().workspace.focused()),
+        Some(tb)
+    );
+    cx.update_window(fh, |_, window, cx| window.blur(cx))
+        .unwrap();
+    frames(cx, fh, &shell, 2);
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    cx.update_window(fh, |_, window, cx| window.press("alt-1", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    let highlights = cx.update(|cx| (shell.read(cx).session().annotations(None).unwrap()).len());
+    assert_eq!(
+        highlights, 2,
+        "Alt+1 in the floating window highlights its Tab"
+    );
+    close(cx, handle, shell, lab);
+}

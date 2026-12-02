@@ -365,6 +365,9 @@ pub(crate) enum DockOp {
     Show(TabId),
     /// Put the keyboard on a Tab's tab (Ctrl+1…9, F6), the window brought to the front.
     KeyboardTo(TabId),
+    /// Give the keyboard back to a control of one of its Tabs: a pane after its selection
+    /// toolbar or right-click menu acted (`Shell::focus_after_in`).
+    Focus(FocusHandle),
 }
 
 /// One floating window: its dock, and where it is on screen.
@@ -993,6 +996,22 @@ impl Shell {
         true
     }
 
+    /// Give the keyboard to `focus`, a control of Tab `tab`, in the window showing the Tab:
+    /// the main window's next frame, or the floating window's queued changes (as
+    /// `Effect::Focus` shows a Tab there), so a pane in a floating window gets it back there.
+    /// Queued once when asked twice in a row (a menu's Highlight asks, then its `annotate`).
+    pub(crate) fn focus_after_in(&mut self, tab: TabId, focus: FocusHandle) {
+        if let Some(id) = self.window_showing(tab)
+            && let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == id)
+        {
+            if !matches!(d.ops.last(), Some(DockOp::Focus(f)) if *f == focus) {
+                d.ops.push(DockOp::Focus(focus));
+            }
+            return;
+        }
+        self.focus_after = Some(focus);
+    }
+
     /// Take Tab `tab`'s view out of the floating window showing it. False when no floating
     /// window shows it.
     pub(crate) fn take_floating_view(&mut self, tab: TabId) -> bool {
@@ -1226,6 +1245,7 @@ impl Shell {
                     }
                     window.activate_window();
                 }
+                DockOp::Focus(focus) => window.focus(&focus, cx),
             }
         }
         // Where it is now, in desktop units (the engine's copy too, for a Layout saved now).
@@ -1393,7 +1413,8 @@ impl Shell {
     }
 
     /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
-    /// menu, reference preview and Footnote popover of one of its Tabs.
+    /// menu, reference preview, Footnote popover, selection toolbar and Note preview of one of
+    /// its Tabs.
     fn floating_overlays(
         &mut self,
         id: WindowId,
@@ -1420,6 +1441,8 @@ impl Shell {
         {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
+        // The selection toolbar and the Note preview of its Tabs (#382).
+        out.extend(self.annotation_overlays(Some(id), look, cx));
         out.extend(self.plus_menu_overlay(Some(id), look, cx));
         out
     }

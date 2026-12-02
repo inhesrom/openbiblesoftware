@@ -586,3 +586,110 @@ fn back_across_a_switch_returns_to_the_scroll_position_inside_a_long_commentary_
     assert_eq!(top_anchor(cx, &shell, tab).byte, start.byte);
     close(cx, handle, shell, lab);
 }
+
+/// Port of panel_fit_tests `a_bible_header_in_a_side_panel_shows_a_whole_reference`
+/// (WORKSPACE-MAC-5; egui's case is TAGNT in the side Panel): a Bible in a Panel under 430
+/// points wide (TAHOT split off beside the BSB in a narrow window) has a Go-to box that shows
+/// a whole reference, with nothing of the header drawn over it and all of the header inside
+/// the Panel; its parallel resources and Interlinear go on the header's second line,
+/// Interlinear whole.
+#[gpui_kit::test]
+fn a_bible_header_in_a_narrow_panel_shows_a_whole_reference(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_sized(cx, "par-narrow-header", 820.0);
+    let tab = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            shell.update(cx, |s, cx| {
+                s.open_reading("bsb", Some("Ps 3:1"), window, cx).unwrap();
+                let out = s
+                    .run("resource.open", &json!({ "id": "tahot", "split": true }))
+                    .unwrap();
+                TabId(out["tab"].as_u64().unwrap())
+            })
+        })
+        .unwrap();
+    settle(cx, handle);
+    let (panel, title) = cx.update(|cx| {
+        let s = shell.read(cx);
+        let title = s.session().workspace.tab(tab).unwrap().title.clone();
+        (s.pane(tab).unwrap().read(cx).bounds(), title)
+    });
+    assert!(panel.size.width < px(430.0), "a narrow Panel: {panel:?}");
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let field = window.find_by_label(&format!("Go to a reference in {title}"));
+        let reference = field.value().unwrap_or_default().to_string();
+        assert!(!reference.is_empty(), "the box shows the location");
+        let field = field.bounds();
+        // The box's text, at the Interface size in the Interface font, fits in it: the box
+        // shows it whole (a text field scrolls a longer one).
+        let look = obs_ui_gpui::theme::look(cx);
+        let font = gpui_kit::font(look.interface_family.clone());
+        let run = gpui_kit::TextRun {
+            len: reference.len(),
+            font,
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = window
+            .text_system()
+            .shape_line(
+                reference.clone().into(),
+                px(look.pt(obs_ui_gpui::tokens::text::BODY)),
+                &[run],
+                None,
+            )
+            .width;
+        assert!(
+            width > px(0.0) && width <= field.size.width,
+            "the box {field:?} shows {reference:?} whole: {width:?}"
+        );
+        let header = format!("NamedInteger(\"tab-header\", {})", tab.0);
+        let box_path = format!("NamedInteger(\"reference\", {})", tab.0);
+        let controls: Vec<_> = window
+            .elements()
+            .into_iter()
+            .filter(|e| e.label().is_some() && e.visible())
+            .filter(|e| {
+                let path = format!("{:?}", e.path());
+                path.contains(&header) && !path.contains(&box_path)
+            })
+            .collect();
+        assert!(controls.len() > 5, "{controls:?}");
+        for c in &controls {
+            let b = c.bounds();
+            assert!(
+                !b.intersects(&field),
+                "{:?} is drawn over the Go-to box: {b:?} {field:?}",
+                c.label()
+            );
+            assert!(
+                b.left() >= panel.left() - px(1.0) && b.right() <= panel.right() + px(1.0),
+                "{:?} at {b:?} is inside the Panel {panel:?}",
+                c.label()
+            );
+        }
+        let interlinear = controls
+            .iter()
+            .find(|c| c.label() == Some("Interlinear"))
+            .expect("TAHOT's Interlinear")
+            .bounds();
+        assert!(
+            interlinear.top() >= field.bottom(),
+            "Interlinear is on the second line: {interlinear:?} {field:?}"
+        );
+        let parallel = controls
+            .iter()
+            .find(|c| c.label() == Some(parallel_labels("Bibles")[1].as_str()))
+            .expect("TAHOT's parallel resources")
+            .bounds();
+        assert!(
+            parallel.top() >= field.bottom(),
+            "the parallel resources are on the second line: {parallel:?} {field:?}"
+        );
+    })
+    .unwrap();
+    close(cx, handle, shell, lab);
+}

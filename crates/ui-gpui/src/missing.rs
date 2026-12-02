@@ -3,8 +3,9 @@
 //! missing and, from the engine's [`MissingResource`], offers what would fill it: Get
 //! Resources at the right filter, the Starter library when it has the Resource, and Import a
 //! file… as a secondary link. The Word Study's empty sections and chooser show it (#390,
-//! `Shell::missing_resource` in `crate::guide`); the other Tools come with their tickets; the
-//! empty Library's own offer is the Library Tab's (`crate::library`).
+//! `Shell::missing_resource` in `crate::guide`), and so does the interlinear lines' hint (#382,
+//! `crate::interlinear::hint`); the other Tools come with their tickets; the empty Library's
+//! own offer is the Library Tab's (`crate::library`).
 
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
@@ -44,7 +45,7 @@ pub fn starter_hover(session: &Session, offer: &StarterOffer) -> String {
 }
 
 /// Run `command` in the Shell later, with Tab `tab` focused.
-fn run_later(
+pub(crate) fn run_later(
     this: &WeakEntity<Shell>,
     tab: TabId,
     command: &'static str,
