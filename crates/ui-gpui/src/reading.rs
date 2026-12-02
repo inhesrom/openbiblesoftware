@@ -188,6 +188,19 @@ impl ReadingFonts {
     pub fn get(&self, face: FaceId) -> Option<FontId> {
         self.0.get(&face).copied()
     }
+
+    /// A face loaded from the computer is drawn by GPUI font `id`, the one its family resolves
+    /// to (View → Fonts, #396; not checked to be the same file or style).
+    pub fn insert(&mut self, face: FaceId, id: FontId) {
+        self.0.insert(face, id);
+    }
+
+    /// A face loaded from the computer was unloaded.
+    pub fn remove(&mut self, face: FaceId) {
+        if !face.is_bundled() {
+            self.0.remove(&face);
+        }
+    }
 }
 
 /// Register the reading fonts' GPUI ids; [`crate::install`] calls it after adding the files.

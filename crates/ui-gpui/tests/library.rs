@@ -1030,7 +1030,11 @@ fn filtering_by_text_and_by_language_works_together(cx: &mut TestAppContext) {
     assert!(labelled(cx, o.handle, NOTHING_MATCHES));
     click_label(cx, o.handle, library::CLEAR_FILTER);
     assert_eq!(row_names(cx, &o), ["TB", "HEB", "HNUM"]);
-    assert_eq!(library_state(cx, &o, |l| l.filter.clone()), "");
+    let tab = library_tab(cx, &o);
+    assert_eq!(
+        cx.update(|cx| o.shell.read(cx).tab_filter(tab).to_string()),
+        ""
+    );
     close(cx, o);
 }
 

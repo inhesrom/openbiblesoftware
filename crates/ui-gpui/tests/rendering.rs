@@ -1880,6 +1880,315 @@ mod rendering {
         image
     }
 
+    /// Settings, Keyboard shortcuts, Text size and the appearance windows (#396), beside the
+    /// egui gallery frames of the same name where there is one
+    /// (`docs/previews/gallery/<name>-light-*.png`).
+    const SETTINGS_SURFACES: [(&str, Setup); 15] = [
+        // No gallery frame: the egui preview `settings-tab`.
+        ("settings-light-2x", settings_alone),
+        (
+            "settings-in-a-side-panel-keyboard-shortcuts-light-2x",
+            settings_side_keys,
+        ),
+        ("text-size-popover-light-2x", text_size_popover),
+        ("highlight-styles-light-2x", highlight_styles),
+        (
+            "highlight-styles-palette-chooser-light-2x",
+            highlight_styles_palettes,
+        ),
+        (
+            "highlight-styles-look-chooser-light-2x",
+            highlight_styles_looks,
+        ),
+        (
+            "highlight-styles-colour-presets-light-2x",
+            highlight_styles_presets,
+        ),
+        (
+            "highlight-styles-where-a-deleted-style-s-highlights-go-light-2x",
+            highlight_styles_deleting,
+        ),
+        ("visual-filters-light-2x", visual_filters),
+        (
+            "visual-filters-also-colour-chooser-light-2x",
+            visual_filters_also,
+        ),
+        ("visual-filters-look-chooser-light-2x", visual_filters_looks),
+        // No gallery frame: the egui preview `keyboard-shortcuts`.
+        ("keyboard-shortcuts-light-2x", keyboard_shortcuts),
+        // No installed fonts in the headless context: the bundled ones only.
+        ("fonts-light-2x", fonts_window),
+        ("fonts-font-chooser-light-2x", fonts_chooser),
+        ("theme-editor-light-2x", theme_editor),
+    ];
+
+    /// View → Theme editor over KJV at Genesis 1:1, the Custom theme not in use.
+    fn theme_editor(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("view.theme_editor", json!({}))]);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+
+    /// View → Fonts over KJV at Genesis 1:1.
+    fn fonts_window(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("view.fonts", json!({}))]);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+
+    fn fonts_chooser(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        fonts_window(cx, handle, shell);
+        click_named(cx, handle, "Latin text font");
+        pointer_away(cx, handle);
+    }
+
+    /// The pointer away, so no tooltip or hover shows.
+    fn pointer_away(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+    }
+
+    /// View → Highlight styles over KJV at Genesis 1:1.
+    fn highlight_styles(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("view.highlight_styles", json!({}))]);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+
+    fn highlight_styles_palettes(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        highlight_styles(cx, handle, shell);
+        click_named(cx, handle, "Palette: Standard");
+        pointer_away(cx, handle);
+    }
+
+    fn highlight_styles_looks(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        highlight_styles(cx, handle, shell);
+        click_named(cx, handle, "Look of Yellow");
+        pointer_away(cx, handle);
+    }
+
+    fn highlight_styles_presets(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        highlight_styles(cx, handle, shell);
+        click_named(cx, handle, "Preset colours for Yellow");
+        pointer_away(cx, handle);
+    }
+
+    /// Gen 1:1 highlighted Yellow, then Delete Yellow: where its Highlight goes.
+    fn highlight_styles_deleting(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        cx.update(|cx| {
+            let params = {
+                let s = shell.read(cx);
+                let tab = s.session().workspace.focused().expect("KJV");
+                let pane = s.pane(tab).expect("its pane").read(cx);
+                let doc = &pane.view().doc;
+                let verse = obs_scripture::Verse::new(obs_scripture::Book::Genesis, 1, 1);
+                let (unit, start) = doc.verse_position(verse).expect("Gen 1:1");
+                let range = doc.verse_range_at(unit, start).expect("its range");
+                let unit_id = doc.units[unit].id.as_str().to_string();
+                json!({
+                    "resource": "kjv-strongs", "start_unit": unit_id, "start": range.start,
+                    "end_unit": unit_id, "end": range.end, "style": "yellow",
+                })
+            };
+            shell.update(cx, |s, cx| {
+                assert!(s.run("annotation.highlight", &params).is_some());
+                assert!(s.run("view.highlight_styles", &json!({})).is_some());
+                cx.notify();
+            });
+        });
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        click_named(cx, handle, "Delete Yellow");
+        pointer_away(cx, handle);
+    }
+
+    /// View → Visual filters over KJV at Genesis 1:1.
+    fn visual_filters(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("view.visual_filters", json!({}))]);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+
+    fn visual_filters_also(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        visual_filters(cx, handle, shell);
+        click_named(cx, handle, "New filter…");
+        click_named(cx, handle, "Also colour marked text");
+        pointer_away(cx, handle);
+    }
+
+    fn visual_filters_looks(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        visual_filters(cx, handle, shell);
+        click_named(cx, handle, "New filter…");
+        click_named(cx, handle, "Filter look");
+        pointer_away(cx, handle);
+    }
+
+    /// Help → Keyboard shortcuts alone in the window.
+    fn keyboard_shortcuts(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("help.keyboard_shortcuts", json!({}))]);
+    }
+
+    /// Click the visible element named `label` (the lowest of them).
+    fn click_named(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, label: &str) {
+        cx.update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let at = window
+                .elements()
+                .into_iter()
+                .filter(|e| e.label() == Some(label) && e.visible())
+                .max_by(|a, b| {
+                    f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+                })
+                .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                .bounds()
+                .center();
+            window.pointer_move(at, cx);
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+            window.frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Settings alone in the window, at its top.
+    fn settings_alone(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("app.settings", json!({}))]);
+    }
+
+    /// KJV at Genesis 1:1 and Settings in a Panel beside it, scrolled to Keyboard shortcuts
+    /// (the egui panel_fit case "Settings in a side Panel, Keyboard shortcuts").
+    fn settings_side_keys(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                assert!(s.run("app.settings", &json!({ "split": true })).is_some());
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        let tab = cx.update(|cx| {
+            shell
+                .read(cx)
+                .session()
+                .workspace
+                .focused()
+                .expect("Settings")
+        });
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        cx.update(|cx| {
+            let page = shell
+                .read(cx)
+                .settings_page(tab)
+                .cloned()
+                .expect("its page");
+            page.update(cx, |p, cx| {
+                p.scroll_to_heading(obs_engine::SettingsSection::KeyboardShortcuts.title());
+                cx.notify();
+            });
+        });
+    }
+
+    /// KJV at Genesis 1:1, its Aa popover open.
+    fn text_size_popover(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                open_kjv(s);
+                cx.notify();
+            })
+        });
+        settle_panes(cx, handle, shell);
+        let name = cx.update(|cx| {
+            let s = shell.read(cx).session();
+            let tab = s.workspace.focused().expect("KJV");
+            let resource = s.text_size_resource(tab).expect("its Resource");
+            obs_ui_gpui::text_size::aa_name(&s.text_size_name(&resource))
+        });
+        click_named(cx, handle, &name);
+        // The pointer away, so no tooltip shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+    }
+
     /// How a Search Tool surface (#394) is set up: runs engine commands on the Shell (a
     /// Search Tab opened, a search run); returns the Search Tab.
     type SearchSetup = fn(&mut Shell) -> obs_engine::TabId;
@@ -2464,6 +2773,11 @@ mod rendering {
         }
         // The Library (#389).
         for (name, setup) in LIBRARY {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // Settings, Text size and the appearance windows (#396).
+        for (name, setup) in SETTINGS_SURFACES {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }

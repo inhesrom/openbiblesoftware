@@ -2361,16 +2361,8 @@ fn a_floated_library_keeps_its_filter_and_opens_its_collection_window_in_the_mai
     .unwrap();
     frames(cx, handle, &shell, 2);
     let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::Library);
-    let filter = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let s = shell.read(cx);
-            s.library_tab(tab)
-                .expect("its list")
-                .read(cx)
-                .filter
-                .clone()
-        })
-    };
+    let filter =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).tab_filter(tab).to_string());
     assert_eq!(filter(cx), "heb");
     let fh = float_tab(cx, handle, &shell, tab);
     assert_eq!(filter(cx), "heb", "the floated Tab keeps its filter");

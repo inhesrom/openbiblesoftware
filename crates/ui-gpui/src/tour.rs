@@ -230,6 +230,8 @@ impl Shell {
             || k.modifiers.modified()
             || !self.session.tour().is_running()
             || self.escape_is_for_another(window, cx)
+            // An appearance window takes Esc first, as egui's tour leaves it to such windows.
+            || self.front_appearance_window().is_some()
         {
             return false;
         }
@@ -241,7 +243,7 @@ impl Shell {
     /// pop-up (the menu bar's, the toolbar's, a Tab header's, the + menu, the right-click
     /// menu), a Launcher's pane, a text field with the keyboard (the Command box's too), the
     /// Customize toolbar window or the Layout-name prompt, or the Tab switcher.
-    fn escape_is_for_another(&self, window: &Window, cx: &Context<Self>) -> bool {
+    pub(crate) fn escape_is_for_another(&self, window: &Window, cx: &Context<Self>) -> bool {
         gpui_kit::base::GlobalState::is_in_deferred_context(cx)
             || self.menu_bar_open.is_some()
             || self.plus_menu.is_some()

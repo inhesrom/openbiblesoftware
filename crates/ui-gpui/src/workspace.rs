@@ -31,8 +31,9 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{Button, Placement as DockSide, TestSupportExt};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div, px,
+    AnyElement, App, Axis, Bounds, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, Pixels, Render, Role, SharedString, Stateful, WeakEntity, Window, div,
+    px,
 };
 use obs_engine::persist::LayoutNode;
 use obs_engine::{HeaderBox, PanelId, Placement, Side, TabId, TabKind, TourTarget, WindowId};
@@ -361,6 +362,79 @@ pub fn box_label(kind: HeaderBox, title: &str) -> String {
     }
 }
 
+/// A Tab header's Filter box (the Library, Settings, Keyboard shortcuts…: [`HeaderBox::Filter`]),
+/// kept on the Shell as the egui Shell keeps each Tab's `filter`: what the Tab's content is
+/// filtered by, read by every window's box for the Tab ([`sync_filter_box`], #389, #396).
+#[derive(Debug, Default)]
+pub struct TabFilter {
+    text: String,
+    /// The text was set from outside the box ("Clear the filter", a Setting asking Clear or
+    /// Cancel): the box is given it.
+    push: bool,
+    /// The box last kept in step (its field's entity): a new one (the Tab's view made again in
+    /// another window, #388) is given the filter as typed.
+    field: Option<EntityId>,
+}
+
+impl Shell {
+    /// What Tab `tab`'s header Filter box filters by.
+    pub fn tab_filter(&self, tab: TabId) -> &str {
+        self.tab_filters.get(&tab).map_or("", |f| f.text.as_str())
+    }
+
+    /// Set what Tab `tab`'s header Filter box filters by: the box shows it.
+    pub fn set_tab_filter(&mut self, tab: TabId, text: &str) {
+        let f = self.tab_filters.entry(tab).or_default();
+        f.text = text.to_string();
+        f.push = true;
+    }
+}
+
+/// The Tab header's Filter box `field` and Tab `tab`'s filter, kept in step: what is typed
+/// filters the Tab, and a filter set from outside the box goes into it. The box's hint is
+/// egui's: "Search settings", "Search the guide", else "Filter".
+pub fn sync_filter_box(
+    shell: &Entity<Shell>,
+    tab: TabId,
+    field: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = field.entity_id();
+    let (new_field, push, kept) = {
+        let s = shell.read(cx);
+        let f = s.tab_filters.get(&tab);
+        (
+            f.and_then(|f| f.field) != Some(id),
+            f.is_some_and(|f| f.push),
+            s.tab_filter(tab).to_string(),
+        )
+    };
+    if new_field {
+        let hint = match shell.read(cx).session().workspace.tab(tab).map(|t| &t.kind) {
+            Some(TabKind::Settings) => "Search settings",
+            Some(TabKind::UserGuide) => "Search the guide",
+            _ => "Filter",
+        };
+        field.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+    }
+    if (new_field || push) && field.read(cx).value().as_ref() != kept {
+        field.update(cx, |s, cx| s.set_value(kept.clone(), window, cx));
+    }
+    let typed = field.read(cx).value().to_string();
+    if new_field || push || typed != kept {
+        shell.update(cx, |s, cx| {
+            let f = s.tab_filters.entry(tab).or_default();
+            f.field = Some(id);
+            f.push = false;
+            if f.text != typed {
+                f.text = typed;
+                cx.notify();
+            }
+        });
+    }
+}
+
 /// A Resource Tab's pane (#380), kept across frames from its opening to its closing.
 pub enum ResourcePane {
     /// The Resource read in a reading pane.
@@ -514,6 +588,20 @@ pub fn tab_content(
             }
             div().into_any_element()
         }
+        // Settings and Keyboard shortcuts (#396): their page fills the Tab.
+        (TabKind::Settings | TabKind::KeyboardShortcuts, _) => {
+            if let Some(page) = shell.settings_page(tab) {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(page.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
         _ => components::hint(format!("{} comes with its Tool's ticket.", t.title), look)
             .into_any_element(),
     };
@@ -663,6 +751,8 @@ pub struct HeaderState {
     pub parallel: Option<Parallel>,
     /// Word Info is pinned to a word (#390): its header's chip says so.
     pub pinned: bool,
+    /// The Tab's Text size Resource's name and size, for its Aa button (#292).
+    pub text_size: Option<(String, f32)>,
 }
 
 /// The Parallel resources switcher of a Resource Tab's header (#151), as the egui Shell's
@@ -801,6 +891,7 @@ impl HeaderState {
             location: location_text(shell, tab),
             parallel: Parallel::of(shell, tab),
             pinned: shell.session().word_info.pinned,
+            text_size: crate::text_size::RowState::of(shell, tab).map(|r| (r.name, r.size)),
         })
     }
 }
@@ -823,6 +914,8 @@ pub enum HeaderMenu {
     Filters,
     /// A Bible Tab's interlinear lines (#143), under its ⏷ button.
     InterlinearLines,
+    /// Aa: the Text size row of the Tab's Resource (#292).
+    TextSize,
 }
 
 /// `key` (an engine key, "Shift+Enter") as people read it on this computer: "⇧Return" on
@@ -839,7 +932,7 @@ pub fn key_label(key: &str) -> String {
 
 /// The GPUI key names an engine key name (`obs_engine::key_bindings::canonical_key`'s) is
 /// pressed as. Plus is Shift+= on most keyboards, and Ctrl+= too (#137).
-fn gpui_keys(name: &str) -> Vec<String> {
+pub fn gpui_keys(name: &str) -> Vec<String> {
     let named = match name {
         "Up" => "up",
         "Down" => "down",
@@ -949,6 +1042,7 @@ pub struct TabView {
     /// A Resource Tab's Filters button and a Bible Tab's interlinear lines button (#382).
     pub(crate) filters_opener: FocusHandle,
     pub(crate) lines_opener: FocusHandle,
+    aa_button: FocusHandle,
     /// The Tab's tab in its Panel's tab bar: where the keyboard goes when it is sent to the
     /// Tab (Ctrl+1…9, the Tab switcher, F6, #215).
     pub tab_button: FocusHandle,
@@ -1002,9 +1096,15 @@ impl TabView {
             more_button: cx.focus_handle(),
             filters_opener: cx.focus_handle(),
             lines_opener: cx.focus_handle(),
+            aa_button: cx.focus_handle(),
             tab_button: cx.focus_handle(),
             find_field: None,
         }
+    }
+
+    /// Put the keyboard in the header's box (Settings opened with Ctrl+, is ready to type).
+    pub fn focus_header_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reference.update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// The Tab's view has the keyboard: one of its header's controls, its content, or its tab.
@@ -1429,6 +1529,7 @@ impl TabView {
             location,
             parallel,
             pinned,
+            text_size,
         } = state;
         // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
         let follows_hover = header_box == HeaderBox::FollowsHover;
@@ -1532,10 +1633,22 @@ impl TabView {
             .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
             .children(self.interlinear_controls(look, cx))
             .children(self.filters_button(look, cx))
-            .child(
+            // Aa opens the Text size row on its own, when the Tab has a Text size Resource
+            // (#292); it stays open while it is used.
+            .children(text_size.map(|(name, size)| {
                 components::button(("aa", tab.0), "Aa", look)
-                    .accessibility_label(format!("Text size and layout for {title}")),
-            )
+                    .accessibility_label(crate::text_size::aa_name(&name))
+                    .with_tip(format!("Text size for {name}: {size:.0} pt"))
+                    .text_color(rgba(ch.muted))
+                    .track_focus(&self.aa_button)
+                    .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                        this.pressed_opener = Some(HeaderMenu::TextSize);
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let opener = this.aa_button.clone();
+                        this.toggle_menu(HeaderMenu::TextSize, opener, window, cx);
+                    }))
+            }))
             .child(
                 components::icon_button(
                     ("more", tab.0),
@@ -1620,7 +1733,12 @@ impl TabView {
     /// The open header menu, over the pane: a click on it goes to the menu only. Its items
     /// take the keyboard (the first when it opens); the current Link set or Resource is the
     /// selected item, for screen readers too.
-    fn header_menu(&mut self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn header_menu(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let menu = self.menu?;
         let shell = self.shell.upgrade()?;
         let tab = self.tab;
@@ -1628,7 +1746,22 @@ impl TabView {
         let m = match menu {
             // Drawn under their buttons, in the header (`crate::filters`, `crate::interlinear`).
             HeaderMenu::Filters | HeaderMenu::InterlinearLines => return None,
-            HeaderMenu::More => self.more_menu(look, cx),
+            HeaderMenu::More => self.more_menu(look, window, cx),
+            HeaderMenu::TextSize => {
+                let Some(row) = self.text_size_row(0, look, window, cx) else {
+                    // The Tab no longer has a Text size Resource: the menu closes.
+                    self.close_menu(window, cx);
+                    return None;
+                };
+                self.menu_len = 4;
+                components::menu(crate::text_size::aa_name(&row.1), look)
+                    .absolute()
+                    .occlude()
+                    .top(top)
+                    .right(px(look.pt(space::XXL)))
+                    .min_w(px(look.pt(size::FIELD_WIDE)))
+                    .child(row.0)
+            }
             HeaderMenu::Link | HeaderMenu::TabLink | HeaderMenu::Window => {
                 let ws = &shell.read(cx).session().workspace;
                 let current = ws.tab(tab)?.link;
@@ -1713,7 +1846,39 @@ impl TabView {
         Some(self.menu_frame(m, cx).into_any_element())
     }
 
-    fn more_menu(&mut self, look: &Look, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The Text size row of the Tab's Text size Resource (#292), with the open menu's items
+    /// from `first` as its four keyboard stops, and the Resource's name.
+    fn text_size_row(
+        &mut self,
+        first: usize,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, String)> {
+        let shell = self.shell.upgrade()?;
+        let state = crate::text_size::RowState::of(shell.read(cx), self.tab)?;
+        let slider = crate::text_size::slider_state(&shell, self.tab, cx);
+        // Tab reaches each of them too, as in egui's popover.
+        let focus = [0, 1, 2, 3].map(|i| self.menu_item(first + i, cx).tab_stop(true));
+        let row = crate::text_size::row(
+            &state,
+            self.tab,
+            &slider,
+            &focus,
+            &self.shell,
+            look,
+            window,
+            cx,
+        );
+        Some((row, state.name))
+    }
+
+    fn more_menu(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let tab = self.tab;
         // A Tab with a reading pane offers Find, with its key (the egui Tab menu's, #381).
         let find_key = self.shell.upgrade().and_then(|shell| {
@@ -1745,7 +1910,13 @@ impl TabView {
         // In egui's order: Find, Import… (the Library's), the Guide's items, the window items,
         // then Close and Reopen.
         let first = finds + imports + guide_len + windows.len();
-        self.menu_len = first + 2;
+        // The Text size row is drawn first and used in place (#292): a click inside the menu
+        // leaves it open. Its controls come after the menu's commands for Up and Down, so the
+        // keyboard still opens the menu on its first command.
+        let size_row = self
+            .text_size_row(first + 2, look, window, cx)
+            .map(|(row, _)| row);
+        self.menu_len = first + 2 + if size_row.is_some() { 4 } else { 0 };
         let find = self.menu_item(0, cx);
         let import = self.menu_item(finds, cx);
         let guide_focus: Vec<FocusHandle> = (0..guide_len)
@@ -1768,6 +1939,14 @@ impl TabView {
             .occlude()
             .top(px(look.pt(size::CONTROL) + look.pt(space::M)))
             .right(px(look.pt(space::S)))
+            .when_some(size_row, |menu, row| {
+                menu.child(row).child(
+                    div()
+                        .h(px(crate::tokens::stroke::HAIR))
+                        .my(px(look.pt(space::XS)))
+                        .bg(rgba(look.chrome.rule)),
+                )
+            })
             .when_some(find_key, |menu, key| {
                 menu.child(
                     components::menu_item(("find", tab.0), "Find…", key.as_deref(), look)
@@ -1891,7 +2070,7 @@ impl Render for TabView {
             (s.tour_ui).mark(Spot::Target(TourTarget::LinkSets, focused))
         };
         if state.header_box == HeaderBox::Filter {
-            crate::library::sync_filter_box(&shell, self.tab, &self.reference, window, cx);
+            sync_filter_box(&shell, self.tab, &self.reference, window, cx);
         }
         let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
@@ -1919,7 +2098,7 @@ impl Render for TabView {
             .child(header)
             .children(find_row)
             .child(content)
-            .children(self.header_menu(&look, cx))
+            .children(self.header_menu(&look, window, cx))
             .into_any_element()
     }
 }
@@ -2570,6 +2749,13 @@ impl Shell {
                     } => self.float_tab(tab, w, placement, window, cx),
                     Effect::Dock { tab, panel } => self.dock_tab(tab, panel, window, cx),
                     Effect::DockWindow(w) => self.dock_floating(w, window, cx),
+                    // Settings asks Clear or Cancel (#226, #396).
+                    Effect::ConfirmSetting { tab, setting } => self.confirm_setting(tab, setting),
+                    // The windows that change how the app looks (#396).
+                    e @ (Effect::ShowFonts
+                    | Effect::ShowHighlightStyles
+                    | Effect::ShowVisualFilters
+                    | Effect::ShowThemeEditor) => self.show_appearance_window(&e, window, cx),
                     // Moving views and Tools' windows come with their tickets (#380–#397).
                     _ => {}
                 }

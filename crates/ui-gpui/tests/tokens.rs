@@ -190,6 +190,12 @@ fn measurements_equal_the_egui_ones() {
             g::size::LABEL_COLUMN_WIDE,
             e::size::LABEL_COLUMN_WIDE,
         ),
+        ("size::DIALOG_TOP", g::size::DIALOG_TOP, e::size::DIALOG_TOP),
+        (
+            "size::DIALOG_ROOM",
+            g::size::DIALOG_ROOM,
+            e::size::DIALOG_ROOM,
+        ),
         ("size::LIST_TALL", g::size::LIST_TALL, e::size::LIST_TALL),
         (
             "size::SIDEBAR_TAB",

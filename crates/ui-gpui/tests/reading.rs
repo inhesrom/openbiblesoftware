@@ -590,11 +590,13 @@ fn tab_reaches_the_pane_and_it_is_a_document_named_by_its_resource(cx: &mut Test
             .into_iter()
             .find_map(|e| {
                 e.label()
-                    .filter(|l| l.starts_with("Text size and layout for"))
+                    .filter(|l| l.starts_with("Text size for"))
                     .map(str::to_string)
             })
             .expect("the Tab's Aa button");
+        // Aa opens its Text size row (#396); Esc closes it and gives the keyboard back.
         window.click_label(&aa, cx);
+        window.press("escape", cx);
         assert_eq!(window.find_by_label(&aa).focused(), Some(true));
         assert_eq!(document(window).focused(), Some(false));
         let mut presses = 0;

@@ -705,6 +705,7 @@ impl Shell {
         }
         let _other_jobs = self.poll_jobs_now(cx);
         self.sync_search_tools(None, window, cx);
+        self.sync_settings_pages(None, window, cx);
         cx.notify();
     }
 
@@ -1270,8 +1271,10 @@ impl Shell {
         {
             w.placement = Some(placement);
         }
-        // Its Search Tabs' Tools, made with this window (#388 rebase review B2).
+        // Its Search Tabs' Tools and Settings pages, made with this window (#388 rebase review
+        // B2).
         self.sync_search_tools(Some(id), window, cx);
+        self.sync_settings_pages(Some(id), window, cx);
         let title = self.floating_title(id);
         let d = &mut self.windows.docks[i];
         if d.title != title {
