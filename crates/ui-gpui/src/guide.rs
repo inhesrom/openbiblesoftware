@@ -13,8 +13,11 @@
 //! in the frame before, and painted with `paint_glyph` ([`crate::reading::SnippetElement`]): a
 //! faint bar shows where it goes until a worker has laid it out (ADR 0004).
 //!
-//! Only the Word Study's sections are drawn yet ([`crate::word_study`]); the other Guides keep
-//! their placeholder until their tickets (#391, #392).
+//! The Word Study's sections are drawn by [`crate::word_study`] (#390); the Passage Guide's and
+//! the Exegetical Guide's by [`crate::passage_guide`] and [`crate::exegetical_guide`], the Topic
+//! Guide's by [`crate::topic_guide`] (#391). The Factbook keeps its placeholder until #392.
+//! A filterable section (Commentaries, #153) has its Collection chooser over its rows once the
+//! user has Collections.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -25,16 +28,17 @@ use std::sync::Arc;
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Render,
-    Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Point,
+    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
 };
 use obs_engine::{
-    Guide, GuideSection, MissingResource, SectionData, SectionStatus, TabId, TabKind, Tool,
+    ArticleLink, CommentaryRow, Guide, GuideSection, MissingResource, SectionData, SectionStatus,
+    TabId, TabKind, Tool,
 };
 use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
 use obs_model::Key;
 use obs_reading::TonePalette;
-use obs_scripture::StrongsNumber;
+use obs_scripture::{Passage, StrongsNumber, Verse};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -47,6 +51,10 @@ use crate::workspace::{RETRY, command_held};
 
 /// The line "Every section is hidden." of a Guide whose sections are all hidden.
 pub const ALL_HIDDEN: &str = "Every section is hidden.";
+/// A filterable section's choice of no Collection (#153).
+pub const EVERY_RESOURCE: &str = "Every Resource";
+/// The button that takes a section's Collection filter off.
+pub const SHOW_EVERY_RESOURCE: &str = "Show every Resource";
 /// The ⋯ menu's item that puts a Guide's sections back as at first.
 pub const RESET_ARRANGEMENT: &str = "Reset arrangement";
 /// Its tooltip (the egui `guide_menu`'s).
@@ -85,8 +93,54 @@ pub struct TabPage {
     pub(crate) details: BTreeSet<String>,
     /// The page's scrolled content: the Guide's sections, or Word Info's page.
     pub(crate) scroll: PageScroll,
-    /// The English-word chooser's list.
+    /// The English-word chooser's list, or the Topic Guide's.
     pub(crate) chooser: PageScroll,
+    /// The Passage or topic the state below is for (the egui `reference_at`,
+    /// `topic_previews_for`): another starts it again.
+    pub(crate) key_for: Option<Key>,
+    /// The sections showing every row (Show all; the egui `guide_expanded`).
+    pub(crate) expanded: BTreeSet<GuideSection>,
+    /// The Cross-reference groups showing every target, by source Verse (the egui
+    /// `expanded_references`).
+    pub(crate) expanded_references: BTreeSet<Verse>,
+    /// The Topic Guide's subtopics whose Passages show inline (the egui `topic_previews`).
+    pub(crate) topic_previews: BTreeSet<crate::topic_guide::SubtopicId>,
+    /// The control the pointer is on whose hover popup shows (a Commentary row, a Passage
+    /// link), and where the pointer came onto it.
+    pub(crate) hover: Option<(SharedString, Point<Pixels>)>,
+    /// The Passage preview read for that popup, by the control's id.
+    pub(crate) hover_preview: Option<(SharedString, crate::references::ReferencePreview)>,
+    /// The filterable section whose Collection chooser is open (#153).
+    pub(crate) collection_menu: Option<GuideSection>,
+    /// The open chooser's items' focus handles.
+    pub(crate) collection_items: Vec<FocusHandle>,
+    /// A press went down on the open chooser's button: the press outside the list toggles it
+    /// shut with the button's click, not shut and open again.
+    pub(crate) collection_pressed: bool,
+    /// Where each Verse's word rows of the Exegetical Guide's Word by word began in the last
+    /// frame (window coordinates; NaN before it is drawn): only the rows near the viewport are
+    /// drawn (#183).
+    pub(crate) word_rows: Rc<RefCell<Vec<f32>>>,
+    /// Where each one-line Passage preview was drawn in the last frame (window coordinates),
+    /// by its id: only those near the viewport are read (the egui `preview_body`'s).
+    pub(crate) preview_tops: Rc<RefCell<HashMap<SharedString, f32>>>,
+}
+
+impl TabPage {
+    /// Start the per-Key state again when the page shows another Key.
+    pub(crate) fn show_key(&mut self, key: &Key) {
+        if self.key_for.as_ref() != Some(key) {
+            self.key_for = Some(key.clone());
+            self.expanded.clear();
+            self.expanded_references.clear();
+            self.topic_previews.clear();
+            self.hover = None;
+            self.hover_preview = None;
+            self.collection_menu = None;
+            self.word_rows.borrow_mut().clear();
+            self.preview_tops.borrow_mut().clear();
+        }
+    }
 }
 
 /// The focus handles of a page's controls, by element id.
@@ -121,6 +175,13 @@ impl PageScroll {
         let (now, last) = &mut *controls;
         *last = std::mem::take(now);
         self.focused.borrow_mut().take();
+    }
+
+    /// The focus handle of control `id`, drawn this frame or the last.
+    pub(crate) fn focus_of(&self, id: &str) -> Option<FocusHandle> {
+        let controls = self.controls.borrow();
+        let (now, last) = &*controls;
+        now.get(id).or_else(|| last.get(id)).cloned()
     }
 
     /// The content's focus handle, made on first use.
@@ -272,7 +333,8 @@ impl Shell {
     }
 }
 
-/// What the user did on a Guide's page (the egui `guide_tab::Action`, Word Study's part).
+/// What the user did on a Guide's page (the egui `guide_tab::Action`, with its `WordsAction`
+/// and `TopicAction`).
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Toggle(GuideSection),
@@ -307,6 +369,34 @@ pub(crate) enum Action {
         verse: obs_scripture::Verse,
         new_tab: bool,
     },
+    /// Go to a Passage (a Cross-reference, a Key Passage, a topic's Passage): the Link set
+    /// goes there (the egui `reference_navigate`).
+    Passage(Passage, bool),
+    /// Open a Commentary at a row's section.
+    Commentary(Box<CommentaryRow>, bool),
+    /// Compare a Parallel passage in Text Comparison (#212).
+    CompareParallel(Passage, bool),
+    /// A Key word's or a word's Word Study: the open Word Study moves there (Ctrl/Cmd: a new
+    /// one; the egui `open_word_study`).
+    StudyWord(StrongsNumber, bool),
+    /// A Dictionary (or topical index) at an article.
+    Article(ArticleLink, bool),
+    /// A person or place's Factbook (#149), by People & places id.
+    Factbook(String, bool),
+    /// A section shows every row (true) or the first few.
+    ShowAll(GuideSection, bool),
+    /// A Cross-reference group shows every target (true) or the top few.
+    ShowAllReferences(Verse, bool),
+    /// Topic Guide (#148): another topic (a chooser row or a `See` link).
+    Topic(String, bool),
+    /// Topic Guide: show or hide a subtopic's Passages inline.
+    TogglePreview(crate::topic_guide::SubtopicId),
+    /// Topic Guide: hand the topic to the Search Tool.
+    SearchTopic(String, bool),
+    /// Topic Guide: close the chooser.
+    StopChoosingTopic,
+    /// Run a command: the Collection chooser's choice, Show every Resource.
+    Command(&'static str, Value),
 }
 
 /// A section header being dragged to another place.
@@ -541,8 +631,9 @@ fn loading_text(section: GuideSection) -> String {
 }
 
 impl Shell {
-    /// The page of a Tab whose content the Shell draws with its Session at hand (#390): Word
-    /// Info and the Word Study. `None` for every other kind of Tab. The jobs they ask for are
+    /// The page of a Tab whose content the Shell draws with its Session at hand: Word Info and
+    /// the Word Study (#390), the Passage, Exegetical and Topic Guides (#391). `None` for every
+    /// other kind of Tab. The jobs they ask for are
     /// applied, and their frames asked for, by the one poll a tick ([`Shell::poll_jobs`] in a
     /// main window frame, else a floating window's deferred poll): a second poll before the
     /// Tabs ask again would cancel them.
@@ -560,6 +651,12 @@ impl Shell {
             TabKind::Tool(Tool::WordInfo) => Some(self.word_info_content(tab, look, window, cx)),
             TabKind::Guide(Guide::WordStudy) => {
                 Some(self.word_study_content(tab, look, window, cx))
+            }
+            TabKind::Guide(g @ (Guide::PassageGuide | Guide::ExegeticalGuide)) => {
+                Some(self.passage_guide_content(tab, g, look, window, cx))
+            }
+            TabKind::Guide(Guide::TopicGuide) => {
+                Some(self.topic_guide_content(tab, look, window, cx))
             }
             _ => None,
         }
@@ -965,26 +1062,99 @@ impl Shell {
             }
             SectionStatus::Ready(data) => Arc::clone(data),
         };
-        if data.is_empty() {
-            let empty = self.session.guide_empty_state(key, section);
-            return self.missing_resource(tab, empty.message, &empty.missing, look, cx);
+        // A section filtered to a Collection (#153): its chooser, and its own empty state.
+        let guide = Guide::ALL
+            .into_iter()
+            .find(|g| g.sections().contains(&section));
+        let mut filter = None;
+        let mut chooser = None;
+        if section.filterable()
+            && let Some(guide) = guide
+        {
+            filter = self.session.guide_filter(guide, section);
+            chooser = self.collection_filter(tab, guide, section, filter.as_deref(), look, cx);
         }
-        let number = match key {
-            Key::StrongsNumber(n) => Some(*n),
-            _ => None,
+        let body = if data.is_empty() {
+            match (filter, guide) {
+                (Some(name), Some(guide)) => {
+                    self.filtered_empty(tab, guide, section, &name, look, cx)
+                }
+                _ => {
+                    let empty = self.session.guide_empty_state(key, section);
+                    self.missing_resource(tab, empty.message, &empty.missing, look, cx)
+                }
+            }
+        } else {
+            self.section_rows(tab, section, &data, key, look, window, cx)
         };
-        match (&*data, number) {
+        match chooser {
+            Some(chooser) => div()
+                .flex()
+                .flex_col()
+                .gap(px(look.pt(space::S)))
+                .child(chooser)
+                .child(body)
+                .into_any_element(),
+            None => body,
+        }
+    }
+
+    /// A section's rows, by what it found.
+    #[allow(clippy::too_many_arguments)]
+    fn section_rows(
+        &mut self,
+        tab: TabId,
+        section: GuideSection,
+        data: &SectionData,
+        key: &Key,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match (data, key) {
             (SectionData::LexiconEntries(entries), _) => {
                 self.lexicon_entries(tab, entries, look, window, cx)
             }
-            (SectionData::TranslatedAs(t), Some(n)) => {
-                self.translated_as_section(tab, t, n, look, cx)
+            (SectionData::TranslatedAs(t), Key::StrongsNumber(n)) => {
+                self.translated_as_section(tab, t, *n, look, cx)
             }
-            (SectionData::Occurrences(o), Some(n)) => {
-                self.occurrences_section(tab, o, n, look, window, cx)
+            (SectionData::Occurrences(o), Key::StrongsNumber(n)) => {
+                self.occurrences_section(tab, o, *n, look, window, cx)
             }
             (SectionData::Forms(f), _) => self.forms_section(tab, f, look, cx),
-            // The other Guides' sections come with their tickets (#391, #392).
+            (SectionData::Commentaries(rows), _) => {
+                self.commentaries_section(tab, rows, look, window, cx)
+            }
+            (SectionData::CrossReferences(groups), _) => {
+                self.reference_groups(tab, groups, look, window, cx)
+            }
+            // Parallel passages and People & places are Passage Guide sections: their Key is a
+            // Passage.
+            (SectionData::ParallelPassages(found), Key::Passage(passage)) => {
+                self.parallel_passages_section(tab, found, *passage, look, window, cx)
+            }
+            (SectionData::KeyWords(k), _) => self.key_words_section(tab, k, look, window, cx),
+            (SectionData::PeopleAndPlaces(rows), Key::Passage(passage)) => {
+                self.people_section(tab, rows, *passage, look, cx)
+            }
+            (SectionData::WordByWord(w), _) => self.word_by_word_section(tab, w, look, window, cx),
+            (SectionData::LexiconSummaries(rows), _) => {
+                self.lexicon_summaries_section(tab, rows, look, window, cx)
+            }
+            (SectionData::GrammaticalNotes(notes), _) => {
+                self.grammatical_notes_section(tab, notes, look, window, cx)
+            }
+            (SectionData::TopicalEntries(entries), _) => {
+                self.topical_entries_section(tab, entries, look, window, cx)
+            }
+            (SectionData::DictionaryArticles(articles), _) => {
+                self.dictionary_articles_section(tab, articles, look, window, cx)
+            }
+            (SectionData::TopicPassages(passages), _) => {
+                self.topic_passages_section(tab, passages, look, window, cx)
+            }
+            (SectionData::TopicSearch(query), _) => self.topic_search_section(tab, query, look, cx),
+            // The Factbook's sections come with its ticket (#392).
             _ => hint_for(
                 SharedString::from(format!("not-yet-{}-{}", tab.0, section.id())),
                 format!("{} comes with its Guide's ticket.", section.title()),
@@ -992,6 +1162,192 @@ impl Shell {
             )
             .into_any_element(),
         }
+    }
+
+    /// A filterable section's empty state when it is filtered to Collection `name` (#153):
+    /// Show every Resource takes the filter off, in every Guide of the kind.
+    fn filtered_empty(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        section: GuideSection,
+        name: &str,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let message = format!("Nothing in the Collection “{name}” covers this.");
+        let id = SharedString::from(format!("show-every-{}-{}", tab.0, section.id()));
+        let scroll = self.tab_page(tab).scroll.clone();
+        let button = components::button(id.clone(), SHOW_EVERY_RESOURCE, look)
+            .with_tip("Show this section from your whole library")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let params =
+                    json!({ "guide": guide.id(), "section": section.id(), "collection": "" });
+                this.guide_act(
+                    tab,
+                    guide,
+                    Action::Command("guide.filter_section", params),
+                    cx,
+                );
+            }));
+        let button = scroll.keep(id, button, cx);
+        components::empty_state(message.clone(), button, look)
+            .test_text(message)
+            .into_any_element()
+    }
+
+    /// A filterable section's Collection chooser (#153), shown once the user has Collections
+    /// (the egui `collection_filter`): "Every Resource" or one Collection, for every Guide of
+    /// the kind. Its button opens the list under it, the keyboard on its first item (Up and
+    /// Down move, Esc or a press outside closes it).
+    #[allow(clippy::too_many_arguments)]
+    fn collection_filter(
+        &mut self,
+        tab: TabId,
+        guide: Guide,
+        section: GuideSection,
+        chosen: Option<&str>,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let names: Vec<String> = (self.session.library.collections().iter())
+            .map(|c| c.name.clone())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let ch = look.chrome;
+        let n = names.len() + 1;
+        let page = self.tab_page(tab);
+        while page.collection_items.len() < n {
+            page.collection_items.push(cx.focus_handle());
+        }
+        let items = page.collection_items[..n].to_vec();
+        let open = page.collection_menu == Some(section);
+        let scroll = page.scroll.clone();
+        let opener_id = SharedString::from(format!("collection-{}-{}", tab.0, section.id()));
+        let shown: SharedString = chosen.unwrap_or(EVERY_RESOURCE).to_string().into();
+        let first = items[0].clone();
+        let opener = components::button(opener_id.clone(), shown.clone(), look)
+            .role(Role::ComboBox)
+            .accessibility_label(shown)
+            .aria_expanded(open)
+            .gap(px(look.pt(space::XS)))
+            .with_tip("Show only the Resources of one Collection, in every Guide of this kind")
+            .child(Icon::ChevronDown.element(look.pt(size::ICON_SMALL), rgba(ch.muted)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let page = this.tab_page(tab);
+                if page.collection_menu == Some(section) {
+                    page.collection_menu = None;
+                } else {
+                    page.collection_menu = Some(section);
+                    window.focus(&first, cx);
+                }
+                cx.notify();
+            }));
+        let opener = scroll.keep(opener_id.clone(), opener, cx);
+        let menu = open.then(|| {
+            let mut m = components::menu("Collection", look);
+            let choices = std::iter::once(None).chain(names.into_iter().map(Some));
+            for (i, choice) in choices.enumerate() {
+                let on = choice.as_deref() == chosen;
+                let label = choice.clone().unwrap_or_else(|| EVERY_RESOURCE.to_string());
+                let opener_id = opener_id.clone();
+                let item = components::menu_item(
+                    SharedString::from(format!("collection-{}-{}-{i}", tab.0, section.id())),
+                    label,
+                    None,
+                    look,
+                )
+                .track_focus(&items[i])
+                .aria_selected(on)
+                .when(on, |b| b.bg(rgba(ch.selection)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let page = this.tab_page(tab);
+                    page.collection_menu = None;
+                    if let Some(f) = page.scroll.focus_of(&opener_id) {
+                        window.focus(&f, cx);
+                    }
+                    if !on {
+                        let params = json!({
+                            "guide": guide.id(),
+                            "section": section.id(),
+                            "collection": choice.clone().unwrap_or_default(),
+                        });
+                        let action = Action::Command("guide.filter_section", params);
+                        this.guide_act(tab, guide, action, cx);
+                    }
+                    cx.notify();
+                }));
+                m = m.child(item);
+            }
+            let keys_items = items.clone();
+            let keys_opener = opener_id.clone();
+            let m = m
+                .occlude()
+                .on_key_down(
+                    cx.listener(move |this, e: &gpui_kit::KeyDownEvent, window, cx| {
+                        let at = keys_items.iter().position(|f| f.is_focused(window));
+                        let n = keys_items.len();
+                        let next = match (e.keystroke.key.as_str(), at) {
+                            ("escape", _) => {
+                                let page = this.tab_page(tab);
+                                page.collection_menu = None;
+                                if let Some(f) = page.scroll.focus_of(&keys_opener) {
+                                    window.focus(&f, cx);
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
+                            ("down", Some(i)) => (i + 1) % n,
+                            ("down", None) => 0,
+                            ("up", Some(i)) => (i + n - 1) % n,
+                            ("up", None) => n - 1,
+                            _ => return,
+                        };
+                        window.focus(&keys_items[next], cx);
+                        cx.stop_propagation();
+                    }),
+                )
+                .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                    let page = this.tab_page(tab);
+                    if !std::mem::take(&mut page.collection_pressed)
+                        && page.collection_menu == Some(section)
+                    {
+                        page.collection_menu = None;
+                        cx.notify();
+                    }
+                }));
+            gpui_kit::deferred(
+                gpui_kit::anchored()
+                    .position_mode(gpui_kit::AnchoredPositionMode::Local)
+                    .position(gpui_kit::point(px(0.0), px(look.pt(space::XXS))))
+                    .snap_to_window()
+                    .child(m),
+            )
+            .with_priority(1)
+        });
+        Some(
+            wrapped(look)
+                .child(hint_for(
+                    SharedString::from(format!("collection-label-{}-{}", tab.0, section.id())),
+                    "Collection",
+                    look,
+                ))
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .capture_any_mouse_down(cx.listener(move |this, _, _, _| {
+                            let page = this.tab_page(tab);
+                            page.collection_pressed = page.collection_menu == Some(section);
+                        }))
+                        .child(opener)
+                        .children(menu),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The error state (#223): what failed in plain words, Retry, and Details, which shows
@@ -1102,7 +1458,23 @@ impl Shell {
                     &json!({ "guide": id, "section": s.id(), "to": to }),
                 );
             }
-            Action::Retry => self.session.retry_failed(),
+            Action::Retry => {
+                self.session.retry_failed();
+                self.passage_previews.forget_failures();
+            }
+            action @ (Action::Passage(..)
+            | Action::Commentary(..)
+            | Action::CompareParallel(..)
+            | Action::StudyWord(..)
+            | Action::Article(..)
+            | Action::Factbook(..)
+            | Action::ShowAll(..)
+            | Action::ShowAllReferences(..)
+            | Action::Command(..)) => self.passage_guide_act(tab, action, cx),
+            action @ (Action::Topic(..)
+            | Action::TogglePreview(_)
+            | Action::SearchTopic(..)
+            | Action::StopChoosingTopic) => self.topic_act(tab, action),
             action => self.word_study_act(tab, action, cx),
         }
         cx.notify();
@@ -1153,6 +1525,7 @@ pub(crate) fn loading(what: String, look: &Look) -> AnyElement {
     components::loading_state(what.clone(), None, look)
         .text_size(px(look.pt(text::SMALL)))
         .test_support()
+        .test_text(what)
         .child(bars)
         .into_any_element()
 }

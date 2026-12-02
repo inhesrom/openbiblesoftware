@@ -990,11 +990,25 @@ impl Shell {
                     &json!({ "bible": bible, "verse": verse, "new_tab": new_tab }),
                 );
             }
+            // The page's own, and the other Guides' (`Shell::guide_act`).
             Action::Toggle(_)
             | Action::Hide(_)
             | Action::Show(_)
             | Action::Move(..)
-            | Action::Retry => {}
+            | Action::Retry
+            | Action::Passage(..)
+            | Action::Commentary(..)
+            | Action::CompareParallel(..)
+            | Action::StudyWord(..)
+            | Action::Article(..)
+            | Action::Factbook(..)
+            | Action::ShowAll(..)
+            | Action::ShowAllReferences(..)
+            | Action::Topic(..)
+            | Action::TogglePreview(_)
+            | Action::SearchTopic(..)
+            | Action::StopChoosingTopic
+            | Action::Command(..) => {}
         }
     }
 

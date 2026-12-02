@@ -30,6 +30,7 @@ pub mod components;
 pub mod contents;
 pub mod context_menu;
 pub mod drafts;
+pub mod exegetical_guide;
 pub mod favorites;
 pub mod filters;
 pub mod find;
@@ -51,6 +52,7 @@ pub mod menu_state;
 pub mod menus;
 pub mod missing;
 pub mod notices;
+pub mod passage_guide;
 pub mod popups;
 pub mod reading;
 pub mod reading_plans;
@@ -68,6 +70,7 @@ pub mod theme_editor;
 pub mod tokens;
 pub mod tool_views;
 pub mod toolbar;
+pub mod topic_guide;
 pub mod tour;
 pub mod user_guide;
 pub mod visual_filters;
@@ -243,6 +246,8 @@ pub struct Shell {
     /// The views of Favorites, History, Reading plans, the User guide and Back up & restore,
     /// Back up & restore's dialogs and Report a problem's state (#397).
     pub(crate) tool_views: tool_views::ToolViews,
+    /// The Guides' one-line Passage previews, read on a worker (#391).
+    pub(crate) passage_previews: references::PassagePreviews,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -300,6 +305,7 @@ impl Shell {
             settings_ui: settings::SettingsUi::default(),
             tab_filters: std::collections::HashMap::new(),
             tool_views: tool_views::ToolViews::default(),
+            passage_previews: Default::default(),
         }
     }
 
@@ -376,10 +382,14 @@ impl Shell {
         self.ask_job_frames(window, cx);
     }
 
-    /// [`Self::poll_session_jobs`], noting when (on the executor's clock).
+    /// [`Self::poll_session_jobs`], noting when (on the executor's clock); the Guides'
+    /// one-line previews then begin their frame, after the poll, so a library changed by a job
+    /// it finished (an Import, the Starter library) is seen in this frame.
     pub(crate) fn poll_jobs_now(&mut self, cx: &App) -> Vec<obs_engine::JobEvent> {
         self.jobs_polled_at = Some(cx.background_executor().now());
-        self.poll_session_jobs()
+        let events = self.poll_session_jobs();
+        self.passage_previews.begin_frame(&self.session.library);
+        events
     }
 
     /// While jobs run on the Session's worker threads, ask `window` (in its frame) for the

@@ -776,7 +776,7 @@ menu do, on the same reading core:
   - a drag that carries a reference or the selection out of the pane (#216); the Menu key
     (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field reports only
     Enter, Shift+Enter and the secondary Enter);
-  - the Find bar of a Text Comparison (#391);
+  - the Find bar of a Text Comparison (#393);
   - a reference's preview is read on the UI thread, once per reference hovered (bounded by
     `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
@@ -1038,7 +1038,12 @@ data.
   are none. ↑ ↓, Page Up and Page Down (by the rows that fit), Home and End move the highlight,
   and the list scrolls to keep it in view (made again, the list shows from its top); each
   option's name says where it is ("Close Tab, 3 of 99"). Enter runs it, Alt+Enter in a new
-  Tab; a click runs a row; Escape leaves the box and the keyboard goes back. A command's key is
+  Tab; a click runs a row; Escape leaves the box and the keyboard goes back. After a command
+  runs, the keyboard goes back too, unless the command focused another Tab (a Guide or Tool
+  opened, a Tab switched to): then it leaves the box and goes to that Tab's tab
+  (`Effect::KeyboardToTab`, in that Tab's window when it floats), so Ctrl+W closes the Tab
+  just opened, as egui's keys act on the focused Tab (#391; see the keyboard-follow
+  difference there). A command's key is
   written as the platform writes it (`⌘W` on macOS). An empty box lists the recent entries, and
   `>` lists every command (Help → All commands). The box takes its keys (the arrows, Page Up
   and Down, Home, End, Enter, Escape) before the window's shortcuts (`keyboard.rs`, #386); only
@@ -1217,7 +1222,8 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   PARTS, a card for each prefix and suffix. The header shows "Pinned" (a pill with the pin; a
   click or Esc unpins) or "Follows hover" in place of the box and Back and Forward
   (`HeaderBox::FollowsHover`).
-- **The Guide page** (`guide.rs`, shared by every Guide; only the Word Study uses it yet): the
+- **The Guide page** (`guide.rs`, shared by every Guide; the Passage, Exegetical and Topic
+  Guides use it too since #391): the
   Guide's Key, then its sections in the Guide arrangement's order, each computed on the job queue
   (Loading…, an error with Retry and Details, the missing-resource state of `missing.rs` with the
   buttons that fill it — Get Resources at its filter, Add the Starter library…, Import a file…,
@@ -1266,10 +1272,185 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   scroll bar (as Home); Esc in the box with the chooser open also takes the keyboard out of the
   box, as egui's box lets go of it.
 - **Not yet:**
-  - the other Guides' sections (Passage, Exegetical and Topic Guides, #391; the Factbook, #392):
-    their Tabs keep the placeholder, though their ⋯ menu lists their sections;
-  - the Collection filter of a filterable section (#153: the Passage Guide's Commentaries) comes
-    with #391.
+  - the Factbook's sections (#392): its Tab keeps the placeholder, though its ⋯ menu lists its
+    sections. The Passage, Exegetical and Topic Guides came with #391 (below).
+
+## The Passage, Exegetical and Topic Guides (#391)
+
+The egui app's `shell/guide_tab.rs` (`passage_keyed_guide_body`, the Commentary rows, the
+Collection chooser), `guide_words.rs`, `guide_parallels.rs`, `exegetical_guide.rs`,
+`topic_guide_tab.rs` and `references.rs` (`reference_groups`, `preview`), drawn from the same
+engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_guide.rs` and
+`topic_guide.rs`. The Tabs draw with the Session at hand (`Shell::tool_content`).
+
+- **The Passage Guide:** with no Passage, the hint and Show John 3:16-18. Then the Passage
+  (Long style) and its sections:
+  - **Commentaries:** a row per Commentary — its title and section reference, the section's
+    heading and first three lines (Resource text) — a Link "Open <title> at <reference>"; hovering
+    shows a popover with more of it (fourteen lines) and "Click to open this section ·
+    Ctrl/Cmd-click opens a new Tab". A click opens the Commentary at the section (its open Tab,
+    jumping unless it follows the Guide's Link set; else a new Tab in the Guide's Link set without
+    moving it; Ctrl/Cmd: a new Tab). With Collections, the chooser over the rows (#153): a
+    ComboBox naming the choice ("Every Resource" or a Collection) whose list opens under it with
+    the keyboard on its first item (↑ ↓, Enter, Esc, a press outside); a Collection with nothing
+    on the Passage says so, with Show every Resource.
+  - **Cross-references:** grouped by source Verse (its reference in lapis), the top eight of
+    each with Show all / Show less, each a Link with the ★ Bible's first line of it under it;
+    hovering a link reads it in the reference popover (#381's, its first line the egui link's
+    tooltip, "<set> · N votes"); a click moves the Guide's Link set there (the most recent Bible
+    Tab when unlinked, a new ★ Bible Tab with Ctrl/Cmd: `Shell::reference_navigate`, shared with
+    the Footnote links).
+  - **Parallel passages (#212):** with several parts, "In all:" and every parallel first; each
+    part's rows ("Beside <part>" when it is not the whole Passage), a link with the heading
+    beside it and the ★ Bible's first line; a click compares it in Text Comparison
+    (`compare.parallel`).
+  - **Key words (#54):** rarest first, twelve with Show all N / Show fewer: the Lemma (Resource
+    text), transliteration, Gloss and "1× · 4 in KJV", a Link "Word Study on G25" (its tooltip the
+    part of speech and Gloss); a click moves the open Word Study there (Ctrl/Cmd: a new one); the
+    function words left out under them.
+  - **People & places (#54):** the name as the Passage gives it (a Link "Factbook: <usual
+    name>", which runs `guide.factbook`; the Factbook's page is #392's), the usual name, kind and
+    region, the facts (each value list a Label, all of them on hover), "Mentioned in" for a range,
+    and the Dictionary article links ("Easton: Abraham" opens Easton at the article, its open Tab
+    or a new one).
+- **The Exegetical Guide (#144):** the Passage, then Word by word (each Verse's reference in the
+  Bible read, with "<Standard> in English Bibles" when it numbers it differently; a two-line row
+  a word — the word as written, transliteration and Gloss; its Lemma in the accent colour, the
+  Strong's number and Morphology — a Link "Word Study on G5485 (χάριν)" with the number, the
+  Morphology and its code on hover), Lexicon summaries (Lemma, transliteration, the number and
+  the Lexicon as links, "N× here", the summary; twelve with Show all) and Grammatical notes (the
+  term, its kind, the explanation, the words that use it). A chapter's Word by word draws only
+  the rows near the viewport, each keeping its place (egui #183), from where each Verse's rows
+  were laid out the frame before.
+- **The Topic Guide (#148):** with no topic, the hint and Show Forgiveness. Text typed into the
+  box shows the chooser (Looking up…, its error, "N topics for “…”. Choose one:", rows as Links
+  "Topic Guide: <topic>"; no topic, or the missing-resource state with no Dictionary); Cancel or
+  Esc goes back to the topic before, and the box shows the typed text meanwhile. The topic's
+  title (the topical index's, else the headword), then Topical Bible entries (each index's entry
+  with its link, the subtopics with their Passage links, "(from …)", see-links to other topics;
+  a subtopic's toggle "Show the Passages' text here" shows the first eight Passages' first lines
+  under it; twelve subtopics an entry with Show all N subtopics), Dictionary articles (the link
+  and the start of the article), Key Passages ("cited N×" and the first line) and Search (hands
+  the topic to the Search Tool's Library mode).
+- **Resource text:** headings, excerpts, Lemmas, words and articles are laid out by the layout
+  workers (`Shell::guide_snippet`, #390's `Shell::snippet`) and painted with `paint_glyph`. A
+  row's one-line preview of a Passage is read from the ★ Bible on a worker
+  (`references::PassagePreviews`, the egui `References::previews`: a cache miss only submits the
+  read, so no frame reads a Resource; frames are asked for until it comes), then laid out the
+  same way; with no Bible, "Add a Bible to your library to see previews."; a failed read, "The
+  preview could not be read." with the error on hover. Retry forgets the failed previews too. A
+  hover popover's Passage is read once per link hovered, as a reference in the text is (#381).
+- **Jobs:** the sections are the engine's Guide jobs: the tick's one poll applies them
+  (`Shell::poll_jobs`; a floating window's deferred poll), never a second.
+- **Text fields:** the Passage and topic box is the Tab header's box, made with the window that
+  shows the Tab (a floated Guide's in its own window, #388); the Guides add no field of their own.
+- **Keyboard:** every row, link, toggle and button is in the Tab order and runs with Enter or
+  Space; the page scrolls with the page keys and keeps the focused control in view (#390's
+  `PageScroll`). A control pressed from the keyboard that shows another Tab takes the keyboard
+  to that Tab's tab (the keyboard-follow difference below).
+- **Intended differences:** a Passage link's egui tooltip is the first line of its preview
+  popover, not a second tooltip beside it; the subtopic toggle is a compact icon button named for
+  what it does (egui's small button has the chevron only); transliterations and "see" are upright
+  (no italic face); a row's hover is its outline; the Collection chooser's list is a menu under
+  its button (egui's ComboBox popup); Abram's name is a lapis bold link (egui's a lapis label
+  that senses clicks).
+  - **Keyboard-follow.** egui's shortcuts act on the focused Tab wherever its widget focus is;
+    GPUI's act on the Tab the keyboard is in (#386). So that Ctrl+W, Ctrl+Tab and the rest reach
+    the Tab egui's would, a control pressed from the keyboard (Enter, Space) that focuses another
+    Tab takes the keyboard to that Tab's tab (`Effect::KeyboardToTab`), and a topic chosen in
+    the Topic Guide's chooser or by a subtopic's "see" link to the Guide's own tab (the page,
+    and the pressed control with it, is replaced). Shortcut targeting then matches egui's; Tab
+    order does not: on a Guide's page egui leaves its focus on the pressed control, so Tab goes
+    on from the Guide, where GPUI's goes on from the new Tab's tab; from the Command box egui
+    drops its focus (`surrender_focus`), where GPUI's keyboard goes to the new Tab's tab. It
+    covers:
+    - every Guide control (`Shell::page_click`): a word's or Key word's Word Study, a
+      Commentary row, a Passage link that focuses a Bible Tab, a Parallel passage, a
+      Dictionary article, a Factbook link, the Topic Guide's Search;
+    - every `missing.rs` offer (`missing::run_later`: Get Resources, Add the Starter library…,
+      Import a file…), wherever it shows: the Passage, Exegetical and Topic Guides' empty
+      sections and chooser, the Word Study's empty sections and chooser (#390) and the
+      interlinear lines' hint (#382), which before #391 left the keyboard where it was;
+    - the Command box (#387): a command that focuses another Tab. The box's window's keyboard
+      leaves the box first (back where Ctrl+L found it, or nowhere), so when that Tab is in a
+      floating window, which takes the keyboard there, the main window shows no dropdown and
+      what is typed there next does not go into the box.
+    Other surfaces that open a Tab still leave the keyboard where it was, as before: the Starter
+    library's and Get Resources' rows, Home's places, Favorites and History (#397), a Reading
+    plan's Passages (#397), the Library's rows and the Launcher panes.
+  - **Previews near the viewport.** A row's one-line preview is read when the row was drawn
+    within a viewport's height of the page's viewport in the last frame (egui reads only the
+    rows its clip shows); a row's first frame shows its faint bar, and a row that moved, or
+    whose viewport changed since the last frame, asks for one more (Word by word's rows too).
+    Past 256 kept previews, those the last frame did not ask for are forgotten
+    (`PassagePreviews::begin_frame`, after the frame's job poll).
+  - **Word by word's first frame** draws 40 rows in all before any Verse is laid out; then
+    only the rows near the viewport (egui knows its row heights at once).
+- **Not yet:**
+  - the Factbook's page (#392): People & places' and Word Info's Factbook links open its Tab, which
+    keeps the placeholder;
+  - Text Comparison's page (#393): a Parallel passage opens its Tab, which keeps the
+    placeholder;
+  - the Topical Bible entries are all laid out when Show all shows a long topic (egui keeps an
+    unseen subtopic row's height instead, #183).
+- **Tests** (`tests/guides.rs`, by the egui names):
+  - **Ported** from `guide_tests.rs`: `sections_appear_as_they_finish_without_blocking_frames`,
+    `with_no_commentaries_in_the_library_the_section_shows_its_hint`,
+    `arrangement_changes_apply_to_every_passage_guide_and_persist_across_restarts`,
+    `clicks_follow_the_navigation_rules`, `the_guide_box_takes_a_passage_range`,
+    `key_words_lead_with_rare_words_and_a_click_opens_a_word_study`,
+    `gen_12_1_lists_abram_and_its_link_opens_eastons_abraham`,
+    `the_exegetical_guide_lists_john_3_16_word_by_word_and_a_word_opens_its_word_study`,
+    `the_exegetical_guide_at_english_ps_3_1_shows_tahots_ps_3_2`,
+    `a_chapter_or_range_command_shows_its_later_verses`,
+    `topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link_set`,
+    `the_reference_box_shows_a_guides_whole_range_and_enter_keeps_it`; from
+    `missing_resource_tests.rs`: `every_passage_guide_section_empty_state_has_a_working_action`,
+    `untagged_bibles_still_offer_the_starter_library_for_key_words_and_forms`,
+    `a_strongs_only_greek_bible_still_offers_the_starter_library_for_forms`,
+    `word_study_g26_with_an_empty_library_gets_a_lexicon_in_one_more_click_and_refreshes`,
+    `word_study_g26_adds_the_starter_library_in_one_more_click_and_refreshes`; from
+    `a11y_audit_tests.rs`: `keyboard_only_exegetical_guide`, `keyboard_only_topic_guide` (egui's
+    steps as written), `keyboard_only_missing_resource_buttons`; the Guide half of
+    `collections_tests.rs::a_rows_collections_submenu_adds_by_hand_and_the_guide_filters_commentaries`
+    (its Library half is in `tests/library.rs`).
+  - **Partial:** `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (Abram's link
+    opens the Factbook Tab at Abraham; the Factbook page and the John chooser are #392's);
+    `parallel_passages_list_the_baptism_and_a_click_compares_it` (the click opens Text
+    Comparison on the Passage; its page is #393's); `every_tab_kind_names_its_interactive_nodes`
+    (the three Guides, with resources and with an empty Library as egui's, each also with no
+    Key, which egui's does not open; the other Tab kinds are their tickets').
+  - **Adapted:** `an_unlinked_guides_reference_moves_the_most_recent_bible_tab` goes through
+    link clicks, and the sample Bible has only John 3:16-17, so each click goes 3:16 → 3:17
+    with `tab.go` back to 3:16 between them: the 3:17 → 3:16 step itself is not clicked (the
+    #391 review's N6). The keyboard tests wait for the sections (`until`) where egui's settle.
+  - **Not ported:** `a_cold_factbook_chooser_loads_the_directory_by_itself`,
+    `every_factbook_section_and_its_chooser_have_a_working_action`,
+    `factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh`,
+    `the_atlas_without_a_people_and_places_index_offers_the_starter_library` and
+    `keyboard_only_factbook` (the Factbook and Atlas, #392);
+    `the_cross_references_tool_offers_the_starter_library_and_refreshes` (the Cross-references
+    Tool, not this ticket); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes.
+- **Scenes** (`tests/rendering.rs`, `GUIDES`, beside the gallery's frames of the same names):
+  `tab-passage-guide`, `passage-guide-empty`, `-loading`, `-error`, `tab-exegetical-guide`,
+  `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
+  `-loading`, `-error`, `guide-collection-chooser`, `front-page-exegetical-guide` and
+  `passage-guide-in-a-side-panel`, each `-light-2x`. Not yet: `guides-pane` (#387's Launcher
+  pane), `text-comparison-beside-a-passage-guide` (#393),
+  `front-page-bible-commentary-and-word-study`.
+  - **New:** `the_topic_chooser_goes_back_with_cancel_or_esc`,
+    `a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window`,
+    `a_long_word_by_word_draws_only_the_rows_near_the_viewport`,
+    `a_long_word_by_words_first_frame_draws_a_few_rows`,
+    `a_chapter_passage_guide_with_many_previews_settles` (and
+    `references::tests::more_previews_than_kept_are_each_read_once`,
+    `references::tests::previews_not_asked_for_are_dropped_past_the_kept_count`),
+    `a_word_pressed_from_the_keyboard_takes_it_to_the_word_study_already_focused`; in
+    `tests/chrome.rs`, `a_command_box_command_that_shows_another_tab_takes_the_keyboard_there`;
+    in `tests/floating_windows.rs`,
+    `a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box`; in
+    `tests/favorites.rs` (with #397), `a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder`
+    (the ⋯ menu's Guide items, then Add to Favorites folder, in egui's order, and the ☆).
 
 ## The Library (#389)
 
@@ -1332,8 +1513,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - a row dragged out of the Library onto a Panel (#216, with the other drags into the
     Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
-    search to a Collection) is not ported yet, and their Passage Guide half waits for the
-    Guides' ticket;
+    search to a Collection) is not ported yet; their Passage Guide half is in
+    `tests/guides.rs` (#391);
   - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
     title`): the rendering harness draws one window size; `tests/library.rs` checks both
     behaviours at a 690-point window.
@@ -1460,9 +1641,13 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   Starter library… (its tooltip names what it would add, `starter_hover`) and the Import a
   file… link; each runs its command on the Shell. The Word Study's empty sections and its
   chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
-  focused, `PageScroll::keep`), and so does the interlinear lines' hint (#382); the other
-  Tools that show it (the other Guides' empty sections, the Cross-references Tool, the
-  Factbook, the Atlas and the Timeline) use it with their tickets. A Resource Tab's own states (nothing to read; could not
+  focused, `PageScroll::keep`), and so do the interlinear lines' hint (#382) and the Passage,
+  Exegetical and Topic Guides' empty sections and topic chooser (#391); the other Tools that
+  show it (the Cross-references Tool, the Factbook, the Atlas and the Timeline) use it with
+  their tickets. Since #391 an offer pressed from the keyboard that focuses another Tab (Get
+  Resources, the Starter library) takes the keyboard to that Tab's tab (`missing::run_later`),
+  in every one of these, the Word Study's and the interlinear hint's included: an intended
+  difference, the keyboard-follow one of #391's section. A Resource Tab's own states (nothing to read; could not
   be opened, with Retry and Details) are `workspace.rs`'s (#380), drawn in #383's scenes
   (`resource-nothing-to-read-light-2x`, `resource-error-light-2x`).
 - **Tests** (`tests/missing.rs`): the state hosted in a window of its own over the Shell's
@@ -1470,8 +1655,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   `missing_resource_tests`' `expect_get_resources`, `expect_starter_library` and
   `expect_import`), no Get Resources for a type the repositories do not offer, and the Starter
   button's tooltip. Of the egui `missing_resource_tests` themselves, the Word Study's are in
-  `tests/word_study.rs` (each section's Import a file… asks for a file, `expect_import`); the
-  Passage Guide, Cross-references, Factbook and Atlas ones port with those Tools.
+  `tests/word_study.rs` (each section's Import a file… asks for a file, `expect_import`), the
+  Passage Guide's and the Word Study G26 ones in `tests/guides.rs` (#391); the
+  Cross-references, Factbook and Atlas ones port with those Tools.
 
 ## Settings, Keyboard shortcuts and Text size (#396)
 
@@ -1539,7 +1725,7 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   `resource_text_size_tests.rs` (4: the ⋯ row, Aa and its keyboard, the Ctrl+Alt keys, Settings'
   own sizes), by the same names. `every_tab_of_the_resource_keeps_its_current_location` is in
   `tests/reading.rs` (#380). Not ported: `a_text_comparison_draws_each_row_…` (no Text
-  Comparison on GPUI, #391). Its two Search ones
+  Comparison on GPUI, #393). Its two Search ones
   (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
   `a_library_search_sizes_the_resource_clicked_into`) are in `tests/search.rs`. From the
   #396 review: `notebooks_in_text_shows_its_reset_and_outside_changes_at_once`,
@@ -1572,7 +1758,7 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   told apart.
 - **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
   only Settings' Reset links and the User guide's links (#397) are. Home's and the Guides'
-  links (#387, #390) underline only on hover, and the missing-resource state's Import a file…
+  links (#387, #390, #391) underline only on hover, and the missing-resource state's Import a file…
   (#389) is underlined in every Look.
 
 ### Highlight styles and Visual filters (#396)

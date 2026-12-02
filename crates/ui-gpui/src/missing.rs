@@ -44,7 +44,9 @@ pub fn starter_hover(session: &Session, offer: &StarterOffer) -> String {
     )
 }
 
-/// Run `command` in the Shell later, with Tab `tab` focused.
+/// Run `command` in the Shell later, with Tab `tab` focused. Pressed from the keyboard, a
+/// button that shows another Tab (Get Resources, the Starter library) takes the keyboard to
+/// that Tab's tab, so the keys go on to the Tab that is focused, as egui's act on it (#391).
 pub(crate) fn run_later(
     this: &WeakEntity<Shell>,
     tab: TabId,
@@ -52,14 +54,22 @@ pub(crate) fn run_later(
     params: Value,
 ) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
     let this = this.clone();
-    move |_, _, cx| {
+    move |e, _, cx| {
         let this = this.clone();
         let params = params.clone();
+        let keyboard = matches!(e, gpui_kit::ClickEvent::Keyboard(_));
         cx.defer(move |cx| {
             if let Some(shell) = this.upgrade() {
                 shell.update(cx, |s, cx| {
                     s.session_mut().workspace.user_focused(tab);
                     s.run_in(cx, command, &params);
+                    let ws = &mut s.session_mut().workspace;
+                    if keyboard
+                        && let Some(t) = ws.focused()
+                        && t != tab
+                    {
+                        ws.push_effect(obs_engine::Effect::KeyboardToTab(t));
+                    }
                 });
             }
         });
