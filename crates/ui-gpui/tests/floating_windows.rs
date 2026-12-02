@@ -2560,3 +2560,137 @@ fn a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window(
     assert!(!drew(cx, handle, line, None), "not in the main one");
     close(cx, handle, shell, lab);
 }
+
+/// A right click at `at` in window `handle`.
+fn right_click_in(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    at: Point<Pixels>,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        let modifiers = Modifiers::default();
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    frames(cx, handle, shell, 2);
+}
+
+/// Whether Tab `tab`'s pane has the keyboard in window `handle`.
+fn pane_focused(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> bool {
+    cx.update_window(handle, |_, window, cx| {
+        let pane = shell.read(cx).pane(tab).unwrap().read(cx);
+        pane.focus_handle().is_focused(window)
+    })
+    .unwrap()
+}
+
+/// #382 review N1: the keyboard goes back to the pane in the floating window its selection
+/// toolbar or right-click menu acted in, not to the main window: a toolbar swatch clicked
+/// there, then a right-click menu's Copy there, each leave that window's pane with the
+/// keyboard. Then (review N2) with the focused Tab in the main window, Alt+1 typed in the
+/// floating window acts on that window's Tab, the one last focused there.
+#[gpui_kit::test]
+fn a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-annotate-focus");
+    click_tab(cx, fh, &shell, "HEB");
+    let [x0, y0, x1, y1] = a_word_in_view(cx, &shell, heb);
+    let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
+    double_click_in(cx, fh, &shell, word);
+    assert!(drew(cx, fh, "Highlight: Yellow", None), "the toolbar");
+    click_label(cx, fh, "Highlight: Yellow");
+    frames(cx, handle, &shell, 2);
+    frames(cx, fh, &shell, 2);
+    let highlights = cx.update(|cx| (shell.read(cx).session().annotations(None).unwrap()).len());
+    assert_eq!(highlights, 1, "the swatch highlights");
+    assert!(
+        pane_focused(cx, fh, &shell, heb),
+        "the floating pane has the keyboard after the toolbar"
+    );
+
+    // The right-click menu's Copy, on a selection there.
+    double_click_in(cx, fh, &shell, word);
+    right_click_in(cx, fh, &shell, word);
+    let selection = cx
+        .update_window(fh, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label().is_some_and(|l| l.starts_with("Selection: ")))
+                .map(|e| e.bounds().center())
+        })
+        .unwrap()
+        .expect("the menu's Selection in the floating window");
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(selection, cx);
+        window.frame(cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    // Away from the pane: the menu's item has it.
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    click_label(cx, fh, "Copy");
+    frames(cx, handle, &shell, 2);
+    frames(cx, fh, &shell, 2);
+    assert!(
+        cx.update(|cx| shell.read(cx).context_menu().is_none()),
+        "the menu closed"
+    );
+    assert!(cx.read_from_clipboard().is_some(), "Copy copied");
+    assert!(
+        pane_focused(cx, fh, &shell, heb),
+        "the floating pane has the keyboard after the menu"
+    );
+
+    // N2: the focused Tab is in the main window; the floating window's keyboard is in no
+    // Tab. Alt+1 there acts on its own Tab's selection.
+    double_click_in(cx, fh, &shell, word);
+    assert!(cx.update(|cx| shell.read(cx).has_selection(heb, cx)));
+    click_tab(cx, handle, &shell, "TB");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().workspace.focused()),
+        Some(tb)
+    );
+    cx.update_window(fh, |_, window, cx| window.blur(cx))
+        .unwrap();
+    frames(cx, fh, &shell, 2);
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    cx.update_window(fh, |_, window, cx| window.press("alt-1", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    let highlights = cx.update(|cx| (shell.read(cx).session().annotations(None).unwrap()).len());
+    assert_eq!(
+        highlights, 2,
+        "Alt+1 in the floating window highlights its Tab"
+    );
+    close(cx, handle, shell, lab);
+}

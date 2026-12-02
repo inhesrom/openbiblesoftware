@@ -365,6 +365,9 @@ pub(crate) enum DockOp {
     Show(TabId),
     /// Put the keyboard on a Tab's tab (Ctrl+1…9, F6), the window brought to the front.
     KeyboardTo(TabId),
+    /// Give the keyboard back to a control of one of its Tabs: a pane after its selection
+    /// toolbar or right-click menu acted (`Shell::focus_after_in`).
+    Focus(FocusHandle),
 }
 
 /// One floating window: its dock, and where it is on screen.
@@ -993,6 +996,19 @@ impl Shell {
         true
     }
 
+    /// Give the keyboard to `focus`, a control of Tab `tab`, in the window showing the Tab:
+    /// the main window's next frame, or the floating window's queued changes (as
+    /// `Effect::Focus` shows a Tab there), so a pane in a floating window gets it back there.
+    pub(crate) fn focus_after_in(&mut self, tab: TabId, focus: FocusHandle) {
+        if let Some(id) = self.window_showing(tab)
+            && let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == id)
+        {
+            d.ops.push(DockOp::Focus(focus));
+            return;
+        }
+        self.focus_after = Some(focus);
+    }
+
     /// Take Tab `tab`'s view out of the floating window showing it. False when no floating
     /// window shows it.
     pub(crate) fn take_floating_view(&mut self, tab: TabId) -> bool {
@@ -1226,6 +1242,7 @@ impl Shell {
                     }
                     window.activate_window();
                 }
+                DockOp::Focus(focus) => window.focus(&focus, cx),
             }
         }
         // Where it is now, in desktop units (the engine's copy too, for a Layout saved now).

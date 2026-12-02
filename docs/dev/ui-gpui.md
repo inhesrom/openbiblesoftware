@@ -432,7 +432,7 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   (`Shell::record_layout`, with every window's Panels in `sync_panels`), so Layouts and the
   Last session save each window's arrangement and place, and `Effect::Rebuild` opens them
   again. A dock's `DockArea` and `TabView`s belong to their window: the Shell queues the
-  changes (`DockOp`: insert, remove, show, keyboard to a Tab) and the window makes them in its
+  changes (`DockOp`: insert, remove, show, keyboard to a Tab or to one of its controls) and the window makes them in its
   own frame (`FloatingView`), or through its window handle outside its frames
   (`wake_floating_windows`); until it has, the engine is told nothing.
 - **No window has to draw:** macOS draws no frames in a hidden window (covered, minimized, on
@@ -498,7 +498,11 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   the front and act on the floating Tab (#256). The right-click menu and the reference preview
   of a Tab in a floating window are drawn in its window; so are its selection toolbar and its
   Note markers' preview (#382, `Shell::annotation_overlays` for that window), and its
-  Selection keys act on that window's Tab (`a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window`).
+  Selection keys act on that window's Tab, even with the focused Tab in another window
+  (`a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window`). After the
+  toolbar or the right-click menu acts, the keyboard goes back to the pane in its own window
+  (`Shell::focus_after_in`: a `DockOp::Focus` for a floating window;
+  `a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_window`).
   Highlights add no text field (the Note editor is #395's).
 - **Differences from egui:**
   - GPUI cannot move a window once it is open: a window the system opens somewhere other than

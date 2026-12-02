@@ -507,7 +507,8 @@ impl Shell {
             p.hide_toolbar();
             cx.notify();
         });
-        self.focus_after = Some(pane.read(cx).focus_handle().clone());
+        let focus = pane.read(cx).focus_handle().clone();
+        self.focus_after_in(tab, focus);
         self.session.workspace.user_focused(tab);
         match action {
             Annotate::Copy => {

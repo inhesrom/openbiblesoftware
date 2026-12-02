@@ -187,8 +187,9 @@ pub struct Shell {
     /// The previews' text, laid out by the layout workers (ADR 0004: never on the UI thread
     /// outside a frame's budget).
     snippets: obs_reading::SnippetCache,
-    /// Where the keyboard goes back to in the next frame: the pane a closed menu was opened
-    /// on.
+    /// Where the keyboard goes back to in the main window's next frame: the pane a closed
+    /// menu was opened on (a floating window's goes back through its dock's changes,
+    /// `Shell::focus_after_in`).
     focus_after: Option<gpui_kit::FocusHandle>,
     /// The First-run tour's Coach marks (#218): where their targets were laid out.
     pub(crate) tour_ui: tour::TourUi,

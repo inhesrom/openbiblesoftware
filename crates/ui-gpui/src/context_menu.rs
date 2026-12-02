@@ -487,7 +487,7 @@ impl Shell {
     /// Close the menu; the keyboard goes back to the pane it was opened on.
     pub fn close_context_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(menu) = self.context_menu.take() {
-            self.focus_after = Some(menu.return_focus);
+            self.focus_after_in(menu.tab, menu.return_focus);
             cx.notify();
         }
     }
@@ -503,7 +503,7 @@ impl Shell {
             return;
         };
         cx.notify();
-        self.focus_after = Some(menu.return_focus.clone());
+        self.focus_after_in(menu.tab, menu.return_focus.clone());
         let tab = menu.tab;
         let m = &menu.targets;
         self.session.workspace.user_focused(tab);
