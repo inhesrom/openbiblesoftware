@@ -1507,8 +1507,9 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
   (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
   `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`,
-  `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them` and
-  `keyboard_shortcuts.rs::the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked`.
+  `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them`,
+  `keyboard_shortcuts.rs::the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked` and
+  `library.rs::clear_the_filter_notifies_the_shell`.
   The test windows' helpers are `tests/support/windows.rs`.
 - **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
   `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and

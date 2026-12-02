@@ -895,7 +895,10 @@ impl Render for LibraryTab {
                     if let Some(t) = this.upgrade() {
                         let tab = t.read(cx).tab;
                         if let Some(shell) = t.read(cx).shell.upgrade() {
-                            shell.update(cx, |s, _| s.set_tab_filter(tab, ""));
+                            shell.update(cx, |s, cx| {
+                                s.set_tab_filter(tab, "");
+                                cx.notify();
+                            });
                         }
                         t.update(cx, |t, cx| {
                             t.languages.clear();

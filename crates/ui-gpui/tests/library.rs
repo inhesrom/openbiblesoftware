@@ -1743,3 +1743,38 @@ fn an_empty_library_offers_the_starter_library(cx: &mut TestAppContext) {
     assert_eq!(command_count(cx, &o, "library.starter"), 1);
     close(cx, o);
 }
+
+/// #396 review N4: "Clear the filter" tells the Shell its Tab's filter changed (as every
+/// change to the Shell's state does), not only the Library Tab: whatever draws from the Shell
+/// draws the cleared filter.
+#[gpui_kit::test]
+fn clear_the_filter_notifies_the_shell(cx: &mut TestAppContext) {
+    let o = open(cx, "library-clear-notifies");
+    filter(cx, &o, "zzz");
+    assert!(labelled(cx, o.handle, NOTHING_MATCHES));
+    let at = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .find_by_label(library::CLEAR_FILTER)
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let n = notified.clone();
+    let _watch = cx.update(|cx| cx.observe(&o.shell, move |_, _| n.set(n.get() + 1)));
+    cx.update_window(o.handle, |_, window, cx| {
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    let tab = library_tab(cx, &o);
+    assert_eq!(
+        cx.update(|cx| o.shell.read(cx).tab_filter(tab).to_string()),
+        ""
+    );
+    assert!(notified.get() > 0, "the Shell is notified");
+    close(cx, o);
+}
