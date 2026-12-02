@@ -128,7 +128,8 @@ pub mod size {
     /// A row of two and of three lines (the Starter library's, Get Resources').
     pub const ROW_DOUBLE: f32 = 64.0;
     pub const ROW_TRIPLE: f32 = 80.0;
-    /// A drop-down column (Get Resources' languages).
+    /// A drop-down column (Get Resources' languages), and a column of names beside their
+    /// controls (Keyboard shortcuts' commands, #396).
     pub const COLUMN: f32 = 300.0;
     pub const FIELD_NARROW: f32 = 120.0;
     pub const FIELD: f32 = 180.0;
@@ -151,6 +152,10 @@ pub mod size {
     /// A short label column (the Find bar's count, the right-click menu's targets).
     pub const LABEL_COLUMN: f32 = 72.0;
     pub const LABEL_COLUMN_WIDE: f32 = 120.0;
+    /// An appearance window's top, from the window's (#396).
+    pub const DIALOG_TOP: f32 = 60.0;
+    /// The window's height an appearance window's list leaves to its top, title and edges.
+    pub const DIALOG_ROOM: f32 = 160.0;
     /// macOS (#297): the system's title bar, in its own points.
     pub const TITLE_BAR: f32 = 32.0;
     /// macOS (#297): from the window's left edge to past the traffic lights' zoom button, with
@@ -192,6 +197,9 @@ pub mod share {
     pub const LABEL: f32 = 0.4;
     /// A side pane beside text (Contents): about a third.
     pub const SIDE_PANE: f32 = 0.36;
+    /// The Fonts window's list: at most this much of the window's height (egui's
+    /// `share::DIALOG`).
+    pub const DIALOG: f32 = 0.75;
 }
 
 /// The Search Tool's results views (#146).
@@ -463,3 +471,36 @@ pub const WINDOW_HEIGHT: f32 = 800.0;
 
 /// The title bar's height (points): `size::CONTROL` plus the menu bar's vertical inset.
 pub const TITLE_BAR_HEIGHT: f32 = size::CONTROL + 2.0 * inset::MENU_BAR.1;
+
+/// Colours offered beside a Highlight style's hex field (#181), the egui
+/// `tokens::HIGHLIGHT_PRESETS`: the built-ins' and a few strong ones for lines, boxes and text.
+pub const HIGHLIGHT_PRESETS: [(&str, obs_engine::Rgb); 12] = [
+    ("Yellow", obs_engine::Rgb::new(255, 236, 140)),
+    ("Green", obs_engine::Rgb::new(200, 238, 190)),
+    ("Blue", obs_engine::Rgb::new(196, 222, 250)),
+    ("Pink", obs_engine::Rgb::new(250, 206, 224)),
+    ("Orange", obs_engine::Rgb::new(255, 214, 170)),
+    ("Lavender", obs_engine::Rgb::new(222, 210, 250)),
+    ("Gold", obs_engine::Rgb::new(201, 162, 39)),
+    ("Red", obs_engine::Rgb::new(200, 40, 40)),
+    ("Teal", obs_engine::Rgb::new(20, 130, 120)),
+    ("Navy", obs_engine::Rgb::new(40, 70, 150)),
+    ("Purple", obs_engine::Rgb::new(120, 60, 160)),
+    ("Brown", obs_engine::Rgb::new(130, 80, 40)),
+];
+
+/// Colours offered beside a Visual filter's hex field (#211), the egui
+/// `tokens::FILTER_PRESETS`: strong ones for text, lines and boxes, then Highlight backgrounds.
+pub const FILTER_PRESETS: [(&str, obs_engine::Rgb); 8] = [
+    ("Red", obs_engine::Rgb::new(200, 40, 40)),
+    ("Gold", obs_engine::Rgb::new(201, 162, 39)),
+    ("Teal", obs_engine::Rgb::new(20, 130, 120)),
+    ("Navy", obs_engine::Rgb::new(40, 70, 150)),
+    ("Purple", obs_engine::Rgb::new(120, 60, 160)),
+    ("Yellow", FILTER_DEFAULT),
+    ("Green", obs_engine::Rgb::new(200, 238, 190)),
+    ("Blue", obs_engine::Rgb::new(196, 222, 250)),
+];
+
+/// A new Visual filter's colour: the yellow Highlight background.
+pub const FILTER_DEFAULT: obs_engine::Rgb = obs_engine::Rgb::new(255, 236, 140);

@@ -504,7 +504,7 @@ fn keyboard_only_visual_filters(cx: &mut TestAppContext) {
 }
 
 /// Review of #382: each filter's swatch in the Filters menu is a large icon wide and an icon
-/// tall, as egui's `filters_items` draws it; Visual filters waits for its window (#396).
+/// tall, as egui's `filters_items` draws it; Visual filters is enabled (#396).
 #[gpui_kit::test]
 fn the_filters_menu_swatches_are_a_large_icon_wide_and_an_icon_tall(cx: &mut TestAppContext) {
     use obs_ui_gpui::tokens::size;
@@ -521,18 +521,14 @@ fn the_filters_menu_swatches_are_a_large_icon_wide_and_an_icon_tall(cx: &mut Tes
         })
         .unwrap();
     assert!(!swatches.is_empty(), "the menu shows the filters' swatches");
-    // Visual filters is unable until its window (#396), and says so.
+    // Visual filters opens its window (#396): it is enabled.
     let window_item = cx
         .update_window(o.handle, |_, window, _| {
             use support::Driver;
             window.find_by_label("Visual filters")
         })
         .unwrap();
-    assert_eq!(window_item.disabled(), Some(true));
-    assert_eq!(
-        window_item.description(),
-        Some(obs_ui_gpui::filters::FILTERS_WINDOW_NOT_YET)
-    );
+    assert_ne!(window_item.disabled(), Some(true));
     for s in swatches {
         let (w, h) = (f32::from(s.width), f32::from(s.height));
         assert!(
@@ -540,5 +536,23 @@ fn the_filters_menu_swatches_are_a_large_icon_wide_and_an_icon_tall(cx: &mut Tes
             "{w} × {h}"
         );
     }
+    pane::close(cx, o);
+}
+
+/// The egui `filters_items`' Visual filters (`view.visual_filters`): the Filters menu's last
+/// item opens the Visual filters window (#211, #396), from the keyboard too.
+#[gpui_kit::test]
+fn the_filters_menus_visual_filters_opens_its_window(cx: &mut TestAppContext) {
+    let o = setup(cx, "filters-window");
+    let open = |cx: &mut TestAppContext, o: &Open| {
+        o.shell.read_with(cx, |s, _| s.filters_window().is_some())
+    };
+    pane::tab_to(cx, &o, obs_ui_gpui::filters::FILTERS_IN_TAB);
+    pane::press(cx, &o, "enter");
+    assert!(!open(cx, &o));
+    pane::tab_to(cx, &o, "Visual filters");
+    pane::press(cx, &o, "enter");
+    pane::frames(cx, o.handle, 2);
+    assert!(open(cx, &o), "Visual filters opens its window");
     pane::close(cx, o);
 }

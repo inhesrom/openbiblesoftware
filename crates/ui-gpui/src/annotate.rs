@@ -57,7 +57,7 @@ pub struct StyleBook {
 }
 
 impl StyleBook {
-    fn load(session: &Session) -> Self {
+    pub fn load(session: &Session) -> Self {
         if session.user.is_none() {
             return Self::default();
         }
@@ -72,12 +72,14 @@ impl StyleBook {
         }
     }
 
+    /// The styles of palette `id`, in order (the Highlight styles window, #396).
+    pub fn of_palette<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a HighlightStyle> {
+        self.all.iter().filter(move |s| s.palette_id == id)
+    }
+
     /// The active palette's styles, in order (Alt+1 … Alt+9 for the first nine).
     pub fn active_styles(&self) -> Vec<&HighlightStyle> {
-        self.all
-            .iter()
-            .filter(|s| s.palette_id == self.active)
-            .collect()
+        self.of_palette(&self.active).collect()
     }
 
     pub fn get(&self, id: &str) -> Option<&HighlightStyle> {
@@ -264,9 +266,6 @@ pub fn search_params(text: &str, resource: &str, ty: ResourceType, new_tab: bool
 fn hsla(c: obs_engine::Rgb) -> Hsla {
     rgba(c).into()
 }
-
-/// Why Highlight styles (the toolbar's …, the right-click menu's) cannot open yet.
-pub const STYLES_NOT_YET: &str = "The Highlight styles window arrives with #396";
 
 /// How UI tests read a style's swatch where it stands beside a name (the Filters menu, #382).
 pub const SWATCH_ALT: &str = "[swatch]";
@@ -714,14 +713,17 @@ impl Shell {
                 .flex_none()
         };
         row = row
-            // The styles window comes with #396: until then the button is there, unable.
-            .child(crate::menus::why_disabled(
+            // The Highlight styles window (#181, #396).
+            .child(
                 components::button("toolbar-styles", "…", look)
                     .accessibility_label("Highlight styles")
-                    .disabled(true)
-                    .opacity(0.4),
-                STYLES_NOT_YET.to_string(),
-            ))
+                    .with_tip("Highlight styles")
+                    .disabled(!can_annotate)
+                    .when(!can_annotate, |b| b.opacity(0.4))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.annotate(tab, Annotate::Styles, false, cx);
+                    })),
+            )
             .child(rule())
             // The Note editor comes with #395: until then the button is there, unable.
             .child(

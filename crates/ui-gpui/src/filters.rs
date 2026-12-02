@@ -530,9 +530,6 @@ pub fn finds(f: &obs_engine::VisualFilter) -> String {
 /// The Filters button's accessible name and its menu's heading.
 pub const FILTERS_IN_TAB: &str = "Visual filters in this Tab";
 
-/// Why the Filters menu's Visual filters cannot open yet.
-pub const FILTERS_WINDOW_NOT_YET: &str = "The Visual filters window arrives with #396";
-
 /// The Filters button's label: how many filters the Tab shows.
 pub fn filters_label(shown: usize) -> String {
     match shown {
@@ -621,9 +618,9 @@ impl crate::workspace::TabView {
         };
         let tab = self.tab;
         let ch = look.chrome;
-        // Visual filters is unable until its window (#396): the keyboard goes round the
-        // filters only.
-        self.menu_len = filters.len();
+        // The keyboard goes round the filters, then Visual filters.
+        self.menu_len = filters.len() + 1;
+        let window_focus = self.menu_item(filters.len(), cx);
         let mut m = crate::components::menu(FILTERS_IN_TAB, look)
             .occlude()
             .gap(px(look.pt(crate::tokens::space::XXS)))
@@ -700,17 +697,19 @@ impl crate::workspace::TabView {
                     .h(px(crate::tokens::stroke::HAIR))
                     .bg(crate::tokens::rgba(ch.rule)),
             )
-            .child(crate::menus::why_disabled(
+            .child(
                 crate::components::menu_item(
                     ("visual-filters", tab.0),
                     "Visual filters",
                     None,
                     look,
                 )
-                .disabled(true)
-                .text_color(crate::tokens::rgba(ch.muted)),
-                FILTERS_WINDOW_NOT_YET.to_string(),
-            ));
+                .track_focus(&window_focus)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_menu(window, cx);
+                    this.run_focused(cx, "view.visual_filters", json!({}));
+                })),
+            );
         Some(self.menu_frame(m, cx).test_support().into_any_element())
     }
 }

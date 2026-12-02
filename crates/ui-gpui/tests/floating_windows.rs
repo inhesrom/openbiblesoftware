@@ -2361,16 +2361,8 @@ fn a_floated_library_keeps_its_filter_and_opens_its_collection_window_in_the_mai
     .unwrap();
     frames(cx, handle, &shell, 2);
     let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::Library);
-    let filter = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let s = shell.read(cx);
-            s.library_tab(tab)
-                .expect("its list")
-                .read(cx)
-                .filter
-                .clone()
-        })
-    };
+    let filter =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).tab_filter(tab).to_string());
     assert_eq!(filter(cx), "heb");
     let fh = float_tab(cx, handle, &shell, tab);
     assert_eq!(filter(cx), "heb", "the floated Tab keeps its filter");
@@ -2705,5 +2697,163 @@ fn a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_w
         highlights, 2,
         "Alt+1 in the floating window highlights its Tab"
     );
+    close(cx, handle, shell, lab);
+}
+
+/// The value of the Settings Tab's Filter box in window `handle`.
+fn settings_box(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<String> {
+    let label = obs_ui_gpui::workspace::header_box_label(
+        obs_engine::HeaderBox::Filter,
+        &obs_engine::TabKind::Settings,
+        "Settings",
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let e = window
+            .find_all_by_role(gpui_kit::Role::TextInput)
+            .into_iter()
+            .find(|e| e.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("{label:?}"));
+        e.value().map(str::to_string)
+    })
+    .unwrap()
+}
+
+/// Whether the Settings Tab's search box in window `handle` has the keyboard.
+fn settings_box_focused(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<bool> {
+    let label = obs_ui_gpui::workspace::header_box_label(
+        obs_engine::HeaderBox::Filter,
+        &obs_engine::TabKind::Settings,
+        "Settings",
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let e = window
+            .find_all_by_role(gpui_kit::Role::TextInput)
+            .into_iter()
+            .find(|e| e.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("{label:?}"));
+        e.focused()
+    })
+    .unwrap()
+}
+
+/// #396 on #388 and #389: a Settings Tab floated has its page made again with the floating
+/// window, and its search (the header's Filter box, the one mechanism the Library's uses)
+/// keeps what was typed; what is typed there filters, and a search set from outside the box
+/// (a Setting asking Clear or Cancel) goes into it.
+#[gpui_kit::test]
+fn a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open(cx, "float-settings");
+    run(cx, &shell, "app.settings", json!({}));
+    settle(cx, handle, &shell);
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.click_label("Search settings", cx);
+        window.type_text("scroll", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::Settings);
+    let filter =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).tab_filter(tab).to_string());
+    let page = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).settings_page(tab).map(|p| p.entity_id()))
+    };
+    assert_eq!(filter(cx), "scroll");
+    let in_main = page(cx).expect("its page in the main window");
+    let fh = float_tab(cx, handle, &shell, tab);
+    assert_eq!(filter(cx), "scroll", "the floated Tab keeps its search");
+    assert_eq!(settings_box(cx, fh).as_deref(), Some("scroll"));
+    let floated = page(cx).expect("its page in the floating window");
+    assert_ne!(floated, in_main, "a page made with the floating window");
+    // Ctrl+, from a main window Tab focuses the floated Settings Tab: its search box takes the
+    // keyboard in its window, as egui's wherever it is drawn (#396 review B2).
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    settle(cx, handle, &shell);
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    assert_ne!(focused(cx), Some(tab));
+    cx.update_window(handle, |_, window, cx| window.press("secondary-,", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(focused(cx), Some(tab));
+    assert_eq!(
+        settings_box_focused(cx, fh),
+        Some(true),
+        "the floated Settings Tab's search box has the keyboard"
+    );
+    cx.update_window(fh, |_, window, cx| {
+        window.click_label("Search settings", cx);
+        window.press("secondary-a", cx);
+        window.type_text("font", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(filter(cx), "font", "typed in its window, it filters");
+    // Clear History asks first: Settings shows only it, its label in the box.
+    run(
+        cx,
+        &shell,
+        "command_box.run",
+        json!({ "text": "> clear history" }),
+    );
+    frames(cx, handle, &shell, 3);
+    let asked = filter(cx);
+    assert_ne!(asked, "font");
+    assert_eq!(settings_box(cx, fh), Some(asked));
+    close(cx, handle, shell, lab);
+}
+
+/// #396 review B1: a key recorded in a Keyboard shortcuts Tab floated in its own window goes
+/// on while the main window draws frames without it (a caret blinking there redraws the main
+/// window alone): the next key is recorded, not run as a shortcut.
+#[gpui_kit::test]
+fn recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames(
+    cx: &mut TestAppContext,
+) {
+    use obs_ui_gpui::keys::shortcut_name;
+    use obs_ui_gpui::workspace::key_label;
+    let (handle, shell, lab) = open(cx, "float-keys-recording");
+    run(cx, &shell, "help.keyboard_shortcuts", json!({}));
+    settle(cx, handle, &shell);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::KeyboardShortcuts);
+    let fh = float_tab(cx, handle, &shell, tab);
+    cx.update_window(fh, |_, window, cx| {
+        window.click_label("Filter Keyboard shortcuts", cx);
+        window.type_text("larger", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let larger = shortcut_name("Larger text", &key_label("Ctrl+Plus"));
+    cx.update_window(fh, |_, window, cx| window.click_label(&larger, cx))
+        .unwrap();
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).keys_ui().recording());
+    assert_eq!(recording(cx), Some("view.text_larger"));
+    // Only the main window draws.
+    for _ in 0..2 {
+        cx.update_window(handle, |_, window, cx| window.frame(cx))
+            .unwrap();
+    }
+    assert_eq!(
+        recording(cx),
+        Some("view.text_larger"),
+        "main window frames do not stop recording in the floating window"
+    );
+    let size = cx.update(|cx| shell.read(cx).session().text.size);
+    cx.update_window(fh, |_, window, cx| window.press("secondary-up", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(
+        cx.update(|cx| shell
+            .read(cx)
+            .session()
+            .shortcut("view.text_larger")
+            .map(str::to_string)),
+        Some("Ctrl+Up".to_string())
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).session().text.size), size);
     close(cx, handle, shell, lab);
 }

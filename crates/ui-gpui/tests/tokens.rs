@@ -190,6 +190,12 @@ fn measurements_equal_the_egui_ones() {
             g::size::LABEL_COLUMN_WIDE,
             e::size::LABEL_COLUMN_WIDE,
         ),
+        ("size::DIALOG_TOP", g::size::DIALOG_TOP, e::size::DIALOG_TOP),
+        (
+            "size::DIALOG_ROOM",
+            g::size::DIALOG_ROOM,
+            e::size::DIALOG_ROOM,
+        ),
         ("size::LIST_TALL", g::size::LIST_TALL, e::size::LIST_TALL),
         (
             "size::SIDEBAR_TAB",
@@ -226,6 +232,7 @@ fn measurements_equal_the_egui_ones() {
         ("mark::LINE_MIN", g::mark::LINE_MIN, e::mark::LINE_MIN),
         ("mark::HIT_SLOP", g::mark::HIT_SLOP, e::mark::HIT_SLOP),
         ("share::SIDE_PANE", g::share::SIDE_PANE, e::share::SIDE_PANE),
+        ("share::DIALOG", g::share::DIALOG, e::share::DIALOG),
         ("mark::RADIUS", g::mark::RADIUS, e::mark::RADIUS),
         ("mark::JOIN_EMS", g::mark::JOIN_EMS, e::mark::JOIN_EMS),
         (

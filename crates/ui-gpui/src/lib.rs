@@ -28,33 +28,42 @@ pub mod command_box;
 pub mod components;
 pub mod contents;
 pub mod context_menu;
+pub mod drafts;
 pub mod filters;
 pub mod find;
 pub mod floating;
+pub mod fonts;
 pub mod footnotes;
 pub mod guide;
+pub mod highlight_styles;
 pub mod home;
 pub mod icons;
 pub mod import;
 pub mod interlinear;
 pub mod keyboard;
+pub mod keys;
 pub mod library;
 pub mod marks;
 pub mod menu_bar;
 pub mod menus;
 pub mod missing;
 pub mod notices;
+pub mod popups;
 pub mod reading;
 pub mod references;
 pub mod resources;
 pub mod search;
 pub mod search_results;
 pub mod search_views;
+pub mod settings;
 pub mod text_jumps;
+pub mod text_size;
 pub mod theme;
+pub mod theme_editor;
 pub mod tokens;
 pub mod toolbar;
 pub mod tour;
+pub mod visual_filters;
 pub mod word_info;
 pub mod word_info_tab;
 pub mod word_study;
@@ -218,6 +227,10 @@ pub struct Shell {
     pub(crate) marks: annotate::MarkCache,
     /// The Lexicons interlinear lines are looked up in (#143).
     pub(crate) interlinear: interlinear::InterlinearDocs,
+    /// Settings, Keyboard shortcuts, Text size and the appearance windows (#396).
+    pub(crate) settings_ui: settings::SettingsUi,
+    /// Each Tab header's Filter box: what it filters its Tab by (#389, #396).
+    pub(crate) tab_filters: std::collections::HashMap<obs_engine::TabId, workspace::TabFilter>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -272,6 +285,8 @@ impl Shell {
             library: library::LibraryUi::default(),
             marks: annotate::MarkCache::default(),
             interlinear: interlinear::InterlinearDocs::default(),
+            settings_ui: settings::SettingsUi::default(),
+            tab_filters: std::collections::HashMap::new(),
         }
     }
 
@@ -504,7 +519,12 @@ impl Shell {
     }
 
     fn follow_session(&mut self, window: &Window, cx: &mut App) {
-        let asked = theme::session_look(&self.session, theme::is_dark(window.appearance()));
+        let mut asked = theme::session_look(&self.session, theme::is_dark(window.appearance()));
+        // An interface font not installed here, or without outlines, is not drawn (#138).
+        if !self.interface_font_usable() {
+            asked.interface_family = theme::DEFAULT_INTERFACE_FAMILY.into();
+            asked.interface_weight = theme::DEFAULT_INTERFACE_WEIGHT;
+        }
         if self.look_asked.as_ref() == Some(&asked) {
             return;
         }
@@ -542,6 +562,9 @@ impl Render for Shell {
             self.apply_effects(window, cx);
         }
         self.forget_closed_panes();
+        if self.catalogue.is_none() {
+            self.settings_frame(window, cx);
+        }
         #[cfg(feature = "test-support")]
         reading::observed::begin_frame();
         if self.catalogue.is_none() {
@@ -558,6 +581,7 @@ impl Render for Shell {
         // its Tool before its view draws.
         if self.catalogue.is_none() {
             self.sync_search_tools(None, window, cx);
+            self.sync_settings_pages(None, window, cx);
         }
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
@@ -605,6 +629,7 @@ impl Render for Shell {
         overlays.extend(self.annotation_overlays(None, &look, cx));
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
+        overlays.extend(self.appearance_windows(&look));
         overlays.extend(self.notices_overlay(&look, window, cx));
         // Last: laid out after every part of the window it can point at.
         if touring {
@@ -785,15 +810,30 @@ fn reading_asked() -> Option<(String, Option<String>)> {
 
 /// Open the app window over `launch`'s Session and run until it closes (or, for a smoke run,
 /// until a frame has been drawn). `started` is when the process started, for the smoke run's
-/// first-frame time.
+/// first-frame time. No installed fonts can be chosen ([`run_with`]).
 pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
+    run_with(launch, options, None, started)
+}
+
+/// [`run`], with `system_fonts` as where the Fonts window finds installed fonts (#138); without
+/// it only the bundled fonts can be chosen, and the chosen ones are handed to GPUI by name.
+pub fn run_with(
+    launch: Launch,
+    options: Options,
+    system_fonts: Option<std::sync::Arc<dyn fonts::SystemFonts>>,
+    started: Instant,
+) -> Outcome {
     let outcome: Rc<Cell<Option<Outcome>>> = Rc::new(Cell::new(None));
     let result = outcome.clone();
     let mut session = Some(launch.session);
+    let mut system_fonts = system_fonts;
     gpui_kit::application()
         .with_assets(icons::Assets)
         .run(move |cx: &mut App| {
             install(cx);
+            if let Some(source) = system_fonts.take() {
+                fonts::install_system_fonts(cx, source);
+            }
             let Some(session) = session.take() else {
                 return;
             };

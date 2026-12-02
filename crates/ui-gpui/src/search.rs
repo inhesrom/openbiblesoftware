@@ -1082,7 +1082,7 @@ pub fn labelled(
 
 /// The folder the Analysis CSV's save dialog starts in: the user's home folder, `USERPROFILE`
 /// on Windows (where `HOME` is usually unset), else `HOME`; `var` reads the environment.
-fn export_folder(
+pub(crate) fn export_folder(
     windows: bool,
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> std::path::PathBuf {

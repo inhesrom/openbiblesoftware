@@ -44,8 +44,9 @@ transport and the OS language.
   Recently closed, #214) and records the arrangement for Layouts and the Last session. A dock
   tab group is an engine Panel (`DockMap::groups`); a dock panel is a `TabView`, one per Tab.
 - **A Tab:** its header strip (link chip, ‹ ›, the reference or Key box running `tab.go`,
-  title, the Parallel resources switcher, Interlinear and its lines menu, Filters, Aa (egui's order
-  on screen, so Tab follows it), ⋯ with Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
+  title, the Parallel resources switcher, Interlinear and its lines menu, Filters, Aa (only with a
+  Text size Resource, #396, below; egui's order on screen, so Tab follows it), ⋯ with the Text
+  size row and Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
   narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
@@ -134,15 +135,16 @@ transport and the OS language.
 - **Not yet:**
   - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
     them);
-  - Help → Keyboard shortcuts, which lists the navigation keys, comes with its ticket;
   - Lexicon and Dictionary followers lay their entry out on the UI thread
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
     `obs_reading` change, with its ticket;
   - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
     #384. Until then the 3-frame target is checked by `tests/link_sets.rs` only.
 
-The system fonts, system motion and rich clipboard are handed to the egui Shell only: their
-traits live in `obs-ui-egui` and move down when a GPUI surface needs them.
+System motion and the rich clipboard are handed to the egui Shell only: their traits live in
+`obs-ui-egui` and move down when a GPUI surface needs them. The system fonts have their own
+copy of the trait here (`fonts::SystemFonts`, `run_with`; see Fonts below), which
+`apps/openbible` does not pass yet.
 
 ### Linux build dependencies
 
@@ -619,8 +621,9 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   `Role::Link` children, with bounds relative to the window in device pixels.
 - **Not yet:**
   - the Note margin (#210, below);
-  - faces loaded from the computer (#138): `obs-fonts` does not expose a loaded face's file
-    yet, so their glyphs are not drawn;
+  - faces loaded from the computer (#138) are drawn only when GPUI resolves the chosen family
+    by name (`fonts::register_reading_faces`, #396), otherwise laid out but not drawn; the
+    face GPUI paints is not checked to be the file or style that was laid out (see Fonts);
   - no document cache: each pane reads its Resource from its file, and two Tabs of one
     Resource read it twice;
   - the Interface size does not scale the reading text: only the Text size and the
@@ -780,7 +783,7 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
 - **The selection toolbar:** a selection made in the focused Tab (a drag let go, a word or Verse
   double- or triple-clicked) shows it just above the selection, or below it at the top of the
   pane, kept inside the pane on both sides: the active palette's swatches ("Highlight: Yellow", the key in the tooltip), Highlight
-  styles (…), Note, Copy (with the interlinear lines, #143) and Search this (Ctrl/Cmd: a new
+  styles (…, its window: #396), Note, Copy (with the interlinear lines, #143) and Search this (Ctrl/Cmd: a new
   Tab). A press on the text, a right-click, Shift+F10 or Esc (with the keyboard anywhere in the
   Tab) puts it away. A Highlight clears the
   selection, so its colour shows at once.
@@ -797,7 +800,8 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   Preferred order, ADR 0017) for the blocks in view and a few round them, keeps each block's
   rectangles for its layout, and asks for frames while matches are being found. A Resource
   Tab's header has the Filters button ("Filters 2" when two show), whose menu switches each
-  filter for the Tab (`tab.visual_filter`), then Visual filters (unable until its window, #396).
+  filter for the Tab (`tab.visual_filter`), then Visual filters, which opens its window
+  (`view.visual_filters`, #396).
 - **Interlinear lines** (`interlinear.rs`, #143, #243, ADR 0015): a Bible Tab with Tagged words
   has the Interlinear toggle (`tab.interlinear`) and after it the lines menu (⌄: a switch per
   line; the last line picked stays) in its header. The lines are built again only when the lines, or the
@@ -824,11 +828,6 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
 - **Not yet:**
   - the popup Note editor (#395): the toolbar's Note is there, unable; Ctrl+Shift+N and the
     menu's Note… and Add Note on verse wait for it;
-  - the Highlight styles window and the Visual filters window (#396): the toolbar's Highlight
-    styles (…), the right-click menu's Highlight styles and the Filters menu's Visual filters
-    are there, unable, saying so on hover and to a screen reader (as the menu bar's items not
-    built yet do); the View menu's two still run `view.highlight_styles` and
-    `view.visual_filters`, which open nothing yet;
   - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
 
 ## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
@@ -1154,11 +1153,6 @@ goes through the engine (`search.*`), as in egui.
   - Notes mode's Export… menu (Notes export comes with the Notes Tool, #395);
   - the Interface size does not scale the results list (its chrome labels and Resource text),
     as it does not scale the reading pane;
-  - the egui `resource_text_size_tests` of Search
-    (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
-    `a_library_search_sizes_the_resource_clicked_into`, #292) wait for the header's Aa control
-    (#432; the GPUI Aa button does nothing yet): the list's `settings_of` and the engine's
-    `clicked_into` they rely on are in;
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
     by the windowed bench (#384).
@@ -1436,3 +1430,232 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   button's tooltip. Of the egui `missing_resource_tests` themselves, the Word Study's are in
   `tests/word_study.rs` (each section's Import a file… asks for a file, `expect_import`); the
   Passage Guide, Cross-references, Factbook and Atlas ones port with those Tools.
+
+## Settings, Keyboard shortcuts and Text size (#396)
+
+`settings.rs`, `keys.rs` and `text_size.rs`: the egui `shell/settings_tab.rs`,
+`shell/keys_tab.rs` and `shell/text_size_controls.rs` on GPUI. Every change runs the command
+the View menu, the toolbar, Home or Search already run, through the engine.
+- **Settings** (Ctrl+, `app.settings`): a `settings::SettingsPage` per Settings Tab (and per
+  Keyboard shortcuts Tab), kept on the Shell (`Shell::settings_page`) while the Tab is open
+  and made with the window showing the Tab (`Shell::sync_settings_pages`, as a Search Tab's
+  Tool): a Tab floated or docked gets one made with its new window (#388). Every Setting of `obs_engine::SETTINGS` under its section: a switch for an on/off
+  one, radios for a choice (each named "<Setting>: <choice>"; Page tone's line says the tone the
+  pages are in now), − and + with the size for the Text size, the Scroll speed slider
+  (logarithmic, 0.25× to 4×), each Resource's own size with its Reset, each font with Choose…
+  (the Fonts window), each Notebook's Show in text, Home cards and Customize toolbar…, the Guide
+  sections, the library folder, and the actions (Clear History… asks Clear or Cancel first;
+  `ConfirmSetting` from the Command box shows that row). Each Setting's Reset link ("Reset
+  <Setting>", "Reset all" for the own sizes) runs `settings.reset`, disabled at the default.
+- **The search box** is the Tab header's box (`HeaderBox::Filter`, hint and accessible name
+  "Search settings" as egui's; the User guide's "Search the guide", `workspace::header_box_label`):
+  it filters as it is typed in, and takes the keyboard when the Tab becomes the focused
+  one, in whichever window shows it (`Shell::tab_view`), so Ctrl+, opens Settings ready to type. Every Filter box (the Library's, #389, and
+  Settings' and Keyboard shortcuts') is one mechanism, as the egui Shell's per-Tab `filter`:
+  `workspace::sync_filter_box` keeps the box and `Shell::tab_filter` in step each frame the
+  Tab's header draws; `Shell::set_tab_filter` (the Library's "Clear the filter", a Setting
+  asking Clear or Cancel) puts a filter into the box, and a box made again in another window
+  is given the filter as typed. "No setting matches “…”." when none
+  does. Keyboard shortcuts is embedded: the search finds a binding by its name, key or menu.
+- **Scrolling:** the wheel scrolls the page at the Scroll speed (a capture listener before the
+  list's own scrolling), so a new speed is its own live preview; the row the keyboard goes into
+  (Tab, Shift+Tab) is scrolled into view.
+- **Keyboard shortcuts** (`keys.rs`, #177; Help → Keyboard shortcuts and Settings): every
+  binding under its menu's heading, its name in a column beside its shortcut, Clear and Reset (the
+  name above them when the Panel is too narrow for the column, egui's rule). A click on a shortcut
+  records the next key pressed: a keystroke interceptor (`App::intercept_keystrokes`) takes it
+  before any key binding or listener, so the key runs nothing else (Tab too). Esc cancels; a key
+  that cannot be bound says why; a key another binding has shows the conflict with Swap keys
+  (disabled, with the reason, when the other binding may not take the old key) and Cancel.
+  Recording stops when the rows are not drawn in a frame of the window it records in (each
+  window's frame checks its own, `Shell::keys_frame`: the main window draws frames of its own,
+  a caret blinking, while a floating window shows the rows), when that window closes, when the
+  window stops being the active one, on a press anywhere but the shortcut, and when a key is
+  typed in another window (which runs as usual).
+- **Help → Keyboard shortcuts** (`help.keyboard_shortcuts`, #177) is a Tab of its own on the
+  same page type: its title, Reset all, and the rows, filtered by the header's box ("No
+  shortcut matches “…”." when none does), which takes the keyboard only when clicked (egui
+  gives it to Settings' box alone). Tests: `tests/keyboard_shortcuts.rs`, the egui
+  `keyboard_shortcuts_tests.rs` by the same names, but
+  `every_key_name_the_engine_accepts_is_an_egui_key`, which is
+  `every_key_name_the_engine_accepts_is_a_gpui_key` here (every engine key name typed as GPUI
+  names it reads back as itself); `every_row_fits_in_wide_and_narrow_panels` narrows the
+  window to 420 points (egui's 900 put the Tab in a Panel of its default arrangement); and
+  `recording_stops_when_another_os_window_is_used` checks the window losing the keyboard (the
+  floating windows of its egui half come with #388).
+- **Text size** (`text_size.rs`, #292): the Aa button of a Tab with a Text size Resource
+  ("Text size for <Resource>") opens the Text size row alone; the ⋯ menu has the same row at
+  its top. A−, the slider ("Text size for <Resource>, N points", the arrows step it), A+, the
+  size and Reset; each runs its command at once on the Tab's Resource, and the menu stays open.
+  The slider is `gpui-base`'s (`text_size::slider`, also Settings' Scroll speed). Each Tab's
+  slider is kept on the Shell, and the Shell hears it, so it outlives the dock's rebuild (new
+  Tab views for the same Tabs).
+- **Notebooks** are read from the User database when the page is made, when its Tab is focused
+  again and when `Session::annotations_revision` moves, as `StylesWindow` does (a toggle, its
+  Reset, undo, the Notes Tool); not every frame, as egui reads them.
+- **Tests** (`tests/settings.rs`): the egui `settings_tests.rs` (9) and
+  `resource_text_size_tests.rs` (4: the ⋯ row, Aa and its keyboard, the Ctrl+Alt keys, Settings'
+  own sizes), by the same names. `every_tab_of_the_resource_keeps_its_current_location` is in
+  `tests/reading.rs` (#380). Not ported: `a_text_comparison_draws_each_row_…` (no Text
+  Comparison on GPUI, #391). Its two Search ones
+  (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
+  `a_library_search_sizes_the_resource_clicked_into`) are in `tests/search.rs`. From the
+  #396 review: `notebooks_in_text_shows_its_reset_and_outside_changes_at_once`,
+  `the_slider_still_works_after_the_dock_is_rebuilt` and
+  `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. From the rebase onto
+  #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
+  and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
+  (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
+  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`,
+  `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them`,
+  `keyboard_shortcuts.rs::the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked` and
+  `library.rs::clear_the_filter_notifies_the_shell`.
+  The test windows' helpers are `tests/support/windows.rs`.
+- **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
+  `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and
+  the gallery's Workspace with Settings or Keyboard shortcuts in its middle Panel:
+  `tab-settings-light-2x`, `tab-settings-dark-2x`, `tab-settings-high-contrast-2x` (its Reset
+  links underlined at rest, the egui `components::link_enabled`) and
+  `tab-keyboard-shortcuts-light-2x`. A Look chosen here applies to the reading surfaces too:
+  `a-highlight-over-several-lines-dark-2x`, `a-highlight-over-several-lines-high-contrast-2x`,
+  `tab-resource-interlinear-dark-2x` and `the-jump-flash-over-several-lines-dark-2x`.
+- **Intended differences:** the Aa button shows only on a Tab with a Text size Resource, as in
+  egui (it was always drawn before); in the ⋯ menu Up and Down reach the Text size row's
+  controls after the menu's commands, so the keyboard still opens the menu on its first
+  command; section headings are the shared component's (egui writes them in capitals); the
+  library folder is plain text (egui's can be selected); Settings' choices are radios named
+  "<Setting>: <choice>" (egui names them so too, but draws only the choice); the other Filter
+  boxes (the Library's, Keyboard shortcuts', Notes…) are named "Filter <Tab>" (`box_label`, as
+  #389 named the Library's), where egui names each plain "Filter", so two shown at once are
+  told apart.
+- **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
+  only Settings' Reset links are. Home's and the Guides' links (#387, #390) underline only on
+  hover, and the missing-resource state's Import a file… (#389) is underlined in every Look.
+
+### Highlight styles and Visual filters (#396)
+
+`highlight_styles.rs` and `visual_filters.rs`: the egui `shell/highlight_styles_window.rs` and
+`shell/visual_filters_window.rs` on GPUI, opened by View → Highlight styles and View → Visual
+filters (`ShowHighlightStyles`, `ShowVisualFilters`), Settings' rows and the right-click menu.
+- **The windows** are entities kept on the Shell while open (`Shell::styles_window`,
+  `Shell::filters_window`), drawn at the top of the main window over the Workspace without
+  blocking it, as egui's windows; each is an AccessKit `Dialog` named by its title, with "Close
+  <title>"; Esc in it closes it and the keyboard goes back to the window. With the keyboard in
+  a Panel or nowhere (not in a menu or text field), Esc closes the one in front (the last
+  drawn: Theme editor, Visual filters, Highlight styles, Fonts), as egui's
+  `escape_closes_window`; the First-run tour leaves Esc to an open one, as egui's.
+- **Highlight styles:** the palette row (Palette: <name> drop-down, New palette…, Rename… with
+  the name field, Delete palette…, Export… and Import… through GPUI's file dialogs), each style
+  (its swatch "Show <style> in each page tone", its key, "Name of <style>", "Look of <style>",
+  "Colour of <style>" and "Preset colours for <style>", Move up and down, "Delete <style>"),
+  + New style, the question a used style's deletion asks ("Move the Highlights to", Delete and
+  move, Cancel, how to undo it), and the chosen style in each Page tone (a sample on the tone's
+  page, its colour, derived or adjusted, its contrast, "<Tone> colour of <style>" and Derive). A
+  tone colour that fails WCAG AA is refused with why. Every change is an engine command (one
+  undo step). The styles are read from the User database when the window opens and when the
+  engine's annotation revision moves.
+- **Visual filters:** each filter (swatch, name, what it finds, "<filter> on in all Tabs",
+  Edit…, Delete), New filter…, and the form (Filter name, Filter search query, Also colour
+  marked text, Filter Passages, Filter look, Filter colour with its presets "Colour <name>", On
+  in all Tabs, Save, Cancel); a refusal shows under the form.
+- **Fields** (`drafts.rs`): a field over a stored value shows it while the keyboard is not in it
+  (so it follows undo and redo) and applies what was typed on Enter or on leaving it changed,
+  as egui's `draft_field`. **Drop-downs** (`popups.rs`): the Search Tool's pattern, shared.
+- **Tests:** `tests/highlight_styles_window.rs` (the egui `highlight_styles_tests` window parts:
+  `deleting_a_used_style_in_the_window_moves_its_highlight_and_ctrl_z_restores_both`,
+  `a_tone_adjustment_that_fails_aa_is_refused_and_never_drawn`,
+  `undoing_a_rename_typed_in_the_window_refreshes_the_field_and_keeps_redo`,
+  `a_new_colour_empties_the_adjusted_tone_field_for_good`,
+  `a_palette_exported_from_the_window_imports_as_a_new_active_palette`,
+  `the_styles_window_symbols_are_in_the_chrome_fonts`; plus Esc and Close, and the keyboard
+  alone) and `tests/visual_filters_window.rs`
+  (`the_visual_filters_window_makes_a_filter_and_says_why_it_refuses_one`). What the reading
+  pane paints with them (the egui tests' other halves, `promises_as_a_gold_box_…`,
+  `the_keys_and_the_right_click_menu_follow_the_active_palette`,
+  `text_coloured_over_a_background_…`, `derived_colours_meet_wcag_aa_…`,
+  `imperatives_in_romans_12_…`) is #382's (`tests/highlight_styles.rs`,
+  `tests/visual_filters.rs`). Those files now check that the selection toolbar's …, the
+  right-click menu's Highlight styles and the Filters menu's Visual filters are enabled and
+  open the windows (`the_toolbar_and_the_right_click_menu_open_the_highlight_styles_window`,
+  `the_filters_menus_visual_filters_opens_its_window`).
+- **Scenes:** `highlight-styles-light-2x`, `highlight-styles-palette-chooser-light-2x`,
+  `highlight-styles-look-chooser-light-2x`, `highlight-styles-colour-presets-light-2x`,
+  `highlight-styles-where-a-deleted-style-s-highlights-go-light-2x`, `visual-filters-light-2x`,
+  `visual-filters-also-colour-chooser-light-2x`, `visual-filters-look-chooser-light-2x`, and
+  `keyboard-shortcuts-light-2x` (no gallery frame).
+- **Shared with #382:** the windows use `annotate::StyleBook` and `annotate::swatch`, the
+  ones the reading pane, the selection toolbar and the Filters menu draw with.
+- **Intended differences:** the windows cannot be dragged (egui's are anchored at the top
+  too); the Highlight styles rows wrap instead of lining up in a grid; a sample's line and box
+  are drawn with borders.
+
+### Fonts (#138, #396)
+
+`fonts.rs`: the egui `shell/fonts_window.rs` on GPUI, opened by View → Fonts (`ShowFonts`) and
+Settings' Choose… buttons.
+- **Installed fonts** come from a `fonts::SystemFonts` (the egui trait's copy: `obs-ui-egui`
+  is not in the GPUI-only build). The app passes one to `run_with` (which installs it with
+  `fonts::install_system_fonts` before the main window opens; `run` passes none), or hands one
+  over later (`Shell::set_system_fonts`). **`apps/openbible` does not pass one yet** (it is
+  outside this crate; a separate, owner-reviewed change): it should call `run_with` with its
+  `fontdb` source, which implements the egui trait and needs the same for this one.
+- **Without a source** only the bundled fonts can be chosen, and a chosen font is unknown, not
+  missing: no notice, `missing_noticed` is left alone, the reading scripts keep the bundled
+  faces, and the interface family is still the Look's (GPUI finds it on the computer, as
+  before the Fonts window). The window says "Installed fonts are not available in this
+  build" (`fonts::NOT_AVAILABLE`); a source with no fonts says `fonts::NONE_FOUND`.
+- **Applying the choices** (`Shell::apply_fonts`, each frame, work only when a choice
+  changed): each reading script's family is loaded (its four faces, each file once) into the
+  Text settings (`session.text.fonts`), so every pane lays its text out again at once; a font
+  not installed or without outlines falls back to the bundled one, with the egui notice once
+  (`font_missing`). Each loaded file is also added to GPUI's text system, and a face is drawn
+  by the GPUI font the chosen family resolves to. **Not the same file for certain** (#396
+  review N1): the check is the family's name only, and GPUI is asked only for bold and
+  italic, so a chosen Light or Condensed style is laid out with its own face but painted with
+  GPUI's Regular file (wrong weight and spacing, or wrong glyphs if the glyph order differs).
+  Unreachable until `apps/openbible` passes a source; the fix (map the style to weight,
+  stretch and slant, and/or check a sample letter's glyph id and advance against the
+  `obs-fonts` face) goes with that wiring change. The interface font is the Look's family (GPUI
+  falls back per glyph to the system's fonts); one not installed or without outlines is not
+  used.
+- **The window:** "Filter installed fonts", then each slot ("<slot> font" drop-down with the
+  bundled one first, "<slot> style" when a family is chosen), why a chosen font is not used,
+  the coverage note ("This font has no Hebrew letters; Ezra SIL will be used."), and a
+  preview: Jn 1:1 in English and Greek, Gen 1:1 in Hebrew.
+- **Tests** (`tests/fonts.rs`): the egui `fonts_tests.rs` by the same names, on the egui
+  tests' TestFonts (the pointed Gen 1 stands for its Hebrew Bible); plus Settings' Choose…
+  opening the window and the keyboard choosing a family, and (#396 review B3) the choices
+  unknown, not missing, without a source. The interface-font test checks the
+  Look's family (egui checks its own font list), and the outline test the faces laid out
+  (egui checks its atlas). Not ported: `an_interface_font_change_remeasures_topic_rows_out_of_view`
+  (the Topic Guide is not on GPUI yet).
+- **Scenes:** `fonts-light-2x`, `fonts-font-chooser-light-2x` (no installed-fonts source
+  headless: the bundled ones only, and `NOT_AVAILABLE`).
+- **Intended difference:** the previews are GPUI text in the chosen family (egui lays them out
+  with the reading pipeline).
+
+### The Theme editor (#224, #396)
+
+`theme_editor.rs`: the egui `shell/theme_editor_window.rs` on GPUI, opened by View → Theme
+editor (`ShowThemeEditor`) and Settings' row.
+- Start from a built-in theme ("Start from <theme>"; with changed colours it asks first:
+  Replace or Keep my colours), "Use the Custom theme" while it is not the Theme, the preview (an
+  AccessKit `Image` named "Preview of the Custom theme"), the contrast line or the warnings
+  ("Low contrast: …", `theme_editor::contrast_shorts`, the egui `theme::contrast_shorts`), each
+  colour role (its colour, "<role> hex colour", "Reset <role>"), Export… and Import… (GPUI's
+  file dialogs). Every change runs `theme.set_color` or `theme.start_from`, which makes the
+  Custom theme the Theme, so the whole window is the live preview.
+- **Tests** (`tests/theme_editor.rs`): the egui `theme_editor_tests.rs` (3) by the same names,
+  from the keyboard alone as they are; `page_tone_tests::settings_shows_the_page_tone_in_effect`
+  is in `tests/settings.rs`. The other `page_tone_tests` are the reading surfaces' (#380,
+  #383, Guides).
+- **Scene:** `theme-editor-light-2x`.
+- **Not yet:** egui's colour picker beside each hex field (here the colour is a swatch, and the
+  hex field changes it).
+
+The appearance windows sit `size::DIALOG_TOP` from the window's top, their lists at most the
+window's height less `size::DIALOG_ROOM`, as egui's; the Fonts window is centred in the window,
+its list at most `share::DIALOG` of the window's height, as egui's (`Align2::CENTER_CENTER`).
+The installed families are listed once, kept on `FontsUi` (egui's `fonts_ui`), not each time
+the window opens.
+

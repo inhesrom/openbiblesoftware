@@ -485,14 +485,6 @@ pub struct LibraryTab {
     shell: WeakEntity<Shell>,
     pub tab: TabId,
     focus: FocusHandle,
-    /// The header's Filter box, as typed (the Tab's header pushes it, [`sync_filter_box`]).
-    pub filter: String,
-    /// The header's box is to be cleared ("Clear the filter").
-    clear_box: bool,
-    /// The header's Filter box last kept in step (its field's entity): a new one (the Tab's
-    /// view made again in another window, #388) says "Filter" while empty and is given the
-    /// filter as typed.
-    box_field: Option<gpui_kit::EntityId>,
     /// The language chips that are on.
     pub languages: Vec<String>,
     /// The Collection chip that filters the list (#153).
@@ -521,9 +513,6 @@ impl LibraryTab {
             shell,
             tab,
             focus: cx.focus_handle(),
-            filter: String::new(),
-            clear_box: false,
-            box_field: None,
             languages: Vec::new(),
             collection: None,
             selected: None,
@@ -541,10 +530,12 @@ impl LibraryTab {
         }
     }
 
-    /// The filter the list shows.
-    pub fn library_filter(&self) -> LibraryFilter {
+    /// The filter the list shows: the header's Filter box ([`Shell::tab_filter`]), the chips.
+    pub fn library_filter(&self, cx: &App) -> LibraryFilter {
+        let text = (self.shell.upgrade())
+            .map_or_else(String::new, |s| s.read(cx).tab_filter(self.tab).to_string());
         LibraryFilter {
-            text: self.filter.clone(),
+            text,
             languages: self.languages.clone(),
             collection: self.collection.clone(),
         }
@@ -784,7 +775,7 @@ impl Render for LibraryTab {
             {
                 self.collection = None;
             }
-            let filter = self.library_filter();
+            let filter = self.library_filter(cx);
             let mut items = Vec::new();
             let mut top = 0.0;
             let mut shown = Vec::new();
@@ -902,9 +893,14 @@ impl Render for LibraryTab {
             let clear = components::button("library-clear-filter", CLEAR_FILTER, &look).on_click(
                 move |_, _, cx| {
                     if let Some(t) = this.upgrade() {
+                        let tab = t.read(cx).tab;
+                        if let Some(shell) = t.read(cx).shell.upgrade() {
+                            shell.update(cx, |s, cx| {
+                                s.set_tab_filter(tab, "");
+                                cx.notify();
+                            });
+                        }
                         t.update(cx, |t, cx| {
-                            t.filter.clear();
-                            t.clear_box = true;
                             t.languages.clear();
                             t.collection = None;
                             cx.notify();
@@ -1160,7 +1156,9 @@ impl LibraryTab {
             f32::from(window.viewport_size().width) / zoom / 2.0
         };
         let columns = RowColumns::fit(seen.widest, width);
-        let needle = self.filter.trim().to_lowercase();
+        let needle = (self.shell.upgrade()).map_or_else(String::new, |s| {
+            s.read(cx).tab_filter(self.tab).trim().to_lowercase()
+        });
         let mut content = div().relative().w_full().h(px(seen.total * zoom));
         // The headings in view.
         let mut top = 0.0;
@@ -1648,39 +1646,6 @@ pub fn small_button(
         .h(px(look.pt(size::CONTROL_COMPACT)))
         .px(px(look.pt(space::S)))
         .text_size(px(look.pt(text::SMALL)))
-}
-
-/// The Tab header's Filter box and Library Tab `tab`'s filter, kept in step: what is typed
-/// filters the list, and "Clear the filter" empties the box.
-pub fn sync_filter_box(
-    shell: &Entity<Shell>,
-    tab: TabId,
-    field: &Entity<InputState>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let Some(lib) = shell.read(cx).library.tabs.get(&tab).cloned() else {
-        return;
-    };
-    if lib.read(cx).box_field != Some(field.entity_id()) {
-        let typed = lib.read(cx).filter.clone();
-        field.update(cx, |s, cx| {
-            s.set_placeholder("Filter", window, cx);
-            s.set_value(typed, window, cx);
-        });
-        lib.update(cx, |l, _| l.box_field = Some(field.entity_id()));
-    }
-    if lib.read(cx).clear_box {
-        field.update(cx, |s, cx| s.set_value("", window, cx));
-        lib.update(cx, |l, _| l.clear_box = false);
-    }
-    let typed = field.read(cx).value().to_string();
-    if lib.read(cx).filter != typed {
-        lib.update(cx, |l, cx| {
-            l.filter = typed;
-            cx.notify();
-        });
-    }
 }
 
 /// The New Collection… / Edit… window's fields.

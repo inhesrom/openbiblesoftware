@@ -231,6 +231,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Esc with the keyboard in a Panel or nowhere closes the appearance window in front
+        // (egui's `escape_closes_window`); in one of them, that window's own listener took it.
+        if ev.keystroke.key == "escape"
+            && !ev.keystroke.modifiers.modified()
+            && !self.escape_is_for_another(window, cx)
+            && let Some(title) = self.front_appearance_window()
+        {
+            self.close_appearance_window(title, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         self.key_down_in(None, ev, window, cx);
     }
 
