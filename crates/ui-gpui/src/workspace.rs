@@ -506,6 +506,15 @@ pub fn tab_content(
         }
         _ => None,
     };
+    // Favorites, History, Reading plans, the User guide, Back up & restore (#397).
+    if let Some(view) = shell.tool_view(tab) {
+        return div()
+            .id(("tab-content", tab.0))
+            .flex_1()
+            .min_h(px(0.0))
+            .child(view.clone())
+            .into_any_element();
+    }
     let body = match (&t.kind, shell.panes.get(&tab)) {
         (TabKind::Resource(_), Some(ResourcePane::Reading(pane))) => {
             let doc = Arc::clone(&pane.read(cx).view().doc);
@@ -773,6 +782,9 @@ pub struct HeaderState {
     pub pinned: bool,
     /// The Tab's Text size Resource's name and size, for its Aa button (#292).
     pub text_size: Option<(String, f32)>,
+    /// The header's star (#155): none for a Tab without a Current location, else the
+    /// Favorite of its location, if it is one.
+    pub star: Option<Option<i64>>,
 }
 
 /// The Parallel resources switcher of a Resource Tab's header (#151), as the egui Shell's
@@ -913,6 +925,7 @@ impl HeaderState {
             parallel: Parallel::of(shell, tab),
             pinned: shell.session().word_info.pinned,
             text_size: crate::text_size::RowState::of(shell, tab).map(|r| (r.name, r.size)),
+            star: crate::favorites::star_of(shell.session(), tab),
         })
     }
 }
@@ -937,6 +950,8 @@ pub enum HeaderMenu {
     InterlinearLines,
     /// Aa: the Text size row of the Tab's Resource (#292).
     TextSize,
+    /// ⋯ → Add to Favorites folder (#155): each folder and a New folder field.
+    FavoriteFolder,
 }
 
 /// `key` (an engine key, "Shift+Enter") as people read it on this computer: "⇧Return" on
@@ -1047,11 +1062,14 @@ pub struct TabView {
     menu: Option<HeaderMenu>,
     /// The open menu's items, in order: the keyboard goes to the first when it opens, and Up
     /// and Down move it between them.
-    menu_items: Vec<FocusHandle>,
+    pub(crate) menu_items: Vec<FocusHandle>,
     /// How many items the open menu has.
     pub(crate) menu_len: usize,
     /// What opened the open menu: the keyboard goes back to it when the menu closes.
     menu_opener: Option<FocusHandle>,
+    /// The open menu's element: the keyboard may be in a field or button of it that is not an
+    /// item (Add to Favorites folder's New folder and Add).
+    menu_container: FocusHandle,
     /// The menu whose opener the pointer went down on: that press toggles the menu, so the
     /// menu's click-away does not close it first.
     pub(crate) pressed_opener: Option<HeaderMenu>,
@@ -1059,7 +1077,7 @@ pub struct TabView {
     /// header menus.
     chip: FocusHandle,
     parallel_button: FocusHandle,
-    more_button: FocusHandle,
+    pub(crate) more_button: FocusHandle,
     /// A Resource Tab's Filters button and a Bible Tab's interlinear lines button (#382).
     pub(crate) filters_opener: FocusHandle,
     pub(crate) lines_opener: FocusHandle,
@@ -1069,6 +1087,8 @@ pub struct TabView {
     pub tab_button: FocusHandle,
     /// The Find bar's field (#381), made when the bar first opens.
     find_field: Option<Entity<InputState>>,
+    /// The Add to Favorites folder menu's New folder field (#155), in its window.
+    pub(crate) new_folder: Option<(gpui_kit::AnyWindowHandle, Entity<InputState>)>,
 }
 
 impl TabView {
@@ -1111,6 +1131,7 @@ impl TabView {
             menu_items: Vec::new(),
             menu_len: 0,
             menu_opener: None,
+            menu_container: cx.focus_handle(),
             pressed_opener: None,
             chip: cx.focus_handle(),
             parallel_button: cx.focus_handle(),
@@ -1120,6 +1141,7 @@ impl TabView {
             aa_button: cx.focus_handle(),
             tab_button: cx.focus_handle(),
             find_field: None,
+            new_folder: None,
         }
     }
 
@@ -1169,7 +1191,8 @@ impl TabView {
     pub(crate) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         let opener = self.menu_opener.take();
-        let in_menu = self.menu_items.iter().any(|f| f.is_focused(window));
+        let in_menu = self.menu_items.iter().any(|f| f.is_focused(window))
+            || self.menu_container.contains_focused(window, cx);
         if in_menu && let Some(opener) = opener {
             window.focus(&opener, cx);
         }
@@ -1217,9 +1240,11 @@ impl TabView {
     }
 
     /// The menu `menu` (its opener `opener`) as an element: it takes the keyboard's Esc, Up
-    /// and Down, and closes on a press outside it.
-    pub(crate) fn menu_frame(&self, menu: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        menu.on_key_down(cx.listener(Self::menu_key_down))
+    /// and Down, and closes on a press outside it. A menu observed by the test driver
+    /// (`test_support`) is observed before its focus is tracked here, so the driver sees it.
+    pub(crate) fn menu_frame<E: InteractiveElement>(&self, menu: E, cx: &mut Context<Self>) -> E {
+        menu.track_focus(&self.menu_container)
+            .on_key_down(cx.listener(Self::menu_key_down))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 this.menu_clicked_away(window, cx);
             }))
@@ -1517,7 +1542,7 @@ impl TabView {
         find_open || unpin || stop_choosing
     }
 
-    fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
+    pub(crate) fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
         let shell = self.shell.clone();
         cx.defer(move |cx| {
             if let Some(shell) = shell.upgrade() {
@@ -1552,6 +1577,7 @@ impl TabView {
             parallel,
             pinned,
             text_size,
+            star,
         } = state;
         // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
         let follows_hover = header_box == HeaderBox::FollowsHover;
@@ -1671,6 +1697,23 @@ impl TabView {
                         this.toggle_menu(HeaderMenu::TextSize, opener, window, cx);
                     }))
             }))
+            .children(star.map(|favorite| {
+                let session = self.shell.upgrade();
+                let button = match &session {
+                    Some(s) => crate::favorites::star_button(
+                        tab,
+                        favorite,
+                        &title,
+                        s.read(cx).session(),
+                        look,
+                    ),
+                    None => Button::new(("favorite-star", tab.0)),
+                };
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    let (id, params) = crate::favorites::star_command(tab, favorite);
+                    this.run(cx, id, params);
+                }))
+            }))
             .child(
                 components::icon_button(
                     ("more", tab.0),
@@ -1784,6 +1827,12 @@ impl TabView {
                     .min_w(px(look.pt(size::FIELD_WIDE)))
                     .child(row.0)
             }
+            HeaderMenu::FavoriteFolder => self
+                .favorite_folder_menu(look, window, cx)
+                .absolute()
+                .occlude()
+                .top(top)
+                .right(px(look.pt(space::S))),
             HeaderMenu::Link | HeaderMenu::TabLink | HeaderMenu::Window => {
                 let ws = &shell.read(cx).session().workspace;
                 let current = ws.tab(tab)?.link;
@@ -1927,11 +1976,16 @@ impl TabView {
             (shell.read(cx).session().workspace.tab(tab))
                 .is_some_and(|t| t.kind == TabKind::Library)
         });
+        // A Tab with a Current location can go into a Favorites folder (#155).
+        let favorite = self.shell.upgrade().is_some_and(|shell| {
+            crate::favorites::star_of(shell.read(cx).session(), tab).is_some()
+        });
         let finds = usize::from(find_key.is_some());
         let imports = usize::from(library);
-        // In egui's order: Find, Import… (the Library's), the Guide's items, the window items,
-        // then Close and Reopen.
-        let first = finds + imports + guide_len + windows.len();
+        let favorites = usize::from(favorite);
+        // In egui's order: Find, Import… (the Library's), the Guide's items, Add to Favorites
+        // folder, the window items, then Close and Reopen.
+        let first = finds + imports + guide_len + favorites + windows.len();
         // The Text size row is drawn first and used in place (#292): a click inside the menu
         // leaves it open. Its controls come after the menu's commands for Up and Down, so the
         // keyboard still opens the menu on its first command.
@@ -1944,12 +1998,13 @@ impl TabView {
         let guide_focus: Vec<FocusHandle> = (0..guide_len)
             .map(|i| self.menu_item(finds + imports + i, cx))
             .collect();
+        let folder = self.menu_item(finds + imports + guide_len, cx);
         let (close, reopen) = (self.menu_item(first, cx), self.menu_item(first + 1, cx));
         let window_items: Vec<Button> = windows
             .into_iter()
             .enumerate()
             .map(|(j, (label, command))| {
-                let focus = self.menu_item(finds + imports + guide_len + j, cx);
+                let focus = self.menu_item(finds + imports + guide_len + favorites + j, cx);
                 window_item(tab, label, command, focus, look, cx)
             })
             .collect();
@@ -2035,6 +2090,20 @@ impl TabView {
                         .my(px(look.pt(space::XS)))
                         .h(px(stroke::HAIR))
                         .bg(rgba(ch.rule)),
+                )
+            })
+            .when(favorite, |menu| {
+                menu.child(
+                    components::menu_item(
+                        ("favorite-folder", tab.0),
+                        crate::favorites::ADD_TO_FOLDER,
+                        None,
+                        look,
+                    )
+                    .track_focus(&folder)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_favorite_folders(window, cx);
+                    })),
                 )
             })
             // Float in new window, or Move to main window (#388), as egui's Tab menu.
@@ -2762,6 +2831,10 @@ impl Shell {
                         self.open_customize(window, cx);
                     }
                     Effect::Restart(exe) => self.restart_into(&exe, cx),
+                    // Report a problem and the Log folder (#219, #249, #397).
+                    Effect::ReportProblem => self.show_report_problem(),
+                    Effect::SaveDiagnosticsZip => self.show_diagnostics_zip(),
+                    Effect::OpenFolder(path) => self.open_folder(&path, cx),
                     // Floating windows (#152, #388).
                     Effect::Float {
                         tab,

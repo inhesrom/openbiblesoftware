@@ -60,6 +60,9 @@ obs-scripture.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Reads ATTRIBUTION.toml and starter/sources.toml in the Credits tests (#67), as egui's do.
 toml = "1"
+# Opens the Diagnostics zip Report a problem saves (tests/report_problem.rs, #249); the egui
+# tests' version and features, so Cargo.lock gains no package, only this crate's edge to it.
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 # The token parity test reads the egui app's tokens (tests/tokens.rs).
 obs-ui-egui.workspace = true
 egui.workspace = true

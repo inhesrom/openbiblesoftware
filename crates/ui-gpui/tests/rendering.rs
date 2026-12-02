@@ -2768,6 +2768,262 @@ mod rendering {
         settle_panes(cx, handle, shell);
     }
 
+    /// How a surface of #397 is set up: engine commands run on the Shell (KJV opened at
+    /// Genesis 1:1 first, as the egui gallery's launch has it).
+    type ToolSetup = fn(&mut Shell);
+
+    /// The Favorites, History, Reading plans, User guide and Back up & restore surfaces drawn
+    /// (#397), beside the egui gallery frames of the same name
+    /// (`docs/previews/gallery/<name>-light-*.png`): golden name, setup, clicks (by accessible
+    /// name, lowest first match; `right:` right-clicks). Report a problem has none, as in the
+    /// egui gallery: it shows the operating system and the log.
+    const TOOL_SURFACES: [(&str, ToolSetup, SearchClicks); 9] = [
+        ("tab-favorites-light-2x", favorites_one, &[]),
+        ("favorites-empty-light-2x", favorites_none, &[]),
+        (
+            "favorite-menu-move-to-folder-light-2x",
+            favorites_in_a_folder,
+            &["right:Genesis 1:1 · KJV", "Move to folder"],
+        ),
+        (
+            "tab-menu-add-to-favorites-folder-light-2x",
+            kjv_alone,
+            &["More for KJV", "Add to Favorites folder"],
+        ),
+        ("tab-history-light-2x", history_visited, &[]),
+        ("history-empty-light-2x", history_none, &[]),
+        ("tab-reading-plans-light-2x", reading_plan_started, &[]),
+        (
+            "reading-plan-bible-chooser-light-2x",
+            reading_plans_new,
+            &["Bible: First Bible (in your Preferred order)"],
+        ),
+        ("tab-user-guide-light-2x", user_guide, &[]),
+    ];
+
+    /// #397's surfaces in the Dark and High contrast Looks (a Look chosen in Settings, #396,
+    /// applies to them), beside the egui gallery's Dark frames of the same name (no High
+    /// contrast frames there).
+    const LOOK_TOOL_SURFACES: [(&str, ToolSetup, SearchClicks); 4] = [
+        ("tab-favorites-dark-2x", favorites_one_dark, &[]),
+        ("tab-reading-plans-dark-2x", reading_plan_started_dark, &[]),
+        ("tab-user-guide-dark-2x", user_guide_dark, &[]),
+        (
+            "tab-user-guide-high-contrast-2x",
+            user_guide_high_contrast,
+            &[],
+        ),
+    ];
+
+    /// The Look `theme` (a `view.theme` id) made current, in a [`ToolSetup`].
+    fn look(s: &mut Shell, theme: &str) {
+        assert!(s.run("view.theme", &json!({ "value": theme })).is_some());
+    }
+
+    fn favorites_one_dark(s: &mut Shell) {
+        look(s, "dark");
+        favorites_one(s);
+    }
+
+    fn reading_plan_started_dark(s: &mut Shell) {
+        look(s, "dark");
+        reading_plan_started(s);
+    }
+
+    fn user_guide_dark(s: &mut Shell) {
+        look(s, "dark");
+        user_guide(s);
+    }
+
+    fn user_guide_high_contrast(s: &mut Shell) {
+        look(s, "high_contrast_light");
+        user_guide(s);
+    }
+
+    /// Back up & restore, beside the egui gallery's `tab-back-up-restore`.
+    const BACKUP_SURFACE: (&str, ToolSetup, SearchClicks) =
+        ("tab-back-up-restore-light-2x", backups, &[]);
+
+    fn split(s: &mut Shell, id: &str) {
+        assert!(s.run(id, &json!({ "split": true })).is_some(), "{id}");
+    }
+
+    fn kjv_alone(s: &mut Shell) {
+        open_kjv(s);
+    }
+
+    fn favorites_one(s: &mut Shell) {
+        let kjv = open_kjv(s);
+        s.run("favorite.add", &json!({ "tab": kjv.0 }));
+        split(s, "tool.favorites");
+    }
+
+    fn favorites_none(s: &mut Shell) {
+        open_kjv(s);
+        split(s, "tool.favorites");
+    }
+
+    fn favorites_in_a_folder(s: &mut Shell) {
+        let kjv = open_kjv(s);
+        s.run(
+            "favorite.add",
+            &json!({ "tab": kjv.0, "folder": "Sermons" }),
+        );
+        split(s, "tool.favorites");
+    }
+
+    fn history_visited(s: &mut Shell) {
+        let kjv = open_kjv(s);
+        for place in ["Gen 1:2", "Gen 1:3"] {
+            s.run("tab.go", &json!({ "tab": kjv.0, "text": place }));
+            s.session_mut().record_history();
+        }
+        split(s, "tool.history");
+    }
+
+    fn history_none(s: &mut Shell) {
+        open_kjv(s);
+        s.run("history.clear", &json!({}));
+        split(s, "tool.history");
+    }
+
+    fn reading_plan_started(s: &mut Shell) {
+        open_kjv(s);
+        s.run(
+            "reading_plan.create",
+            &json!({ "template": "bible-canonical" }),
+        );
+        split(s, "tool.reading_plans");
+    }
+
+    fn reading_plans_new(s: &mut Shell) {
+        open_kjv(s);
+        split(s, "tool.reading_plans");
+    }
+
+    fn user_guide(s: &mut Shell) {
+        open_kjv(s);
+        assert!(s.run("help.user_guide", &json!({})).is_some());
+    }
+
+    /// With no kept Backup: one taken at this run's launch is dated today, which no golden
+    /// can show.
+    fn backups(s: &mut Shell) {
+        open_kjv(s);
+        for b in s.session().kept_backups() {
+            std::fs::remove_file(&b.path).expect("a kept Backup removed");
+        }
+        split(s, "data.backups");
+    }
+
+    /// A #397 surface: the fixtures' Session, `setup` run, its panes, the User guide's lines
+    /// and its screenshots settled, `clicks` made; one capture.
+    fn shoot_tool(setup: ToolSetup, clicks: SearchClicks) -> RgbaImage {
+        let mut cx = context();
+        let (handle, shell, lab) = open(&mut cx, "light");
+        run_all(
+            &mut cx,
+            &shell,
+            &[("view.reduce_motion", json!({ "on": true }))],
+        );
+        let _ = frame(&mut cx, handle);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                setup(s);
+                cx.notify();
+            })
+        });
+        let settle = |cx: &mut HeadlessAppContext| {
+            for _ in 0..400 {
+                let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                let busy = cx.update(|cx| {
+                    let sh = shell.read(cx);
+                    let s = sh.session();
+                    let panes = (s.workspace.tabs())
+                        .filter_map(|t| sh.pane(t.id))
+                        .any(|p| p.read(cx).view().has_pending());
+                    let guide = (s.workspace.tabs())
+                        .filter_map(|t| sh.tool_view(t.id).cloned())
+                        .filter_map(|v| v.downcast::<obs_ui_gpui::user_guide::GuideView>().ok())
+                        .any(|g| g.read(cx).has_pending());
+                    panes || guide
+                });
+                if !busy {
+                    let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the surface never settled");
+        };
+        settle(&mut cx);
+        // Screenshots are decoded off the UI thread: their tasks are run, a few frames on.
+        for _ in 0..20 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+        settle(&mut cx);
+        for click in clicks {
+            let (right, label) = match click.strip_prefix("right:") {
+                Some(l) => (true, l),
+                None => (false, *click),
+            };
+            cx.update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                let at = window
+                    .elements()
+                    .into_iter()
+                    .filter(|e| e.label() == Some(label) && e.visible())
+                    .max_by(|a, b| {
+                        f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+                    })
+                    .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                    .bounds()
+                    .center();
+                window.pointer_move(at, cx);
+                let button = if right {
+                    MouseButton::Right
+                } else {
+                    MouseButton::Left
+                };
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button,
+                        position: at,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        // The pointer away, so no tooltip or hover shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// The menu bar's strip at the top of `window`'s capture (2×).
     fn menu_bar_strip(window: &RgbaImage) -> RgbaImage {
         let height = (obs_ui_gpui::tokens::TITLE_BAR_HEIGHT * 2.0).ceil() as u32;
@@ -3011,6 +3267,15 @@ mod rendering {
             }
         }
         let _ = std::fs::remove_dir_all(&cache);
+        // Favorites, History, Reading plans, the User guide and Back up & restore (#397).
+        for (name, setup, clicks) in TOOL_SURFACES
+            .into_iter()
+            .chain([BACKUP_SURFACE])
+            .chain(LOOK_TOOL_SURFACES)
+        {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_tool(setup, clicks)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
         if GOLDENS && let Some(failure) = seeded_change() {
             failures.push(failure);
         }

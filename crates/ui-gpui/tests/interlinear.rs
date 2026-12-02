@@ -404,7 +404,8 @@ fn toggling_and_picking_lines_keeps_the_current_location(cx: &mut TestAppContext
 
 /// Review of #382: a wide KJV Tab's header shows its controls in egui's order (egui lays
 /// `resource_controls` out right to left, the lines menu after Interlinear): the parallel
-/// resources' dropdown, Interlinear, the lines menu (⌄), Filters, Aa; Tab follows them.
+/// resources' dropdown, Interlinear, the lines menu (⌄), Filters, Aa, then the Favorites star
+/// and ⋯ (#397); Tab follows them.
 #[gpui_kit::test]
 fn the_header_controls_follow_egui_order_parallel_interlinear_lines_filters_aa(
     cx: &mut TestAppContext,
@@ -420,6 +421,10 @@ fn the_header_controls_follow_egui_order_parallel_interlinear_lines_filters_aa(
         obs_ui_gpui::filters::FILTERS_IN_TAB.to_string(),
         // The egui `text_size_button`'s name (#396).
         obs_ui_gpui::text_size::aa_name(&title),
+        // Then the Favorites star and the Tab menu, as egui's right-to-left `tab_menu`,
+        // `favorite_star`, `text_size_button` (#397).
+        obs_ui_gpui::favorites::star_label(None, &title),
+        format!("More for {title}"),
     ];
     let lefts: Vec<f32> = cx
         .update_window(o.handle, |_, window, cx| {

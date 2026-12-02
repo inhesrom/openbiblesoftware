@@ -7,7 +7,9 @@
 //! keyboard, focus, IME and undo in text fields) and their AccessKit role. Every control has an
 //! accessible name and a visible keyboard focus ring.
 
-use gpui_kit::base::input::{InputAccessibility, InputEditorStyle, InputState};
+use gpui_kit::base::input::{
+    InputAccessibility, InputBaseState, InputEditorStyle, InputModeKind, InputState,
+};
 use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -171,9 +173,21 @@ impl WithTip for Stateful<Div> {
     }
 }
 
-/// Project the Look onto a text field's editing engine: its colours and accessible name.
-pub fn style_text_state(
-    state: &Entity<InputState>,
+/// Project the Look onto a text field's editing engine (one line or several): its colours and
+/// accessible name.
+pub fn style_text_state<M: InputModeKind>(
+    state: &Entity<InputBaseState<M>>,
+    label: impl Into<SharedString>,
+    look: &Look,
+    cx: &mut App,
+) {
+    style_text_state_as(state, Role::TextInput, label, look, cx);
+}
+
+/// [`style_text_state`] with the accessible role `role` (a multi-line field's).
+pub fn style_text_state_as<M: InputModeKind>(
+    state: &Entity<InputBaseState<M>>,
+    role: Role,
     label: impl Into<SharedString>,
     look: &Look,
     cx: &mut App,
@@ -191,7 +205,7 @@ pub fn style_text_state(
             ..InputEditorStyle::default()
         });
         s.set_accessibility(
-            InputAccessibility::new(Some(Role::TextInput))
+            InputAccessibility::new(Some(role))
                 .with_label(Some(label))
                 .with_value_exposed(true),
         );

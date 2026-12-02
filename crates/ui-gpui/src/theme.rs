@@ -19,6 +19,10 @@ pub const DEFAULT_INTERFACE_WEIGHT: FontWeight = FontWeight::LIGHT;
 /// The display face of headings and the wordmark (the egui app's `DISPLAY` family).
 pub const DISPLAY_FAMILY: &str = "Gentium Plus";
 
+/// The monospace face a report's text is shown in (Report a problem, #219): egui's own
+/// monospace face, Hack, bundled (`epaint_default_fonts`).
+pub const MONO_FAMILY: &str = "Hack";
+
 /// Everything that decides how the chrome looks in this frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {

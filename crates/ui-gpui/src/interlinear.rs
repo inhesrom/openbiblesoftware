@@ -322,6 +322,6 @@ impl TabView {
                 ),
             );
         }
-        Some(self.menu_frame(m, cx).test_support().into_any_element())
+        Some(self.menu_frame(m.test_support(), cx).into_any_element())
     }
 }

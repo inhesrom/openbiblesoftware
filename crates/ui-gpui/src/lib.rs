@@ -23,12 +23,14 @@ use serde_json::Value;
 
 pub mod about;
 pub mod annotate;
+pub mod backups;
 pub mod catalogue;
 pub mod command_box;
 pub mod components;
 pub mod contents;
 pub mod context_menu;
 pub mod drafts;
+pub mod favorites;
 pub mod filters;
 pub mod find;
 pub mod floating;
@@ -45,12 +47,15 @@ pub mod keys;
 pub mod library;
 pub mod marks;
 pub mod menu_bar;
+pub mod menu_state;
 pub mod menus;
 pub mod missing;
 pub mod notices;
 pub mod popups;
 pub mod reading;
+pub mod reading_plans;
 pub mod references;
+pub mod report_problem;
 pub mod resources;
 pub mod search;
 pub mod search_results;
@@ -61,8 +66,10 @@ pub mod text_size;
 pub mod theme;
 pub mod theme_editor;
 pub mod tokens;
+pub mod tool_views;
 pub mod toolbar;
 pub mod tour;
+pub mod user_guide;
 pub mod visual_filters;
 pub mod word_info;
 pub mod word_info_tab;
@@ -109,6 +116,8 @@ pub fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
         // The default Interface font (#138): egui's own proportional face, so both UIs draw
         // the chrome alike.
         .chain([Cow::Borrowed(epaint_default_fonts::UBUNTU_LIGHT)])
+        // The report text's monospace face (#219), egui's own.
+        .chain([Cow::Borrowed(epaint_default_fonts::HACK_REGULAR)])
         .collect()
 }
 
@@ -231,6 +240,9 @@ pub struct Shell {
     pub(crate) settings_ui: settings::SettingsUi,
     /// Each Tab header's Filter box: what it filters its Tab by (#389, #396).
     pub(crate) tab_filters: std::collections::HashMap<obs_engine::TabId, workspace::TabFilter>,
+    /// The views of Favorites, History, Reading plans, the User guide and Back up & restore,
+    /// Back up & restore's dialogs and Report a problem's state (#397).
+    pub(crate) tool_views: tool_views::ToolViews,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -287,6 +299,7 @@ impl Shell {
             interlinear: interlinear::InterlinearDocs::default(),
             settings_ui: settings::SettingsUi::default(),
             tab_filters: std::collections::HashMap::new(),
+            tool_views: tool_views::ToolViews::default(),
         }
     }
 
@@ -451,6 +464,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The other Tools' views (#397) are made for every window alike.
+        self.sync_tool_views(cx);
         let tabs: Vec<obs_engine::TabId> = self
             .session
             .workspace
@@ -631,6 +646,7 @@ impl Render for Shell {
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.appearance_windows(&look));
         overlays.extend(self.notices_overlay(&look, window, cx));
+        overlays.extend(self.report_problem_window(&look, window, cx));
         // Last: laid out after every part of the window it can point at.
         if touring {
             overlays.extend(self.coach_mark(&look, window, cx));
@@ -858,6 +874,8 @@ pub fn run_with(
             if !catalogue {
                 shell.update(cx, |s, _| {
                     s.restore_at_launch();
+                    // A Crash report from the last run is offered over the Workspace (#219).
+                    s.offer_crash_report();
                     s.arm_launch_update_check();
                 });
             }
