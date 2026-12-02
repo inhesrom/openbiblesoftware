@@ -241,3 +241,24 @@ fn a_custom_plan_is_made_from_the_keyboard_and_delete_asks_first(cx: &mut TestAp
     assert_shows(cx, &t, "New Reading plan");
     close(cx, t);
 }
+
+/// Port of a11y_audit_tests `keyboard_only_reading_plans`: the Command box opens Reading plans;
+/// Tab reaches Start plan and Enter starts the plan the form shows; Ctrl+W (Cmd+W) closes it.
+#[gpui_kit::test]
+fn keyboard_only_reading_plans(cx: &mut TestAppContext) {
+    let root = scratch("kb-reading-plans");
+    write_bsb(&root);
+    let t = launch_on(cx, &root, "2026-11-05");
+    command(cx, &t, "reading plans");
+    assert_eq!(
+        focused_kind(cx, &t),
+        Some(TabKind::Tool(Tool::ReadingPlans))
+    );
+    tab_to(cx, &t, START_PLAN);
+    press(cx, &t, "enter");
+    settle(cx, &t);
+    assert_eq!(plans(cx, &t).len(), 1);
+    press(cx, &t, "secondary-w");
+    assert!(tab_of(cx, &t, &TabKind::Tool(Tool::ReadingPlans)).is_none());
+    close(cx, t);
+}

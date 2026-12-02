@@ -2801,6 +2801,45 @@ mod rendering {
         ("tab-user-guide-light-2x", user_guide, &[]),
     ];
 
+    /// #397's surfaces in the Dark and High contrast Looks (a Look chosen in Settings, #396,
+    /// applies to them), beside the egui gallery's Dark frames of the same name (no High
+    /// contrast frames there).
+    const LOOK_TOOL_SURFACES: [(&str, ToolSetup, SearchClicks); 4] = [
+        ("tab-favorites-dark-2x", favorites_one_dark, &[]),
+        ("tab-reading-plans-dark-2x", reading_plan_started_dark, &[]),
+        ("tab-user-guide-dark-2x", user_guide_dark, &[]),
+        (
+            "tab-user-guide-high-contrast-2x",
+            user_guide_high_contrast,
+            &[],
+        ),
+    ];
+
+    /// The Look `theme` (a `view.theme` id) made current, in a [`ToolSetup`].
+    fn look(s: &mut Shell, theme: &str) {
+        assert!(s.run("view.theme", &json!({ "value": theme })).is_some());
+    }
+
+    fn favorites_one_dark(s: &mut Shell) {
+        look(s, "dark");
+        favorites_one(s);
+    }
+
+    fn reading_plan_started_dark(s: &mut Shell) {
+        look(s, "dark");
+        reading_plan_started(s);
+    }
+
+    fn user_guide_dark(s: &mut Shell) {
+        look(s, "dark");
+        user_guide(s);
+    }
+
+    fn user_guide_high_contrast(s: &mut Shell) {
+        look(s, "high_contrast_light");
+        user_guide(s);
+    }
+
     /// Back up & restore, beside the egui gallery's `tab-back-up-restore`.
     const BACKUP_SURFACE: (&str, ToolSetup, SearchClicks) =
         ("tab-back-up-restore-light-2x", backups, &[]);
@@ -3229,7 +3268,11 @@ mod rendering {
         }
         let _ = std::fs::remove_dir_all(&cache);
         // Favorites, History, Reading plans, the User guide and Back up & restore (#397).
-        for (name, setup, clicks) in TOOL_SURFACES.into_iter().chain([BACKUP_SURFACE]) {
+        for (name, setup, clicks) in TOOL_SURFACES
+            .into_iter()
+            .chain([BACKUP_SURFACE])
+            .chain(LOOK_TOOL_SURFACES)
+        {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_tool(setup, clicks)).collect();
             check_surface(name, &shots, &mut failures);
         }

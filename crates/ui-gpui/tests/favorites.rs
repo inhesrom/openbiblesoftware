@@ -498,3 +498,111 @@ fn esc_from_a_new_folder_field_or_its_add_button_gives_the_keyboard_back(cx: &mu
     assert_eq!(favorites_list(cx, &t), ["/Romans 8:28 · BSB"]);
     close(cx, t);
 }
+
+/// Port of a11y_audit_tests `keyboard_only_favorites`: Ctrl+D (Cmd+D) adds the focused Bible's
+/// place; the Command box opens Favorites; Tab reaches its row and Enter opens it; the
+/// Command box goes back to Favorites and Ctrl+W (Cmd+W) closes it.
+#[gpui_kit::test]
+fn keyboard_only_favorites(cx: &mut TestAppContext) {
+    let root = scratch("kb-favorites");
+    write_bsb(&root);
+    let t = launch(cx, &root, &["bsb"]);
+    let bsb = open_bsb(cx, &t);
+    go(cx, &t, bsb, "Gen 1:1");
+    press(cx, &t, "secondary-d");
+    assert_eq!(favorites_list(cx, &t), ["/Genesis 1:1 · BSB"]);
+    go(cx, &t, bsb, "Jn 3:16");
+    command(cx, &t, "favorites");
+    assert_eq!(focused_kind(cx, &t), Some(TabKind::Tool(Tool::Favorites)));
+    tab_to(cx, &t, "Genesis 1:1 · BSB");
+    press(cx, &t, "enter");
+    settle(cx, &t);
+    assert_eq!(focused_kind(cx, &t), Some(TabKind::Resource("bsb".into())));
+    assert_eq!(location(cx, &t, bsb), Some(v(Book::Genesis, 1, 1)));
+    command(cx, &t, "favorites");
+    assert_eq!(focused_kind(cx, &t), Some(TabKind::Tool(Tool::Favorites)));
+    press(cx, &t, "secondary-w");
+    assert!(tab_of(cx, &t, &TabKind::Tool(Tool::Favorites)).is_none());
+    close(cx, t);
+}
+
+/// Port of a11y_audit_tests `keyboard_only_toolbar_pane_and_history`: the Command box moves
+/// the Bible twice; Alt+T opens the Tools pane, Down to History and Enter open it; Tab reaches
+/// the earlier Visit and Enter goes back there; Ctrl+W (Cmd+W) closes History.
+#[gpui_kit::test]
+fn keyboard_only_toolbar_pane_and_history(cx: &mut TestAppContext) {
+    let root = scratch("kb-toolbar-history");
+    write_bsb(&root);
+    let t = launch(cx, &root, &["bsb"]);
+    let bsb = open_bsb(cx, &t);
+    command(cx, &t, "gen 1:2");
+    command(cx, &t, "gen 1:3");
+    assert_eq!(location(cx, &t, bsb), Some(v(Book::Genesis, 1, 3)));
+    press(cx, &t, "alt-t");
+    assert_eq!(
+        cx.update(|cx| t.shell.read(cx).toolbar().open),
+        Some(obs_engine::Launcher::Tools)
+    );
+    // The GPUI Tools pane is a menu of its items (no filter field, docs "The chrome" Not
+    // yet): Down to History, where egui types `history` into the pane's filter.
+    for _ in 0..30 {
+        if focused(cx, &t).as_deref() == Some("History") {
+            break;
+        }
+        press(cx, &t, "down");
+    }
+    assert_eq!(focused(cx, &t).as_deref(), Some("History"));
+    press(cx, &t, "enter");
+    settle(cx, &t);
+    assert_eq!(cx.update(|cx| t.shell.read(cx).toolbar().open), None);
+    assert_eq!(focused_kind(cx, &t), Some(TabKind::Tool(Tool::History)));
+    tab_to(cx, &t, "Genesis 1:2 · BSB");
+    press(cx, &t, "enter");
+    settle(cx, &t);
+    assert_eq!(
+        location(cx, &t, bsb),
+        Some(v(Book::Genesis, 1, 2)),
+        "the Visit went nowhere"
+    );
+    command(cx, &t, "history");
+    assert_eq!(focused_kind(cx, &t), Some(TabKind::Tool(Tool::History)));
+    press(cx, &t, "secondary-w");
+    assert!(tab_of(cx, &t, &TabKind::Tool(Tool::History)).is_none());
+    close(cx, t);
+}
+
+/// A Bible Tab's ⋯ menu in egui's `tab_menu` order (#397 on #381, #388, #396): Find…, Add to
+/// Favorites folder, Float in new window, Close Tab, Reopen closed Tab, then the Text size
+/// row's controls; Down from the first item reaches the commands in that order.
+#[gpui_kit::test]
+fn the_tab_menu_has_add_to_favorites_folder_in_egui_order(cx: &mut TestAppContext) {
+    let root = scratch("favorites-tab-menu-order");
+    write_bsb(&root);
+    let t = launch(cx, &root, &["bsb"]);
+    let bsb = open_bsb(cx, &t);
+    go(cx, &t, bsb, "Gen 1:1");
+    let title = title(cx, &t, bsb);
+    click(cx, &t, &format!("More for {title}"));
+    let order = [
+        "Find…",
+        favorites::ADD_TO_FOLDER,
+        obs_ui_gpui::workspace::FLOAT_IN_NEW_WINDOW,
+        "Close Tab",
+        "Reopen closed Tab",
+    ];
+    let tops: Vec<f32> = order
+        .iter()
+        .map(|l| f32::from(lowest(cx, &t, l).bounds().top()))
+        .collect();
+    assert!(
+        tops.windows(2).all(|w| w[0] < w[1]),
+        "top to bottom {order:?}: {tops:?}"
+    );
+    assert_eq!(focused(cx, &t).as_deref(), Some(order[0]));
+    for label in &order[1..] {
+        press(cx, &t, "down");
+        assert_eq!(focused(cx, &t).as_deref(), Some(*label));
+    }
+    press(cx, &t, "escape");
+    close(cx, t);
+}

@@ -349,3 +349,96 @@ fn a_link_wrapped_over_lines_is_one_link_for_screen_readers(cx: &mut TestAppCont
     assert!(links > 0, "the pages have links");
     close(cx, t);
 }
+
+/// #397 on #388 and #396: the User guide's search box, typed into in the main window, keeps
+/// its text when the Tab floats (the box is made again with the floating window, filled from
+/// `Shell::tab_filter`); typed into there, it searches, and the floating window draws the
+/// results. Docked back, the main window's box has all of it.
+#[gpui_kit::test]
+fn the_guide_search_typed_in_then_floated_keeps_its_text_and_searches_in_its_window(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{AnyWindowHandle, AppContext as _};
+    use obs_ui_gpui::floating::{DesktopUnits, WindowOrigins};
+    use support::Driver as _;
+    let t = launch_guide(cx, "guide-search-floated");
+    cx.update(|cx| {
+        t.shell.update(cx, |s, _| {
+            s.set_desktop_units(DesktopUnits::Points);
+            s.set_window_origins(WindowOrigins::Global);
+        })
+    });
+    run_ok(cx, &t, "help.user_guide", json!({}));
+    settle_guide(cx, &t);
+    let tab = guide_tab(cx, &t);
+    click(cx, &t, "Search the guide");
+    type_text(cx, &t, "@aor");
+    frames(cx, &t, 2);
+    let filter =
+        |cx: &mut TestAppContext| cx.update(|cx| t.shell.read(cx).tab_filter(tab).to_string());
+    assert_eq!(filter(cx), "@aor");
+
+    let floating = |cx: &mut TestAppContext| -> Vec<AnyWindowHandle> {
+        cx.update(|cx| {
+            let s = t.shell.read(cx);
+            (s.floating_windows().into_iter())
+                .filter_map(|w| s.floating_window(w))
+                .collect()
+        })
+    };
+    let all_frames = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            frame(cx, &t);
+            for h in floating(cx) {
+                let _ = cx.update_window(h, |_, window, cx| window.frame(cx));
+                cx.run_until_parked();
+            }
+        }
+    };
+    // The box labelled "Search the guide" in window `h`: its value.
+    let search_box = |cx: &mut TestAppContext, h: AnyWindowHandle| -> Option<String> {
+        cx.update_window(h, |_, window, cx| {
+            window.frame(cx);
+            (window.find_all_by_role(Role::TextInput).into_iter())
+                .find(|e| e.label() == Some("Search the guide") && e.visible())
+                .map(|e| e.value().unwrap_or_default().to_string())
+        })
+        .unwrap()
+    };
+    run_ok(cx, &t, "tab.float", json!({ "tab": tab.0 }));
+    all_frames(cx);
+    let windows = floating(cx);
+    assert_eq!(windows.len(), 1, "the User guide floated");
+    let fw = windows[0];
+    cx.update_window(fw, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    all_frames(cx);
+    assert_eq!(filter(cx), "@aor", "the floated Tab keeps its search");
+    assert_eq!(search_box(cx, fw).as_deref(), Some("@aor"));
+    assert_eq!(
+        search_box(cx, t.handle),
+        None,
+        "no box left in the main window"
+    );
+
+    cx.update_window(fw, |_, window, cx| {
+        window.click_label("Search the guide", cx);
+        window.press("end", cx);
+        window.type_text("ist", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    all_frames(cx);
+    assert_eq!(filter(cx), "@aorist", "typed in its window, it searches");
+    let shown = drawn(cx, &t);
+    assert_eq!(shown[0], "Search", "{shown:?}");
+    assert!(shown[1].contains("@aorist imperative"), "{shown:?}");
+
+    run_ok(cx, &t, "tab.dock", json!({ "tab": tab.0 }));
+    all_frames(cx);
+    assert!(floating(cx).is_empty(), "docked back");
+    assert_eq!(search_box(cx, t.handle).as_deref(), Some("@aorist"));
+    assert_eq!(filter(cx), "@aorist");
+    close(cx, t);
+}

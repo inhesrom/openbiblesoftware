@@ -272,10 +272,12 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     `favorite-menu-move-to-folder`, `tab-menu-add-to-favorites-folder`, `tab-history`,
     `history-empty`, `tab-reading-plans`, `reading-plan-bible-chooser`, `tab-user-guide` (its
     screenshot decoded before the capture) and `tab-back-up-restore` (with no kept Backup:
-    one taken at this run's launch is dated today). Report a problem has none, as in the egui
-    gallery: it shows the operating system and the log. **Their Linux goldens are not
-    blessed yet** (`UPDATE_GOLDEN=1` on Linux), and the header's star (#155) moves every
-    golden that shows a Resource Tab's header (the Aa button moves left by its width).
+    one taken at this run's launch is dated today); and in the Dark and High contrast Looks
+    (#396), `tab-favorites-dark`, `tab-reading-plans-dark`, `tab-user-guide-dark` and
+    `tab-user-guide-high-contrast` (no High contrast frames in the egui gallery). Report a
+    problem has none, as in the egui gallery: it shows the operating system and the log. The
+    header's star (#155) moved every golden that shows a Tab header with a location (the star
+    sits between Aa and ⋯); their Linux goldens are blessed on Linux.
 
   - the in-text extras and a Resource Tab's states (#383) in Light, beside the egui gallery's
     frames of the same names: `footnote-popover-light-2x` (the BSB's Footnote shown on hover),
@@ -414,7 +416,15 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   keyboard-only test in each file and `tests/tool_tabs.rs`: the egui `a11y_audit_tests`
   unnamed-node audit over every one of these Tabs and windows, Favorites and Reading plans
   used in a floating window (#388), and a Reading plans field typed in the main window, the
-  Tab floated and the field typed into again there. The file dialogs and the file
+  Tab floated and the field typed into again there. On master's surfaces: the egui
+  `a11y_audit_tests` `keyboard_only_favorites`, `keyboard_only_reading_plans` and
+  `keyboard_only_toolbar_pane_and_history` by the same names (the last adapted: the GPUI
+  Tools pane is a menu, so Down reaches History where egui types `history` into the pane's
+  filter); `tests/user_guide.rs`
+  `the_guide_search_typed_in_then_floated_keeps_its_text_and_searches_in_its_window` (the
+  one Filter-box mechanism, #389/#396, in a floating window and docked back);
+  `favorites.rs` `the_tab_menu_has_add_to_favorites_folder_in_egui_order`; and
+  `interlinear.rs`'s header-order test now ends with the star and ⋯. The file dialogs and the file
   managers are answered in their place (`Shell::set_data_dialog`, `set_zip_dialog`,
   `set_folder_opener`, `set_file_revealer`); a file manager's exit is seen on the executor's
   clock (`advance_clock`). Adapted: `the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`
@@ -1559,7 +1569,7 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   #389 named the Library's), where egui names each plain "Filter", so two shown at once are
   told apart.
 - **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
-  only Settings' Reset links are. Home's and the Guides' links (#387, #390) underline only on
+  only Settings' Reset links and the User guide's links (#397) are. Home's and the Guides' links (#387, #390) underline only on
   hover, and the missing-resource state's Import a file… (#389) is underlined in every Look.
 
 ### Highlight styles and Visual filters (#396)
@@ -1724,7 +1734,9 @@ filter hides everything; without a User database it says so.
 - **The header's star:** every Tab with a Current location has ☆ in its header, between Aa and
   ⋯ (★ in gilt when the place is a Favorite): a click adds the place (`favorite.add`) or removes
   it (`favorite.remove`). The Tab menu (⋯) of such a Tab offers **Add to Favorites folder**: each
-  folder, and a New folder field (it has the keyboard when there is no folder yet).
+  folder, and a New folder field (it has the keyboard when there is no folder yet). It comes
+  where egui's `tab_menu` puts it: after Find…, Import… and a Guide's items, before Float in
+  new window or Move to main window, Close Tab and Reopen closed Tab.
 - **Intended differences:**
   - the star is named "Add <Tab> to Favorites" or "Remove <Tab> from Favorites", as the GPUI
     header names each control for its Tab (egui: "Add to Favorites (Ctrl+D)"); its tooltip is
@@ -1764,6 +1776,9 @@ and one screen-reader node however many lines it wraps over): another page shows
 shows the next, a Bible reference opens as in a Note (`notes.show_passage`; Ctrl/Cmd: in a new
 Tab), a web address opens in the browser. The header box searches every page: each page that
 holds every word, with the lines that hold one; a click shows the page and clears the search.
+- **High contrast:** Take the tour, Next page and the search's page links are underlined at
+  rest, as egui's `components::link` and Settings' Reset links (#396); a link in a page is
+  underlined in every Look.
 - **Intended differences:** links are buttons the keyboard reaches (egui's are pointer-only);
   the page list's width test uses the Tab's width in the frame before, and the frame after a
   change of width is drawn for the new one.

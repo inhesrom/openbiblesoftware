@@ -432,3 +432,41 @@ pub fn wheel(cx: &mut TestAppContext, t: &T, at: Point<Pixels>, dy: f32) {
     .unwrap();
     cx.run_until_parked();
 }
+
+/// Ctrl+L (Cmd+L), `text`, Enter: the Command box runs its best suggestion (the egui
+/// a11y audit's `command`).
+pub fn command(cx: &mut TestAppContext, t: &T, text: &str) {
+    press(cx, t, "secondary-l");
+    type_text(cx, t, text);
+    press(cx, t, "enter");
+}
+
+/// Press Tab until the element labelled `label` has the keyboard (the egui a11y audit's
+/// `tab_to`).
+pub fn tab_to(cx: &mut TestAppContext, t: &T, label: &str) {
+    let mut seen = Vec::new();
+    for _ in 0..300 {
+        frame(cx, t);
+        // The element with the keyboard, and those holding it, all say they are focused.
+        let focused: Vec<String> = (elements(cx, t).into_iter())
+            .filter(|e| e.focused() == Some(true))
+            .filter_map(|e| e.label().map(str::to_string))
+            .collect();
+        if focused.iter().any(|f| f == label) {
+            return;
+        }
+        seen.push(focused.join(" > "));
+        cx.update_window(t.handle, |_, w, cx| w.press("tab", cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    panic!("Tab never reached {label:?}; it went through {seen:?}");
+}
+
+/// The kind of the focused Tab.
+pub fn focused_kind(cx: &mut TestAppContext, t: &T) -> Option<TabKind> {
+    cx.update(|cx| {
+        let ws = &t.shell.read(cx).session().workspace;
+        ws.tab(ws.focused()?).map(|t| t.kind.clone())
+    })
+}
