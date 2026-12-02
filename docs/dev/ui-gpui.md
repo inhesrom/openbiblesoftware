@@ -432,9 +432,9 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   (`Shell::record_layout`, with every window's Panels in `sync_panels`), so Layouts and the
   Last session save each window's arrangement and place, and `Effect::Rebuild` opens them
   again. A dock's `DockArea` and `TabView`s belong to their window: the Shell queues the
-  changes (`DockOp`: insert, remove, show, keyboard to a Tab or to one of its controls) and the window makes them in its
-  own frame (`FloatingView`), or through its window handle outside its frames
-  (`wake_floating_windows`); until it has, the engine is told nothing.
+  changes (`DockOp`: insert, remove, show, keyboard to a Tab or to one of its controls) and
+  the window makes them in its own frame (`FloatingView`), or through its window handle
+  outside its frames (`wake_floating_windows`); until it has, the engine is told nothing.
 - **No window has to draw:** macOS draws no frames in a hidden window (covered, minimized, on
   another Space), so nothing waits for one. While floating windows are open, each Shell change
   is settled through the main window's handle outside its frames (`Shell::settle_soon`: the

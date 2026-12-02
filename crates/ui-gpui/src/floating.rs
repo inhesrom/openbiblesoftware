@@ -999,11 +999,14 @@ impl Shell {
     /// Give the keyboard to `focus`, a control of Tab `tab`, in the window showing the Tab:
     /// the main window's next frame, or the floating window's queued changes (as
     /// `Effect::Focus` shows a Tab there), so a pane in a floating window gets it back there.
+    /// Queued once when asked twice in a row (a menu's Highlight asks, then its `annotate`).
     pub(crate) fn focus_after_in(&mut self, tab: TabId, focus: FocusHandle) {
         if let Some(id) = self.window_showing(tab)
             && let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == id)
         {
-            d.ops.push(DockOp::Focus(focus));
+            if !matches!(d.ops.last(), Some(DockOp::Focus(f)) if *f == focus) {
+                d.ops.push(DockOp::Focus(focus));
+            }
             return;
         }
         self.focus_after = Some(focus);

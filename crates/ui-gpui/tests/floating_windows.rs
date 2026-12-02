@@ -2627,7 +2627,20 @@ fn a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_w
     let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
     double_click_in(cx, fh, &shell, word);
     assert!(drew(cx, fh, "Highlight: Yellow", None), "the toolbar");
-    click_label(cx, fh, "Highlight: Yellow");
+    let swatch = cx
+        .update_window(fh, |_, window, _| {
+            window.find_by_label("Highlight: Yellow").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(swatch, cx);
+        window.pointer_down(swatch, cx);
+    })
+    .unwrap();
+    // Away from the pane: the swatch pressed has it.
+    assert!(!pane_focused(cx, fh, &shell, heb));
+    cx.update_window(fh, |_, window, cx| window.pointer_up(swatch, cx))
+        .unwrap();
     frames(cx, handle, &shell, 2);
     frames(cx, fh, &shell, 2);
     let highlights = cx.update(|cx| (shell.read(cx).session().annotations(None).unwrap()).len());

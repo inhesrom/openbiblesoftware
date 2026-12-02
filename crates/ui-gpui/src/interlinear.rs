@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Role, SharedString, WeakEntity, deferred, div, px};
+use gpui_kit::{AnyElement, App, Context, SharedString, WeakEntity, deferred, div, px};
 use obs_engine::{InterlinearKind, InterlinearLine, TabId};
 use obs_model::ResourceType;
 use obs_reading::{InterlinearSource, ReadingDoc};
@@ -150,7 +150,6 @@ pub fn hint(
         .and_then(|p| p.read(cx).view().interlinear().map(|s| s.empty_lines()))
         .unwrap_or_default();
     let h = obs_engine::interlinear::missing_lines_hint(session, kind, &empty)?;
-    let message: SharedString = h.message.into();
     let close = components::icon_button_with_tip(
         ("interlinear-hint-close", tab.0),
         Icon::Close,
@@ -165,7 +164,8 @@ pub fn hint(
         json!({ "tab": tab.0, "dismiss_hint": true }),
     ));
     // What is missing and the buttons that would fill it: the shared missing-resource state
-    // (#135, #389), as egui's hint draws `missing_resource_ui`.
+    // (#135, #389), as egui's hint draws `missing_resource_ui`. The card, like egui's frame,
+    // has no role or name: screen readers read the message once, from the state's label.
     let state = crate::missing::missing_resource(
         &format!("interlinear-hint-{}", tab.0),
         h.message,
@@ -178,8 +178,6 @@ pub fn hint(
     Some(
         components::card(look)
             .id(("interlinear-hint", tab.0))
-            .role(Role::Status)
-            .aria_label(message)
             .flex_none()
             .m(px(look.pt(space::S)))
             .rounded(px(look.pt(radius::S)))

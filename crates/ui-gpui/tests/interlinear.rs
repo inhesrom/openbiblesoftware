@@ -910,6 +910,20 @@ fn the_interlinear_hint_is_the_shared_missing_resource_state(cx: &mut TestAppCon
     lines(cx, &o, json!({ "tab": bsb.0, "line": "morphology" }));
     pane::frames(cx, o.handle, 2);
     assert!(hint_shown(cx, &o).is_some(), "no hint");
+    // Screen readers read the message once, as egui's AccessKit tree has it: one Label (its
+    // `ui.label`), the card around it no node of its own.
+    let named: Vec<Option<gpui_kit::Role>> = cx
+        .update_window(o.handle, |_, window, _| {
+            use support::Driver;
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.label().is_some_and(|l| l.contains("line is empty")))
+                .map(|e| e.role())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(named, [Some(gpui_kit::Role::Label)]);
     let drawn: Vec<(String, f32)> = cx
         .update_window(o.handle, |_, window, _| {
             gpui_base::test_support::texts(window)

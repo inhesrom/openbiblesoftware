@@ -2483,6 +2483,8 @@ impl Shell {
                         // Its Marks, and the interlinear lines that look words up in it (#382).
                         self.resource_replaced(&id, cx);
                     }
+                    // Its Marks go with it, as egui forgets them (#382 on #389).
+                    Effect::Removed(id) => self.marks.forget(&id),
                     Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
                     }
