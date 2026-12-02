@@ -1174,7 +1174,8 @@ impl Render for SettingsPage {
         // becomes the focused one. The Notebooks are read again then.
         if focused && !self.was_focused {
             self.notebooks = None;
-            let view = shell.read(cx).dock_map().views.get(&tab).cloned();
+            // The Tab's view in whichever window shows it (#388).
+            let view = shell.read(cx).tab_view(tab).cloned();
             if let Some(view) = view {
                 view.update(cx, |v, cx| v.focus_header_box(window, cx));
             }

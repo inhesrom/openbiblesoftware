@@ -2715,6 +2715,21 @@ fn settings_box(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Stri
     .unwrap()
 }
 
+/// Whether the Settings Tab's search box in window `handle` has the keyboard.
+fn settings_box_focused(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<bool> {
+    let label = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Filter, "Settings");
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let e = window
+            .find_all_by_role(gpui_kit::Role::TextInput)
+            .into_iter()
+            .find(|e| e.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("{label:?}"));
+        e.focused()
+    })
+    .unwrap()
+}
+
 /// #396 on #388 and #389: a Settings Tab floated has its page made again with the floating
 /// window, and its search (the header's Filter box, the one mechanism the Library's uses)
 /// keeps what was typed; what is typed there filters, and a search set from outside the box
@@ -2746,6 +2761,22 @@ fn a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window(
     assert_eq!(settings_box(cx, fh).as_deref(), Some("scroll"));
     let floated = page(cx).expect("its page in the floating window");
     assert_ne!(floated, in_main, "a page made with the floating window");
+    // Ctrl+, from a main window Tab focuses the floated Settings Tab: its search box takes the
+    // keyboard in its window, as egui's wherever it is drawn (#396 review B2).
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    settle(cx, handle, &shell);
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    assert_ne!(focused(cx), Some(tab));
+    cx.update_window(handle, |_, window, cx| window.press("secondary-,", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(focused(cx), Some(tab));
+    assert_eq!(
+        settings_box_focused(cx, fh),
+        Some(true),
+        "the floated Settings Tab's search box has the keyboard"
+    );
     cx.update_window(fh, |_, window, cx| {
         window.click_label("Filter Settings", cx);
         window.press("secondary-a", cx);

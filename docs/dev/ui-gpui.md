@@ -1449,7 +1449,7 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   <Setting>", "Reset all" for the own sizes) runs `settings.reset`, disabled at the default.
 - **The search box** is the Tab header's box (`HeaderBox::Filter`, hint "Search settings" as
   egui's): it filters as it is typed in, and takes the keyboard when the Tab becomes the focused
-  one, so Ctrl+, opens Settings ready to type. Every Filter box (the Library's, #389, and
+  one, in whichever window shows it (`Shell::tab_view`), so Ctrl+, opens Settings ready to type. Every Filter box (the Library's, #389, and
   Settings' and Keyboard shortcuts') is one mechanism, as the egui Shell's per-Tab `filter`:
   `workspace::sync_filter_box` keeps the box and `Shell::tab_filter` in step each frame the
   Tab's header draws; `Shell::set_tab_filter` (the Library's "Clear the filter", a Setting
