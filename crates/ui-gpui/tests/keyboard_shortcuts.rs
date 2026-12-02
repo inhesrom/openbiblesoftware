@@ -497,3 +497,23 @@ fn every_navigation_key_shows_in_help_keyboard_shortcuts(cx: &mut TestAppContext
     assert!(cx.update(|cx| shell.read(cx).session().key_conflicts().is_empty()));
     close(cx, handle, shell, lab);
 }
+
+/// #396 review N2: only Settings' search box takes the keyboard when its Tab is focused (egui
+/// `shell.rs`, `settings && …`); a Keyboard shortcuts Tab's box takes it on a click.
+#[gpui_kit::test]
+fn the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-box-focus");
+    open_keys(cx, handle, &shell, "");
+    let focused = |cx: &mut TestAppContext| {
+        with_window(cx, handle, |w, _| {
+            (w.find_all_by_role(gpui_kit::Role::TextInput).into_iter())
+                .find(|e| e.label() == Some("Filter Keyboard shortcuts"))
+                .expect("the Tab's box")
+                .focused()
+        })
+    };
+    assert_eq!(focused(cx), Some(false));
+    click_label(cx, handle, "Filter Keyboard shortcuts");
+    assert_eq!(focused(cx), Some(true));
+    close(cx, handle, shell, lab);
+}

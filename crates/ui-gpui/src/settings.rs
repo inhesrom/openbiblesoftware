@@ -1170,12 +1170,15 @@ impl Render for SettingsPage {
                 s.session().appearance.scroll_speed,
             )
         };
-        // Ctrl+, opens Settings ready to type: the search box takes the keyboard when the Tab
-        // becomes the focused one. The Notebooks are read again then.
+        // Ctrl+, opens Settings ready to type: Settings' search box (not Keyboard shortcuts',
+        // as egui's) takes the keyboard when the Tab becomes the focused one. The Notebooks are
+        // read again then.
         if focused && !self.was_focused {
             self.notebooks = None;
             // The Tab's view in whichever window shows it (#388).
-            let view = shell.read(cx).tab_view(tab).cloned();
+            let view = (!self.keys_only)
+                .then(|| shell.read(cx).tab_view(tab).cloned())
+                .flatten();
             if let Some(view) = view {
                 view.update(cx, |v, cx| v.focus_header_box(window, cx));
             }

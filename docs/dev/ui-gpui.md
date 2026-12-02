@@ -1474,7 +1474,8 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   typed in another window (which runs as usual).
 - **Help → Keyboard shortcuts** (`help.keyboard_shortcuts`, #177) is a Tab of its own on the
   same page type: its title, Reset all, and the rows, filtered by the header's box ("No
-  shortcut matches “…”." when none does). Tests: `tests/keyboard_shortcuts.rs`, the egui
+  shortcut matches “…”." when none does), which takes the keyboard only when clicked (egui
+  gives it to Settings' box alone). Tests: `tests/keyboard_shortcuts.rs`, the egui
   `keyboard_shortcuts_tests.rs` by the same names, but
   `every_key_name_the_engine_accepts_is_an_egui_key`, which is
   `every_key_name_the_engine_accepts_is_a_gpui_key` here (every engine key name typed as GPUI
@@ -1505,8 +1506,10 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
   and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
   (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
-  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`
-  and `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them`. The test windows' helpers are `tests/support/windows.rs`.
+  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`,
+  `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them` and
+  `keyboard_shortcuts.rs::the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked`.
+  The test windows' helpers are `tests/support/windows.rs`.
 - **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
   `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and
   the gallery's Workspace with Settings or Keyboard shortcuts in its middle Panel:
