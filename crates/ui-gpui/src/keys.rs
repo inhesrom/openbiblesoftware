@@ -9,8 +9,9 @@
 //!
 //! While a binding records, the next key pressed reaches nothing else: it is taken by a
 //! keystroke interceptor, which GPUI runs before any key binding (Tab's focus move too) or
-//! key listener. Recording stops when the rows are not drawn in a frame, when the window
-//! stops being the active one, or on a press anywhere but the shortcut's button.
+//! key listener. Recording stops when the rows are not drawn in a frame of the window it
+//! records in (frames of other windows do not count), when the window stops being the active
+//! one, or on a press anywhere but the shortcut's button.
 
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
@@ -57,20 +58,24 @@ pub struct KeysUi {
     interceptor: Option<Subscription>,
     /// The window the binding is recorded in: a key typed in another one stops recording
     /// and runs as usual.
-    recording_in: Option<gpui_kit::AnyWindowHandle>,
+    pub(crate) recording_in: Option<gpui_kit::AnyWindowHandle>,
     pending: Option<Pending>,
     /// Why the last key pressed for a binding was refused.
     message: Option<(&'static str, String)>,
-    /// The rows were drawn since the last frame began; recording stops once they are not.
-    drawn: bool,
+    /// The windows the rows were drawn in since each one's last frame began; recording stops
+    /// once they are not drawn in the window it records in.
+    drawn: std::collections::HashSet<gpui_kit::AnyWindowHandle>,
     /// Each binding's shortcut button, so a recording one keeps the keyboard.
     buttons: std::collections::HashMap<&'static str, FocusHandle>,
 }
 
 impl KeysUi {
-    /// A frame begins: recording stops if the rows went out of sight.
-    pub(crate) fn begin_frame(&mut self) {
-        if !std::mem::take(&mut self.drawn) {
+    /// Window `here`'s frame begins: recording in it stops if its rows went out of sight there.
+    /// A frame of another window changes nothing: the main window draws frames of its own
+    /// (a caret blinking) while a floating window shows the rows (#388).
+    pub(crate) fn begin_frame(&mut self, here: gpui_kit::AnyWindowHandle) {
+        let drawn = self.drawn.remove(&here);
+        if self.recording_in == Some(here) && !drawn {
             self.stop();
         }
         // Dropped here, never from inside its own call.
@@ -308,12 +313,13 @@ pub struct Bindings {
 }
 
 impl Bindings {
-    /// Read the bindings and mark the rows drawn this frame (so recording goes on).
-    pub fn of(shell: &mut Shell, cx: &App) -> Self {
+    /// Read the bindings and mark the rows drawn in `window` this frame (so recording there
+    /// goes on).
+    pub fn of(shell: &mut Shell, window: &Window, cx: &App) -> Self {
         let bindings = shell.session.key_bindings();
         let conflicts = shell.session.key_conflicts();
         let keys = &mut shell.settings_ui.keys;
-        keys.drawn = true;
+        keys.drawn.insert(window.window_handle());
         let ids: Vec<&'static str> = bindings.iter().map(|b| b.id).collect();
         for id in ids {
             keys.button(id, cx);

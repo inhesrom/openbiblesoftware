@@ -84,10 +84,20 @@ impl Shell {
     }
 
     /// A main window frame begins: the chosen fonts are applied, the closed Tabs' pages,
-    /// filters and sliders dropped, and recording a key stops if its rows were not drawn in the
-    /// last frame.
-    pub(crate) fn settings_frame(&mut self, cx: &mut Context<Self>) {
-        self.settings_ui.keys.begin_frame();
+    /// filters and sliders dropped, and recording a key stops if it records in this window and
+    /// its rows were not drawn in its last frame, or if its window is gone (a floating window
+    /// closed: [`Self::keys_frame`] no longer runs there).
+    pub(crate) fn settings_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let main = window.window_handle();
+        let gone = self.settings_ui.keys.recording_in.is_some_and(|w| {
+            w != main
+                && !(self.floating_windows().into_iter())
+                    .any(|f| self.floating_window(f) == Some(w))
+        });
+        if gone {
+            self.settings_ui.keys.stop();
+        }
+        self.keys_frame(window);
         self.apply_fonts(cx);
         let ws = &self.session.workspace;
         let ui = &mut self.settings_ui;
@@ -101,6 +111,12 @@ impl Shell {
         });
         ui.text_sliders.retain(|t, _| ws.tab(*t).is_some());
         self.tab_filters.retain(|t, _| ws.tab(*t).is_some());
+    }
+
+    /// Window `window`'s frame begins (the main one's or a floating one's): recording a key in
+    /// it stops if its rows were not drawn in its last frame.
+    pub(crate) fn keys_frame(&mut self, window: &Window) {
+        self.settings_ui.keys.begin_frame(window.window_handle());
     }
 
     /// A page for each Settings and Keyboard shortcuts Tab window `in_window` (none: the main
@@ -1073,7 +1089,7 @@ impl SettingsPage {
         };
         let mut out: Vec<AnyElement> = Vec::new();
         if self.keys_only {
-            let bindings = shell.update(cx, |s, cx| Bindings::of(s, cx));
+            let bindings = shell.update(cx, |s, cx| Bindings::of(s, window, cx));
             out.extend(keys::head(bindings.any_custom(), &self.shell, look));
             let shown = bindings.rows(query, self.width(look), &self.shell, look, &mut out);
             if shown == 0 {
@@ -1090,7 +1106,7 @@ impl SettingsPage {
         self.headings.clear();
         let bindings = (rows.iter())
             .any(|r| matches!(r.setting.kind, SettingKind::KeyboardShortcuts))
-            .then(|| shell.update(cx, |s, cx| Bindings::of(s, cx)));
+            .then(|| shell.update(cx, |s, cx| Bindings::of(s, window, cx)));
         out.push(
             components::title(TITLE, look)
                 .test_support()

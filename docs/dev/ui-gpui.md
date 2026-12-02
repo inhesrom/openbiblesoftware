@@ -1466,9 +1466,11 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   before any key binding or listener, so the key runs nothing else (Tab too). Esc cancels; a key
   that cannot be bound says why; a key another binding has shows the conflict with Swap keys
   (disabled, with the reason, when the other binding may not take the old key) and Cancel.
-  Recording stops when the rows are not drawn in a frame, when the window stops being the
-  active one, on a press anywhere but the shortcut, and when a key is typed in another window
-  (which runs as usual).
+  Recording stops when the rows are not drawn in a frame of the window it records in (each
+  window's frame checks its own, `Shell::keys_frame`: the main window draws frames of its own,
+  a caret blinking, while a floating window shows the rows), when that window closes, when the
+  window stops being the active one, on a press anywhere but the shortcut, and when a key is
+  typed in another window (which runs as usual).
 - **Help → Keyboard shortcuts** (`help.keyboard_shortcuts`, #177) is a Tab of its own on the
   same page type: its title, Reset all, and the rows, filtered by the header's box ("No
   shortcut matches “…”." when none does). Tests: `tests/keyboard_shortcuts.rs`, the egui
@@ -1501,7 +1503,8 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. From the rebase onto
   #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
   and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
-  (in `tests/keyboard_shortcuts.rs`). The test windows' helpers are `tests/support/windows.rs`.
+  (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
+  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`. The test windows' helpers are `tests/support/windows.rs`.
 - **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
   `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and
   the gallery's Workspace with Settings or Keyboard shortcuts in its middle Panel:

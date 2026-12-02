@@ -1624,6 +1624,7 @@ impl Render for FloatingView {
         let dock = self.dock.clone();
         let overlays = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
+            s.keys_frame(window);
             s.footnotes_frame(Some(id), window, cx);
             s.contents_frame(Some(id), window, cx);
             s.library_frame(Some(id), &look, window, cx);

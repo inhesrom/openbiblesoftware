@@ -2767,3 +2767,54 @@ fn a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window(
     assert_eq!(settings_box(cx, fh), Some(asked));
     close(cx, handle, shell, lab);
 }
+
+/// #396 review B1: a key recorded in a Keyboard shortcuts Tab floated in its own window goes
+/// on while the main window draws frames without it (a caret blinking there redraws the main
+/// window alone): the next key is recorded, not run as a shortcut.
+#[gpui_kit::test]
+fn recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames(
+    cx: &mut TestAppContext,
+) {
+    use obs_ui_gpui::keys::shortcut_name;
+    use obs_ui_gpui::workspace::key_label;
+    let (handle, shell, lab) = open(cx, "float-keys-recording");
+    run(cx, &shell, "help.keyboard_shortcuts", json!({}));
+    settle(cx, handle, &shell);
+    let tab = tab_of_kind(cx, &shell, obs_engine::TabKind::KeyboardShortcuts);
+    let fh = float_tab(cx, handle, &shell, tab);
+    cx.update_window(fh, |_, window, cx| {
+        window.click_label("Filter Keyboard shortcuts", cx);
+        window.type_text("larger", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    let larger = shortcut_name("Larger text", &key_label("Ctrl+Plus"));
+    cx.update_window(fh, |_, window, cx| window.click_label(&larger, cx))
+        .unwrap();
+    let recording = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).keys_ui().recording());
+    assert_eq!(recording(cx), Some("view.text_larger"));
+    // Only the main window draws.
+    for _ in 0..2 {
+        cx.update_window(handle, |_, window, cx| window.frame(cx))
+            .unwrap();
+    }
+    assert_eq!(
+        recording(cx),
+        Some("view.text_larger"),
+        "main window frames do not stop recording in the floating window"
+    );
+    let size = cx.update(|cx| shell.read(cx).session().text.size);
+    cx.update_window(fh, |_, window, cx| window.press("secondary-up", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(
+        cx.update(|cx| shell
+            .read(cx)
+            .session()
+            .shortcut("view.text_larger")
+            .map(str::to_string)),
+        Some("Ctrl+Up".to_string())
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).session().text.size), size);
+    close(cx, handle, shell, lab);
+}

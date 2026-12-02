@@ -563,7 +563,7 @@ impl Render for Shell {
         }
         self.forget_closed_panes();
         if self.catalogue.is_none() {
-            self.settings_frame(cx);
+            self.settings_frame(window, cx);
         }
         #[cfg(feature = "test-support")]
         reading::observed::begin_frame();
