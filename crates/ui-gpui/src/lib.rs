@@ -241,7 +241,7 @@ pub struct Shell {
     /// Each Tab header's Filter box: what it filters its Tab by (#389, #396).
     pub(crate) tab_filters: std::collections::HashMap<obs_engine::TabId, workspace::TabFilter>,
     /// The views of Favorites, History, Reading plans, the User guide and Back up & restore,
-    /// and their header filters (#397).
+    /// Back up & restore's dialogs and Report a problem's state (#397).
     pub(crate) tool_views: tool_views::ToolViews,
 }
 

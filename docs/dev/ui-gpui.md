@@ -1102,7 +1102,9 @@ data.
   - menu items have no icons (egui shows each command's icon beside its label);
   - the Launchers' panes are menus of the Launcher's items, not the egui panes: the
     Library's search field and its Recent and Preferred rows, the Guides' reference box, the
-    Layouts' thumbnails with Rename and Delete; so `toolbar_tests`' pane tests are not ported;
+    Layouts' thumbnails with Rename and Delete, the Tools' Filter tools field; so
+    `toolbar_tests`' pane tests are not ported (`keyboard_only_toolbar_pane_and_history` presses
+    Down to History where egui types `history` into Filter tools);
   - the Command box's suggestions have no icons and the Search preview's snippets are plain
     text (Resource text through our pipeline comes with #381);
   - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
@@ -1569,8 +1571,9 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   #389 named the Library's), where egui names each plain "Filter", so two shown at once are
   told apart.
 - **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
-  only Settings' Reset links and the User guide's links (#397) are. Home's and the Guides' links (#387, #390) underline only on
-  hover, and the missing-resource state's Import a file… (#389) is underlined in every Look.
+  only Settings' Reset links and the User guide's links (#397) are. Home's and the Guides'
+  links (#387, #390) underline only on hover, and the missing-resource state's Import a file…
+  (#389) is underlined in every Look.
 
 ### Highlight styles and Visual filters (#396)
 
@@ -1828,5 +1831,6 @@ start, or exits with an error, says where the folder or file is.
   bundled Hack face (egui's own monospace); the save dialog is GPUI's, starting in Downloads, the Desktop or the home folder, without
   a `.zip` filter; a file manager still running is looked at every 100 ms on the executor's clock
   (egui: each frame).
-- **Not yet:** the window shows in the main window only, as the toasts do (#388).
+- **As egui:** the window shows in the main window only, as the toasts do (egui draws both in
+  the main window's overlays).
 
