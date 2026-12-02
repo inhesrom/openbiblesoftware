@@ -120,7 +120,8 @@ pub mod size {
     /// A Library row's drag handle, and a licence badge's height.
     pub const HANDLE: f32 = 22.0;
     pub const BADGE: f32 = 16.0;
-    /// A field for a short number, and the narrowest a Library row's title gets (#302).
+    /// A field for a short number (a Reading plan's days, #147), and the narrowest a Library
+    /// row's title gets (#302).
     pub const FIELD_NUMBER: f32 = 48.0;
     pub const TITLE_MIN: f32 = 120.0;
     /// A list in a dialog, before it scrolls.
@@ -131,6 +132,8 @@ pub mod size {
     /// A drop-down column (Get Resources' languages), and a column of names beside their
     /// controls (Keyboard shortcuts' commands, #396).
     pub const COLUMN: f32 = 300.0;
+    /// A small dot or bar (a quote's bar in a Note line).
+    pub const DOT: f32 = 3.0;
     pub const FIELD_NARROW: f32 = 120.0;
     pub const FIELD: f32 = 180.0;
     pub const FIELD_WIDE: f32 = 280.0;
@@ -148,6 +151,8 @@ pub mod size {
     pub const DIALOG_WIDTH: f32 = 480.0;
     /// A dialog's room at most (width, height): an About Tab's Attribution is no taller.
     pub const DIALOG: (f32, f32) = (600.0, 400.0);
+    /// A dialog with a long text in it (Report a problem's review, #219).
+    pub const DIALOG_WIDE: f32 = 640.0;
     pub const MENU_COLUMN: f32 = 160.0;
     /// A short label column (the Find bar's count, the right-click menu's targets).
     pub const LABEL_COLUMN: f32 = 72.0;
@@ -189,6 +194,12 @@ pub mod scale {
     pub const LEMMA: f32 = 1.15;
     /// A placeholder bar's length in ems, when the line's length is not known.
     pub const PLACEHOLDER_EMS: f32 = 8.0;
+    /// A blank line in a Note or a User guide page (the gap plain-text Notes have always had).
+    pub const BLANK_LINE: f32 = 0.8;
+    /// A Note's headings (levels 1 to 3; deeper ones are body size), and the room above one,
+    /// in ems.
+    pub const HEADINGS: [f32; 3] = [1.35, 1.2, 1.08];
+    pub const HEADING_SPACE: f32 = 0.25;
 }
 
 /// Fractions of the room available.
@@ -200,6 +211,8 @@ pub mod share {
     /// The Fonts window's list: at most this much of the window's height (egui's
     /// `share::DIALOG`).
     pub const DIALOG: f32 = 0.75;
+    /// A scrolling list or text inside a dialog: at most this much of the window's height.
+    pub const LIST: f32 = 0.4;
 }
 
 /// The Search Tool's results views (#146).

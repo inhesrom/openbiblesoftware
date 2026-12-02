@@ -266,6 +266,16 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     `saved-search-menu`, `search-add-a-bible`, and `search-grid` and `search-library` (no
     gallery frame: the egui previews `search-grid-g26` and `library-search-in-a-side-panel`
     are the nearest). The Search indexes are built once per run into a scratch cache.
+  - Favorites, History, Reading plans, the User guide and Back up & restore (#397), each beside
+    the egui gallery frame of the same name, KJV at Genesis 1:1 in the left Panel as the egui
+    gallery's launch has it: `tab-favorites`, `favorites-empty`,
+    `favorite-menu-move-to-folder`, `tab-menu-add-to-favorites-folder`, `tab-history`,
+    `history-empty`, `tab-reading-plans`, `reading-plan-bible-chooser`, `tab-user-guide` (its
+    screenshot decoded before the capture) and `tab-back-up-restore` (with no kept Backup:
+    one taken at this run's launch is dated today). Report a problem has none, as in the egui
+    gallery: it shows the operating system and the log. **Their Linux goldens are not
+    blessed yet** (`UPDATE_GOLDEN=1` on Linux), and the header's star (#155) moves every
+    golden that shows a Resource Tab's header (the Aa button moves left by its width).
 
   - the in-text extras and a Resource Tab's states (#383) in Light, beside the egui gallery's
     frames of the same names: `footnote-popover-light-2x` (the BSB's Footnote shown on hover),
@@ -394,6 +404,26 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   sections with one poll a tick while both windows draw, and from the deferred poll while only
   it draws. The Word Study case of the one poll a frame is in `tests/chrome.rs`, and the egui
   `word_info_search_this_word_searches_its_bible` in `tests/search.rs`.
+- **Favorites, History, Reading plans, User guide, Back up & restore and Report a problem
+  tests** (`tests/favorites.rs`, `tests/reading_plans.rs`, `tests/user_guide.rs`,
+  `tests/backups.rs`, `tests/report_problem.rs`, #397), on the TestPlatform through
+  `tests/support/tool_tabs.rs` (a library and a User database in a scratch folder, launched,
+  quit and launched again as the app does, without the First-run tour or Home). Each names
+  the egui test it ports, from `favorites_tests.rs`, `reading_plans_tests.rs`,
+  `user_guide_tests.rs`, `backups_tests.rs` and `report_problem_tests.rs`, all of them; plus a
+  keyboard-only test in each file and `tests/tool_tabs.rs`: the egui `a11y_audit_tests`
+  unnamed-node audit over every one of these Tabs and windows, Favorites and Reading plans
+  used in a floating window (#388), and a Reading plans field typed in the main window, the
+  Tab floated and the field typed into again there. The file dialogs and the file
+  managers are answered in their place (`Shell::set_data_dialog`, `set_zip_dialog`,
+  `set_folder_opener`, `set_file_revealer`); a file manager's exit is seen on the executor's
+  clock (`advance_clock`). Adapted: `the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`
+  checks that the Last session written as the Workspace changes (`set_save_session`) survives
+  a run that stops without quitting; the GPUI Shell writes it on each change rather than within
+  a second. `the_history_tool_shows_the_last_sessions_locations_in_order` checks that History
+  is empty after Clear History… and a restart with BSB's Tab restored at John 3:16: the
+  harness scans the library before restoring the Last session, as the app does, where egui's
+  `launch_full` restores first and drops the BSB Tab. A restored Tab adds no Visit. The egui tests' `UPDATE_PREVIEWS` screenshots are replaced by the rendering scenes.
 - **Fonts:** the Shell draws its chrome in the default Interface font (egui's Ubuntu Light,
   asked for by its Light weight, so an installed Ubuntu Regular is not drawn instead) and its
   wordmark in Gentium Plus. Both are bundled, so frames are the same on every computer.
@@ -1658,4 +1688,130 @@ window's height less `size::DIALOG_ROOM`, as egui's; the Fonts window is centred
 its list at most `share::DIALOG` of the window's height, as egui's (`Align2::CENTER_CENTER`).
 The installed families are listed once, kept on `FontsUi` (egui's `fonts_ui`), not each time
 the window opens.
+
+## Favorites, History, Reading plans, the User guide, Back up & restore and Report a problem (#397)
+
+The egui app's `shell/favorites_tab.rs`, `shell/reading_plans_tab.rs`,
+`shell/user_guide_tab.rs`, `shell/backups_tab.rs` and `shell/report_problem.rs`, drawn from the
+same engine data and commands.
+- **Their views** (`tool_views.rs`): each of these Tabs has a view entity of its own, made with
+  the Search Tools (`Shell::sync_tool_views`, from `sync_search_tools`, so in every window and
+  outside frames too) and dropped when the Tab closes; `workspace::tab_content` shows it
+  (`Shell::tool_view`). A view whose text fields belong to a window makes them again in the
+  window that draws it (`favorites::field_in`), so a Tab floated or docked (#388) keeps
+  working.
+- **The header filter:** Favorites, History and the User guide filter by their header's Filter
+  box through the one mechanism every Filter box uses (`Shell::tab_filter`, kept in step with
+  each window's box by `workspace::sync_filter_box`, #389, #396); Clear the filter and a page
+  link set it with `Shell::set_tab_filter`, which the box shows. The User guide's box is named
+  and hinted "Search the guide" (`workspace::header_box_label`, `filter_hint`), as egui names it.
+- **No per-frame file or database reads:** Favorites, History and the Reading plans are the
+  Session's, in memory. The Backups the app keeps are read from their folder when the Tab is
+  first drawn and again after each change it makes or a restore made anywhere, not in every
+  frame (egui reads them each frame). The User guide's pages are parsed once each, its search
+  run again only when the query changes, and its lines laid out by the layout workers.
+
+### Favorites and History (#155)
+
+`favorites.rs`. The Favorites Tab lists each Favorite under its folder's heading; a click opens
+it (`favorite.open`; Ctrl/Cmd-click: in a new split), and its right-click menu (or Shift+F10 on
+its row) offers Open in a new split, Move to folder (a submenu beside it: No folder, the other
+folders, a New folder field with Add) and Remove from Favorites. The History Tab lists each day
+(Today, Yesterday, …) and its Visits, newest first, only the rows in view made (`uniform_list`,
+egui's `show_rows`); a row goes back there (`history.open`), and Clear History… asks first.
+Each says how to fill it when empty (Open the Library), and offers Clear the filter when the
+filter hides everything; without a User database it says so.
+- **The header's star:** every Tab with a Current location has ☆ in its header, between Aa and
+  ⋯ (★ in gilt when the place is a Favorite): a click adds the place (`favorite.add`) or removes
+  it (`favorite.remove`). The Tab menu (⋯) of such a Tab offers **Add to Favorites folder**: each
+  folder, and a New folder field (it has the keyboard when there is no folder yet).
+- **Intended differences:**
+  - the star is named "Add <Tab> to Favorites" or "Remove <Tab> from Favorites", as the GPUI
+    header names each control for its Tab (egui: "Add to Favorites (Ctrl+D)"); its tooltip is
+    egui's text with the key;
+  - the right-click menu opens on the right button's release (the row's button takes the
+    keyboard on the press); Shift+F10 on the row opens it from the keyboard;
+  - Add to Favorites folder replaces the Tab menu instead of opening beside it;
+  - folder headings are the shared section header (egui draws them in capitals).
+
+### Reading plans (#147)
+
+`reading_plans.rs`. Each plan's card: its name and Delete… (asks first), its summary (Bible,
+weekdays, read count, last day), the "Behind by N days" band with Catch up and Reschedule,
+Finished, then Today, Missed (seven, then "and N more") and Next, each Reading with its tick and
+its Passages (a click opens one in the plan's Bible, Ctrl/Cmd: in a new split). The New plan
+form (always shown with no plan; New plan… otherwise): the templates (each one's description in
+its tooltip and under the list) and Custom (Books, over N days), Start, the Bible drop-down (★
+First Bible, then each Bible), Read on (Mon…Sun), Start plan (only with a weekday, and books for
+a Custom plan) and Cancel. Today's reading is the menu bar's (#387).
+- **Intended differences:** a Reading's tick is the shared switch, named "Mark <Reading> read"
+  or "… unread" (egui's toggle has no name); the Bible chooser is a drop-down menu (egui's
+  combo box); the weekdays are buttons with a selected state (egui's selectable labels).
+
+### The User guide (#218)
+
+`user_guide.rs`. The pages in a column beside the page (a row of links above it when the Tab is
+narrower than `size::SIDEBAR_TAB`, by its width in the frame before; a new width asks for
+another frame), the one shown selected,
+and Take the tour. A page's lines are drawn as a Note's (Note formatting: headings at the
+heading scales, bold, italic, links, list markers, quotes) through our pipeline: laid out by the
+layout workers (`SnippetCache::get_formatted`, a faint bar until a worker has laid it out) and
+painted with `paint_glyph`, at the Text size, in the Page tone's colours. Its screenshots are
+compiled in (`GUIDE_IMAGES`), as wide as the page and never wider than taken (their size read
+from the PNG header), decoded by GPUI off the UI thread, their description under them. Each
+link and Bible reference is a button over its text (a `Link` named by its text, one keyboard stop
+and one screen-reader node however many lines it wraps over): another page shows it (`help.user_guide`), Next page: …
+shows the next, a Bible reference opens as in a Note (`notes.show_passage`; Ctrl/Cmd: in a new
+Tab), a web address opens in the browser. The header box searches every page: each page that
+holds every word, with the lines that hold one; a click shows the page and clears the search.
+- **Intended differences:** links are buttons the keyboard reaches (egui's are pointer-only);
+  the page list's width test uses the Tab's width in the frame before, and the frame after a
+  change of width is drawn for the new one.
+- **Not yet:** the reference preview on a Bible reference in a page (egui shows the popup; the
+  GPUI link's tooltip names the Passage); the Notes Tool's renderer is the egui one's, ported
+  here for the guide, to be shared with the Notes Tool (#395).
+
+### Back up & restore (#217)
+
+`backups.rs`. Back up now… (`data.back_up`, the suggested `Open Bible backup <day>.obsbackup`),
+Restore from backup… (the preview first: what is replaced, Now and After restoring for each
+count, what comes back and what goes by name, an older format upgraded, or why the file is
+refused with what the app could not read; Restore and Cancel), Undo restore after a restore, the
+Backups the app keeps (Restore… on each, its path in the tooltip, when it was taken and why) and
+Export everything… (`data.export`). Each says what it did in a toast.
+- **File dialogs:** GPUI's (`prompt_for_new_path`, starting in the home folder, and
+  `prompt_for_paths`), answered on the executor, never waited for on the UI thread; while one is
+  open the Tab's buttons wait. An answer that comes after the Tab closed still lands, as egui's
+  lands in its State: the Shell backs up or exports, and a Backup chosen to restore is previewed
+  when the Tab opens next. egui's `rfd` dialogs also filter by file type (`.obsbackup`,
+  `.zip`) and title the save dialog: GPUI's take no filter or title.
+- **Not yet:** saving a Note being written before a restore (egui's `settle_note_editors`): the
+  GPUI build has no Note editor yet (#382, #395).
+
+### Report a problem, crash reports and the Log folder (#219, #249)
+
+`report_problem.rs`. At launch (`run`), a Crash report the last run left is offered
+(`Shell::offer_crash_report`): Report a problem… or Not now, and it is not offered again. Help →
+Report a problem… (`Effect::ReportProblem`) shows the newest Crash report, else a problem report
+made now; the window says what each button does before any is clicked, shows the whole report,
+then lists what Save report as zip… saves (each file, what it is and its size, and what is not
+in it), with Copy report, Open GitHub issue… (the report in the new-issue form's address),
+Save report as zip…, Open log folder, Delete report and Close. Help → Save diagnostics as
+zip… (`Effect::SaveDiagnosticsZip`) lists the log files' zip; Save as zip… saves it and closes
+the window. A zip saves exactly the files the window listed (`help.save_diagnostics_zip` with
+`listed`), beside a file of that name rather than over it, and is shown in the file manager.
+Help → Open log folder (`Effect::OpenFolder`) shows the Log folder. A file manager that cannot
+start, or exits with an error, says where the folder or file is.
+- **Keyboard and screen readers:** the window is a `Dialog` named by its title; its first button
+  has the keyboard when it opens; Tab moves through its buttons; Esc closes it (Not now for the
+  offer) and gives the keyboard back to the window. The report is a read-only multi-line field
+  (`TextareaState`, `MultilineTextInput`) named "Report", as egui's read-only `TextEdit` is:
+  screen readers read its text, and it is selected and copied but not changed. It is made in
+  the window that shows it.
+- **Intended differences:** the window sits in the middle of the main window and is not moved
+  (egui's can be); it has no title-bar ✕ (Esc or its buttons close it); the report is in the
+  bundled Hack face (egui's own monospace); the save dialog is GPUI's, starting in Downloads, the Desktop or the home folder, without
+  a `.zip` filter; a file manager still running is looked at every 100 ms on the executor's clock
+  (egui: each frame).
+- **Not yet:** the window shows in the main window only, as the toasts do (#388).
 

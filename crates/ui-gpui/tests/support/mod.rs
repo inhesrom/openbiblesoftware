@@ -10,6 +10,7 @@
 
 pub mod marks;
 pub mod pane;
+pub mod tool_tabs;
 pub mod windows;
 
 use std::path::{Path, PathBuf};
