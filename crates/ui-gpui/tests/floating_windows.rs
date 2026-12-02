@@ -2702,7 +2702,11 @@ fn a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_w
 
 /// The value of the Settings Tab's Filter box in window `handle`.
 fn settings_box(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<String> {
-    let label = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Filter, "Settings");
+    let label = obs_ui_gpui::workspace::header_box_label(
+        obs_engine::HeaderBox::Filter,
+        &obs_engine::TabKind::Settings,
+        "Settings",
+    );
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
         let e = window
@@ -2717,7 +2721,11 @@ fn settings_box(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Stri
 
 /// Whether the Settings Tab's search box in window `handle` has the keyboard.
 fn settings_box_focused(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<bool> {
-    let label = obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Filter, "Settings");
+    let label = obs_ui_gpui::workspace::header_box_label(
+        obs_engine::HeaderBox::Filter,
+        &obs_engine::TabKind::Settings,
+        "Settings",
+    );
     cx.update_window(handle, |_, window, cx| {
         window.frame(cx);
         let e = window
@@ -2743,7 +2751,7 @@ fn a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window(
     settle(cx, handle, &shell);
     cx.update_window(handle, |_, window, cx| {
         window.activate_window();
-        window.click_label("Filter Settings", cx);
+        window.click_label("Search settings", cx);
         window.type_text("scroll", cx);
     })
     .unwrap();
@@ -2778,7 +2786,7 @@ fn a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window(
         "the floated Settings Tab's search box has the keyboard"
     );
     cx.update_window(fh, |_, window, cx| {
-        window.click_label("Filter Settings", cx);
+        window.click_label("Search settings", cx);
         window.press("secondary-a", cx);
         window.type_text("font", cx);
     })

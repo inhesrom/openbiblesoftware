@@ -1027,3 +1027,49 @@ fn settings_shows_the_page_tone_in_effect(cx: &mut TestAppContext) {
     );
     close(cx, handle, shell, lab);
 }
+
+/// The header boxes window `handle` shows: each one's name and whether it has the keyboard.
+fn header_boxes(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<(String, bool)> {
+    with_window(cx, handle, |w, _| {
+        (w.find_all_by_role(Role::TextInput).into_iter())
+            .filter(|e| e.visible())
+            .filter_map(|e| Some((e.label()?.to_string(), e.focused() == Some(true))))
+            .collect()
+    })
+}
+
+/// #396 review N1: Settings' and the User guide's search boxes are named as egui names them
+/// (`shell.rs` `HeaderBox::Filter`; the egui a11y audit's `keyboard_only_settings` finds
+/// Settings' by it, with the keyboard in it after Ctrl+,). Other Filter boxes keep
+/// "Filter <Tab>".
+#[gpui_kit::test]
+fn the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "settings-box-names");
+    open_settings(cx, handle, &shell);
+    let boxes = header_boxes(cx, handle);
+    assert!(
+        boxes.contains(&("Search settings".to_string(), true)),
+        "{boxes:?}"
+    );
+    run(cx, &shell, "help.user_guide", json!({}));
+    settle(cx, handle);
+    let boxes = header_boxes(cx, handle);
+    assert!(
+        boxes.iter().any(|(name, _)| name == "Search the guide"),
+        "{boxes:?}"
+    );
+    run(cx, &shell, "help.keyboard_shortcuts", json!({}));
+    settle(cx, handle);
+    let boxes = header_boxes(cx, handle);
+    assert!(
+        boxes
+            .iter()
+            .any(|(name, _)| name == "Filter Keyboard shortcuts"),
+        "{boxes:?}"
+    );
+    assert!(
+        !(boxes.iter()).any(|(name, _)| name == "Filter Settings" || name == "Filter User guide"),
+        "{boxes:?}"
+    );
+    close(cx, handle, shell, lab);
+}

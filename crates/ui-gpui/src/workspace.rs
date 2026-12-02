@@ -362,6 +362,28 @@ pub fn box_label(kind: HeaderBox, title: &str) -> String {
     }
 }
 
+/// A Filter box's hint, by its Tab's kind, as egui's (`shell.rs`, `HeaderBox::Filter`):
+/// "Search settings", "Search the guide", else "Filter".
+pub fn filter_hint(kind: Option<&TabKind>) -> &'static str {
+    match kind {
+        Some(TabKind::Settings) => "Search settings",
+        Some(TabKind::UserGuide) => "Search the guide",
+        _ => "Filter",
+    }
+}
+
+/// The accessible name of the header box of a Tab of `kind` titled `title`: Settings' and the
+/// User guide's searches are named by their hints, as egui names them; every other box by what
+/// it takes ([`box_label`]; egui names those Filter boxes plain "Filter").
+pub fn header_box_label(header_box: HeaderBox, kind: &TabKind, title: &str) -> String {
+    match (header_box, kind) {
+        (HeaderBox::Filter, TabKind::Settings | TabKind::UserGuide) => {
+            filter_hint(Some(kind)).to_string()
+        }
+        _ => box_label(header_box, title),
+    }
+}
+
 /// A Tab header's Filter box (the Library, Settings, Keyboard shortcuts…: [`HeaderBox::Filter`]),
 /// kept on the Shell as the egui Shell keeps each Tab's `filter`: what the Tab's content is
 /// filtered by, read by every window's box for the Tab ([`sync_filter_box`], #389, #396).
@@ -411,11 +433,7 @@ pub fn sync_filter_box(
         )
     };
     if new_field {
-        let hint = match shell.read(cx).session().workspace.tab(tab).map(|t| &t.kind) {
-            Some(TabKind::Settings) => "Search settings",
-            Some(TabKind::UserGuide) => "Search the guide",
-            _ => "Filter",
-        };
+        let hint = filter_hint(shell.read(cx).session().workspace.tab(tab).map(|t| &t.kind));
         field.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
     }
     if (new_field || push) && field.read(cx).value().as_ref() != kept {
@@ -743,6 +761,8 @@ pub struct HeaderState {
     pub link: Option<char>,
     pub has_chip: bool,
     pub header_box: HeaderBox,
+    /// The header box's accessible name ([`header_box_label`]).
+    pub box_label: String,
     pub can_back: bool,
     pub can_forward: bool,
     pub location: String,
@@ -886,6 +906,7 @@ impl HeaderState {
             link: t.link,
             has_chip: t.kind.has_link_chip(),
             header_box: t.header_box(),
+            box_label: header_box_label(t.header_box(), &t.kind, &t.title),
             can_back: t.history.can_go_back() || t.entry_history.can_go_back(),
             can_forward: t.history.can_go_forward() || t.entry_history.can_go_forward(),
             location: location_text(shell, tab),
@@ -1524,6 +1545,7 @@ impl TabView {
             link,
             has_chip,
             header_box,
+            box_label,
             can_back,
             can_forward,
             location,
@@ -1611,7 +1633,7 @@ impl TabView {
                 .child(components::text_field(
                     ("reference", tab.0),
                     &self.reference,
-                    box_label(header_box, &title),
+                    box_label,
                     look,
                     window,
                     cx,

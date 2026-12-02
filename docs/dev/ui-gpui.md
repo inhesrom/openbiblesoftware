@@ -1447,8 +1447,9 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   sections, the library folder, and the actions (Clear History… asks Clear or Cancel first;
   `ConfirmSetting` from the Command box shows that row). Each Setting's Reset link ("Reset
   <Setting>", "Reset all" for the own sizes) runs `settings.reset`, disabled at the default.
-- **The search box** is the Tab header's box (`HeaderBox::Filter`, hint "Search settings" as
-  egui's): it filters as it is typed in, and takes the keyboard when the Tab becomes the focused
+- **The search box** is the Tab header's box (`HeaderBox::Filter`, hint and accessible name
+  "Search settings" as egui's; the User guide's "Search the guide", `workspace::header_box_label`):
+  it filters as it is typed in, and takes the keyboard when the Tab becomes the focused
   one, in whichever window shows it (`Shell::tab_view`), so Ctrl+, opens Settings ready to type. Every Filter box (the Library's, #389, and
   Settings' and Keyboard shortcuts') is one mechanism, as the egui Shell's per-Tab `filter`:
   `workspace::sync_filter_box` keeps the box and `Shell::tab_filter` in step each frame the
@@ -1504,7 +1505,8 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
   and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
   (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
-  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`. The test windows' helpers are `tests/support/windows.rs`.
+  `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`
+  and `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them`. The test windows' helpers are `tests/support/windows.rs`.
 - **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
   `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and
   the gallery's Workspace with Settings or Keyboard shortcuts in its middle Panel:
@@ -1518,7 +1520,10 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   controls after the menu's commands, so the keyboard still opens the menu on its first
   command; section headings are the shared component's (egui writes them in capitals); the
   library folder is plain text (egui's can be selected); Settings' choices are radios named
-  "<Setting>: <choice>" (egui names them so too, but draws only the choice).
+  "<Setting>: <choice>" (egui names them so too, but draws only the choice); the other Filter
+  boxes (the Library's, Keyboard shortcuts', Notes…) are named "Filter <Tab>" (`box_label`, as
+  #389 named the Library's), where egui names each plain "Filter", so two shown at once are
+  told apart.
 - **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
   only Settings' Reset links are. Home's and the Guides' links (#387, #390) underline only on
   hover, and the missing-resource state's Import a file… (#389) is underlined in every Look.
