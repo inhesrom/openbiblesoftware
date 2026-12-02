@@ -1523,6 +1523,384 @@ mod rendering {
         image
     }
 
+    /// The Passage, Exegetical and Topic Guides' surfaces drawn (#391), beside the egui
+    /// gallery's frames of the same names (`docs/previews/gallery/<name>`): golden name, the
+    /// window's size (the default when `None`) and what is done first.
+    const GUIDES: [StudySurface; 15] = [
+        ("tab-passage-guide-light-2x", None, passage_guide_jn_3_16),
+        ("passage-guide-empty-light-2x", None, passage_guide_unkeyed),
+        ("passage-guide-loading-light-2x", None, passage_guide_held),
+        ("passage-guide-error-light-2x", None, passage_guide_failed),
+        (
+            "tab-exegetical-guide-light-2x",
+            None,
+            exegetical_guide_jn_3_16,
+        ),
+        (
+            "exegetical-guide-empty-light-2x",
+            None,
+            exegetical_guide_unkeyed,
+        ),
+        (
+            "exegetical-guide-loading-light-2x",
+            None,
+            exegetical_guide_held,
+        ),
+        (
+            "exegetical-guide-error-light-2x",
+            None,
+            exegetical_guide_failed,
+        ),
+        ("tab-topic-guide-light-2x", None, topic_guide_forgiveness),
+        ("topic-guide-empty-light-2x", None, topic_guide_unkeyed),
+        ("topic-guide-loading-light-2x", None, topic_guide_held),
+        ("topic-guide-error-light-2x", None, topic_guide_failed),
+        (
+            "guide-collection-chooser-light-2x",
+            None,
+            guide_collection_chooser,
+        ),
+        (
+            "front-page-exegetical-guide-light-2x",
+            Some((1000.0, 625.0)),
+            exegetical_guide_gen_1_1_alone,
+        ),
+        (
+            "passage-guide-in-a-side-panel-light-2x",
+            None,
+            passage_guide_in_a_side_panel,
+        ),
+    ];
+
+    /// A Guide opened beside the default layout's Bible with `command`'s `params`.
+    fn guide_beside(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        command: &str,
+        params: serde_json::Value,
+    ) {
+        default_layout(cx, handle, shell);
+        let mut params = params;
+        params["split"] = json!(true);
+        run_all(cx, shell, &[(command, params)]);
+    }
+
+    /// A Guide of `guide` with nothing to show yet, opened from the Library (no Link set), as
+    /// the egui pane states' `open_unkeyed`.
+    fn guide_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        guide: obs_engine::Guide,
+    ) {
+        default_layout(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &mut s.session_mut().workspace;
+                let library = (ws.tabs())
+                    .find(|t| t.kind == obs_engine::TabKind::Library)
+                    .map(|t| t.id);
+                if let Some(l) = library {
+                    ws.user_focused(l);
+                }
+                let request = obs_engine::OpenRequest {
+                    panel: None,
+                    split: true,
+                };
+                let kind = obs_engine::TabKind::Guide(guide);
+                let tab = ws.open(kind, guide.title().into(), request);
+                ws.user_focused(tab);
+                cx.notify();
+            })
+        });
+    }
+
+    /// Guide sections that fail from here on (the egui pane states' `failed_sections`).
+    fn sections_fail(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                s.session_mut()
+                    .guides
+                    .set_source(std::sync::Arc::new(FailingSections));
+            })
+        });
+    }
+
+    fn passage_guide_jn_3_16(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let params = json!({ "passage": "Jn 3:16" });
+        guide_beside(cx, handle, shell, "guide.passage_guide", params);
+        true
+    }
+
+    fn passage_guide_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_unkeyed(cx, handle, shell, obs_engine::Guide::PassageGuide);
+        true
+    }
+
+    fn passage_guide_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        passage_guide_jn_3_16(cx, handle, shell);
+        false
+    }
+
+    fn passage_guide_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        sections_fail(cx, shell);
+        passage_guide_jn_3_16(cx, handle, shell)
+    }
+
+    fn exegetical_guide_jn_3_16(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let params = json!({ "passage": "Jn 3:16" });
+        guide_beside(cx, handle, shell, "guide.exegetical_guide", params);
+        true
+    }
+
+    fn exegetical_guide_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_unkeyed(cx, handle, shell, obs_engine::Guide::ExegeticalGuide);
+        true
+    }
+
+    fn exegetical_guide_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        exegetical_guide_jn_3_16(cx, handle, shell);
+        false
+    }
+
+    fn exegetical_guide_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        sections_fail(cx, shell);
+        exegetical_guide_jn_3_16(cx, handle, shell)
+    }
+
+    fn topic_guide_forgiveness(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let params = json!({ "topic": "Forgiveness" });
+        guide_beside(cx, handle, shell, "guide.topic_guide", params);
+        true
+    }
+
+    fn topic_guide_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_unkeyed(cx, handle, shell, obs_engine::Guide::TopicGuide);
+        true
+    }
+
+    fn topic_guide_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        topic_guide_forgiveness(cx, handle, shell);
+        false
+    }
+
+    fn topic_guide_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        sections_fail(cx, shell);
+        topic_guide_forgiveness(cx, handle, shell)
+    }
+
+    /// The Passage Guide's Collection chooser (#153) open over Commentaries, the user having a
+    /// Collection (the egui gallery's `night_reading`).
+    fn guide_collection_chooser(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        run_all(
+            cx,
+            shell,
+            &[("collection.save", json!({ "name": "Night reading" }))],
+        );
+        passage_guide_jn_3_16(cx, handle, shell);
+        for _ in 0..100 {
+            cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        click_label(cx, handle, obs_ui_gpui::guide::EVERY_RESOURCE);
+        // The list's items do not move: the jobs are done.
+        false
+    }
+
+    /// The Exegetical Guide at Genesis 1:1 alone in the feature window (the egui front page's
+    /// `alone`).
+    fn exegetical_guide_gen_1_1_alone(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let params = json!({ "passage": "Gen 1:1" });
+        guide_beside(cx, handle, shell, "guide.exegetical_guide", params);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &s.session().workspace;
+                let keep = ws.focused();
+                let others: Vec<u64> = (ws.tabs())
+                    .filter(|t| Some(t.id) != keep)
+                    .map(|t| t.id.0)
+                    .collect();
+                for t in others {
+                    s.run("tab.close", &json!({ "tab": t }));
+                }
+                if let Some(k) = keep {
+                    s.session_mut().workspace.focus(k);
+                }
+                cx.notify();
+            })
+        });
+        true
+    }
+
+    /// A Passage Guide at John 3:16 opened where it opens by default (the side Panel), its
+    /// Commentary row a long title (the egui narrow Panels' `passage_guide`).
+    fn passage_guide_in_a_side_panel(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("guide.passage_guide", json!({ "passage": "John 3:16" }))],
+        );
+        true
+    }
+
+    /// The STEPBible Hebrew text (TAHOT) of the formats' test excerpt, Genesis 1:1-5 tagged
+    /// with Strong's numbers and Morphology (the egui front page's `tahot`).
+    fn tahot() -> obs_model::Resource {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../formats/tests/assets/stepbible/tahot-gen-deu.txt");
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut import = obs_formats::StepbibleImport::new(obs_formats::StepbibleOptions {
+            text: obs_formats::StepbibleText::Tahot,
+            resource_id: "tahot".into(),
+            title: "Hebrew Old Testament (STEPBible TAHOT)".into(),
+            abbreviation: "TAHOT".into(),
+            source_file: "tahot-gen-deu.txt".into(),
+            tool_version: "test".into(),
+            ..Default::default()
+        });
+        import.add_file("tahot-gen-deu.txt", text);
+        let mut tahot = import.finish().unwrap().0;
+        tahot.manifest.license = "CC-BY-4.0".into();
+        tahot
+    }
+
+    /// The Commentary with a long title of the egui narrow Panels' Passage Guide.
+    fn jfb() -> obs_model::Resource {
+        use obs_scripture::{Book, Passage, Verse};
+        obs_engine::testing::commentary(
+            "jfb",
+            "Commentary Critical and Explanatory on the Whole Bible",
+            "JFB",
+            &[(
+                Passage::verse(Verse::new(Book::John, 3, 16)),
+                None,
+                "16. For God so loved, &c.--What proclamation of the Gospel has been so oft on \
+                 the lips of missionaries and preachers in every age since it was first uttered?",
+            )],
+        )
+    }
+
+    /// A fresh context and Light window over the egui gallery's Library (the fixtures, Nave's
+    /// Topical Bible and the Theographic timeline; for the side Panel, JFB too), `window`'s size
+    /// (else the default), motion reduced, `setup` done; the jobs run (unless it holds them)
+    /// and the Resource text laid out; one capture.
+    fn shoot_guide(name: &str, window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-guide");
+        let tipnr = obs_engine::testing::tipnr();
+        let mut extra = vec![
+            obs_engine::testing::topical_index("nave"),
+            obs_engine::testing::theographic(Some(&tipnr)),
+        ];
+        if name.starts_with("passage-guide-in-a-side-panel") {
+            extra.push(jfb());
+        }
+        if name.starts_with("front-page-exegetical-guide") {
+            extra.push(tahot());
+        }
+        for r in &extra {
+            support::add_resource(&mut session, &lab, r);
+        }
+        let (w, h) = window.unwrap_or((
+            obs_ui_gpui::tokens::WINDOW_WIDTH,
+            obs_ui_gpui::tokens::WINDOW_HEIGHT,
+        ));
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(px(w), px(h)),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        run_all(
+            &mut cx,
+            &shell,
+            &[
+                ("view.theme", json!({ "value": "light" })),
+                ("view.reduce_motion", json!({ "on": true })),
+            ],
+        );
+        let _ = frame(&mut cx, handle);
+        let run_jobs = setup(&mut cx, handle, &shell);
+        for _ in 0..300 {
+            if run_jobs {
+                cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            }
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// The Library's surfaces drawn (#389), beside the egui gallery's: golden name and what is
     /// done first. The gallery's frame of each is `docs/previews/gallery/<name>` without the
     /// `-light-2x` (`tab-library`, `library-empty`, …).
@@ -3141,6 +3519,11 @@ mod rendering {
         // Word Info and the Word Study Guide (#390).
         for (name, window, setup) in STUDY {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_study(window, setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Passage, Exegetical and Topic Guides (#391).
+        for (name, window, setup) in GUIDES {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_guide(name, window, setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
         // The Library (#389).

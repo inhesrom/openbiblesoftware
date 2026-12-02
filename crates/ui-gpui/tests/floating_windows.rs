@@ -1735,6 +1735,76 @@ fn ctrl_l_in_a_floating_os_window_brings_the_main_window_to_the_front(cx: &mut T
     close(cx, handle, shell, lab);
 }
 
+/// #391 review: a Command box command that focuses another Tab in a floating window gives that
+/// Tab's window the keyboard, and the main window's keyboard leaves the Command box (egui's
+/// `left_the_box` drops the box's focus), so its dropdown closes and what is typed there next
+/// does not go into the box.
+#[gpui_kit::test]
+fn a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab) = open(cx, "float-command-box-leaves");
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    let hnum = open_tab(cx, &shell, json!({ "id": "heb-num", "split": true }));
+    let fh = float_tab(cx, handle, &shell, hnum);
+    // HEB opened while HNUM is focused: into HNUM's Panel, in the floating window.
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(hnum)));
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    settle(cx, handle, &shell);
+    assert_eq!(floating(cx, &shell).len(), 1);
+    assert_eq!(
+        floating(cx, &shell)[0].len(),
+        2,
+        "{:?}",
+        floating(cx, &shell)
+    );
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(hnum)));
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    frames(cx, handle, &shell, 2);
+    // Ctrl+L in the floating window: the main window, its Command box, has the keyboard.
+    press_in(cx, fh, &shell, "secondary-l");
+    assert_eq!(active_window(cx), Some(handle));
+    let box_focused = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            shell.read(cx).command_box_focused(window, cx)
+        })
+        .unwrap()
+    };
+    assert!(
+        box_focused(cx),
+        "Ctrl+L put the keyboard in the Command box"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.type_text("> next tab in panel", cx)
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    press_in(cx, handle, &shell, "enter");
+    frames(cx, handle, &shell, 2);
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    assert_eq!(focused(cx), Some(heb), "the command showed HEB");
+    assert_eq!(active_window(cx), Some(fh), "HEB's window has the keyboard");
+    assert!(
+        !box_focused(cx),
+        "the main window's keyboard left the Command box"
+    );
+    let dropdown = cx
+        .update_window(handle, |_, window, _| {
+            window.find_all_by_role(gpui_kit::Role::ListBox).len()
+        })
+        .unwrap();
+    assert_eq!(dropdown, 0, "the main window shows no dropdown");
+    let keyboard_tab = cx
+        .update_window(fh, |_, window, cx| shell.read(cx).keyboard_tab(window, cx))
+        .unwrap();
+    assert_eq!(keyboard_tab, Some(heb), "the keyboard is on HEB's tab");
+    close(cx, handle, shell, lab);
+}
+
 /// egui `a11y_audit_tests` (#182), as far as GPUI has its surfaces: a floating window with
 /// two Panels names every control it exposes, and Tab reaches a Tab's header box there. (The
 /// egui test's Search Tab view buttons and keyboard-moved Panel separator are not on GPUI.)

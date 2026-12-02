@@ -646,6 +646,55 @@ fn customize_toolbar_closed_after_a_pane_gives_the_keyboard_to_something_drawn(
     close(cx, handle, shell, lab);
 }
 
+/// A command run from the Command box that shows another Tab leaves the keyboard on that Tab's
+/// tab, so the keys act on it as egui's act on the focused Tab: from a Bible, Ctrl+L `pg gen
+/// 1`, Enter, Ctrl+W closes the Passage Guide, not the Bible. One that keeps the Tab (Go to)
+/// gives the keyboard back where it was. The #391 review's B1.
+#[gpui_kit::test]
+fn a_command_box_command_that_shows_another_tab_takes_the_keyboard_there(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "chrome-command-keyboard");
+    run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
+    settle(cx, handle);
+    press(cx, handle, "f6");
+    let keyboard_tab = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            shell.read(cx).keyboard_tab(window, cx)
+        })
+        .unwrap()
+    };
+    let bible = keyboard_tab(cx);
+    assert!(bible.is_some(), "F6 puts the keyboard on the Bible");
+    // Go to stays in the Bible: the keyboard goes back there.
+    press(cx, handle, "secondary-l");
+    type_text(cx, handle, "Gen 1:3");
+    press(cx, handle, "enter");
+    assert_eq!(location(cx, &shell, bible.unwrap()).map(|l| l.2), Some(3));
+    assert_eq!(
+        keyboard_tab(cx),
+        bible,
+        "the keyboard goes back to the Bible"
+    );
+    // A Passage Guide opened: the keyboard goes to it, and Ctrl+W closes it.
+    press(cx, handle, "secondary-l");
+    type_text(cx, handle, "pg gen 1");
+    press(cx, handle, "enter");
+    let guide = tab_of(cx, &shell, &TabKind::Guide(obs_engine::Guide::PassageGuide))
+        .expect("a Passage Guide");
+    assert_eq!(focused_tab(cx, &shell), Some(guide));
+    assert_eq!(keyboard_tab(cx), Some(guide), "the keyboard follows");
+    press(cx, handle, "secondary-w");
+    assert_eq!(
+        tab_of(cx, &shell, &TabKind::Guide(obs_engine::Guide::PassageGuide)),
+        None,
+        "Ctrl+W left the Passage Guide open"
+    );
+    assert!(
+        tab_of(cx, &shell, &TabKind::Resource("bsb".into())).is_some(),
+        "Ctrl+W closed the Bible"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// The Command box's key (Ctrl+L, Cmd+L on macOS) puts the keyboard in it through the
 /// window's shortcuts (#386); there its arrows and Escape are its own, before the shortcuts.
 #[gpui_kit::test]

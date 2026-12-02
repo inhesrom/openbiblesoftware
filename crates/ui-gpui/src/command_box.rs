@@ -446,7 +446,9 @@ impl Shell {
 
     /// Run `row`: a suggestion through `command_box.run`, a Search preview Verse, Show all, or
     /// Get Bibles. On success the box empties and the keyboard goes back, unless the command put
-    /// it back in the box (All commands). On failure the text stays, to be corrected.
+    /// it back in the box (All commands) or showed another Tab: then it goes to that Tab's tab,
+    /// so the keys act on it as egui's act on the focused Tab (Ctrl+W closes the Guide just
+    /// opened, #391). On failure the text stays, to be corrected.
     pub(crate) fn run_pick(
         &mut self,
         row: Row,
@@ -454,6 +456,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let before = self.session.workspace.focused();
         let ran = match row {
             Row::Suggestion(i) | Row::ShowAll { search: i, .. } => {
                 let Some(s) = self.command_box.suggestions.get(i) else {
@@ -477,7 +480,18 @@ impl Shell {
             self.empty_command_box(window, cx);
             self.apply_effects(window, cx);
             if self.command_box.focus.is_none() {
-                self.leave_command_box(window, cx);
+                match self.session.workspace.focused() {
+                    Some(t) if Some(t) != before => {
+                        // Out of the box first: a Tab in a floating window takes that window's
+                        // keyboard only, and this window's must not stay in the box.
+                        self.leave_command_box(window, cx);
+                        self.session
+                            .workspace
+                            .push_effect(obs_engine::Effect::KeyboardToTab(t));
+                        self.apply_effects(window, cx);
+                    }
+                    _ => self.leave_command_box(window, cx),
+                }
             }
         }
         cx.notify();

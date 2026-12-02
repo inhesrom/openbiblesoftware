@@ -169,13 +169,42 @@ impl crate::Shell {
         window: &mut gpui_kit::Window,
         cx: &gpui_kit::App,
     ) -> Option<gpui_kit::AnyElement> {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{anchored, point, px};
+
+        use crate::tokens::space;
+        let mut p = self.reference_preview.take()?;
+        let body = self.preview_popover(&mut p, None, look, window, cx);
+        let at = point(
+            p.at.x + px(look.pt(space::M)),
+            p.at.y + px(look.pt(space::L)),
+        );
+        self.reference_preview = Some(p);
+        Some(
+            anchored()
+                .position(at)
+                .snap_to_window()
+                .child(body)
+                .into_any_element(),
+        )
+    }
+
+    /// A reference preview's popover: `lead` (a hint line, as a Guide's link puts its tooltip
+    /// first), then each target's reference and the ★ Bible's text of it.
+    pub(crate) fn preview_popover(
+        &mut self,
+        p: &mut ReferencePreview,
+        lead: Option<&str>,
+        look: &crate::theme::Look,
+        window: &mut gpui_kit::Window,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::AnyElement {
         use gpui_kit::base::TestSupportExt;
         use gpui_kit::prelude::*;
-        use gpui_kit::{anchored, div, point, px};
+        use gpui_kit::{div, px};
         use obs_layout::ColorRole;
 
         use crate::tokens::{self, size, space, text};
-        let p = self.reference_preview.as_mut()?;
         let ch = look.chrome;
         let palette = crate::reading::palette_for(&self.session, look);
         let settings = self.session.text;
@@ -187,6 +216,9 @@ impl crate::Shell {
             .p(px(look.pt(space::M)))
             .bg(tokens::rgba(palette.page))
             .test_support();
+        if let Some(lead) = lead {
+            body = body.child(crate::components::hint(lead.to_string(), look));
+        }
         let mut pending = false;
         for part in &p.parts {
             body = body.child(
@@ -242,16 +274,251 @@ impl crate::Shell {
                     .child(PREVIEW_SHORTENED),
             );
         }
-        let at = point(
-            p.at.x + px(look.pt(space::M)),
-            p.at.y + px(look.pt(space::L)),
-        );
-        Some(
-            anchored()
-                .position(at)
-                .snap_to_window()
-                .child(body)
-                .into_any_element(),
+        body.into_any_element()
+    }
+
+    /// A Passage's preview for a Guide's link (a Cross-reference, a Parallel passage, a
+    /// topic's Passage), read from the ★ Bible as a reference in the text is.
+    pub(crate) fn passage_link_preview(
+        &mut self,
+        tab: TabId,
+        passage: Passage,
+        at: Point<Pixels>,
+    ) -> ReferencePreview {
+        ReferencePreview::of_targets(
+            tab,
+            (usize::MAX, usize::MAX),
+            at,
+            &[vec![passage].into()],
+            &self.session.library,
+            &mut self.preview_cache,
         )
+    }
+}
+
+impl crate::Shell {
+    /// The Guides' one-line Passage previews.
+    pub fn passage_previews(&self) -> &PassagePreviews {
+        &self.passage_previews
+    }
+}
+
+/// The one-line previews of a Guide's rows (a Cross-reference, a Parallel passage, a Key
+/// Passage): the ★ Bible's text of a Passage, read on a worker (the egui `References::previews`
+/// query cache): a cache miss only submits the read, so no frame reads a Resource. Results are
+/// kept until the library changes.
+#[derive(Default)]
+pub struct PassagePreviews {
+    jobs: Option<obs_engine::JobQueue>,
+    pending: std::collections::BTreeMap<obs_engine::JobId, Passage>,
+    ready: std::collections::HashMap<Passage, Result<std::sync::Arc<BiblePreview>, String>>,
+    /// The Bibles' text read so far, shared with the reads.
+    text: std::sync::Arc<std::sync::Mutex<BiblePreviewCache>>,
+    /// The library the results were read from: each Resource's id, revision and content.
+    library_key: Vec<(String, u32, String)>,
+    /// Tests and the gallery: reads wait, so a preview stays loading.
+    pub hold: bool,
+    /// How many reads were submitted.
+    reads: usize,
+    /// The Passages asked for since the frame began ([`Self::begin_frame`]).
+    asked: std::collections::HashSet<Passage>,
+}
+
+/// The most reads waiting at once (the egui query cache's).
+const PREVIEWS_PENDING: usize = 32;
+/// The most previews kept: beyond it, those not asked for in the last frame are forgotten.
+const PREVIEWS_KEPT: usize = 256;
+
+impl PassagePreviews {
+    /// The ★ Bible's text of `passage`, or `None` while a worker reads it (`threaded`: on a
+    /// worker thread; else here, one read an ask, as the tests' inline jobs).
+    pub fn get(
+        &mut self,
+        library: &obs_engine::Library,
+        passage: Passage,
+        threaded: bool,
+    ) -> Option<Result<std::sync::Arc<BiblePreview>, String>> {
+        use obs_engine::{JobEventKind, JobQueue};
+        self.asked.insert(passage);
+        let jobs = self.jobs.get_or_insert_with(|| {
+            if threaded {
+                JobQueue::threaded(1)
+            } else {
+                JobQueue::inline()
+            }
+        });
+        if !jobs.is_threaded() && !self.hold {
+            jobs.pump(1);
+        }
+        for event in jobs.drain_events() {
+            if !event.kind.is_terminal() {
+                continue;
+            }
+            let Some(key) = self.pending.remove(&event.id) else {
+                continue;
+            };
+            let result = match event.kind {
+                JobEventKind::Finished(value) => value
+                    .downcast::<BiblePreview>()
+                    .map(|v| std::sync::Arc::new(*v))
+                    .map_err(|_| "Unexpected preview".to_string()),
+                JobEventKind::Failed(e) => Err(e),
+                _ => continue,
+            };
+            self.ready.insert(key, result);
+        }
+        if let Some(found) = self.ready.get(&passage) {
+            return Some(found.clone());
+        }
+        if self.pending.len() < PREVIEWS_PENDING && !self.pending.values().any(|p| *p == passage) {
+            let library = library.clone();
+            let cache = std::sync::Arc::clone(&self.text);
+            let id = jobs.submit_fn("Passage preview", move |_| {
+                let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+                cross_references::preferred_preview_cached(&library, passage, &mut cache)
+            });
+            self.pending.insert(id, passage);
+            self.reads += 1;
+        }
+        None
+    }
+
+    /// How many reads were submitted so far (tests: none once every row asked for has one).
+    pub fn reads(&self) -> usize {
+        self.reads
+    }
+
+    /// Once a frame, before the Guides draw: start again if the library changed, and past
+    /// [`PREVIEWS_KEPT`] forget the previews the last frame did not ask for (the egui query
+    /// cache keeps those in use; clearing them all would read the rows on screen again, and
+    /// again, on a page with more).
+    pub(crate) fn begin_frame(&mut self, library: &obs_engine::Library) {
+        self.refresh(library);
+        if self.ready.len() > PREVIEWS_KEPT {
+            let asked = &self.asked;
+            self.ready.retain(|p, _| asked.contains(p));
+        }
+        self.asked.clear();
+    }
+
+    /// Forget the reads that failed, so the next ask reads again (Retry, #223).
+    pub fn forget_failures(&mut self) {
+        self.ready.retain(|_, r| r.is_ok());
+    }
+
+    /// Tests and the gallery: every waiting read fails with `why`, as a worker reporting an
+    /// error would.
+    pub fn fail_pending(&mut self, why: &str) {
+        for (id, passage) in std::mem::take(&mut self.pending) {
+            if let Some(jobs) = &self.jobs {
+                jobs.cancel(id);
+            }
+            self.ready.insert(passage, Err(why.to_string()));
+        }
+    }
+
+    /// Start again when the library changed (a Resource added, removed or updated).
+    fn refresh(&mut self, library: &obs_engine::Library) {
+        let same = self.library_key.len() == library.entries().len()
+            && (self.library_key.iter().zip(library.entries())).all(|(k, e)| {
+                k.0 == e.manifest.resource_id
+                    && k.1 == e.manifest.revision
+                    && k.2 == e.manifest.content_hash
+            });
+        if same {
+            return;
+        }
+        self.library_key = (library.entries().iter())
+            .map(|e| {
+                (
+                    e.manifest.resource_id.clone(),
+                    e.manifest.revision,
+                    e.manifest.content_hash.clone(),
+                )
+            })
+            .collect();
+        if let Some(jobs) = &self.jobs {
+            for id in self.pending.keys() {
+                jobs.cancel(*id);
+            }
+        }
+        self.pending.clear();
+        self.ready.clear();
+        if let Ok(mut text) = self.text.lock() {
+            *text = BiblePreviewCache::default();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use obs_scripture::Book;
+
+    /// More previews asked for every frame than are kept (a Guide with 300 rows on screen):
+    /// each is read once, not again and again (the #391 review's B2).
+    #[test]
+    fn more_previews_than_kept_are_each_read_once() {
+        let library = obs_engine::Library::new();
+        let mut previews = PassagePreviews::default();
+        let rows: Vec<Passage> = (1..=50u16)
+            .flat_map(|c| (1..=6u16).map(move |v| Passage::verse(Verse::new(Book::Genesis, c, v))))
+            .collect();
+        assert!(rows.len() > PREVIEWS_KEPT);
+        let mut all_read = false;
+        for _ in 0..100 {
+            previews.begin_frame(&library);
+            all_read = true;
+            for p in &rows {
+                all_read &= previews.get(&library, *p, false).is_some();
+            }
+        }
+        assert!(all_read, "some rows still read");
+        assert_eq!(previews.reads(), rows.len());
+    }
+
+    /// Past [`PREVIEWS_KEPT`] kept previews, those the last frame did not ask for are dropped
+    /// (the memory bound, the #391 review's N-e); at or under it, none are.
+    #[test]
+    fn previews_not_asked_for_are_dropped_past_the_kept_count() {
+        let library = obs_engine::Library::new();
+        let mut previews = PassagePreviews::default();
+        let rows: Vec<Passage> = (1..=50u16)
+            .flat_map(|c| (1..=6u16).map(move |v| Passage::verse(Verse::new(Book::Genesis, c, v))))
+            .collect();
+        let read_all = |previews: &mut PassagePreviews, rows: &[Passage]| {
+            for _ in 0..100 {
+                previews.begin_frame(&library);
+                let mut all = true;
+                for p in rows {
+                    all &= previews.get(&library, *p, false).is_some();
+                }
+                if all {
+                    return;
+                }
+            }
+            panic!("the rows were never read");
+        };
+        // At the kept count: a frame asking for a few keeps the rest.
+        read_all(&mut previews, &rows[..PREVIEWS_KEPT]);
+        previews.begin_frame(&library);
+        previews.get(&library, rows[0], false);
+        previews.begin_frame(&library);
+        assert_eq!(previews.ready.len(), PREVIEWS_KEPT);
+        // Past it: only the few the last frame asked for stay.
+        read_all(&mut previews, &rows);
+        assert_eq!(previews.ready.len(), rows.len());
+        previews.begin_frame(&library);
+        let few = &rows[..10];
+        for p in few {
+            assert!(previews.get(&library, *p, false).is_some(), "{p:?} kept");
+        }
+        previews.begin_frame(&library);
+        assert_eq!(previews.ready.len(), few.len());
+        assert!(few.iter().all(|p| previews.ready.contains_key(p)));
+        // A dropped row asked for again is read again.
+        let reads = previews.reads();
+        assert!(previews.get(&library, rows[200], false).is_none());
+        assert_eq!(previews.reads(), reads + 1);
     }
 }

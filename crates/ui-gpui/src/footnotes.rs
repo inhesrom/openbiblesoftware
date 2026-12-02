@@ -842,8 +842,9 @@ impl Shell {
 
     /// Go to a Footnote link's first Passage (the egui Shell's `reference_navigate`): the
     /// opener's Link set follows it; else the most recent Bible goes there; else a new Tab of
-    /// a Bible opens there once its Resource is read. Ctrl or Cmd opens a new Tab.
-    fn reference_navigate(
+    /// a Bible opens there once its Resource is read. Ctrl or Cmd opens a new Tab. A Guide's
+    /// Passage links go the same way (#391).
+    pub(crate) fn reference_navigate(
         &mut self,
         opener: TabId,
         passage: Passage,

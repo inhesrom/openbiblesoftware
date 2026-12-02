@@ -311,8 +311,8 @@ fn add_to_panel(node: &mut LayoutNode, id: u64, tabs: &[u64]) -> bool {
 }
 
 /// The text the Tab header's box shows: the Tab's location in its own numbering (a Verse or
-/// a Passage), or its entry Key, as the egui Shell's `location_text`; a Word Study's chooser
-/// shows its words (simplified: the Factbook and Topic choosers come with their Tools).
+/// a Passage), or its entry Key, as the egui Shell's `location_text`; a Word Study's or Topic
+/// Guide's chooser shows its words (simplified: the Factbook's comes with its Tool, #392).
 pub fn location_text(shell: &Shell, tab: TabId) -> String {
     let Some(t) = shell.session().workspace.tab(tab) else {
         return String::new();
@@ -322,6 +322,12 @@ pub fn location_text(shell: &Shell, tab: TabId) -> String {
         && let Some(words) = shell.session().word_study.choosing(tab)
     {
         return words.to_string();
+    }
+    // The text a Topic Guide's chooser is showing (#391).
+    if t.header_box() == HeaderBox::Topic
+        && let Some(text) = shell.session().topic_guides.choosing(tab)
+    {
+        return text.to_string();
     }
     if matches!(
         t.header_box(),
@@ -1503,6 +1509,8 @@ impl TabView {
         let unpin = session.word_info.pinned;
         // A Word Study's chooser goes back to the number shown before (#390).
         let stop_choosing = crate::word_study::can_stop_choosing(session, self.tab);
+        // So does a Topic Guide's (#391).
+        let stop_choosing_topic = crate::topic_guide::can_stop_choosing_topic(session, self.tab);
         let pane = shell.read(cx).pane(self.tab).cloned();
         // Esc puts the selection toolbar away wherever in the Tab the keyboard is, as egui's
         // does (#382); the key goes on.
@@ -1539,7 +1547,20 @@ impl TabView {
                 }
             });
         }
-        find_open || unpin || stop_choosing
+        if stop_choosing_topic {
+            window.focus(&self.focus, cx);
+            let (shell, tab) = (self.shell.clone(), self.tab);
+            cx.defer(move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        s.session_mut().workspace.user_focused(tab);
+                        s.session_mut().stop_choosing_topic(tab);
+                        cx.notify();
+                    });
+                }
+            });
+        }
+        find_open || unpin || stop_choosing || stop_choosing_topic
     }
 
     pub(crate) fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
