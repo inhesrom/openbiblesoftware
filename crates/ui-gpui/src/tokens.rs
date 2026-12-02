@@ -93,6 +93,10 @@ pub mod mark {
     pub const SWATCH_INSET: f32 = 0.22;
     pub const SWATCH_UNDERLINE: f32 = 0.28;
     pub const SWATCH_LETTER: f32 = 0.7;
+    /// The caret under a difference in Text Comparison (#393): its half-width and its rise, in
+    /// ems and in half-widths.
+    pub const CARET_EMS: f32 = 0.3;
+    pub const CARET_RISE: f32 = 1.4;
 }
 
 /// Opacity factors for washes and tints.

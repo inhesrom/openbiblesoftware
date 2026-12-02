@@ -3402,6 +3402,368 @@ mod rendering {
         image
     }
 
+    /// How a Text Comparison surface (#393) is set up: what is done to the window first.
+    type ComparisonSetup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
+
+    /// The Text Comparison surfaces drawn (#393), beside the egui gallery's
+    /// `tab-text-comparison`, `text-comparison-add-a-bible`, `text-comparison-error` and
+    /// `front-page-text-comparison`; with its empty state, its Find bar, and the Tab in the Dark
+    /// and High contrast Looks: golden name, the window's size (the default when `None`), the
+    /// Look, whether its library is the front page's (KJV, WEB and TAHOT alone), what is done
+    /// first, and the clicks then made (by accessible name).
+    /// A Text Comparison surface: golden name, window size, Look, front page library, setup
+    /// and clicks.
+    type ComparisonSurface = (
+        &'static str,
+        Option<(f32, f32)>,
+        &'static str,
+        bool,
+        ComparisonSetup,
+        SearchClicks,
+    );
+
+    const COMPARISON: [ComparisonSurface; 8] = [
+        (
+            "tab-text-comparison-light-2x",
+            None,
+            "light",
+            false,
+            comparison_beside_kjv,
+            &[],
+        ),
+        (
+            "text-comparison-add-a-bible-light-2x",
+            None,
+            "light",
+            false,
+            comparison_beside_kjv,
+            &["+ Bible"],
+        ),
+        (
+            "text-comparison-error-light-2x",
+            None,
+            "light",
+            false,
+            comparison_kjv_unreadable,
+            &[],
+        ),
+        (
+            "front-page-text-comparison-light-2x",
+            Some((1000.0, 625.0)),
+            "light",
+            true,
+            comparison_alone,
+            &[],
+        ),
+        (
+            "text-comparison-empty-light-2x",
+            None,
+            "light",
+            false,
+            comparison_nowhere,
+            &[],
+        ),
+        (
+            "text-comparison-find-light-2x",
+            None,
+            "light",
+            false,
+            comparison_find,
+            &[],
+        ),
+        (
+            "tab-text-comparison-dark-2x",
+            None,
+            "dark",
+            false,
+            comparison_beside_kjv,
+            &[],
+        ),
+        (
+            "tab-text-comparison-high-contrast-2x",
+            None,
+            "high_contrast_light",
+            false,
+            comparison_beside_kjv,
+            &[],
+        ),
+    ];
+
+    /// The front page's Bibles: the KJV and the WEB of the formats' USFM excerpts and TAHOT
+    /// (the egui front page's library, its Bibles).
+    fn front_page_bibles() -> Vec<obs_model::Resource> {
+        let assets =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/assets");
+        let read = |p: &str| {
+            std::fs::read_to_string(assets.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
+        };
+        let usfm = |id: &str, title: &str, abbreviation: &str, dir: &str| {
+            let mut import = obs_formats::UsfmImport::new(obs_formats::UsfmOptions {
+                resource_id: id.into(),
+                title: title.into(),
+                abbreviation: abbreviation.into(),
+                language: "en".into(),
+                source_file: dir.into(),
+                tool_version: "test".into(),
+                ..Default::default()
+            });
+            import
+                .add_book("GEN.usfm", read(&format!("usfm/{dir}/GEN.usfm")))
+                .unwrap_or_else(|e| panic!("{dir}: {e}"));
+            let mut bible = import.finish().unwrap_or_else(|e| panic!("{e}")).0;
+            bible.manifest.license = "LicenseRef-PublicDomain".into();
+            bible
+        };
+        let mut import = obs_formats::StepbibleImport::new(obs_formats::StepbibleOptions {
+            text: obs_formats::StepbibleText::Tahot,
+            resource_id: "tahot".into(),
+            title: "Hebrew Old Testament (STEPBible TAHOT)".into(),
+            abbreviation: "TAHOT".into(),
+            source_file: "tahot-gen-deu.txt".into(),
+            tool_version: "test".into(),
+            ..Default::default()
+        });
+        import.add_file("tahot-gen-deu.txt", read("stepbible/tahot-gen-deu.txt"));
+        let mut tahot = import.finish().unwrap_or_else(|e| panic!("{e}")).0;
+        tahot.manifest.license = "CC-BY-4.0".into();
+        vec![
+            usfm(
+                "kjv-strongs",
+                "King James Version with Strong's Numbers",
+                "KJV",
+                "kjv2006",
+            ),
+            usfm("web", "World English Bible", "WEB", "web"),
+            tahot,
+        ]
+    }
+
+    /// The egui gallery's Tab surface: the default layout (the KJV at Genesis 1:1, the Library
+    /// and Word Info), and a Text Comparison at Genesis 1:1 split beside the KJV.
+    fn comparison_beside_kjv(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        default_layout(cx, handle, shell);
+        focus_kind(
+            cx,
+            shell,
+            obs_engine::TabKind::Resource("kjv-strongs".into()),
+        );
+        run_all(
+            cx,
+            shell,
+            &[(
+                "tool.text_comparison",
+                json!({ "passage": "Gen 1:1", "split": true }),
+            )],
+        );
+    }
+
+    /// The KJV's file gone after the default layout read it, and the KJV let go as on Removed:
+    /// a Text Comparison at Genesis 1:1 cannot open it (the egui pane state "Text Comparison:
+    /// error", which takes the KJV out of the Shell's `docs`).
+    fn comparison_kjv_unreadable(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        default_layout(cx, handle, shell);
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        let path = cx.update(|cx| {
+            let s = shell.read(cx);
+            s.session()
+                .library
+                .get("kjv-strongs")
+                .expect("kjv-strongs")
+                .path
+                .clone()
+        });
+        std::fs::rename(&path, path.with_extension("obr-away")).unwrap_or_else(|e| panic!("{e}"));
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                (s.session_mut().workspace)
+                    .push_effect(obs_engine::Effect::Removed("kjv-strongs".into()));
+                cx.notify();
+            })
+        });
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        run_all(
+            cx,
+            shell,
+            &[(
+                "tool.text_comparison",
+                json!({ "passage": "Gen 1:1", "split": true }),
+            )],
+        );
+    }
+
+    /// The front page's (the egui `alone`): a Text Comparison of Genesis 1:1-3 split beside
+    /// the KJV of the default layout, then alone in the window.
+    fn comparison_alone(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        default_layout(cx, handle, shell);
+        focus_kind(
+            cx,
+            shell,
+            obs_engine::TabKind::Resource("kjv-strongs".into()),
+        );
+        run_all(
+            cx,
+            shell,
+            &[(
+                "tool.text_comparison",
+                json!({ "passage": "Gen 1:1-3", "split": true }),
+            )],
+        );
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &s.session().workspace;
+                let keep = ws.focused().expect("the Text Comparison");
+                let others: Vec<u64> = ws.tabs().filter(|t| t.id != keep).map(|t| t.id.0).collect();
+                for t in others {
+                    s.run("tab.close", &json!({ "tab": t }));
+                }
+                s.session_mut().workspace.focus(keep);
+                cx.notify();
+            })
+        });
+    }
+
+    /// A Text Comparison with nowhere to compare: what to do.
+    fn comparison_nowhere(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("tool.text_comparison", json!({}))]);
+    }
+
+    /// The Tab surface with its Find bar finding "God" (the current match the first).
+    fn comparison_find(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        comparison_beside_kjv(cx, handle, shell);
+        let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        let tab = cx.update(|cx| {
+            let s = shell.read(cx);
+            s.session()
+                .workspace
+                .tabs()
+                .find(|t| t.kind == obs_engine::TabKind::Tool(obs_engine::Tool::TextComparison))
+                .map(|t| t.id)
+                .expect("the Text Comparison")
+        });
+        run_all(
+            cx,
+            shell,
+            &[("tab.find", json!({ "tab": tab.0, "text": "God" }))],
+        );
+    }
+
+    /// A Text Comparison surface (#393): the fixtures' Session (or the front page's Bibles
+    /// alone) in `look`, `window`'s size, `setup` done, the panes and rows laid out and the
+    /// Find bar's worker done, `clicks` made; one capture.
+    fn shoot_comparison(
+        window: Option<(f32, f32)>,
+        look: &str,
+        front_page: bool,
+        setup: ComparisonSetup,
+        clicks: SearchClicks,
+    ) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-compare");
+        if front_page {
+            support::only(&mut session, &lab, &front_page_bibles());
+        }
+        let (w, h) = window.unwrap_or((
+            obs_ui_gpui::tokens::WINDOW_WIDTH,
+            obs_ui_gpui::tokens::WINDOW_HEIGHT,
+        ));
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(px(w), px(h)),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        run_all(
+            &mut cx,
+            &shell,
+            &[
+                ("view.theme", json!({ "value": look })),
+                ("view.reduce_motion", json!({ "on": true })),
+            ],
+        );
+        let _ = frame(&mut cx, handle);
+        setup(&mut cx, handle, &shell);
+        let settle = |cx: &mut HeadlessAppContext| {
+            for _ in 0..400 {
+                cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+                let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                cx.run_until_parked();
+                let busy = cx.update(|cx| {
+                    let sh = shell.read(cx);
+                    sh.session().workspace.tabs().any(|t| {
+                        sh.pane(t.id)
+                            .is_some_and(|p| p.read(cx).view().has_pending())
+                            || sh.comparison(t.id).is_some_and(|p| {
+                                let p = p.read(cx);
+                                p.view().has_pending() || p.find().is_some_and(|b| b.is_finding())
+                            })
+                    })
+                });
+                if !busy {
+                    let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the Text Comparison never settled");
+        };
+        settle(&mut cx);
+        past_flash(&mut cx, handle);
+        settle(&mut cx);
+        for label in clicks {
+            cx.update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                let at = window
+                    .elements()
+                    .into_iter()
+                    .filter(|e| e.label() == Some(*label) && e.visible())
+                    .max_by(|a, b| {
+                        f32::from(a.bounds().origin.y).total_cmp(&f32::from(b.bounds().origin.y))
+                    })
+                    .unwrap_or_else(|| panic!("{label:?} is not drawn"))
+                    .bounds()
+                    .center();
+                window.pointer_move(at, cx);
+                window.pointer_down(at, cx);
+                window.pointer_up(at, cx);
+                window.frame(cx);
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        }
+        // The pointer away, so no tooltip or hover shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// The menu bar's strip at the top of `window`'s capture (2×).
     fn menu_bar_strip(window: &RgbaImage) -> RgbaImage {
         let height = (obs_ui_gpui::tokens::TITLE_BAR_HEIGHT * 2.0).ceil() as u32;
@@ -3657,6 +4019,13 @@ mod rendering {
             .chain(LOOK_TOOL_SURFACES)
         {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_tool(setup, clicks)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // Text Comparison (#393), beside the egui gallery's.
+        for (name, window, look, front_page, setup, clicks) in COMPARISON {
+            let shots: Vec<RgbaImage> = (0..3)
+                .map(|_| shoot_comparison(window, look, front_page, setup, clicks))
+                .collect();
             check_surface(name, &shots, &mut failures);
         }
         if GOLDENS && let Some(failure) = seeded_change() {

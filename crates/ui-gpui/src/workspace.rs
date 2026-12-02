@@ -45,6 +45,7 @@ use serde_json::json;
 use crate::Shell;
 use crate::components;
 use crate::components::WithTip;
+use crate::find::FindHost;
 use crate::icons::Icon;
 use crate::reading::{self, ReadingPane};
 use crate::theme::{self, Look};
@@ -621,6 +622,18 @@ pub fn tab_content(
             }
             div().into_any_element()
         }
+        // Text Comparison (#393): its chips and Verse blocks fill the Tab.
+        (TabKind::Tool(obs_engine::Tool::TextComparison), _) => {
+            if let Some(pane) = shell.comparison(tab) {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(pane.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
         // Settings and Keyboard shortcuts (#396): their page fills the Tab.
         (TabKind::Settings | TabKind::KeyboardShortcuts, _) => {
             if let Some(page) = shell.settings_page(tab) {
@@ -763,6 +776,15 @@ fn could_not_open(
                 ),
         )
         .into_any_element()
+}
+
+/// Close `pane`'s Find bar: where the keyboard goes back to.
+fn close_find_of<P: FindHost>(pane: &Entity<P>, cx: &mut App) -> FocusHandle {
+    pane.update(cx, |p, cx| {
+        p.close_find_bar();
+        cx.notify();
+    });
+    pane.read(cx).find_focus()
 }
 
 /// The error state's buttons, named as the egui app's.
@@ -1264,16 +1286,16 @@ impl TabView {
     /// The Find bar's row under the header (#175, the egui Shell's `find_row`), while the
     /// pane's bar is open: the field, the count, Previous and Next, Close, the options and
     /// Search all Resources. Enter and Shift+Enter in the field step; Esc closes the bar.
-    fn find_row(
+    fn find_row<P: FindHost>(
         &mut self,
-        pane: &Entity<ReadingPane>,
+        pane: &Entity<P>,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (focus, text, status, options) = pane
             .read(cx)
-            .find()
+            .find_bar()
             .map(|b| (b.focus, b.text.clone(), b.status(), b.options))?;
         let field = match &self.find_field {
             Some(f) => f.clone(),
@@ -1285,11 +1307,11 @@ impl TabView {
                     let _ = weak.update(cx, |p, cx| {
                         match event {
                             InputEvent::Change => {
-                                if let Some(bar) = p.find_mut() {
+                                if let Some(bar) = p.find_bar_mut() {
                                     bar.text = text;
                                 }
                             }
-                            InputEvent::PressEnter { shift, .. } => p.step_find(!shift),
+                            InputEvent::PressEnter { shift, .. } => p.step_find_bar(!shift),
                             _ => return,
                         }
                         cx.notify();
@@ -1302,7 +1324,7 @@ impl TabView {
         };
         if focus {
             pane.update(cx, |p, _| {
-                if let Some(bar) = p.find_mut() {
+                if let Some(bar) = p.find_bar_mut() {
                     bar.focus = false;
                 }
             });
@@ -1316,11 +1338,11 @@ impl TabView {
         }
         let ch = look.chrome;
         let any = matches!(status, crate::find::FindStatus::Found { total, .. } if total > 0);
-        let step = |forward: bool, pane: &Entity<ReadingPane>| {
+        let step = |forward: bool, pane: &Entity<P>| {
             let pane = pane.downgrade();
             move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
                 let _ = pane.update(cx, |p, cx| {
-                    p.step_find(forward);
+                    p.step_find_bar(forward);
                     cx.notify();
                 });
             }
@@ -1330,7 +1352,7 @@ impl TabView {
                       name: &'static str,
                       tip: &'static str,
                       on: bool,
-                      pane: &Entity<ReadingPane>| {
+                      pane: &Entity<P>| {
             let pane = pane.downgrade();
             let ch = look.chrome;
             components::button(id, label, look)
@@ -1340,7 +1362,7 @@ impl TabView {
                 .when(on, |b| b.bg(rgba(ch.selection)))
                 .on_click(move |_, _, cx| {
                     let _ = pane.update(cx, |p, cx| {
-                        if let Some(o) = p.find_mut().map(|b| &mut b.options) {
+                        if let Some(o) = p.find_bar_mut().map(|b| &mut b.options) {
                             match id {
                                 "find-case" => o.match_case = !o.match_case,
                                 "find-word" => o.whole_word = !o.whole_word,
@@ -1466,19 +1488,41 @@ impl TabView {
         )
     }
 
-    /// Close the Find bar and give the keyboard back to the pane.
+    /// Close the Find bar and give the keyboard back to the pane (or a Text Comparison's
+    /// blocks, #393).
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        if let Some(pane) = shell.read(cx).pane(self.tab).cloned() {
-            pane.update(cx, |p, cx| {
-                p.close_find();
-                cx.notify();
-            });
-            let focus = pane.read(cx).focus_handle().clone();
-            window.focus(&focus, cx);
+        let focus = if let Some(pane) = shell.read(cx).pane(self.tab).cloned() {
+            close_find_of(&pane, cx)
+        } else if let Some(pane) = shell.read(cx).comparison(self.tab).cloned() {
+            close_find_of(&pane, cx)
+        } else {
+            return;
+        };
+        window.focus(&focus, cx);
+    }
+
+    /// Whether the Tab's Find bar is open with the keyboard in its pane (or a Text
+    /// Comparison's blocks) or the Tab itself: Esc there closes it.
+    fn find_open_here(&self, window: &Window, cx: &App) -> bool {
+        let Some(shell) = self.shell.upgrade() else {
+            return false;
+        };
+        let s = shell.read(cx);
+        let open = |bar: bool, focus: FocusHandle| {
+            bar && (focus.contains_focused(window, cx) || self.focus.is_focused(window))
+        };
+        if let Some(p) = s.pane(self.tab) {
+            let p = p.read(cx);
+            return open(p.find().is_some(), p.focus_handle().clone());
         }
+        if let Some(p) = s.comparison(self.tab) {
+            let p = p.read(cx);
+            return open(p.find().is_some(), p.focus_handle().clone());
+        }
+        false
     }
 
     /// A key in the Tab: its Find shortcut (`tab.find`, Ctrl+F unless rebound) opens the Find
@@ -1522,11 +1566,7 @@ impl TabView {
                 }
             });
         }
-        let find_open = pane.as_ref().is_some_and(|p| {
-            let p = p.read(cx);
-            p.find().is_some()
-                && (p.focus_handle().contains_focused(window, cx) || self.focus.is_focused(window))
-        });
+        let find_open = self.find_open_here(window, cx);
         if find_open {
             self.close_find(window, cx);
         }
@@ -1972,10 +2012,13 @@ impl TabView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tab = self.tab;
-        // A Tab with a reading pane offers Find, with its key (the egui Tab menu's, #381).
+        // A Tab with a reading pane or a Text Comparison (#393) offers Find, with its key (the
+        // egui Tab menu's, #381).
         let find_key = self.shell.upgrade().and_then(|shell| {
             let shell = shell.read(cx);
-            shell.pane(tab)?;
+            if shell.pane(tab).is_none() && shell.comparison(tab).is_none() {
+                return None;
+            }
             Some(shell.session().shortcut("tab.find").map(key_label))
         });
         // A Guide Tab's sections and Reset arrangement (#390, the egui `guide_menu`).
@@ -2186,7 +2229,13 @@ impl Render for TabView {
         }
         let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
-        let find_row = pane.and_then(|p| self.find_row(&p, &look, window, cx));
+        let comparison = shell.read(cx).comparison(self.tab).cloned();
+        let find_row = match (pane, comparison) {
+            (Some(p), _) => self.find_row(&p, &look, window, cx),
+            // A Text Comparison's Find bar (#393).
+            (None, Some(c)) => self.find_row(&c, &look, window, cx),
+            (None, None) => None,
+        };
         // Word Info and the Word Study draw with the Session at hand (#390).
         let tab = self.tab;
         let content = shell
@@ -2757,6 +2806,9 @@ impl Shell {
                         }
                     }
                     Effect::Replaced(id) => {
+                        // Let go of it first: its Tabs and every Text Comparison read it again
+                        // (#393).
+                        self.comparison_resource_changed(&id, true);
                         let tabs: Vec<TabId> = self
                             .session
                             .workspace
@@ -2775,7 +2827,10 @@ impl Shell {
                         self.resource_replaced(&id, cx);
                     }
                     // Its Marks go with it, as egui forgets them (#382 on #389).
-                    Effect::Removed(id) => self.marks.forget(&id),
+                    Effect::Removed(id) => {
+                        self.marks.forget(&id);
+                        self.comparison_resource_changed(&id, false);
+                    }
                     Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
                     }
@@ -2813,12 +2868,15 @@ impl Shell {
                     // Help → About (#389).
                     Effect::Show { title, body } => self.library.window = Some((title, body)),
                     // Find in Resource (#175, #381): the pane's Find bar opens or steps.
+                    // A Text Comparison's too (#393).
                     Effect::Find { tab, text } => {
                         if let Some(pane) = self.pane(tab).cloned() {
                             pane.update(cx, |p, cx| {
                                 p.open_find(text);
                                 cx.notify();
                             });
+                        } else {
+                            self.comparison_open_find(tab, text, cx);
                         }
                     }
                     Effect::FindStep { tab, forward } => {
@@ -2827,6 +2885,8 @@ impl Shell {
                                 p.step_find(forward);
                                 cx.notify();
                             });
+                        } else {
+                            self.comparison_step_find(tab, forward, cx);
                         }
                     }
                     Effect::CopyText(text) => {
@@ -2910,7 +2970,8 @@ impl Shell {
         insert_view(&dock, &mut self.map, tab, view, placement, window, cx);
     }
 
-    /// Read a Resource Tab's Resource into its pane (the egui Shell's `load`): the Tab learns
+    /// Read a Resource Tab's Resource into its pane (the egui Shell's `load`; read once, for
+    /// every Tab and Text Comparison, [`Shell::resource_doc`]): the Tab learns
     /// the Resource's numbering and Keys, and the pane starts at the Tab's location (else where
     /// its Link set is, else where another Bible is, else at its first Verse). A Lexicon or
     /// Dictionary starts at the Tab's Key (else its Link set's, else its first entry). The pane
@@ -2920,8 +2981,8 @@ impl Shell {
         else {
             return;
         };
-        let (doc, settings) = match reading::open_doc(&self.session, &id) {
-            Ok(opened) => opened,
+        let (doc, settings) = match self.resource_doc(&id) {
+            Ok(doc) => (doc, self.session.text_settings_of(&id)),
             Err(error) => {
                 self.panes.insert(
                     tab,
@@ -3083,6 +3144,8 @@ impl Shell {
     pub(crate) fn sync_panes(&mut self, look: &Look, cx: &mut Context<Self>) {
         // The Marks, Visual filters and interlinear lines each pane draws (#382).
         self.sync_reading_extras(cx);
+        // What the user did in the Text Comparisons: their Link sets follow too (#393).
+        self.comparison_reports(cx);
         let palette = reading::palette_for(&self.session, look);
         let reduce = cx.reduce_motion();
         let mut reports = Vec::new();
@@ -3354,6 +3417,7 @@ impl Shell {
         // at its Tab's location, as the egui Shell's `rebuild` does.
         self.panes.clear();
         self.parked.clear();
+        self.comparisons_rebuilt();
         let ids: Vec<TabId> = self.session.workspace.tabs().map(|t| t.id).collect();
         for t in ids {
             self.load_pane(t, cx);

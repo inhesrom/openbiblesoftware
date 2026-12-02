@@ -5,8 +5,8 @@
 //! width exactly like the selection does.
 //!
 //! The egui app's `find.rs` without egui: the bar's state, the worker and stepping are the same;
-//! the pane asks for frames while the worker runs instead of being repainted by it. Text
-//! Comparison rows come with the Text Comparison Tool (#391).
+//! the pane asks for frames while the worker runs instead of being repainted by it. A Text
+//! Comparison's bar finds in its rows (#393): each match is its Verse block, row and bytes.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -22,10 +22,13 @@ pub const FIND_HINT: &str = "Find in this Resource";
 /// A selection longer than this (or over several lines) is not put in the Find bar.
 pub const SELECTION_LIMIT: usize = 100;
 
-/// One match: `unit` is an index into the document's units, `range` bytes of its text.
+/// One match: in a Resource Tab, `unit` is an index into the document's units and `row` is
+/// 0; in a Text Comparison, `unit` is the Verse block and `row` its Bible's row (#393).
+/// `range` is bytes of that text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindMatch {
     pub unit: usize,
+    pub row: usize,
     pub range: Range<usize>,
 }
 
@@ -45,21 +48,46 @@ impl FindMatch {
     }
 }
 
-/// Every match in `doc`, in order; stops early (with what it has) once `cancel` is set.
-fn find_in(doc: &ReadingDoc, finder: &Finder, cancel: &AtomicBool) -> Vec<FindMatch> {
-    let mut out = Vec::new();
-    for (unit, u) in doc.units.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            break;
+/// The texts a Find bar searches (the egui `FindSource`).
+enum FindSource {
+    /// A Resource's text units.
+    Doc(Arc<ReadingDoc>),
+    /// A Text Comparison's rows: (Verse block, row, text).
+    Rows(Vec<(usize, usize, String)>),
+}
+
+impl FindSource {
+    /// Every match, in order; stops early (with what it has) once `cancel` is set.
+    fn find(&self, finder: &Finder, cancel: &AtomicBool) -> Vec<FindMatch> {
+        let mut out = Vec::new();
+        match self {
+            FindSource::Doc(doc) => {
+                for (unit, u) in doc.units.iter().enumerate() {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    out.extend(finder.find(&u.text).into_iter().map(|range| FindMatch {
+                        unit,
+                        row: 0,
+                        range,
+                    }));
+                }
+            }
+            FindSource::Rows(rows) => {
+                for (unit, row, text) in rows {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    out.extend(finder.find(text).into_iter().map(|range| FindMatch {
+                        unit: *unit,
+                        row: *row,
+                        range,
+                    }));
+                }
+            }
         }
-        out.extend(
-            finder
-                .find(&u.text)
-                .into_iter()
-                .map(|range| FindMatch { unit, range }),
-        );
+        out
     }
-    out
 }
 
 /// Finding in progress, on its own thread.
@@ -124,8 +152,9 @@ pub struct FindBar {
     /// (an `Arc`'s address can be reused once the old one is freed).
     generation: u64,
     pub current: Option<usize>,
-    /// What `matches` (or the job) are for: the text, the options and the document.
-    searched: Option<(String, FindOptions, usize)>,
+    /// What `matches` (or the job) are for: the text, the options and the source's key (the
+    /// document's address, or a Text Comparison's generation of Verse blocks).
+    searched: Option<(String, FindOptions, u64)>,
     job: Option<FindJob>,
     /// Put the keyboard in the field (and select its text) when the Tab next draws.
     pub focus: bool,
@@ -159,19 +188,24 @@ impl FindBar {
 
     /// The indexes of the matches of `unit` that reach into its bytes `bytes`.
     pub fn within(&self, unit: usize, bytes: Range<usize>) -> Range<usize> {
+        self.within_row(unit, 0, bytes)
+    }
+
+    /// The indexes of the matches of `unit` and `row` that reach into its bytes `bytes` (a
+    /// Text Comparison's Verse block and row, #393).
+    pub fn within_row(&self, unit: usize, row: usize, bytes: Range<usize>) -> Range<usize> {
         let from = self
             .matches
-            .partition_point(|m| (m.unit, m.range.end) <= (unit, bytes.start));
+            .partition_point(|m| (m.unit, m.row, m.range.end) <= (unit, row, bytes.start));
         let to = self
             .matches
-            .partition_point(|m| (m.unit, m.range.start) < (unit, bytes.end));
+            .partition_point(|m| (m.unit, m.row, m.range.start) < (unit, row, bytes.end));
         from..to.max(from)
     }
 
-    /// Find again if what is typed, the options or the document changed since the last search,
-    /// on a new thread.
-    fn refresh(&mut self, doc: &Arc<ReadingDoc>) {
-        let key = Arc::as_ptr(doc) as usize;
+    /// Find again if what is typed, the options or the source (`key`) changed since the last
+    /// search, on a new thread.
+    fn refresh(&mut self, key: u64, source: impl FnOnce() -> FindSource) {
         let wanted = (self.text.clone(), self.options, key);
         if self.searched.as_ref() == Some(&wanted) {
             return;
@@ -183,7 +217,7 @@ impl FindBar {
         let Some(finder) = Finder::new(&self.text, self.options) else {
             return;
         };
-        let doc = Arc::clone(doc);
+        let source = source();
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
         let flag = Arc::clone(&cancel);
@@ -191,7 +225,7 @@ impl FindBar {
         let _ = std::thread::Builder::new()
             .name("obs-find".into())
             .spawn(move || {
-                let found = find_in(&doc, &finder, &flag);
+                let found = source.find(&finder, &flag);
                 if !flag.load(Ordering::Relaxed) {
                     let _ = tx.send(found);
                 }
@@ -220,7 +254,7 @@ impl FindBar {
 
     /// The match `forward` (or back) from the current one, wrapping around; with none
     /// current, the first at or after `from` (or the last before it).
-    fn stepped(&self, forward: bool, from: (usize, usize)) -> Option<usize> {
+    fn stepped(&self, forward: bool, from: (usize, usize, usize)) -> Option<usize> {
         let n = self.matches.len();
         if n == 0 {
             return None;
@@ -235,11 +269,11 @@ impl FindBar {
         })
     }
 
-    /// The first match at or after `(unit, byte)`, wrapping to the first of all.
-    fn first_from(&self, (unit, byte): (usize, usize)) -> usize {
+    /// The first match at or after `(unit, row, byte)`, wrapping to the first of all.
+    fn first_from(&self, (unit, row, byte): (usize, usize, usize)) -> usize {
         let i = self
             .matches
-            .partition_point(|m| (m.unit, m.range.start) < (unit, byte));
+            .partition_point(|m| (m.unit, m.row, m.range.start) < (unit, row, byte));
         if i < self.matches.len() { i } else { 0 }
     }
 
@@ -269,10 +303,10 @@ impl FindBar {
     /// [`Self::update`]'s work. True when the view moved.
     fn find_and_step(&mut self, view: &mut ReadingView, viewport: f32) -> bool {
         let doc = Arc::clone(&view.doc);
-        self.refresh(&doc);
+        self.refresh(Arc::as_ptr(&doc) as usize as u64, || FindSource::Doc(doc));
         let mut top = || {
             let at = view.text_anchor();
-            at.map_or((0, 0), |a| (a.unit, a.byte))
+            at.map_or((0, 0, 0), |a| (a.unit, 0, a.byte))
         };
         let arrived = self.poll();
         let show = if arrived && !self.matches.is_empty() {
@@ -294,6 +328,74 @@ impl FindBar {
             .text_top(m.unit, m.range.start, viewport)
             .is_some_and(|y| y >= 0.0 && y + 2.0 * size <= viewport);
         !shown && view.jump_to_text(m.unit, m.range.start)
+    }
+}
+
+impl FindBar {
+    /// [`Self::update`] for a Text Comparison (#393, the egui `update_comparison`): its rows
+    /// are found again only when its Verse blocks (`generation`) are made again; the current
+    /// match is shown by [`crate::comparison::ComparisonView::reveal_match`].
+    pub fn update_comparison(
+        &mut self,
+        view: &mut crate::comparison::ComparisonView,
+    ) -> FindUpdate {
+        let before = self.shown();
+        self.refresh(view.generation(), || FindSource::Rows(view.find_rows()));
+        let top = (view.top_block(), 0, 0);
+        let arrived = self.poll();
+        let show = if arrived && !self.matches.is_empty() {
+            Some(self.first_from(top))
+        } else if let Some(forward) = self.step.take() {
+            self.stepped(forward, top)
+        } else {
+            None
+        };
+        let scrolled = match show {
+            Some(i) => {
+                self.current = Some(i);
+                self.matches
+                    .get(i)
+                    .is_some_and(|m| view.reveal_match(m.unit))
+            }
+            None => false,
+        };
+        FindUpdate {
+            changed: self.shown() != before,
+            scrolled,
+        }
+    }
+}
+
+/// What a Tab's Find bar row works on (the Tab view's `find_row`): a reading pane's bar, or a
+/// Text Comparison's (#393).
+pub trait FindHost: 'static {
+    fn find_bar(&self) -> Option<&FindBar>;
+    fn find_bar_mut(&mut self) -> Option<&mut FindBar>;
+    fn step_find_bar(&mut self, forward: bool);
+    fn close_find_bar(&mut self);
+    /// Where the keyboard goes back to when the bar closes.
+    fn find_focus(&self) -> gpui_kit::FocusHandle;
+}
+
+impl FindHost for crate::reading::ReadingPane {
+    fn find_bar(&self) -> Option<&FindBar> {
+        self.find()
+    }
+
+    fn find_bar_mut(&mut self) -> Option<&mut FindBar> {
+        self.find_mut()
+    }
+
+    fn step_find_bar(&mut self, forward: bool) {
+        self.step_find(forward);
+    }
+
+    fn close_find_bar(&mut self) {
+        self.close_find();
+    }
+
+    fn find_focus(&self) -> gpui_kit::FocusHandle {
+        self.focus_handle().clone()
     }
 }
 
@@ -319,7 +421,11 @@ mod tests {
     /// `refresh` frees the old matches, `poll` allocates the new ones).
     #[test]
     fn replaced_matches_are_new_even_at_a_reused_address() {
-        let m = |unit| FindMatch { unit, range: 0..1 };
+        let m = |unit| FindMatch {
+            unit,
+            row: 0,
+            range: 0..1,
+        };
         let mut bar = FindBar::default();
         bar.set_matches(vec![m(0)]);
         bar.current = Some(0);
@@ -327,5 +433,18 @@ mod tests {
         bar.set_matches(Vec::new());
         bar.set_matches(vec![m(0), m(1)]);
         assert_ne!(bar.shown(), before);
+    }
+
+    /// The egui `a_superseded_comparison_search_stops_at_the_next_row`: Text Comparison rows
+    /// (#393) are found row by row, and a cancelled search stops at the next row.
+    #[test]
+    fn a_superseded_comparison_search_stops_at_the_next_row() {
+        let finder = Finder::new("love", FindOptions::default()).unwrap();
+        let rows = FindSource::Rows(vec![
+            (0, 0, "God so loved the world".into()),
+            (0, 1, "love is patient".into()),
+        ]);
+        assert_eq!(rows.find(&finder, &AtomicBool::new(false)).len(), 2);
+        assert!(rows.find(&finder, &AtomicBool::new(true)).is_empty());
     }
 }

@@ -1475,7 +1475,7 @@ impl Shell {
             | Action::TogglePreview(_)
             | Action::SearchTopic(..)
             | Action::StopChoosingTopic) => self.topic_act(tab, action),
-            action => self.word_study_act(tab, action, cx),
+            action => self.word_study_act(tab, action),
         }
         cx.notify();
     }

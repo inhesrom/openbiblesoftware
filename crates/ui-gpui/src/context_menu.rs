@@ -734,6 +734,40 @@ impl Shell {
         cx.notify();
     }
 
+    /// Open Text Comparison `tab`'s menu on a Verse block (the egui `comparison_menu`, #393):
+    /// its Standard Verse, with Copy with reference copying the row right-clicked as shown, in
+    /// that Bible's own numbering.
+    pub(crate) fn open_comparison_menu(
+        &mut self,
+        tab: TabId,
+        req: crate::comparison::ComparisonMenuRequest,
+        return_focus: FocusHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let verse = VerseTarget {
+            label: format_passage(Passage::verse(req.verse), &Standard, RefStyle::Short),
+            standard: Some(req.verse),
+            native: None,
+            copy: req.copy,
+        };
+        let targets = MenuTargets::new(None, None, Some(verse), None, None);
+        self.context_menu = Some(ContextMenu {
+            tab,
+            target_focus: targets
+                .targets()
+                .iter()
+                .map(|_| cx.focus_handle())
+                .collect(),
+            keyed: None,
+            targets,
+            at: req.at,
+            focus: cx.focus_handle(),
+            focused: false,
+            return_focus,
+        });
+        cx.notify();
+    }
+
     /// Copy verses with formatting (#154): the Verses the selection reaches, from this Bible,
     /// laid out by the Copy verses options in use, as plain text.
     fn copy_verses_with_formatting(&mut self, tab: TabId, m: &MenuTargets, cx: &mut Context<Self>) {
