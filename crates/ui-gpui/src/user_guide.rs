@@ -824,7 +824,8 @@ fn measured_width(cell: &Cell<f32>, bounds: Bounds<Pixels>, window: &mut Window)
     }
 }
 
-/// A link-like button in lapis.
+/// A link-like button in lapis, underlined at rest in High contrast (egui's
+/// `components::link`, as Settings' Reset links, #396).
 fn link_button(id: impl Into<ElementId>, label: &str, look: &Look) -> Button {
     let ch = look.chrome;
     let label: SharedString = label.to_string().into();
@@ -840,5 +841,10 @@ fn link_button(id: impl Into<ElementId>, label: &str, look: &Look) -> Button {
         .border_color(gpui_kit::transparent_black())
         .hover(move |s| s.bg(rgba(ch.hover)))
         .focus_visible(move |s| s.border_color(ring))
-        .child(div().child(label.clone()).test_text(label))
+        .child(
+            div()
+                .when(ch.high_contrast, |d| d.underline())
+                .child(label.clone())
+                .test_text(label),
+        )
 }
