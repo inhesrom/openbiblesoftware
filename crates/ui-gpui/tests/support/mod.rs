@@ -190,6 +190,55 @@ pub fn add_resource(session: &mut Session, lab: &Lab, r: &obs_model::Resource) {
     session.library.add_file(&path).unwrap();
 }
 
+/// Bibles with Matthew 3:13-14, so a Text Comparison has text in each (the egui narrow
+/// Panels' `matthew_bibles`; #393's narrow-Panel test and scene).
+pub fn matthew_bibles() -> Vec<obs_model::Resource> {
+    use obs_engine::testing::bibles::bible;
+    let matthew = |n: u16, s: &'static str| (Verse::new(Book::Matthew, 3, n), s);
+    vec![
+        bible(
+            "asv",
+            "ASV",
+            &[
+                matthew(
+                    13,
+                    "Then cometh Jesus from Galilee to the Jordan unto John, to be baptized of \
+                     him.",
+                ),
+                matthew(
+                    14,
+                    "But John would have hindered him, saying, I have need to be baptized of \
+                     thee, and comest thou to me?",
+                ),
+            ],
+            None,
+            &[],
+        ),
+        bible(
+            "web",
+            "WEB",
+            &[matthew(
+                13,
+                "Then Jesus came from Galilee to the Jordan to John, to be baptized by him.",
+            )],
+            None,
+            &[],
+        ),
+        bible(
+            "tagnt-matthew",
+            "TAGNT",
+            &[matthew(
+                13,
+                "Τότε παραγίνεται ὁ Ἰησοῦς ἀπὸ τῆς Γαλιλαίας ἐπὶ τὸν Ἰορδάνην πρὸς τὸν \
+                 Ἰωάννην τοῦ βαπτισθῆναι ὑπ’ αὐτοῦ.",
+            )],
+            None,
+            &[],
+        ),
+        obs_engine::testing::bibles::tahot(),
+    ]
+}
+
 /// Genesis 1:1-5 in Hebrew with points and cantillation, as TAHOT prints it: one right-to-left
 /// paragraph, so its lines wrap right to left (#380).
 pub fn hebrew_genesis_1() -> obs_model::Resource {

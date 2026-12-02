@@ -1518,7 +1518,8 @@ fn topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link
 /// Ports `guide_tests.rs::parallel_passages_list_the_baptism_and_a_click_compares_it` (#212):
 /// a Passage Guide at Mark 1:9-11 lists Matthew 3:13-17 and Luke 3:21-22 (with John 1:29-34),
 /// each with its heading; clicking Matthew opens Text Comparison on Matthew 3:13-17, and the
-/// Guide and the Bible it follows stay at Mark. (Text Comparison's own page is #393's.)
+/// Guide and the Bible it follows stay at Mark, and the Text Comparison's page shows Matthew
+/// 3:13 under its range chip.
 #[gpui_kit::test]
 fn parallel_passages_list_the_baptism_and_a_click_compares_it(cx: &mut TestAppContext) {
     use obs_engine::testing::{bsb_parallels, bsb_parallels_bible};
@@ -1583,6 +1584,57 @@ fn parallel_passages_list_the_baptism_and_a_click_compares_it(cx: &mut TestAppCo
     });
     assert_eq!(shown_passage, Some(mark));
     assert_eq!(verse_of(cx, &o, bible), Some(Verse::new(Book::Mark, 1, 9)));
+    // The Text Comparison shows Matthew's Verses, its range chip naming the parallel.
+    until(cx, &o, "Matthew 3:13 compared", |s| {
+        let shows = |text: &str| s.iter().any(|s| s.text == text && s.in_tab(compare));
+        shows("Matt 3:13-17") && shows("Matthew 3:13")
+    });
+    close(cx, o);
+}
+
+/// A Parallel passage pressed from the keyboard takes the keyboard to the Text Comparison it
+/// opens (the keyboard-follow difference), whose page shows the parallel (#393).
+#[gpui_kit::test]
+fn a_parallel_passage_pressed_from_the_keyboard_takes_it_to_its_text_comparison(
+    cx: &mut TestAppContext,
+) {
+    use obs_engine::testing::{bsb_parallels, bsb_parallels_bible};
+    let o = setup_with(
+        cx,
+        "pg-parallels-keyboard",
+        &[bsb_parallels_bible(), bsb_parallels()],
+        JobMode::Inline,
+    );
+    bible_in_layout(cx, &o, "bsb", "Mk 1:9");
+    let guide = open_guide(cx, &o);
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": guide.0, "text": "Mk 1:9-11" }),
+    );
+    until(cx, &o, "the parallel passages", |s| {
+        find(s, "Matt 3:13-17").is_some()
+    });
+    settle(cx, &o);
+    tab_to(cx, &o, "Matt 3:13-17");
+    press(cx, &o, "enter");
+    settle(cx, &o);
+    let compare = focused(cx, &o).unwrap();
+    assert_eq!(
+        kind_of(cx, &o, compare),
+        Some(TabKind::Tool(obs_engine::Tool::TextComparison))
+    );
+    let keyboard = cx
+        .update_window(o.handle, |_, window, cx| {
+            o.shell.read(cx).keyboard_tab(window, cx)
+        })
+        .unwrap();
+    assert_eq!(keyboard, Some(compare), "the keyboard stayed in the Guide");
+    until(cx, &o, "Matthew 3:13 compared", |s| {
+        s.iter()
+            .any(|s| s.text == "Matthew 3:13" && s.in_tab(compare))
+    });
     close(cx, o);
 }
 

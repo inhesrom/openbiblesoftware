@@ -1692,86 +1692,96 @@ fn comparison_copy_cites_the_rows_own_numbering(cx: &mut TestAppContext) {
 // A narrow Panel (narrow_panels_tests.rs), the error and empty states
 // (pane_states_tests.rs) and the accessibility audit (a11y_audit_tests.rs).
 
-/// Bibles with Matthew 3:13-14, so a Text Comparison has text in each (the egui
-/// `matthew_bibles`).
-fn matthew_bibles() -> Vec<obs_model::Resource> {
-    let matthew = |n: u16, s: &'static str| (Verse::new(Book::Matthew, 3, n), s);
-    vec![
-        bible(
-            "asv",
-            "ASV",
-            &[
-                matthew(
-                    13,
-                    "Then cometh Jesus from Galilee to the Jordan unto John, to be baptized of \
-                     him.",
-                ),
-                matthew(
-                    14,
-                    "But John would have hindered him, saying, I have need to be baptized of \
-                     thee, and comest thou to me?",
-                ),
-            ],
-            None,
-            &[],
-        ),
-        bible(
-            "web",
-            "WEB",
-            &[matthew(
-                13,
-                "Then Jesus came from Galilee to the Jordan to John, to be baptized by him.",
-            )],
-            None,
-            &[],
-        ),
-        bible(
-            "tagnt-matthew",
-            "TAGNT",
-            &[matthew(
-                13,
-                "Τότε παραγίνεται ὁ Ἰησοῦς ἀπὸ τῆς Γαλιλαίας ἐπὶ τὸν Ἰορδάνην πρὸς τὸν \
-                 Ἰωάννην τοῦ βαπτισθῆναι ὑπ’ αὐτοῦ.",
-            )],
-            None,
-            &[],
-        ),
-        obs_engine::testing::bibles::tahot(),
-    ]
-}
-
 /// GUIDES-15: the Bible chips wrap whole onto the next row, and each Bible's text wraps at the
-/// Panel's width. The Text Comparison is opened in a narrow Panel as the Passage Guide's
-/// Parallel passage link opens it (`compare.parallel`).
+/// Panel's width. As egui's `comparison_from_parallels`: the KJV's John, the Bibles with
+/// Matthew 3:13-14 and the BSB's Parallel passages; a Passage Guide at Mark 1:9-11 (its
+/// Commentaries and Cross-references folded away), then a click on "Matt 3:13-17" under
+/// Parallel passages, which opens the Text Comparison in a narrow Panel beside the Guide. As
+/// egui's `check`: in a side Panel, nothing drawn past its edge, no text cut short.
 #[gpui_kit::test]
 fn a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text(cx: &mut TestAppContext) {
-    let t = launch_with(cx, "narrow", &matthew_bibles());
-    let cmp = run_ok(
+    let mut resources = vec![obs_engine::testing::kjv_john()];
+    resources.extend(support::matthew_bibles());
+    resources.push(obs_engine::testing::bsb_parallels());
+    let t = launch_with(cx, "narrow", &resources);
+    let guide = run_ok(
         cx,
         &t,
-        "compare.parallel",
-        json!({ "passage": "Matt 3:13-17" }),
+        "guide.passage_guide",
+        json!({ "passage": "Mark 1:9-11" }),
     )["tab"]
         .as_u64()
         .map(TabId)
         .unwrap();
+    for section in ["commentaries", "cross_references"] {
+        run_ok(
+            cx,
+            &t,
+            "guide.collapse_section",
+            json!({ "guide": "passage_guide", "section": section, "collapsed": true }),
+        );
+    }
+    for _ in 0..600 {
+        if shows(cx, &t, "Matt 3:13-17") {
+            break;
+        }
+        settle_all(cx, &t);
+    }
+    let link = text_at(cx, &t, "Matt 3:13-17");
+    click_at(cx, &t, link);
     settle_all(cx, &t);
-    // A narrow Panel: the window narrowed until the Text Comparison's is.
-    gpui_kit::VisualTestContext::from_window(t.handle, cx)
-        .simulate_resize(gpui_kit::size(px(700.0), px(700.0)));
-    settle_all(cx, &t);
+    let cmp = tab_of(cx, &t, &TabKind::Tool(Tool::TextComparison)).expect("a Text Comparison");
+    assert_eq!(
+        focused_kind(cx, &t),
+        Some(TabKind::Tool(Tool::TextComparison))
+    );
     assert!(texts_in(cx, &t, cmp).iter().any(|s| s == "Matthew 3:13"));
     let panel = with_pane(cx, &t, cmp, |p| p.bounds());
-    let right = panel.origin.x + panel.size.width;
-    for chip in ["ASV", "WEB", "TAHOT"] {
+    let (left, right) = (panel.origin.x, panel.origin.x + panel.size.width);
+    // In a side Panel: the window's rightmost, narrow, the Guide's page to its left.
+    let window = px(obs_ui_gpui::tokens::WINDOW_WIDTH);
+    assert!(
+        right > window * 0.9,
+        "{panel:?} is not at the window's right"
+    );
+    assert!(panel.size.width < window * 0.5, "{panel:?} is not narrow");
+    let header = cx
+        .update_window(t.handle, |_, window, _| {
+            let guide_view = gpui_kit::ElementId::NamedInteger("tab-view".into(), guide.0);
+            texts(window)
+                .into_iter()
+                .find(|s| {
+                    s.visible() && s.text() == "Mark 1:9-11" && s.path().contains(&guide_view)
+                })
+                .map(|s| s.bounds())
+        })
+        .unwrap()
+        .expect("the Guide's heading");
+    assert!(
+        header.origin.x + header.size.width <= left,
+        "the Guide {header:?} is not beside {panel:?}"
+    );
+    // The chips keep to the Panel, and wrap: the range chip goes under the first Bible's.
+    for chip in ["KJV", "ASV", "WEB", "TAGNT", "TAHOT", "Matt 3:13-17"] {
         let r = text_spot(cx, &t, cmp, chip);
-        assert!(r.origin.x + r.size.width <= right, "{chip} {r:?} {panel:?}");
+        assert!(
+            r.origin.x >= left && r.origin.x + r.size.width <= right,
+            "{chip} {r:?} {panel:?}"
+        );
     }
-    for (_, b) in drawn_in(cx, &t, cmp) {
+    let first = text_spot(cx, &t, cmp, "KJV");
+    let range = text_spot(cx, &t, cmp, "Matt 3:13-17");
+    assert!(
+        range.origin.y >= first.origin.y + first.size.height,
+        "the chips are on one line: {first:?} {range:?}"
+    );
+    // Nothing drawn past the Panel's edge, and no text cut short.
+    for (text, b) in drawn_in(cx, &t, cmp) {
         assert!(
             b.origin.x + b.size.width <= right + px(1.0),
-            "{b:?} past {panel:?}"
+            "{text:?} {b:?} past {panel:?}"
         );
+        assert!(!text.contains('…'), "{text:?} is cut short");
     }
     let snippets = obs_ui_gpui::reading::observed::snippet_bounds();
     assert!(!snippets.is_empty());

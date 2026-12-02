@@ -1376,6 +1376,27 @@ fn label(text_: impl Into<SharedString>, size_: f32, color: Hsla, look: &Look) -
         .into_any_element()
 }
 
+/// A [`label`] in the text column, wrapped at its `width`: an Absent verse's or a merged
+/// Verse's note, so a narrow Panel does not cut it off (egui paints it on one line, its
+/// narrow Panel wider than GPUI's split).
+fn wrapped_label(
+    text_: impl Into<SharedString>,
+    color: Hsla,
+    look: &Look,
+    width: f32,
+) -> AnyElement {
+    let t: SharedString = text_.into();
+    #[cfg(feature = "test-support")]
+    observed::record_label(t.to_string(), color);
+    div()
+        .w(px(width))
+        .text_size(px(look.pt(text::LABEL)))
+        .text_color(color)
+        .child(t.clone())
+        .test_text(t)
+        .into_any_element()
+}
+
 impl Element for BlocksElement {
     type RequestLayoutState = ();
     type PrepaintState = BlocksPrepaint;
@@ -1703,29 +1724,36 @@ impl Element for BlocksElement {
                                     "{}:{} is shown at {}:{}",
                                     native.chapter, native.verse, into.chapter, into.verse
                                 );
-                                let (el, _) = place(
-                                    label(
+                                let (el, s) = place(
+                                    wrapped_label(
                                         merged.clone(),
-                                        text::LABEL,
                                         hsla(palette.verse_number),
                                         &look,
+                                        text_width,
                                     ),
                                     at(text_left, row_y + space::XS),
-                                    None,
+                                    Some(text_width),
                                     window,
                                     cx,
                                 );
+                                row_height = row_height.max(f32::from(s.height));
                                 body = Some(el);
                                 value = merged;
                             }
                             Cell::Absent => {
-                                let (el, _) = place(
-                                    label(ABSENT, text::LABEL, hsla(palette.verse_number), &look),
+                                let (el, s) = place(
+                                    wrapped_label(
+                                        ABSENT,
+                                        hsla(palette.verse_number),
+                                        &look,
+                                        text_width,
+                                    ),
                                     at(text_left, row_y + space::XS),
-                                    None,
+                                    Some(text_width),
                                     window,
                                     cx,
                                 );
+                                row_height = row_height.max(f32::from(s.height));
                                 body = Some(el);
                                 value = ABSENT.to_string();
                             }

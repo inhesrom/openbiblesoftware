@@ -1366,8 +1366,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     drops its focus (`surrender_focus`), where GPUI's keyboard goes to the new Tab's tab. It
     covers:
     - every Guide control (`Shell::page_click`): a word's or Key word's Word Study, a
-      Commentary row, a Passage link that focuses a Bible Tab, a Parallel passage, a
-      Dictionary article, a Factbook link, the Topic Guide's Search;
+      Commentary row, a Passage link that focuses a Bible Tab, a Parallel passage (to its Text
+      Comparison's tab, #393), a Dictionary article, a Factbook link, the Topic Guide's Search;
     - every `missing.rs` offer (`missing::run_later`: Get Resources, Add the Starter library…,
       Import a file…), wherever it shows: the Passage, Exegetical and Topic Guides' empty
       sections and chooser, the Word Study's empty sections and chooser (#390) and the
@@ -1390,8 +1390,6 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
 - **Not yet:**
   - the Factbook's page (#392): People & places' and Word Info's Factbook links open its Tab, which
     keeps the placeholder;
-  - Text Comparison's page (#393): a Parallel passage opens its Tab, which keeps the
-    placeholder;
   - the Topical Bible entries are all laid out when Show all shows a long topic (egui keeps an
     unseen subtopic row's height instead, #183).
 - **Tests** (`tests/guides.rs`, by the egui names):
@@ -1405,7 +1403,9 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `the_exegetical_guide_at_english_ps_3_1_shows_tahots_ps_3_2`,
     `a_chapter_or_range_command_shows_its_later_verses`,
     `topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link_set`,
-    `the_reference_box_shows_a_guides_whole_range_and_enter_keeps_it`; from
+    `the_reference_box_shows_a_guides_whole_range_and_enter_keeps_it`,
+    `parallel_passages_list_the_baptism_and_a_click_compares_it` (with the Text Comparison's
+    page, #393); from
     `missing_resource_tests.rs`: `every_passage_guide_section_empty_state_has_a_working_action`,
     `untagged_bibles_still_offer_the_starter_library_for_key_words_and_forms`,
     `a_strongs_only_greek_bible_still_offers_the_starter_library_for_forms`,
@@ -1417,8 +1417,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     (its Library half is in `tests/library.rs`).
   - **Partial:** `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (Abram's link
     opens the Factbook Tab at Abraham; the Factbook page and the John chooser are #392's);
-    `parallel_passages_list_the_baptism_and_a_click_compares_it` (the click opens Text
-    Comparison on the Passage; its page is #393's); `every_tab_kind_names_its_interactive_nodes`
+    `every_tab_kind_names_its_interactive_nodes`
     (the three Guides, with resources and with an empty Library as egui's, each also with no
     Key, which egui's does not open; the other Tab kinds are their tickets').
   - **Adapted:** `an_unlinked_guides_reference_moves_the_most_recent_bible_tab` goes through
@@ -1436,8 +1435,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   `tab-passage-guide`, `passage-guide-empty`, `-loading`, `-error`, `tab-exegetical-guide`,
   `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
   `-loading`, `-error`, `guide-collection-chooser`, `front-page-exegetical-guide` and
-  `passage-guide-in-a-side-panel`, each `-light-2x`. Not yet: `guides-pane` (#387's Launcher
-  pane), `text-comparison-beside-a-passage-guide` (#393),
+  `passage-guide-in-a-side-panel`, each `-light-2x` (`text-comparison-beside-a-passage-guide`
+  is the Text Comparison's, #393). Not yet: `guides-pane` (#387's Launcher pane),
   `front-page-bible-commentary-and-word-study`.
   - **New:** `the_topic_chooser_goes_back_with_cancel_or_esc`,
     `a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window`,
@@ -2045,8 +2044,8 @@ the main window and in a floating one.
 - **The Verse blocks**: a block per Standard Verse of the chapter (or of the typed range), a row
   per Bible: its abbreviation (the base's with a star), the Bible's own number where it differs
   ("32:1"), "not compared" beside a row in another language than the base, then its text, "—
-  not in this Bible —" for an Absent verse, or "31:55 is shown at 32:1" for a merged Verse; a
-  rule under each block. Each row's text is laid out by our text pipeline on the layout workers
+  not in this Bible —" for an Absent verse, or "31:55 is shown at 32:1" for a merged Verse (these
+  two wrap in the text column); a rule under each block. Each row's text is laid out by our text pipeline on the layout workers
   (`obs_reading::SnippetCache`, a Hebrew row right to left, at its Bible's own Text size, #292)
   and painted with `paint_glyph` (`reading::SnippetElement`); a faint bar shows until a worker
   has laid it out, and the pane asks for frames until then. The blocks are virtualized as the
@@ -2097,7 +2096,9 @@ the main window and in a floating one.
   "Text Comparison" in the Tab order (a click puts the keyboard there), and Page Down / Page Up
   (0.9 of the view), ↓ / ↑ (40 points at the Scroll speed), Home and End scroll it. Each row in
   view is a `Paragraph` named "KJV — Genesis 1:1 — base Bible — 32:1 — not compared" (its
-  Bible, its Verse and its notes, as egui's) whose value is its text (or its message).
+  Bible, its Verse and its notes, as egui's) whose value is its text (or its message). A
+  Parallel passage pressed from the keyboard, or a Command box command, that opens or shows a
+  Text Comparison takes the keyboard to its tab (#391's keyboard-follow difference).
 - **Jobs:** no new poll and no job of the engine's: the rows are laid out by the layout workers
   and the Find bar by its own thread, and the pane asks for frames while they run. The tick's one
   `Session::poll_imports` is untouched.
@@ -2108,20 +2109,24 @@ the main window and in a floating one.
   blocks with the keyboard in them, and the keys need the keyboard in the blocks (egui: Page
   Up/Down with the pointer over them); the Differences switch is `components::toggle`'s switch
   (egui's checkbox, as every egui toggle on GPUI); the error state is GPUI's (`could_not_open`'s
-  look) rather than egui's framed box.
+  look) rather than egui's framed box; "— not in this Bible —" and "31:55 is shown at 32:1"
+  wrap in the text column (egui paints them on one line): a Panel opened beside another is
+  narrower here (the dock halves the Panel it splits, where egui_tiles adds a Panel to the row),
+  and the Text Comparison a Parallel passage opens beside a Guide is too narrow for them.
 - **Shown Tabs only:** the Shell compares each frame only the Text Comparisons shown, as egui
   compares as it draws: those their dock shows (`Shell::dock_shown_tabs`, as the reading panes'
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
   shown in their Panels (`Workspace::active_in`; a floating window shows a Tab as it draws). One
   behind another Tab reads no Bible and makes no Verse blocks until it shows.
 - **Not yet:** the Text size bench's Text Comparison Tab (#384; `ComparisonView::drew_all_text`
-  is there for it); `text-comparison-beside-a-passage-guide` (below).
+  is there for it).
 - **Scenes** (`tests/rendering.rs`, `COMPARISON`): `tab-text-comparison`,
   `text-comparison-add-a-bible`, `text-comparison-error`, `front-page-text-comparison`
-  (1000×625, the front page's KJV, WEB and TAHOT) beside the egui gallery's; and
+  (1000×625, the front page's KJV, WEB and TAHOT) and `text-comparison-beside-a-passage-guide`
+  (the Bibles with Matthew 3:13-14 and the BSB's Parallel passages added; a Passage Guide at
+  Mark 1:9-11, "Matt 3:13-17" clicked under Parallel passages) beside the egui gallery's; and
   `text-comparison-empty`, `text-comparison-find`, `tab-text-comparison-dark-2x` and
-  `tab-text-comparison-high-contrast-2x`. `text-comparison-beside-a-passage-guide` needs the
-  Passage Guide's Parallel passages (#391).
+  `tab-text-comparison-high-contrast-2x`.
 - **Tests** (`tests/text_comparison.rs`, by the egui names): the `text_comparison` module of
   `shell_tests.rs` (`gen_31_32_…`, `scrolling_the_comparison_drives_linked_bibles`,
   `chips_choose_the_base_…`, `a_typed_range_shows_as_a_removable_chip`, `diff_marks_known_…`,
@@ -2137,8 +2142,11 @@ the main window and in a floating one.
   `resource_text_size_tests.rs`' `a_text_comparison_draws_each_row_…`; `context_menu_tests.rs`'
   `text_comparison_and_search_rows_offer_their_verse` (its Text Comparison half) and
   `comparison_copy_cites_the_rows_own_numbering`; `narrow_panels_tests.rs`'
-  `a_text_comparison_beside_a_guide_wraps_…` (opened by `compare.parallel`, the Parallel
-  passage link's command); and the Text Comparison parts of `pane_states_tests.rs`'
+  `a_text_comparison_beside_a_guide_wraps_…` (egui's case and checks: the Text Comparison a
+  Passage Guide's Parallel passage opens in a side Panel, each chip whole in it and the range
+  chip under the first, nothing drawn past its edge, no text cut short);
+  `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
+  under its range chip (in `tests/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and
   `no_tab_is_blank_in_an_empty_library` and `a11y_audit_tests.rs`'
   `every_tab_kind_names_its_interactive_nodes`. New: `keyboard_only_text_comparison`,
@@ -2152,10 +2160,9 @@ the main window and in a floating one.
   `a_text_comparison_dropped_in_a_floating_window_compares_as_it_shows`,
   `a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrolling`,
   `a_thumb_drag_beside_a_row_does_not_click_into_its_bible` and
-  `details_stay_open_for_the_same_message_after_a_retry`. Not ported: the `previews`
-  screenshot test (the scenes replace it). Waiting on #391: `guide_tests::parallel_passages_…`'s
-  check that a click on a Parallel passage shows the Text Comparison's page (the test is
-  #391's `tests/guides.rs`; the assertion comes with the rebase onto it). Narrower than egui:
+  `details_stay_open_for_the_same_message_after_a_retry`; in `tests/guides.rs`,
+  `a_parallel_passage_pressed_from_the_keyboard_takes_it_to_its_text_comparison`. Not ported:
+  the `previews` screenshot test (the scenes replace it). Narrower than egui:
   `comparison_body_labels_use_page_colours_…` checks every Theme and Page tone in the test
   window's own (light) appearance; egui's OS Light/Dark loop is not driven, as GPUI's test
   windows cannot change their appearance from outside GPUI (`tests/interaction.rs`), so Follow

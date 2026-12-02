@@ -3405,29 +3405,39 @@ mod rendering {
     /// How a Text Comparison surface (#393) is set up: what is done to the window first.
     type ComparisonSetup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
 
+    /// The library a Text Comparison surface is drawn over.
+    #[derive(Clone, Copy)]
+    enum ComparisonLibrary {
+        /// The fixtures' Session.
+        Fixtures,
+        /// The front page's Bibles alone (KJV, WEB and TAHOT).
+        FrontPage,
+        /// The fixtures, the Bibles with Matthew 3:13-14 and the BSB's Parallel passages (the
+        /// egui narrow Panels' `comparison_from_parallels`).
+        Parallels,
+    }
+
     /// The Text Comparison surfaces drawn (#393), beside the egui gallery's
-    /// `tab-text-comparison`, `text-comparison-add-a-bible`, `text-comparison-error` and
-    /// `front-page-text-comparison`; with its empty state, its Find bar, and the Tab in the Dark
-    /// and High contrast Looks: golden name, the window's size (the default when `None`), the
-    /// Look, whether its library is the front page's (KJV, WEB and TAHOT alone), what is done
-    /// first, and the clicks then made (by accessible name).
-    /// A Text Comparison surface: golden name, window size, Look, front page library, setup
-    /// and clicks.
+    /// `tab-text-comparison`, `text-comparison-add-a-bible`, `text-comparison-error`,
+    /// `front-page-text-comparison` and `text-comparison-beside-a-passage-guide`; with its empty
+    /// state, its Find bar, and the Tab in the Dark and High contrast Looks: golden name, the
+    /// window's size (the default when `None`), the Look, its library, what is done first, and
+    /// the clicks then made (by accessible name).
     type ComparisonSurface = (
         &'static str,
         Option<(f32, f32)>,
         &'static str,
-        bool,
+        ComparisonLibrary,
         ComparisonSetup,
         SearchClicks,
     );
 
-    const COMPARISON: [ComparisonSurface; 8] = [
+    const COMPARISON: [ComparisonSurface; 9] = [
         (
             "tab-text-comparison-light-2x",
             None,
             "light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_beside_kjv,
             &[],
         ),
@@ -3435,7 +3445,7 @@ mod rendering {
             "text-comparison-add-a-bible-light-2x",
             None,
             "light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_beside_kjv,
             &["+ Bible"],
         ),
@@ -3443,7 +3453,7 @@ mod rendering {
             "text-comparison-error-light-2x",
             None,
             "light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_kjv_unreadable,
             &[],
         ),
@@ -3451,7 +3461,7 @@ mod rendering {
             "front-page-text-comparison-light-2x",
             Some((1000.0, 625.0)),
             "light",
-            true,
+            ComparisonLibrary::FrontPage,
             comparison_alone,
             &[],
         ),
@@ -3459,7 +3469,7 @@ mod rendering {
             "text-comparison-empty-light-2x",
             None,
             "light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_nowhere,
             &[],
         ),
@@ -3467,7 +3477,7 @@ mod rendering {
             "text-comparison-find-light-2x",
             None,
             "light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_find,
             &[],
         ),
@@ -3475,7 +3485,7 @@ mod rendering {
             "tab-text-comparison-dark-2x",
             None,
             "dark",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_beside_kjv,
             &[],
         ),
@@ -3483,8 +3493,16 @@ mod rendering {
             "tab-text-comparison-high-contrast-2x",
             None,
             "high_contrast_light",
-            false,
+            ComparisonLibrary::Fixtures,
             comparison_beside_kjv,
+            &[],
+        ),
+        (
+            "text-comparison-beside-a-passage-guide-light-2x",
+            None,
+            "light",
+            ComparisonLibrary::Parallels,
+            comparison_from_parallels,
             &[],
         ),
     ];
@@ -3635,6 +3653,53 @@ mod rendering {
         });
     }
 
+    /// The egui narrow Panels' `comparison_from_parallels`: the default layout, a Passage
+    /// Guide at Mark 1:9-11 where it opens (beside the KJV), its Commentaries and
+    /// Cross-references folded away, then a click on "Matt 3:13-17" under Parallel passages,
+    /// which opens the Text Comparison in a Panel beside the Guide.
+    fn comparison_from_parallels(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        default_layout(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("guide.passage_guide", json!({ "passage": "Mark 1:9-11" }))],
+        );
+        for section in ["commentaries", "cross_references"] {
+            run_all(
+                cx,
+                shell,
+                &[(
+                    "guide.collapse_section",
+                    json!({ "guide": "passage_guide", "section": section, "collapsed": true }),
+                )],
+            );
+        }
+        let link = (0..600)
+            .find_map(|_| {
+                cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+                cx.update_window(handle, |_, window, cx| {
+                    window.frame(cx);
+                    gpui_base::test_support::texts(window)
+                        .into_iter()
+                        .find(|t| t.visible() && t.text() == "Matt 3:13-17")
+                        .map(|t| t.bounds().center())
+                })
+                .unwrap_or_else(|e| panic!("{e}"))
+            })
+            .expect("the Parallel passages");
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(link, cx);
+            window.pointer_down(link, cx);
+            window.pointer_up(link, cx);
+            window.frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
     /// A Text Comparison with nowhere to compare: what to do.
     fn comparison_nowhere(cx: &mut HeadlessAppContext, _: AnyWindowHandle, shell: &Entity<Shell>) {
         run_all(cx, shell, &[("tool.text_comparison", json!({}))]);
@@ -3670,14 +3735,22 @@ mod rendering {
     fn shoot_comparison(
         window: Option<(f32, f32)>,
         look: &str,
-        front_page: bool,
+        library: ComparisonLibrary,
         setup: ComparisonSetup,
         clicks: SearchClicks,
     ) -> RgbaImage {
         let mut cx = context();
         let (mut session, lab) = support::session("render-compare");
-        if front_page {
-            support::only(&mut session, &lab, &front_page_bibles());
+        match library {
+            ComparisonLibrary::Fixtures => {}
+            ComparisonLibrary::FrontPage => support::only(&mut session, &lab, &front_page_bibles()),
+            ComparisonLibrary::Parallels => {
+                let mut extra = support::matthew_bibles();
+                extra.push(obs_engine::testing::bsb_parallels());
+                for r in &extra {
+                    support::add_resource(&mut session, &lab, r);
+                }
+            }
         }
         let (w, h) = window.unwrap_or((
             obs_ui_gpui::tokens::WINDOW_WIDTH,
@@ -4022,9 +4095,9 @@ mod rendering {
             check_surface(name, &shots, &mut failures);
         }
         // Text Comparison (#393), beside the egui gallery's.
-        for (name, window, look, front_page, setup, clicks) in COMPARISON {
+        for (name, window, look, library, setup, clicks) in COMPARISON {
             let shots: Vec<RgbaImage> = (0..3)
-                .map(|_| shoot_comparison(window, look, front_page, setup, clicks))
+                .map(|_| shoot_comparison(window, look, library, setup, clicks))
                 .collect();
             check_surface(name, &shots, &mut failures);
         }
