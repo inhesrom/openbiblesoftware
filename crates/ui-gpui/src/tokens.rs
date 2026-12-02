@@ -88,6 +88,19 @@ pub mod size {
     pub const TAB_BAR: f32 = 31.0;
     pub const SCROLLBAR: f32 = 10.0;
     pub const THUMB_MIN: f32 = 24.0;
+    /// A Library row's drag handle, and a licence badge's height.
+    pub const HANDLE: f32 = 22.0;
+    pub const BADGE: f32 = 16.0;
+    /// A field for a short number, and the narrowest a Library row's title gets (#302).
+    pub const FIELD_NUMBER: f32 = 48.0;
+    pub const TITLE_MIN: f32 = 120.0;
+    /// A list in a dialog, before it scrolls.
+    pub const LIST_MAX: f32 = 260.0;
+    /// A row of two and of three lines (the Starter library's, Get Resources').
+    pub const ROW_DOUBLE: f32 = 64.0;
+    pub const ROW_TRIPLE: f32 = 80.0;
+    /// A drop-down column (Get Resources' languages).
+    pub const COLUMN: f32 = 300.0;
     pub const FIELD_NARROW: f32 = 120.0;
     pub const FIELD: f32 = 180.0;
     pub const FIELD_WIDE: f32 = 280.0;
@@ -103,6 +116,8 @@ pub mod size {
     pub const DISCLOSURE: f32 = 9.0;
     pub const TOAST_RISE: f32 = super::space::XXXL + super::space::XL;
     pub const DIALOG_WIDTH: f32 = 480.0;
+    /// A dialog's room at most (width, height): an About Tab's Attribution is no taller.
+    pub const DIALOG: (f32, f32) = (600.0, 400.0);
     pub const MENU_COLUMN: f32 = 160.0;
     /// A short label column (the Find bar's count, the right-click menu's targets).
     pub const LABEL_COLUMN: f32 = 72.0;

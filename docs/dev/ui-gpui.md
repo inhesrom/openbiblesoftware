@@ -444,7 +444,13 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   window's), its fields filled in from the engine's state (`Shell::sync_search_tools`). Word
   Info and a Word Study keep their page per Tab (`Shell::tab_pages`), drawn by whichever window
   shows the Tab; they make no text field of their own (the chooser's words are in the Tab's
-  header box, its `TabView`'s). A floating window is in gpui-base's `Root`, as the main window.
+  header box, its `TabView`'s). Likewise Get Resources' search and language fields, an About
+  Tab's Tags field (`Shell::library_frame`) and the Library Tab's Filter box
+  (`library::sync_filter_box`) are made with the window showing their Tab, what is typed kept
+  (#389). The Library's dialogs (the Collection window, Remove…, Import…, Help → About) are the
+  main window's, as egui's are: the Collection window asked for from a floating window's
+  Library Tab opens through the main window's handle, its fields made with it. A floating
+  window is in gpui-base's `Root`, as the main window.
 - **Places** are kept in desktop units, as the egui app saves them, so a Layout or Last session
   of either app restores in the other: pixels on Windows and Linux, points on macOS
   (`DesktopUnits`); a window's inside is in egui points (GPUI pixels over the Interface size).
@@ -1080,9 +1086,9 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   (`HeaderBox::FollowsHover`).
 - **The Guide page** (`guide.rs`, shared by every Guide; only the Word Study uses it yet): the
   Guide's Key, then its sections in the Guide arrangement's order, each computed on the job queue
-  (Loading…, an error with Retry and Details, an empty state with the buttons that fill it — Get
-  Resources at its filter, Add the Starter library…, Import a file… — or its rows). A section
-  header (grip, chevron, icon, title, count) is a Button: a click, Enter or Space collapses or
+  (Loading…, an error with Retry and Details, the missing-resource state of `missing.rs` with the
+  buttons that fill it — Get Resources at its filter, Add the Starter library…, Import a file…,
+  which opens the Import… window (#389) — or its rows). A section header (grip, chevron, icon, title, count) is a Button: a click, Enter or Space collapses or
   expands the section for every Guide of the kind; dragging it moves the section (a lapis line
   shows where it lands; Esc cancels); its × hides it, and "Show <section>" under the sections
   brings it back. The Tab's ⋯ menu lists the sections under a "Sections" caption (checked when
@@ -1130,7 +1136,205 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   - the other Guides' sections (Passage, Exegetical and Topic Guides, #391; the Factbook, #392):
     their Tabs keep the placeholder, though their ⋯ menu lists their sections;
   - the Collection filter of a filterable section (#153: the Passage Guide's Commentaries) comes
-    with #391;
-  - Import a file… asks for a file through `Effect::PickImport`, which the GPUI Shell does not
-    apply yet (#389); the Get Resources and Starter library Tabs it opens are #389's.
+    with #391.
 
+## The Library (#389)
+
+The egui app's `shell/library_tab.rs` and `shell/collections_ui.rs`, on the same engine data and
+commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
+
+- **The Library Tab** (`library.rs`): each Library Tab has a `LibraryTab` on the Shell
+  (`Shell::library_tab`), from its opening to its closing.
+  - Resources grouped by Resource type, each type in Preferred order with ★ on its first. Each
+    row's abbreviation, title, language (its name, never its code) and licence badge (in words)
+    sit in one column each (`RowColumns::fit`, #302); a narrow Panel or a Larger Interface size
+    drops the badge, then the language, before the title gets narrower than
+    `size::TITLE_MIN`. Text that does not fit ends in "…" (`library::elided`, measured with
+    GPUI's text system); a title cut before the part the Filter matched shows from that word
+    on (`filter_match`).
+  - Only the rows in view are drawn (#227), from the list's scroll position in the last frame;
+    every row keeps its place, for dragging, and its keyboard focus as the list scrolls.
+  - The Tab header's box is the Filter: what is typed filters the list (it never runs
+    `tab.go`; `library::sync_filter_box`). The language chips and the Collection chips (All,
+    one per Collection, New Collection…, and Edit… and Delete for the chosen one) narrow it
+    too. "Nothing matches the filter." offers Clear the filter; the empty Library offers Add
+    the Starter library….
+  - A click selects a row; a double-click, or Enter on it, opens it (Ctrl/Cmd: in a new
+    split); Enter opens the selected row while the Tab itself has the keyboard and nothing in
+    it does (egui's `focused().is_none()`), so Enter on a chip or button is that control's;
+    Shift+F10 likewise opens the focused row's menu, never the selected row's from a chip. The
+    row's handle drags it in the Preferred order: a line marks the gap it would drop into
+    (`drop_slot`), the pointer is followed outside the list too, and Esc, or a drop away from
+    the rows of its type, cancels. The right-click menu (Shift+F10 from the keyboard): Open, About,
+    Collections ▸ (a check per Collection; one its rules take in is ticked and disabled), Move
+    up, Move down, Remove….
+  - Every row is an AccessKit `ListItem` named by its abbreviation and title, selected when
+    it is, in a `List` named "Resources in the Library" (`library::ROWS_LIST`); chips are
+    buttons, selected when on; the type headings are `Heading`s.
+- **The Shell's Library dialogs** (`LibraryUi`): the New Collection… / Edit… window (Name,
+  Rules with what they match now or why they do not parse, the Resources chosen by hand, a
+  Resource chosen before it left the library kept until unticked, Save, Cancel, Esc) and the
+  Remove… confirmation (the engine's `ConfirmRemove` Effect; Remove, Cancel, Esc). Both are
+  modal and keep the keyboard in them.
+- **Tests** (`tests/library.rs`): the egui `library_tab.rs` unit tests (drop slots, columns,
+  filter matches), `shell_tests::library` (grouping, the big library, drags, the drop line,
+  filters, Remove…, opening, Tab and Enter), `library_rows_tests`, `library_wording_tests`'
+  `licence_names_read_in_words`, and the Library halves of `collections_tests`; also Shift+F10
+  moving a row from the keyboard, Enter and Shift+F10 on a chip staying the chip's,
+  Ctrl/Cmd+Enter on a focused row and the empty Library's button. In
+  `tests/floating_windows.rs`: a floated Library keeps its filter and opens its Collection
+  window in the main window, whose Name field takes the keyboard there; a floated Get Resources'
+  search and a floated About Tab's Tags field take the keyboard in their window.
+- **Scenes** (`tests/rendering.rs`, beside the gallery's frames of the same name without
+  `-light-2x`): `tab-library-light-2x`, `library-empty-light-2x`,
+  `library-nothing-matches-light-2x`, `library-rows-larger-interface-size-light-2x`,
+  `library-row-menu-collections-light-2x`, `new-collection-light-2x`,
+  `remove-a-resource-light-2x`.
+- **Intended differences:**
+  - the row menu's items take the keyboard when it opens, as every GPUI menu's do, so Enter
+    runs the item that has it (egui's menu takes Enter without running one); Space on a row
+    opens it too, as Enter does (gpui-base's button activates on both);
+  - the list has no visible scroll bar (the GPUI pages have none yet).
+- **Not yet:**
+  - a row dragged out of the Library onto a Panel (#216, with the other drags into the
+    Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
+  - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
+    search to a Collection) is not ported yet, and their Passage Guide half waits for the
+    Guides' ticket;
+  - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
+    title`): the rendering harness draws one window size; `tests/library.rs` checks both
+    behaviours at a 690-point window.
+
+### Get Resources and the Starter library (#389)
+
+`resources.rs`: the egui app's `shell/get_bibles_tab.rs` and `shell/starter_tab.rs`.
+
+- **Get Resources** (`GetResources`, one for the app, kept when its Tab closes as egui keeps
+  its search): the catalog's state (loading; offline, with Retry and Details; not loaded,
+  with Load catalog), the updates line with Update all, the type filter, the licence filter
+  (each a row of chips, selected when on), the search field and the language filter (a
+  button opening a searchable list of language names with how many Resources each has; Enter
+  takes the first match, Esc closes it), Refresh, then the Featured sections, the Open
+  catalogue and "All …". Only the rows in view are drawn. Each row: its title; its licence
+  badge in its class's colour, Strong's and Morphology badges, type, abbreviation, language
+  (its code on hover), size and source; what uses it (an Open catalogue row's Licence
+  evidence link); its Download (disabled, with the reason, for a module Import refuses),
+  progress and Cancel, Installed and Open, Update available, Open and Update, or Failed and
+  Retry. Every button is named for its row ("Download New American Standard Bible …"). The
+  list keeps the scroll bar's room clear (LIBRARY-14).
+- **The Starter library** (`starter_content`): the intro (bundled, downloaded, or without it,
+  LIBRARY-6), the Add or Download button for what is missing, the download's progress with
+  Cancel, the list loading, why the last attempt failed with Retry and Details, then Not in
+  your Library and In your Library, each row with its title, licence, type, abbreviation,
+  size, what it powers (a hint, LIBRARY-7) and Open, Add back, Add, Download or Update.
+- **Job events:** applied exactly once a frame by `Shell::poll_jobs` (the Search Tool's
+  "Job events" above); right after its one poll, a restored Starter library Tab's released
+  list is loaded (`load_starter_manifest_for_open_tab`), and while Get Resources refreshes its
+  catalog on the Session's worker threads (`get_bibles.is_refreshing`) the next frame is asked
+  for, as `Shell::jobs_busy` asks for it while downloads, Imports and the Starter library's
+  jobs run. Tested in `tests/chrome.rs` with the Library, Get Resources and the Starter
+  library open.
+- **Tests** (`tests/resources.rs`): `starter_library_tests` (the list and Add back, the
+  one-click download, a failed verification and Retry, Retry after a failed Add back, a
+  restored Tab loading the released list), `library_wording_tests`' Starter library and Get
+  Resources tests (section gaps, rows clear of the scroll bar), every `open_catalogue_tests`
+  test, and `shell_tests::get_bibles` (the NASB flow, search and language, the searchable
+  language filter, a row's language code on hover, offline, the filters combining and Show
+  everything, a refused module, the Lexicons and Hebrew & Greek filters' one-click installs,
+  Retry after a failed download, and the updates: Update all, one Update, the Library
+  Launcher's "Get Resources… (1 update)" until Update all, a new Attribution in an open About
+  Tab, offline never "up to date"); and from the keyboard alone, the
+  `a11y_audit_tests` `keyboard_only_starter_library`, `keyboard_only_get_resources` and
+  `keyboard_only_collections` (the Command box, Tab, Enter, Esc, Ctrl/Cmd+W).
+- **The Starter library's released list** is fetched for a Starter library Tab restored with
+  the session (`load_starter_manifest_for_open_tab`, each frame, as egui does).
+- **Scenes:** `tab-starter-library-light-2x`, `tab-get-resources-light-2x` (no network: the
+  Open catalogue's rows while the SWORD catalog is checked),
+  `get-resources-lexicons-section-gaps-light-2x`, `get-resources-nothing-matches-light-2x`.
+- **Not ported:** `shell_tests::get_bibles`' Library Launcher badge (the count on its
+  button): GPUI's toolbar does not draw Launcher badges yet; the rest of that test is ported.
+- **Intended differences:** a language is named with its own name too ("Bangla — বাংলা")
+  wherever GPUI's font fallback can draw it (egui checks its own fonts first).
+
+### Import and the Import report (#389)
+
+`import.rs`: the egui app's `shell/import_tab.rs`.
+
+- **Import…** (`library.import`, the Library Tab's ⋯ menu, the engine's `PickImport`): a
+  window asks for a USFM file, a USFM folder or a SWORD module's `.conf`; GPUI's
+  `prompt_for_paths` then asks the system, without the UI thread waiting, and the choice
+  starts `import.start`. Esc or Cancel closes the window.
+- **A Resource file dropped on the window** from the system (the empty Library says to) joins
+  the library and opens (`Shell::files_dropped`, the root's `on_drop` of `ExternalPaths`);
+  one that is not a Resource file says why in a toast.
+- **The Import report Tab:** Download, Parse and the Search index with their live progress and
+  Cancel; then the summary in the words of what was imported (`summary_counts`, LIBRARY-10),
+  Unmapped and Absent verses, the licence, and Dropped markup, Warnings and Source files and
+  Bible books (each a heading that opens on Enter or a click, `aria-expanded`), with Open,
+  About and Remove import…. A failed Import says what went wrong in plain words, the error
+  itself after Details, then Import another… (not after a download) and Close (LIBRARY-13).
+- **Tests** (`tests/import.rs`): `library_wording_tests`' Import tests (the report's counts, a
+  failed Import, the Library's rows after an Import with no language or licence) and every
+  `shell_tests::import` test (the report filling in live while the worker is held, frames
+  never waiting; a SWORD `.conf`; the finished report with Open and Remove import…; the
+  background Search index build), the egui `tests.rs`
+  `a_resource_file_dropped_on_the_window_from_the_system_joins_the_library_and_opens`, and
+  Import… from the Library Tab's ⋯ menu.
+- **Scenes:** `import-a-resource-light-2x`, `tab-import-report-light-2x`,
+  `import-report-the-file-does-not-exist-light-2x`,
+  `library-an-import-with-no-language-or-licence-light-2x`.
+- **Intended differences:** the system picker has no file-type filter (`*.usfm`, `*.conf`):
+  GPUI's `PathPromptOptions` has none.
+- **Picker:** GPUI's TestPlatform cannot answer the system picker, so the tests give
+  `import.start` the path the picker would hand back (as the egui tests' `pick`).
+
+### About, Help → About and Credits (#389)
+
+`about.rs`: the egui app's `about_body` (`shell/library_tab.rs`), its text window and
+`shell/credits_tab.rs`.
+
+- **About a Resource** (`AboutView`, one per About Tab): the title, abbreviation, type and
+  language; the manifest's fields (the licence in words, its SPDX id on hover, LIBRARY-8; a
+  Source's address a link, LIBRARY-12); Tags (#153), saved with `resource.tags` when the field
+  loses the keyboard; the Attribution, verbatim, in a reading pane over
+  `ReadingDoc::from_text` (our text pipeline, ADR 0004), as tall as its text up to
+  `size::DIALOG`'s height and following the Text settings; Changes we made and a CC BY Starter
+  Resource's published change record; the source file; the Annotations that refer to it;
+  Open, Latest Import report and Remove….
+  - The change record's file and the Annotations' count are read once, when the Tab is first
+    drawn (`Shell::sync_about_tabs`), not each frame as egui does (ADR 0004's #19 rule: no
+    file or SQL reads per frame). An About Tab opened again reads them again.
+- **Help → About** (the engine's `Show`): a dialog with the app's text and Close; Esc closes it.
+- **Credits:** every section of `obs_engine::credits` and the open Resources downloaded; each
+  credit's name, licence in words (its SPDX id on hover) and deed, Source and Attribution
+  with their addresses as links (`linked_text`: one wrapped text, a click on an address opens
+  it, Enter or Space on it opens the first; one `Link` for a screen reader), Edition, Used
+  for, Changes we made, Change record (its address read when Credits opens), and its licence
+  texts; then the third-party crates and their licence texts, each part opening on demand.
+- **Tests** (`tests/about.rs`): `shell_tests::library`'s About tests (a SWORD import's
+  licence, Attribution and Source; the fields and the Annotations' count; the live Text size
+  and line spacing; none recorded; Remove… from About), `library_wording_tests`'
+  `about_names_the_licence_in_words_and_links_the_source`, every `credits_tests` test, and
+  `credits_tab.rs`' `urls_in_credit_text_become_their_own_segments`; also Help → About.
+- **Scenes:** `tab-about-a-resource-light-2x`, `about-licence-in-words-and-source-link-light-2x`,
+  `tab-credits-light-2x`, `about-open-bible-light-2x`.
+
+### The missing-resource states (#389)
+
+- `missing.rs`: the egui app's `shell/missing_resource.rs`. `missing_resource` draws what is
+  missing and, from the engine's `MissingResource`, Get Resources at the right filter, Add the
+  Starter library… (its tooltip names what it would add, `starter_hover`) and the Import a
+  file… link; each runs its command on the Shell. The Word Study's empty sections and its
+  chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
+  focused, `PageScroll::keep`); the other Tools that show it (the other Guides' empty sections,
+  the Cross-references Tool, the Factbook, the Atlas and the Timeline) use it with their
+  tickets. A Resource Tab's own states (nothing to read; could not
+  be opened, with Retry and Details) are `workspace.rs`'s (#380), drawn in #383's scenes
+  (`resource-nothing-to-read-light-2x`, `resource-error-light-2x`).
+- **Tests** (`tests/missing.rs`): the state hosted in a window of its own over the Shell's
+  Session: its message and three offers, each doing what it says (the egui
+  `missing_resource_tests`' `expect_get_resources`, `expect_starter_library` and
+  `expect_import`), no Get Resources for a type the repositories do not offer, and the Starter
+  button's tooltip. Of the egui `missing_resource_tests` themselves, the Word Study's are in
+  `tests/word_study.rs` (each section's Import a file… asks for a file, `expect_import`); the
+  Passage Guide, Cross-references, Factbook and Atlas ones port with those Tools.

@@ -301,7 +301,6 @@ impl Shell {
             );
             return self.missing_resource(
                 tab,
-                Guide::WordStudy,
                 "No English Bible in your library has Strong's numbers. Add one (the KJV with \
                  Strong's) to look up English words, or type a Strong's number.",
                 &missing,
@@ -995,8 +994,7 @@ impl Shell {
             | Action::Hide(_)
             | Action::Show(_)
             | Action::Move(..)
-            | Action::Retry
-            | Action::Command(..) => {}
+            | Action::Retry => {}
         }
     }
 

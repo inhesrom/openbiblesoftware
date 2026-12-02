@@ -1512,6 +1512,49 @@ fn job_events_are_applied_once_a_frame_with_a_word_study_loading(cx: &mut TestAp
     close(cx, handle, shell, lab);
 }
 
+/// The engine's job events are applied once a frame, before the Tabs draw, also with the
+/// Library, Get Resources and the Starter library open: right after that one poll the Shell
+/// loads a restored Starter library Tab's list and asks for the frames their jobs need, and
+/// none of them polls again (#389 review B2).
+#[gpui_kit::test]
+fn job_events_are_applied_once_a_frame_with_the_library_surfaces_open(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-one-poll-a-frame-library",
+        &[obs_engine::testing::kjv_love()],
+        WINDOW,
+    );
+    for id in ["library.open", "library.get_resources", "library.starter"] {
+        run(cx, &shell, id, json!({}));
+        settle(cx, handle);
+    }
+    let kinds = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs().map(|t| t.kind.clone()).collect::<Vec<_>>()
+    });
+    for kind in [
+        obs_engine::TabKind::Library,
+        obs_engine::TabKind::GetBibles,
+        obs_engine::TabKind::StarterLibrary,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?} not open: {kinds:?}");
+    }
+    for frame in 0..5 {
+        let before = obs_ui_gpui::job_polls();
+        cx.update_window(handle, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+        assert_eq!(
+            obs_ui_gpui::job_polls() - before,
+            1,
+            "frame {frame} applied the job events other than once"
+        );
+    }
+    close(cx, handle, shell, lab);
+}
+
 /// Run the Session's background jobs (Inline: the test runs them) and draw, `n` times.
 fn pump(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>, n: usize) {
     for _ in 0..n {

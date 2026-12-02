@@ -450,6 +450,66 @@ pub fn tab_content(
             could_not_open(&name, error, *details, tab, this, look)
         }
         (TabKind::Home, _) => return crate::home::content(shell, this, tab, look),
+        // Get Resources and the Starter library (#389).
+        (TabKind::GetBibles, _) => {
+            if let Some(view) = shell.get_resources() {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(view.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
+        // About a Resource, and Credits (#389).
+        (TabKind::About(_), _) => {
+            if let Some(view) = shell.library.about.get(&tab) {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(view.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
+        (TabKind::Credits, _) => {
+            return div()
+                .id(("tab-content", tab.0))
+                .flex_1()
+                .min_h(px(0.0))
+                .child(crate::about::credits_content(shell, this, tab, look))
+                .into_any_element();
+        }
+        (TabKind::ImportReport(id), _) => {
+            return div()
+                .id(("tab-content", tab.0))
+                .flex_1()
+                .min_h(px(0.0))
+                .child(crate::import::report_content(shell, this, tab, id, look))
+                .into_any_element();
+        }
+        (TabKind::StarterLibrary, _) => {
+            return div()
+                .id(("tab-content", tab.0))
+                .flex_1()
+                .min_h(px(0.0))
+                .child(crate::resources::starter_content(shell, this, tab, look))
+                .into_any_element();
+        }
+        // The Library (#389): its chips and rows fill the Tab.
+        (TabKind::Library, _) => {
+            if let Some(list) = shell.library_tab(tab) {
+                return div()
+                    .id(("tab-content", tab.0))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(list.clone())
+                    .into_any_element();
+            }
+            div().into_any_element()
+        }
         _ => components::hint(format!("{} comes with its Tool's ticket.", t.title), look)
             .into_any_element(),
     };
@@ -898,6 +958,14 @@ impl TabView {
                 let text = state.read(cx).value().to_string();
                 let tab = this.tab;
                 let shell = this.shell.clone();
+                // A Filter box filters as it is typed in; Enter goes nowhere.
+                let filter = shell.upgrade().is_some_and(|s| {
+                    (s.read(cx).session().workspace.tab(tab))
+                        .is_some_and(|t| t.header_box() == HeaderBox::Filter)
+                });
+                if filter {
+                    return;
+                }
                 cx.defer(move |cx| {
                     if let Some(shell) = shell.upgrade() {
                         shell.update(cx, |s, cx| {
@@ -1341,9 +1409,13 @@ impl TabView {
         } = state;
         // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
         let follows_hover = header_box == HeaderBox::FollowsHover;
-        // The box shows the location while it is not being typed in.
+        // The box shows the location while it is not being typed in; a Filter box keeps what
+        // is typed (#389).
         let focused = self.reference.read(cx).focus_handle(cx).is_focused(window);
-        if !focused && self.reference.read(cx).value().as_ref() != location {
+        if header_box != HeaderBox::Filter
+            && !focused
+            && self.reference.read(cx).value().as_ref() != location
+        {
             self.reference
                 .update(cx, |s, cx| s.set_value(location, window, cx));
         }
@@ -1634,20 +1706,28 @@ impl TabView {
         let windows = self.shell.upgrade().map_or_else(Vec::new, |shell| {
             window_choices(&shell.read(cx).session().workspace, tab)
         });
+        // The Library's offers Import… (#389), after Find as in egui's Tab menu.
+        let library = self.shell.upgrade().is_some_and(|shell| {
+            (shell.read(cx).session().workspace.tab(tab))
+                .is_some_and(|t| t.kind == TabKind::Library)
+        });
         let finds = usize::from(find_key.is_some());
-        // In egui's order: Find, the Guide's items, the window items, then Close and Reopen.
-        let first = finds + guide_len + windows.len();
+        let imports = usize::from(library);
+        // In egui's order: Find, Import… (the Library's), the Guide's items, the window items,
+        // then Close and Reopen.
+        let first = finds + imports + guide_len + windows.len();
         self.menu_len = first + 2;
         let find = self.menu_item(0, cx);
+        let import = self.menu_item(finds, cx);
         let guide_focus: Vec<FocusHandle> = (0..guide_len)
-            .map(|i| self.menu_item(finds + i, cx))
+            .map(|i| self.menu_item(finds + imports + i, cx))
             .collect();
         let (close, reopen) = (self.menu_item(first, cx), self.menu_item(first + 1, cx));
         let window_items: Vec<Button> = windows
             .into_iter()
             .enumerate()
             .map(|(j, (label, command))| {
-                let focus = self.menu_item(finds + guide_len + j, cx);
+                let focus = self.menu_item(finds + imports + guide_len + j, cx);
                 window_item(tab, label, command, focus, look, cx)
             })
             .collect();
@@ -1666,6 +1746,16 @@ impl TabView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.close_menu(window, cx);
                             this.run(cx, "tab.find", json!({ "tab": tab.0 }));
+                        })),
+                )
+            })
+            .when(library, |menu| {
+                menu.child(
+                    components::menu_item(("import", tab.0), "Import…", None, look)
+                        .track_focus(&import)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_menu(window, cx);
+                            this.run(cx, "library.import", json!({}));
                         })),
                 )
             })
@@ -1771,6 +1861,9 @@ impl Render for TabView {
             let focused = s.session().workspace.focused() == Some(self.tab);
             (s.tour_ui).mark(Spot::Target(TourTarget::LinkSets, focused))
         };
+        if state.header_box == HeaderBox::Filter {
+            crate::library::sync_filter_box(&shell, self.tab, &self.reference, window, cx);
+        }
         let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
         let find_row = pane.and_then(|p| self.find_row(&p, &look, window, cx));
@@ -2356,6 +2449,8 @@ impl Shell {
                             self.parked.remove(&tab);
                             self.load_pane(tab, cx);
                         }
+                        // Its About Tabs read the new revision (#389).
+                        self.forget_about(&id, cx);
                     }
                     Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
@@ -2384,6 +2479,15 @@ impl Shell {
                         self.layout_prompt = Some((rename, state));
                     }
                     Effect::Message(m) => self.show_toast(m, cx),
+                    // Remove… asks first (#389).
+                    Effect::ConfirmRemove {
+                        resource_id,
+                        title,
+                        message,
+                    } => self.library.confirm = Some((resource_id, title, message)),
+                    Effect::PickImport => self.library.pick_import = true,
+                    // Help → About (#389).
+                    Effect::Show { title, body } => self.library.window = Some((title, body)),
                     // Find in Resource (#175, #381): the pane's Find bar opens or steps.
                     Effect::Find { tab, text } => {
                         if let Some(pane) = self.pane(tab).cloned() {

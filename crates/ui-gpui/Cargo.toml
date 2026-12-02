@@ -16,6 +16,8 @@ obs-reading.workspace = true
 obs-layout.workspace = true
 obs-model.workspace = true
 obs-scripture.workspace = true
+# The clock Get Resources says "3 hours ago" by (`obs_store::clock`, fixed in tests).
+obs-store.workspace = true
 # Find in Resource (#381): the Search normalizer's Finder, as the egui Find bar uses.
 obs-search.workspace = true
 gpui-kit.workspace = true
@@ -54,9 +56,17 @@ obs-scripture.workspace = true
 # Frames as PNG goldens and the catalogue previews (tests/previews.rs); the same `image` GPUI
 # returns captures in.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Reads ATTRIBUTION.toml and starter/sources.toml in the Credits tests (#67), as egui's do.
+toml = "1"
 # The token parity test reads the egui app's tokens (tests/tokens.rs).
 obs-ui-egui.workspace = true
 egui.workspace = true
+
+# The rendering test's text system on Linux (tests/rendering.rs): GPUI's cosmic-text system with
+# no system fonts, so a glyph the bundled fonts lack is not drawn from whatever fonts the
+# computer has. Already in the build through gpui-pre-platform on Linux.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui-pre-wgpu = "=0.3.12"
 
 # Interaction tests run on GPUI's TestPlatform with `#[gpui_kit::test]`.
 [[test]]

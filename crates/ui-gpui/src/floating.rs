@@ -1600,6 +1600,7 @@ impl Render for FloatingView {
             s.floating_frame(id, &dock, window, cx);
             s.footnotes_frame(Some(id), window, cx);
             s.contents_frame(Some(id), window, cx);
+            s.library_frame(Some(id), &look, window, cx);
             s.floating_jobs(window, cx);
             s.floating_overlays(id, &look, window, cx)
         });

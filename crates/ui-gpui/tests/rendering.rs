@@ -3,7 +3,8 @@
 //! Its own harness, because GPUI's headless renderer runs on the main thread (as GPUI Kit's
 //! own rendering tests do). `cargo test -p obs-ui-gpui --test rendering`:
 //! - **Linux:** frames from GPUI's headless renderer (wgpu, Mesa lavapipe on a computer with no
-//!   GPU) are compared with the PNG goldens in `goldens/linux/` under ADR 0019's tolerance.
+//!   GPU), drawn with the bundled fonts only (no system fonts), are compared with the PNG
+//!   goldens in `goldens/linux/` under ADR 0019's tolerance.
 //!   `UPDATE_GOLDEN=1` writes goldens that are missing or off; without it a missing golden
 //!   fails.
 //! - **macOS:** no goldens (its text rasterizer differs from Linux's): each surface is drawn
@@ -132,16 +133,33 @@ mod rendering {
     /// Goldens are compared on Linux only (ADR 0019 as amended by #374).
     const GOLDENS: bool = cfg!(target_os = "linux");
 
-    /// The platform's text system, built once for the run and shared by every context (as
-    /// GPUI's `bench_text_system`): a platform built per context only to take its text system
-    /// leaks its dispatcher's threads, and their file descriptors on Linux, so the run's
-    /// contexts passed a soft limit of 1024 open files.
+    /// The text system, built once for the run and shared by every context (as GPUI's
+    /// `bench_text_system`): a platform built per context only to take its text system leaks
+    /// its dispatcher's threads, and their file descriptors on Linux, so the run's contexts
+    /// passed a soft limit of 1024 open files.
+    ///
+    /// On Linux it has no system fonts, only the bundled ones `obs_ui_gpui::install` adds: a
+    /// glyph those lack (the empty Library's "→" in Ubuntu Light) would otherwise be drawn
+    /// from whichever fallback font the computer has, and the goldens would differ between
+    /// computers.
     fn text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
         thread_local! {
-            static TEXT_SYSTEM: Arc<dyn gpui_kit::PlatformTextSystem> =
-                gpui_kit::platform::current_platform(true).text_system();
+            static TEXT_SYSTEM: Arc<dyn gpui_kit::PlatformTextSystem> = platform_text_system();
         }
         TEXT_SYSTEM.with(Arc::clone)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn platform_text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+        // The system UI font falls back to the app's bundled interface font.
+        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            obs_ui_gpui::theme::DEFAULT_INTERFACE_FAMILY,
+        ))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn platform_text_system() -> Arc<dyn gpui_kit::PlatformTextSystem> {
+        gpui_kit::platform::current_platform(true).text_system()
     }
 
     fn context() -> HeadlessAppContext {
@@ -1230,6 +1248,343 @@ mod rendering {
         image
     }
 
+    /// The Library's surfaces drawn (#389), beside the egui gallery's: golden name and what is
+    /// done first. The gallery's frame of each is `docs/previews/gallery/<name>` without the
+    /// `-light-2x` (`tab-library`, `library-empty`, …).
+    const LIBRARY: [(&str, Setup); 19] = [
+        ("tab-library-light-2x", library_tab),
+        ("library-empty-light-2x", library_empty),
+        ("library-nothing-matches-light-2x", library_nothing_matches),
+        (
+            "library-rows-larger-interface-size-light-2x",
+            library_larger,
+        ),
+        ("library-row-menu-collections-light-2x", library_row_menu),
+        ("new-collection-light-2x", new_collection),
+        ("remove-a-resource-light-2x", remove_a_resource),
+        ("tab-starter-library-light-2x", starter_library),
+        ("tab-get-resources-light-2x", get_resources),
+        ("import-a-resource-light-2x", import_a_resource),
+        ("tab-import-report-light-2x", import_report),
+        (
+            "import-report-the-file-does-not-exist-light-2x",
+            import_missing_file,
+        ),
+        ("tab-about-a-resource-light-2x", about_kjv),
+        (
+            "about-licence-in-words-and-source-link-light-2x",
+            about_with_source,
+        ),
+        ("tab-credits-light-2x", credits),
+        ("about-open-bible-light-2x", about_app),
+        (
+            "get-resources-lexicons-section-gaps-light-2x",
+            get_resources_lexicons,
+        ),
+        (
+            "get-resources-nothing-matches-light-2x",
+            get_resources_nothing_matches,
+        ),
+        (
+            "library-an-import-with-no-language-or-licence-light-2x",
+            library_after_import,
+        ),
+    ];
+
+    /// Get Resources with the Lexicons filter.
+    fn get_resources_lexicons(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                s.session_mut().get_bibles.set_filter(
+                    obs_engine::get_bibles::ResourceFilter::Type(obs_model::ResourceType::Lexicon),
+                );
+            });
+        });
+        get_resources(cx, handle, shell);
+    }
+
+    /// Get Resources with a search nothing matches.
+    fn get_resources_nothing_matches(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        get_resources(cx, handle, shell);
+        cx.update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let at = window
+                .find_by_label(obs_ui_gpui::resources::SEARCH_LABEL)
+                .bounds()
+                .center();
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+            window.type_text("zzzz", cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The Library after an Import of a USFM Genesis with no language and no licence.
+    fn library_after_import(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        import_report(cx, handle, shell);
+        run_all(cx, shell, &[("library.open", json!({}))]);
+    }
+
+    /// The Attribution's layout lands from the workers: frames until it has.
+    fn settle_frames(cx: &mut HeadlessAppContext, handle: AnyWindowHandle) {
+        for _ in 0..12 {
+            let _ = frame(cx, handle);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// About the KJV, beside it.
+    fn about_kjv(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(
+            cx,
+            shell,
+            &[("resource.about", json!({ "id": "kjv-strongs" }))],
+        );
+        settle_frames(cx, handle);
+    }
+
+    /// About the KJV with a Source address: the licence in words and the link.
+    fn about_with_source(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                let lib = &mut s.session_mut().library;
+                let mut kjv = lib.get("kjv-strongs").expect("the KJV").clone();
+                kjv.manifest.source_url = Some("https://example.org/kjv".into());
+                lib.add(kjv);
+            });
+        });
+        about_kjv(cx, handle, shell);
+    }
+
+    /// Help → Credits.
+    fn credits(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("help.credits", json!({}))]);
+    }
+
+    /// Help → About.
+    fn about_app(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("help.about", json!({}))]);
+    }
+
+    /// Library → Import…: the window that asks what to import.
+    fn import_a_resource(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        library_tab(cx, handle, shell);
+        run_all(cx, shell, &[("library.import", json!({}))]);
+    }
+
+    /// Import `path` and run the Import to its end.
+    fn import_path(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        path: &str,
+    ) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("import.start", json!({ "path": path }))]);
+        for _ in 0..6 {
+            cx.update(|cx| shell.update(cx, |s, _| s.session_mut().jobs().pump(64)));
+            let _ = frame(cx, handle);
+        }
+    }
+
+    /// The report of a finished Import of a USFM Genesis (no language, no licence).
+    fn import_report(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        // Tests run in the crate's folder: the same path, shown on the report, on every
+        // computer (as the egui gallery's).
+        let dir = std::path::Path::new("../../target/gallery-gpui/import");
+        std::fs::create_dir_all(dir).unwrap();
+        let genesis = dir.join("GEN.usfm");
+        std::fs::write(
+            &genesis,
+            "\\id GEN\n\\c 1\n\\p\n\\v 1 In the beginning.\\f + \\ft A note.\\f*\n",
+        )
+        .unwrap();
+        import_path(cx, handle, shell, &genesis.to_string_lossy());
+    }
+
+    /// The report of an Import whose file does not exist.
+    fn import_missing_file(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        import_path(cx, handle, shell, "/nonexistent/foo.usfm");
+    }
+
+    /// The Starter library Tab, the Starter set synced from a bundle.
+    fn starter_library(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                let dir = std::env::temp_dir()
+                    .join(format!("obs-ui-gpui-render-starter-{}", std::process::id()));
+                obs_engine::testing::write_starter_bundle(
+                    &dir,
+                    &obs_engine::testing::starter_set(),
+                );
+                let _ = s.session_mut().sync_starter_library(Some(&dir));
+                let _ = std::fs::remove_dir_all(&dir);
+            });
+        });
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("library.starter", json!({}))]);
+    }
+
+    /// Get Resources, with no network: the Open catalogue's rows and the SWORD catalog not
+    /// loaded.
+    fn get_resources(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("library.get_resources", json!({}))]);
+    }
+
+    /// The default arrangement with the Library Tab showing.
+    fn library_tab(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("library.open", json!({}))]);
+        for _ in 0..2 {
+            let _ = frame(cx, handle);
+        }
+    }
+
+    fn library_empty(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                s.session_mut().library = obs_engine::Library::new()
+            });
+        });
+        library_tab(cx, handle, shell);
+    }
+
+    /// The Library's Filter box says "zzz".
+    fn library_nothing_matches(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        library_tab(cx, handle, shell);
+        cx.update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let at = window.find_by_label("Filter Library").bounds().center();
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+            window.type_text("zzz", cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn library_larger(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(
+            cx,
+            shell,
+            &[("view.interface_size", json!({ "value": "larger" }))],
+        );
+        library_tab(cx, handle, shell);
+    }
+
+    /// A Collection made, and the MHC row's right-click menu open on its Collections submenu.
+    fn library_row_menu(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        run_all(
+            cx,
+            shell,
+            &[(
+                "collection.save",
+                json!({ "name": "Commentaries", "rules": "type:commentary" }),
+            )],
+        );
+        library_tab(cx, handle, shell);
+        cx.update_window(handle, |_, window, cx| {
+            let tab = shell
+                .read(cx)
+                .session()
+                .workspace
+                .tabs()
+                .find(|t| t.kind == obs_engine::TabKind::Library)
+                .map(|t| t.id)
+                .expect("a Library Tab");
+            let list = shell.read(cx).library_tab(tab).cloned().expect("its list");
+            let at = list
+                .read(cx)
+                .row_spots()
+                .iter()
+                .find(|r| r.id == "mhc")
+                .map(|r| point(px(r.rect.left + 120.0), px(r.rect.top + 14.0)))
+                .expect("the MHC row");
+            list.update(cx, |l, cx| {
+                l.open_menu("mhc".into(), at, window, cx);
+                if let Some(m) = l.menu.as_mut() {
+                    m.collections = true;
+                }
+            });
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// New Collection…, its rules typed.
+    fn new_collection(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        library_tab(cx, handle, shell);
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |s, cx| s.open_collection_editor(None, window, cx));
+            window.frame(cx);
+            window.type_text("Commentaries", cx);
+            let at = window.find_by_label("Rules").bounds().center();
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+            window.type_text("type:commentary", cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Remove… on the KJV: the confirmation.
+    fn remove_a_resource(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        library_tab(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("library.remove", json!({ "id": "kjv-strongs" }))],
+        );
+    }
+
     /// A fresh context and Light window, motion reduced, `setup` done, its frames settled; one
     /// capture.
     fn shoot_chrome(setup: Setup) -> RgbaImage {
@@ -1830,6 +2185,11 @@ mod rendering {
         // Word Info and the Word Study Guide (#390).
         for (name, window, setup) in STUDY {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_study(window, setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Library (#389).
+        for (name, setup) in LIBRARY {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
         // The reading pane (#380): Latin, Hebrew (right to left, with points and
