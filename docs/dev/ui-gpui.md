@@ -800,7 +800,8 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   Lexicons they are looked up in (or their revisions or files), change, or a Lexicon is replaced
   in place (`Effect::Replaced`); each Lexicon is read once. When a line has shown nothing under
   any word, a hint over the text says what is missing, with the #135 buttons (Get …, Add the
-  Starter library…, Import a file…) and Close, which keeps it closed on that Tab. A click on a
+  Starter library…, Import a file…: `missing.rs`'s missing-resource state) and Close, which
+  keeps it closed on that Tab. A click on a
   line opens its Tagged word's right-click menu, acting on the whole word.
 - **Tests:** `tests/annotations.rs`, `tests/highlight_styles.rs`, `tests/annotations_across.rs`,
   `tests/visual_filters.rs`, `tests/interlinear.rs`, each naming the egui test it ports. The pane
@@ -1418,9 +1419,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   Starter library… (its tooltip names what it would add, `starter_hover`) and the Import a
   file… link; each runs its command on the Shell. The Word Study's empty sections and its
   chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
-  focused, `PageScroll::keep`); the other Tools that show it (the other Guides' empty sections,
-  the Cross-references Tool, the Factbook, the Atlas and the Timeline) use it with their
-  tickets. A Resource Tab's own states (nothing to read; could not
+  focused, `PageScroll::keep`), and so does the interlinear lines' hint (#382); the other
+  Tools that show it (the other Guides' empty sections, the Cross-references Tool, the
+  Factbook, the Atlas and the Timeline) use it with their tickets. A Resource Tab's own states (nothing to read; could not
   be opened, with Retry and Details) are `workspace.rs`'s (#380), drawn in #383's scenes
   (`resource-nothing-to-read-light-2x`, `resource-error-light-2x`).
 - **Tests** (`tests/missing.rs`): the state hosted in a window of its own over the Shell's

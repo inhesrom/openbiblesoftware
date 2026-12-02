@@ -10,8 +10,8 @@
 //! - **The header controls:** the lines menu (⏷, a switch per line; the last line picked stays)
 //!   and the Interlinear toggle, both running `tab.interlinear`.
 //! - **The hint (#243):** over the text, when some line it shows has had nothing to show under
-//!   any word: what is missing, the buttons that would fill it (#135), and Close, which keeps
-//!   it closed on this Tab.
+//!   any word: what is missing and the buttons that would fill it (#135; the shared
+//!   `missing::missing_resource`), and Close, which keeps it closed on this Tab.
 //! - A click on a line opens its Tagged word's right-click menu (`ReadingPane::release`), and
 //!   Copy takes the lines along (`ReadingView::copy_text`).
 
@@ -19,15 +19,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui_kit::base::{Button, TestSupportExt as _};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Role, SharedString, WeakEntity, Window, deferred, div, px,
-};
-use obs_engine::{InterlinearKind, InterlinearLine, MissingResource, Session, StarterOffer, TabId};
+use gpui_kit::{AnyElement, App, Context, Role, SharedString, WeakEntity, deferred, div, px};
+use obs_engine::{InterlinearKind, InterlinearLine, TabId};
 use obs_model::ResourceType;
 use obs_reading::{InterlinearSource, ReadingDoc};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::Shell;
 use crate::components::{self, WithTip as _};
@@ -48,11 +46,6 @@ pub struct InterlinearDocs {
 
 /// The hint's Close button's name, and what its tooltip adds.
 pub const CLOSE_HINT: &str = "Close this hint";
-
-/// The Starter library button's label, and the Import link's (the egui
-/// `shell/missing_resource.rs`).
-pub const ADD_STARTER: &str = "Add the Starter library…";
-pub const IMPORT_FILE: &str = "Import a file…";
 
 impl Shell {
     /// The interlinear kind and lines a Bible Tab shows: none when they are off, or when its
@@ -157,7 +150,6 @@ pub fn hint(
         .and_then(|p| p.read(cx).view().interlinear().map(|s| s.empty_lines()))
         .unwrap_or_default();
     let h = obs_engine::interlinear::missing_lines_hint(session, kind, &empty)?;
-    let ch = look.chrome;
     let message: SharedString = h.message.into();
     let close = components::icon_button_with_tip(
         ("interlinear-hint-close", tab.0),
@@ -166,17 +158,28 @@ pub fn hint(
         "Close this hint (it stays closed on this Tab)",
         look,
     )
-    .on_click(run_later(
+    .on_click(crate::missing::run_later(
         this,
         tab,
         "tab.interlinear",
         json!({ "tab": tab.0, "dismiss_hint": true }),
     ));
+    // What is missing and the buttons that would fill it: the shared missing-resource state
+    // (#135, #389), as egui's hint draws `missing_resource_ui`.
+    let state = crate::missing::missing_resource(
+        &format!("interlinear-hint-{}", tab.0),
+        h.message,
+        &h.missing,
+        session,
+        this,
+        tab,
+        look,
+    );
     Some(
         components::card(look)
             .id(("interlinear-hint", tab.0))
             .role(Role::Status)
-            .aria_label(message.clone())
+            .aria_label(message)
             .flex_none()
             .m(px(look.pt(space::S)))
             .rounded(px(look.pt(radius::S)))
@@ -184,124 +187,11 @@ pub fn hint(
             .flex_row()
             .items_start()
             .gap(px(look.pt(space::S)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(look.pt(space::S)))
-                    .child(div().text_color(rgba(ch.muted)).child(message))
-                    .child(missing_buttons(&h.missing, session, this, tab, look)),
-            )
+            .child(div().flex_1().min_w(px(0.0)).child(state))
             .child(close)
             .test_support()
             .into_any_element(),
     )
-}
-
-/// Run `command` in the Shell later, with Tab `tab` focused.
-fn run_later(
-    this: &WeakEntity<Shell>,
-    tab: TabId,
-    command: &'static str,
-    params: Value,
-) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static {
-    let this = this.clone();
-    move |_, _, cx| {
-        let this = this.clone();
-        let params = params.clone();
-        cx.defer(move |cx| {
-            if let Some(shell) = this.upgrade() {
-                shell.update(cx, |s, cx| {
-                    s.session_mut().workspace.user_focused(tab);
-                    s.run_in(cx, command, &params);
-                });
-            }
-        });
-    }
-}
-
-/// What the Starter library button would add, by abbreviation.
-fn starter_hover(session: &Session, offer: &StarterOffer) -> String {
-    let StarterOffer::Resources(ids) = offer else {
-        return "Open the Starter library: the open Resources made for this app".into();
-    };
-    let manifest = session.starter.manifest();
-    let names: Vec<&str> = ids
-        .iter()
-        .map(|id| {
-            manifest
-                .and_then(|m| m.get(id))
-                .map(|i| i.abbreviation.as_str())
-                .filter(|a| !a.is_empty())
-                .unwrap_or(id)
-        })
-        .collect();
-    format!(
-        "Open the Starter library, which has {} for this",
-        names.join(", ")
-    )
-}
-
-/// The buttons that would fill what is missing (#135): Get Resources at the right filter, the
-/// Starter library when it has the Resource, and Import a file… as a link (the egui
-/// `missing_resource_ui`).
-fn missing_buttons(
-    missing: &MissingResource,
-    session: &Session,
-    this: &WeakEntity<Shell>,
-    tab: TabId,
-    look: &Look,
-) -> AnyElement {
-    let ch = look.chrome;
-    let mut row = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(px(look.pt(space::S)));
-    if let (Some(label), Some(filter)) = (
-        missing.get_label(),
-        missing.get_resources.and_then(|f| f.id()),
-    ) {
-        row = row.child(
-            components::button(("interlinear-hint-get", tab.0), label, look)
-                .with_tip("Open Get Resources: download one in a click")
-                .on_click(run_later(
-                    this,
-                    tab,
-                    "library.get_resources",
-                    json!({ "type": filter }),
-                )),
-        );
-    }
-    if missing.offers_starter() {
-        row = row.child(
-            components::button(("interlinear-hint-starter", tab.0), ADD_STARTER, look)
-                .with_tip(starter_hover(session, &missing.starter))
-                .on_click(run_later(this, tab, "library.starter", json!({}))),
-        );
-    }
-    if missing.import && session.is_enabled("library.import") {
-        let ring = rgba(ch.lapis);
-        row = row.child(
-            Button::new(("interlinear-hint-import", tab.0))
-                .role(Role::Link)
-                .accessibility_label(IMPORT_FILE)
-                .flex_none()
-                .text_size(px(look.pt(text::SMALL)))
-                .text_color(rgba(ch.lapis))
-                .underline()
-                .border(px(look.focus_width()))
-                .border_color(gpui_kit::transparent_black())
-                .focus_visible(move |s| s.border_color(ring))
-                .with_tip("Import a USFM or SWORD file you already have")
-                .on_click(run_later(this, tab, "library.import", json!({})))
-                .child(IMPORT_FILE),
-        );
-    }
-    row.into_any_element()
 }
 
 impl TabView {

@@ -44,7 +44,7 @@ pub fn starter_hover(session: &Session, offer: &StarterOffer) -> String {
 }
 
 /// Run `command` in the Shell later, with Tab `tab` focused.
-fn run_later(
+pub(crate) fn run_later(
     this: &WeakEntity<Shell>,
     tab: TabId,
     command: &'static str,

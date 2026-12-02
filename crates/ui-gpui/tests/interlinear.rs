@@ -894,6 +894,48 @@ fn an_empty_line_brings_a_hint_that_closes_for_good(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
+/// #243 on #389: the hint draws the shared missing-resource state (`missing::missing_resource`,
+/// egui's hint draws `missing_resource_ui`): its message drawn as text, over the Import a
+/// file… link, drawn too, which asks for a file.
+#[gpui_kit::test]
+fn the_interlinear_hint_is_the_shared_missing_resource_state(cx: &mut TestAppContext) {
+    let o = setup_with(
+        cx,
+        "interlinear-hint-missing",
+        &[obs_engine::testing::bsb_gen_1_john_1()],
+        "bsb",
+        "Gn 1:1",
+    );
+    let bsb = o.tab;
+    lines(cx, &o, json!({ "tab": bsb.0, "line": "morphology" }));
+    pane::frames(cx, o.handle, 2);
+    assert!(hint_shown(cx, &o).is_some(), "no hint");
+    let drawn: Vec<(String, f32)> = cx
+        .update_window(o.handle, |_, window, _| {
+            gpui_base::test_support::texts(window)
+                .into_iter()
+                .filter(|t| t.visible())
+                .map(|t| (t.text().to_string(), f32::from(t.bounds().top())))
+                .collect()
+        })
+        .unwrap();
+    let at = |want: &dyn Fn(&str) -> bool| {
+        (drawn.iter().find(|(t, _)| want(t)))
+            .map(|(_, y)| *y)
+            .unwrap_or_else(|| panic!("not drawn: {drawn:?}"))
+    };
+    let message = at(&|t| t.starts_with("The Morphology line is empty"));
+    let import = at(&|t| t == obs_ui_gpui::missing::IMPORT_FILE);
+    assert!(import > message, "the offers under the message");
+    pane::click_label(cx, &o, obs_ui_gpui::missing::IMPORT_FILE);
+    pane::frames(cx, o.handle, 2);
+    assert!(
+        o.shell.read_with(cx, |s, _| s.library_ui().pick_import),
+        "Import a file… did not ask for a file"
+    );
+    pane::close(cx, o);
+}
+
 /// One laid block as a spacing snapshot: each line's items (text and x) and its cells (row,
 /// text, x and width), in px rounded to 0.1.
 fn spacing_snapshot(laid: &LaidBlock) -> serde_json::Value {
