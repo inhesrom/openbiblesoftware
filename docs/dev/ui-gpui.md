@@ -1448,7 +1448,9 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a_word_pressed_from_the_keyboard_takes_it_to_the_word_study_already_focused`; in
     `tests/chrome.rs`, `a_command_box_command_that_shows_another_tab_takes_the_keyboard_there`;
     in `tests/floating_windows.rs`,
-    `a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box`.
+    `a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box`; in
+    `tests/favorites.rs` (with #397), `a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder`
+    (the ⋯ menu's Guide items, then Add to Favorites folder, in egui's order, and the ☆).
 
 ## The Library (#389)
 

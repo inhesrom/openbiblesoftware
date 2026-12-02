@@ -606,3 +606,73 @@ fn the_tab_menu_has_add_to_favorites_folder_in_egui_order(cx: &mut TestAppContex
     press(cx, &t, "escape");
     close(cx, t);
 }
+
+/// A Passage Guide's ⋯ menu (#391 on #390, #397) in egui's `tab_menu` order: the Guide's
+/// section items and Reset arrangement (`guide_menu`), Add to Favorites folder (its Passage
+/// is a Current location, so the header has its ☆ too, as egui's), Float in new window, Close
+/// Tab, Reopen closed Tab; Down from the first item reaches them in that order.
+#[gpui_kit::test]
+fn a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder(
+    cx: &mut TestAppContext,
+) {
+    let root = scratch("favorites-guide-tab-menu-order");
+    write_bsb(&root);
+    let t = launch(cx, &root, &["bsb"]);
+    let bsb = open_bsb(cx, &t);
+    go(cx, &t, bsb, "Jn 3:16");
+    let out = run_ok(cx, &t, "guide.passage_guide", json!({ "split": true }));
+    let guide = TabId(out["tab"].as_u64().unwrap());
+    settle(cx, &t);
+    let title = title(cx, &t, guide);
+    let sections: Vec<String> = cx.update(|cx| {
+        obs_ui_gpui::guide::guide_menu_items(
+            t.shell.read(cx).session(),
+            obs_engine::Guide::PassageGuide,
+        )
+        .into_iter()
+        .map(|(label, ..)| label)
+        .collect()
+    });
+    assert!(sections.len() > 1, "the Guide's items: {sections:?}");
+    assert_eq!(
+        sections.last().map(String::as_str),
+        Some(obs_ui_gpui::guide::RESET_ARRANGEMENT)
+    );
+    assert!(
+        !all(cx, &t, &favorites::star_label(None, &title)).is_empty(),
+        "the Guide's header has its ☆: {:?}",
+        labels(cx, &t)
+    );
+    click(cx, &t, &format!("More for {title}"));
+    let order: Vec<&str> = sections
+        .iter()
+        .map(String::as_str)
+        .chain([
+            favorites::ADD_TO_FOLDER,
+            obs_ui_gpui::workspace::FLOAT_IN_NEW_WINDOW,
+            "Close Tab",
+            "Reopen closed Tab",
+        ])
+        .collect();
+    let tops: Vec<f32> = [
+        obs_ui_gpui::guide::RESET_ARRANGEMENT,
+        favorites::ADD_TO_FOLDER,
+        obs_ui_gpui::workspace::FLOAT_IN_NEW_WINDOW,
+        "Close Tab",
+        "Reopen closed Tab",
+    ]
+    .iter()
+    .map(|l| f32::from(lowest(cx, &t, l).bounds().top()))
+    .collect();
+    assert!(
+        tops.windows(2).all(|w| w[0] < w[1]),
+        "top to bottom from Reset arrangement: {tops:?}"
+    );
+    assert_eq!(focused(cx, &t).as_deref(), Some(order[0]));
+    for label in &order[1..] {
+        press(cx, &t, "down");
+        assert_eq!(focused(cx, &t).as_deref(), Some(*label));
+    }
+    press(cx, &t, "escape");
+    close(cx, t);
+}
