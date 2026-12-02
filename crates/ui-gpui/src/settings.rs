@@ -602,7 +602,8 @@ pub fn page_tone_text(tone: obs_engine::PageTone, dark: bool) -> String {
     }
 }
 
-/// A flat, link-like button (a Setting's Reset).
+/// A flat, link-like button (a Setting's Reset), underlined at rest in High contrast so it
+/// shows as a link without its colour (the egui `components::link_enabled`, #224).
 fn link(id: impl Into<ElementId>, label: &str, enabled: bool, look: &Look) -> Button {
     let ch = look.chrome;
     let label: SharedString = label.to_string().into();
@@ -618,7 +619,12 @@ fn link(id: impl Into<ElementId>, label: &str, enabled: bool, look: &Look) -> Bu
         .border_color(gpui_kit::transparent_black())
         .when(enabled, |b| b.hover(move |s| s.bg(rgba(ch.hover))))
         .focus_visible(move |s| s.border_color(ring))
-        .child(div().child(label.clone()).test_text(label))
+        .child(
+            div()
+                .when(ch.high_contrast, |d| d.underline())
+                .child(label.clone())
+                .test_text(label),
+        )
 }
 
 /// Text in a colour, findable by tests.

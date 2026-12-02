@@ -228,18 +228,14 @@ fn the_keys_and_the_right_click_menu_follow_the_active_palette(cx: &mut TestAppC
         })
         .unwrap();
     assert!(swatches.len() >= 3, "{swatches:?}");
-    // Highlight styles is unable until its window (#396), and says so.
+    // Highlight styles opens its window (#396): it is enabled.
     let styles = cx
         .update_window(o.handle, |_, window, _| {
             use support::Driver;
             window.find_by_label("Highlight styles")
         })
         .unwrap();
-    assert_eq!(styles.disabled(), Some(true));
-    assert_eq!(
-        styles.description(),
-        Some(obs_ui_gpui::annotate::STYLES_NOT_YET)
-    );
+    assert_ne!(styles.disabled(), Some(true));
     for (label, item) in items {
         assert!(
             swatches
@@ -387,4 +383,29 @@ fn derived_colours_meet_wcag_aa_for_any_colour_look_and_tone() {
         TonePalette::DARK.paint(&gold).color,
         Rgb::new(0xc9, 0xa2, 0x27)
     );
+}
+
+/// The egui toolbar's … and right-click menu's Highlight styles (`Annotate::Styles`) open the
+/// Highlight styles window (#181, #396).
+#[gpui_kit::test]
+fn the_toolbar_and_the_right_click_menu_open_the_highlight_styles_window(cx: &mut TestAppContext) {
+    let o = launch(cx, "styles-open");
+    let styles_open = |cx: &mut TestAppContext, o: &Open| {
+        o.shell.read_with(cx, |s, _| s.styles_window().is_some())
+    };
+    let at = pane::word_spot(cx, &o, "know", 1);
+    pane::multi_click(cx, &o, at, 2);
+    pane::frames(cx, o.handle, 1);
+    assert!(!styles_open(cx, &o));
+    pane::click_label(cx, &o, "Highlight styles");
+    pane::frames(cx, o.handle, 2);
+    assert!(styles_open(cx, &o), "the toolbar's … opens the window");
+    pane::click_label(cx, &o, "Close Highlight styles");
+    pane::frames(cx, o.handle, 1);
+    assert!(!styles_open(cx, &o));
+    pane::right_click(cx, &o, at);
+    pane::click_label(cx, &o, "Highlight styles");
+    pane::frames(cx, o.handle, 2);
+    assert!(styles_open(cx, &o), "the right-click menu opens the window");
+    pane::close(cx, o);
 }

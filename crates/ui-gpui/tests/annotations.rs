@@ -412,18 +412,14 @@ fn toolbar_swatches_and_right_click_apply_styles_and_the_newest_is_drawn_on_top(
         swatch[3] <= r[1],
         "the toolbar is above the word: {swatch:?} {r:?}"
     );
-    // Its Highlight styles (…) is unable until the styles window (#396), and says so.
+    // Highlight styles opens its window (#396): it is enabled.
     let styles = cx
         .update_window(o.handle, |_, window, _| {
             use support::Driver;
             window.find_by_label("Highlight styles")
         })
         .unwrap();
-    assert_eq!(styles.disabled(), Some(true));
-    assert_eq!(
-        styles.description(),
-        Some(obs_ui_gpui::annotate::STYLES_NOT_YET)
-    );
+    assert_ne!(styles.disabled(), Some(true));
     pane::click_label(cx, &o, "Highlight: Blue");
     let blue = m::built_in_color(&palette, "blue");
     assert!(m::covers(m::union(&painted(blue)), r));

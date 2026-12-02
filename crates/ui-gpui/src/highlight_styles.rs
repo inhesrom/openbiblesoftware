@@ -23,13 +23,14 @@ use gpui_kit::{
     WeakEntity, Window, div, px,
 };
 use obs_engine::{
-    HighlightLook, HighlightPalette, HighlightStyle, Rgb, SELECTION_KEYS, STYLE_SLOTS,
-    SelectionAction, Session, StyleAppearance, StyleTone, style_label,
+    HighlightLook, HighlightStyle, Rgb, SELECTION_KEYS, STYLE_SLOTS, SelectionAction, Session,
+    StyleAppearance, StyleTone,
 };
 use obs_reading::palette::{TonePalette, contrast};
 use serde_json::{Value, json};
 
 use crate::Shell;
+use crate::annotate::{StyleBook, swatch};
 use crate::components::{self, WithTip as _};
 use crate::drafts::Draft;
 use crate::icons::Icon;
@@ -51,56 +52,6 @@ pub const HEX_HINT: &str = "#rrggbb";
 /// Colours offered beside the hex field: the built-ins' and a few strong ones for lines,
 /// boxes and text.
 pub const PRESETS: [(&str, Rgb); 12] = tokens::HIGHLIGHT_PRESETS;
-
-/// The styles, the palettes, the active one and how many Highlights use each style, as the
-/// egui `StyleBook`.
-#[derive(Debug, Clone, Default)]
-pub struct StyleBook {
-    /// Every style, by palette and then in order.
-    pub all: Vec<HighlightStyle>,
-    pub palettes: Vec<HighlightPalette>,
-    /// The active palette's id.
-    pub active: String,
-    /// How many Highlights use each style.
-    pub uses: HashMap<String, u64>,
-}
-
-impl StyleBook {
-    pub fn load(session: &Session) -> Self {
-        if session.user.is_none() {
-            return Self::default();
-        }
-        Self {
-            all: session.highlight_styles().unwrap_or_default(),
-            palettes: session.highlight_palettes().unwrap_or_default(),
-            active: session
-                .active_highlight_palette()
-                .map(|p| p.id)
-                .unwrap_or_default(),
-            uses: session.highlight_style_uses().unwrap_or_default(),
-        }
-    }
-
-    /// The styles of palette `id`, in order.
-    pub fn of_palette<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a HighlightStyle> {
-        self.all.iter().filter(move |s| s.palette_id == id)
-    }
-
-    /// The active palette's styles, in order.
-    pub fn active_styles(&self) -> Vec<&HighlightStyle> {
-        self.of_palette(&self.active).collect()
-    }
-
-    pub fn get(&self, id: &str) -> Option<&HighlightStyle> {
-        self.all.iter().find(|s| s.id == id)
-    }
-
-    /// What the UI calls style `id`: its name, or its place ("Style 3").
-    pub fn label(&self, id: &str) -> String {
-        self.get(id)
-            .map_or_else(|| id.to_string(), |s| style_label(s, &self.all))
-    }
-}
 
 /// The key of the active palette's style at place `i` (0 first), as the platform writes it.
 fn slot_key(session: &Session, i: usize) -> String {
@@ -159,54 +110,6 @@ pub fn contrast_text(palette: &TonePalette, look: HighlightLook, color: Rgb) -> 
         "below"
     };
     format!("{ratio:.1}:1 {ok} {level}")
-}
-
-/// A style's look drawn in a small box on `palette`'s page: a fill, a line, a box or a letter.
-pub fn swatch(
-    a: &StyleAppearance,
-    palette: &TonePalette,
-    (w, h): (f32, f32),
-    look: &Look,
-) -> gpui_kit::Div {
-    let paint = palette.paint(a);
-    let page = rgba(palette.page);
-    let color = rgba(paint.color);
-    let inset = h * 0.2;
-    let base = div()
-        .w(px(w))
-        .h(px(h))
-        .rounded(px(look.pt(radius::S)))
-        .border(px(stroke::HAIR))
-        .border_color(rgba(look.chrome.rule))
-        .flex()
-        .items_center()
-        .justify_center();
-    match paint.look {
-        HighlightLook::Background => base.bg(color),
-        HighlightLook::Underline => base.bg(page).child(
-            div()
-                .absolute()
-                .bottom(px(inset))
-                .left(px(inset))
-                .right(px(inset))
-                .h(px(stroke::THICK))
-                .bg(color),
-        ),
-        HighlightLook::Box => base.bg(page).child(
-            div()
-                .w(px(w - 2.0 * inset))
-                .h(px(h - 2.0 * inset))
-                .rounded(px(look.pt(radius::XS)))
-                .border(px(stroke::THICK))
-                .border_color(color),
-        ),
-        HighlightLook::TextColor => base
-            .bg(page)
-            .text_color(color)
-            .text_size(px(h * 0.7))
-            .child("A"),
-    }
-    .relative()
 }
 
 /// "Rom 8:28" marked as the style marks text on `palette`'s page.

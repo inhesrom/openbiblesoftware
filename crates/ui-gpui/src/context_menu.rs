@@ -252,11 +252,11 @@ impl MenuTargets {
                         self.can_annotate,
                     ));
                 }
-                // Its window comes with #396.
+                // Its window (#396), as egui's: with a User database.
                 out.push((
                     MenuAction::HighlightStyles,
                     "Highlight styles".into(),
-                    false,
+                    self.can_annotate,
                 ));
                 out.push((MenuAction::Copy, "Copy".into(), true));
                 out.push((
@@ -830,10 +830,6 @@ impl Shell {
                     ),
                     None => components::menu_item(id, label, None, look),
                 },
-                MenuAction::HighlightStyles => crate::menus::why_disabled(
-                    components::menu_item(id, label, None, look),
-                    crate::annotate::STYLES_NOT_YET.to_string(),
-                ),
                 _ => components::menu_item(id, label, None, look),
             };
             right = right.child(

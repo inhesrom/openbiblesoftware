@@ -462,3 +462,38 @@ fn recording_stops_when_another_os_window_is_used(cx: &mut TestAppContext) {
     );
     close(cx, handle, shell, lab);
 }
+
+/// Port of keyboard_navigation_tests `every_navigation_key_shows_in_help_keyboard_shortcuts`
+/// (#215, left for this ticket by #386): Help → Keyboard shortcuts lists the navigation keys,
+/// each named with its key as this computer writes it, and no key is bound twice.
+#[gpui_kit::test]
+fn every_navigation_key_shows_in_help_keyboard_shortcuts(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-navigation");
+    open_keys(cx, handle, &shell, "");
+    for (label, key) in [
+        ("Next Tab in Panel", "Ctrl+Tab"),
+        ("Previous Tab in Panel", "Ctrl+Shift+Tab"),
+        ("Go to Panel 1", "Ctrl+1"),
+        ("Go to Panel 9", "Ctrl+9"),
+        ("Back", "Alt+Left"),
+        ("Forward", "Alt+Right"),
+        ("Previous chapter", "Ctrl+PageUp"),
+        ("Next chapter", "Ctrl+PageDown"),
+        ("Next area of the window", "F6"),
+        ("Previous area of the window", "Shift+F6"),
+        ("Highlight with the palette's style 1", "Alt+1"),
+    ] {
+        let want = shortcut_name(label, &key_label(key));
+        let shown = cx
+            .update_window(handle, |_, window, _| {
+                window
+                    .elements()
+                    .iter()
+                    .any(|e| e.label() == Some(want.as_str()))
+            })
+            .unwrap();
+        assert!(shown, "{want} is not in Help → Keyboard shortcuts");
+    }
+    assert!(cx.update(|cx| shell.read(cx).session().key_conflicts().is_empty()));
+    close(cx, handle, shell, lab);
+}

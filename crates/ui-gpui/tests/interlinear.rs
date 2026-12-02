@@ -418,7 +418,8 @@ fn the_header_controls_follow_egui_order_parallel_interlinear_lines_filters_aa(
         "Interlinear".to_string(),
         "Choose the interlinear lines".to_string(),
         obs_ui_gpui::filters::FILTERS_IN_TAB.to_string(),
-        format!("Text size and layout for {title}"),
+        // The egui `text_size_button`'s name (#396).
+        obs_ui_gpui::text_size::aa_name(&title),
     ];
     let lefts: Vec<f32> = cx
         .update_window(o.handle, |_, window, cx| {

@@ -783,7 +783,7 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
 - **The selection toolbar:** a selection made in the focused Tab (a drag let go, a word or Verse
   double- or triple-clicked) shows it just above the selection, or below it at the top of the
   pane, kept inside the pane on both sides: the active palette's swatches ("Highlight: Yellow", the key in the tooltip), Highlight
-  styles (…), Note, Copy (with the interlinear lines, #143) and Search this (Ctrl/Cmd: a new
+  styles (…, its window: #396), Note, Copy (with the interlinear lines, #143) and Search this (Ctrl/Cmd: a new
   Tab). A press on the text, a right-click, Shift+F10 or Esc (with the keyboard anywhere in the
   Tab) puts it away. A Highlight clears the
   selection, so its colour shows at once.
@@ -800,7 +800,8 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   Preferred order, ADR 0017) for the blocks in view and a few round them, keeps each block's
   rectangles for its layout, and asks for frames while matches are being found. A Resource
   Tab's header has the Filters button ("Filters 2" when two show), whose menu switches each
-  filter for the Tab (`tab.visual_filter`), then Visual filters (unable until its window, #396).
+  filter for the Tab (`tab.visual_filter`), then Visual filters, which opens its window
+  (`view.visual_filters`, #396).
 - **Interlinear lines** (`interlinear.rs`, #143, #243, ADR 0015): a Bible Tab with Tagged words
   has the Interlinear toggle (`tab.interlinear`) and after it the lines menu (⌄: a switch per
   line; the last line picked stays) in its header. The lines are built again only when the lines, or the
@@ -827,11 +828,6 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
 - **Not yet:**
   - the popup Note editor (#395): the toolbar's Note is there, unable; Ctrl+Shift+N and the
     menu's Note… and Add Note on verse wait for it;
-  - the Highlight styles window and the Visual filters window (#396): the toolbar's Highlight
-    styles (…), the right-click menu's Highlight styles and the Filters menu's Visual filters
-    are there, unable, saying so on hover and to a screen reader (as the menu bar's items not
-    built yet do); the View menu's two still run `view.highlight_styles` and
-    `view.visual_filters`, which open nothing yet;
   - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
 
 ## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
@@ -1446,8 +1442,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
 `shell/keys_tab.rs` and `shell/text_size_controls.rs` on GPUI. Every change runs the command
 the View menu, the toolbar, Home or Search already run, through the engine.
 - **Settings** (Ctrl+, `app.settings`): a `settings::SettingsPage` per Settings Tab (and per
-  Keyboard shortcuts Tab), kept on the Shell (`Shell::settings_page`) from the Tab's opening to
-  its closing. Every Setting of `obs_engine::SETTINGS` under its section: a switch for an on/off
+  Keyboard shortcuts Tab), kept on the Shell (`Shell::settings_page`) while the Tab is open
+  and made with the window showing the Tab (`Shell::sync_settings_pages`, as a Search Tab's
+  Tool): a Tab floated or docked gets one made with its new window (#388). Every Setting of `obs_engine::SETTINGS` under its section: a switch for an on/off
   one, radios for a choice (each named "<Setting>: <choice>"; Page tone's line says the tone the
   pages are in now), − and + with the size for the Text size, the Scroll speed slider
   (logarithmic, 0.25× to 4×), each Resource's own size with its Reset, each font with Choose…
@@ -1455,9 +1452,14 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   sections, the library folder, and the actions (Clear History… asks Clear or Cancel first;
   `ConfirmSetting` from the Command box shows that row). Each Setting's Reset link ("Reset
   <Setting>", "Reset all" for the own sizes) runs `settings.reset`, disabled at the default.
-- **The search box** is the Tab header's box (`HeaderBox::Filter`): it filters as it is typed in
-  (`Shell::tab_filter`, `Shell::set_tab_filter`), and takes the keyboard when the Tab becomes
-  the focused one, so Ctrl+, opens Settings ready to type. "No setting matches “…”." when none
+- **The search box** is the Tab header's box (`HeaderBox::Filter`, hint "Search settings" as
+  egui's): it filters as it is typed in, and takes the keyboard when the Tab becomes the focused
+  one, so Ctrl+, opens Settings ready to type. Every Filter box (the Library's, #389, and
+  Settings' and Keyboard shortcuts') is one mechanism, as the egui Shell's per-Tab `filter`:
+  `workspace::sync_filter_box` keeps the box and `Shell::tab_filter` in step each frame the
+  Tab's header draws; `Shell::set_tab_filter` (the Library's "Clear the filter", a Setting
+  asking Clear or Cancel) puts a filter into the box, and a box made again in another window
+  is given the filter as typed. "No setting matches “…”." when none
   does. Keyboard shortcuts is embedded: the search finds a binding by its name, key or menu.
 - **Scrolling:** the wheel scrolls the page at the Scroll speed (a capture listener before the
   list's own scrolling), so a new speed is its own live preview; the row the keyboard goes into
@@ -1499,16 +1501,27 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   Comparison on GPUI, #391) and the two Search ones (see the Search Tool's Not yet). From the
   #396 review: `notebooks_in_text_shows_its_reset_and_outside_changes_at_once`,
   `the_slider_still_works_after_the_dock_is_rebuilt` and
-  `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. The test windows' helpers
-  are `tests/support/windows.rs`.
+  `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. From the rebase onto
+  #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
+  and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
+  (in `tests/keyboard_shortcuts.rs`). The test windows' helpers are `tests/support/windows.rs`.
 - **Scenes:** `settings-light-2x` (the egui preview `settings-tab`),
-  `settings-in-a-side-panel-keyboard-shortcuts-light-2x` and `text-size-popover-light-2x`.
+  `settings-in-a-side-panel-keyboard-shortcuts-light-2x`, `text-size-popover-light-2x`, and
+  the gallery's Workspace with Settings or Keyboard shortcuts in its middle Panel:
+  `tab-settings-light-2x`, `tab-settings-dark-2x`, `tab-settings-high-contrast-2x` (its Reset
+  links underlined at rest, the egui `components::link_enabled`) and
+  `tab-keyboard-shortcuts-light-2x`. A Look chosen here applies to the reading surfaces too:
+  `a-highlight-over-several-lines-dark-2x`, `a-highlight-over-several-lines-high-contrast-2x`,
+  `tab-resource-interlinear-dark-2x` and `the-jump-flash-over-several-lines-dark-2x`.
 - **Intended differences:** the Aa button shows only on a Tab with a Text size Resource, as in
   egui (it was always drawn before); in the ⋯ menu Up and Down reach the Text size row's
   controls after the menu's commands, so the keyboard still opens the menu on its first
   command; section headings are the shared component's (egui writes them in capitals); the
   library folder is plain text (egui's can be selected); Settings' choices are radios named
   "<Setting>: <choice>" (egui names them so too, but draws only the choice).
+- **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
+  only Settings' Reset links are. Home's and the Guides' links (#387, #390) underline only on
+  hover, and the missing-resource state's Import a file… (#389) is underlined in every Look.
 
 ### Highlight styles and Visual filters (#396)
 
@@ -1552,15 +1565,17 @@ filters (`ShowHighlightStyles`, `ShowVisualFilters`), Settings' rows and the rig
   `the_keys_and_the_right_click_menu_follow_the_active_palette`,
   `text_coloured_over_a_background_…`, `derived_colours_meet_wcag_aa_…`,
   `imperatives_in_romans_12_…`) is #382's (`tests/highlight_styles.rs`,
-  `tests/visual_filters.rs` on its branch).
+  `tests/visual_filters.rs`). Those files now check that the selection toolbar's …, the
+  right-click menu's Highlight styles and the Filters menu's Visual filters are enabled and
+  open the windows (`the_toolbar_and_the_right_click_menu_open_the_highlight_styles_window`,
+  `the_filters_menus_visual_filters_opens_its_window`).
 - **Scenes:** `highlight-styles-light-2x`, `highlight-styles-palette-chooser-light-2x`,
   `highlight-styles-look-chooser-light-2x`, `highlight-styles-colour-presets-light-2x`,
   `highlight-styles-where-a-deleted-style-s-highlights-go-light-2x`, `visual-filters-light-2x`,
   `visual-filters-also-colour-chooser-light-2x`, `visual-filters-look-chooser-light-2x`, and
   `keyboard-shortcuts-light-2x` (no gallery frame).
-- **Until #382 merges:** `highlight_styles::StyleBook` and `swatch` copy the egui ones; #382's
-  `annotate.rs` has its own, which should replace them on rebase. The Tab header's Filters menu
-  is #382's.
+- **Shared with #382:** the windows use `annotate::StyleBook` and `annotate::swatch`, the
+  ones the reading pane, the selection toolbar and the Filters menu draw with.
 - **Intended differences:** the windows cannot be dragged (egui's are anchored at the top
   too); the Highlight styles rows wrap instead of lining up in a grid; a sample's line and box
   are drawn with borders.

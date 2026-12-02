@@ -1922,6 +1922,122 @@ mod rendering {
         ("theme-editor-light-2x", theme_editor),
     ];
 
+    /// The Looks over #396's Settings and over the reading surfaces of #382 and #383 (a Look
+    /// chosen from Settings applies to the marks, the interlinear lines and the jump flash),
+    /// beside the egui gallery's frames of the same name where there is one (no High
+    /// contrast frames there).
+    const LOOK_SURFACES: [(&str, Setup); 5] = [
+        ("tab-settings-light-2x", tab_settings),
+        ("tab-settings-dark-2x", tab_settings_dark),
+        ("tab-settings-high-contrast-2x", tab_settings_high_contrast),
+        ("tab-keyboard-shortcuts-light-2x", tab_keyboard_shortcuts),
+        ("the-jump-flash-over-several-lines-dark-2x", jump_flash_dark),
+    ];
+
+    /// The reading surfaces of #382 in the Dark and High contrast Looks.
+    const LOOK_READING_SURFACES: [Surface; 3] = [
+        (
+            "a-highlight-over-several-lines-dark-2x",
+            &[("bsb", "Gen 1:1")],
+            highlight_verse_2_dark,
+        ),
+        (
+            "a-highlight-over-several-lines-high-contrast-2x",
+            &[("bsb", "Gen 1:1")],
+            highlight_verse_2_high_contrast,
+        ),
+        (
+            "tab-resource-interlinear-dark-2x",
+            &[("tagnt-grace", "Lk 1:30")],
+            interlinear_on_dark,
+        ),
+    ];
+
+    /// The Look `theme` (a `view.theme` id) made current.
+    fn in_look(cx: &mut HeadlessAppContext, shell: &Entity<Shell>, theme: &str) {
+        run_all(cx, shell, &[("view.theme", json!({ "value": theme }))]);
+    }
+
+    /// The gallery's Workspace (Layout reset), Settings opened in its middle Panel (the egui
+    /// gallery's `tab-settings`).
+    fn tab_settings(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("app.settings", json!({}))]);
+        settle_panes(cx, handle, shell);
+    }
+
+    fn tab_settings_dark(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        in_look(cx, shell, "dark");
+        tab_settings(cx, handle, shell);
+    }
+
+    /// High contrast (light): its Reset links underlined at rest.
+    fn tab_settings_high_contrast(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        in_look(cx, shell, "high_contrast_light");
+        tab_settings(cx, handle, shell);
+    }
+
+    /// The gallery's Workspace, Help → Keyboard shortcuts in its middle Panel (the egui
+    /// gallery's `tab-keyboard-shortcuts`).
+    fn tab_keyboard_shortcuts(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        let _ = frame(cx, handle);
+        run_all(cx, shell, &[("help.keyboard_shortcuts", json!({}))]);
+        settle_panes(cx, handle, shell);
+    }
+
+    fn jump_flash_dark(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        in_look(cx, shell, "dark");
+        jump_flash(cx, handle, shell);
+    }
+
+    fn highlight_verse_2_dark(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        in_look(cx, shell, "dark");
+        highlight_verse_2(cx, handle, shell, panes);
+    }
+
+    fn highlight_verse_2_high_contrast(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        in_look(cx, shell, "high_contrast_light");
+        highlight_verse_2(cx, handle, shell, panes);
+    }
+
+    fn interlinear_on_dark(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        in_look(cx, shell, "dark");
+        interlinear_on(cx, handle, shell, panes);
+    }
+
     /// View → Theme editor over KJV at Genesis 1:1, the Custom theme not in use.
     fn theme_editor(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
         cx.update(|cx| {
@@ -2777,7 +2893,7 @@ mod rendering {
             check_surface(name, &shots, &mut failures);
         }
         // Settings, Text size and the appearance windows (#396).
-        for (name, setup) in SETTINGS_SURFACES {
+        for (name, setup) in SETTINGS_SURFACES.into_iter().chain(LOOK_SURFACES) {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
@@ -2845,7 +2961,11 @@ mod rendering {
         }
         // Selection and its menu, Find and the reference preview (#381); Highlights, the
         // selection toolbar, Visual filters and interlinear lines (#382).
-        for (name, panels, after) in SURFACES.into_iter().chain(ANNOTATION_SURFACES) {
+        for (name, panels, after) in SURFACES
+            .into_iter()
+            .chain(ANNOTATION_SURFACES)
+            .chain(LOOK_READING_SURFACES)
+        {
             let shots: Vec<RgbaImage> =
                 (0..3).map(|_| shoot_surface(panels, Some(after))).collect();
             let first = &shots[0];

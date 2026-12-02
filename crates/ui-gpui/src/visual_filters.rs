@@ -24,8 +24,9 @@ use obs_reading::palette::TonePalette;
 use serde_json::{Value, json};
 
 use crate::Shell;
+use crate::annotate::swatch;
 use crate::components::{self, WithTip as _};
-use crate::highlight_styles::{swatch, window_frame};
+use crate::highlight_styles::window_frame;
 use crate::popups::{self, HasPopups, Popups};
 use crate::theme::Look;
 use crate::tokens::{self, rgba, size, space, stroke};
