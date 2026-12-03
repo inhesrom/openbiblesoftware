@@ -230,7 +230,10 @@ impl Session {
         let Some(user) = &self.user else {
             return Ok(());
         };
-        user.set_preference(TOOLBAR_PREF, &self.toolbar.to_json().to_string())
+        user.set_preference(
+            TOOLBAR_PREF,
+            &obs_model::canonical_json(&self.toolbar.to_json()).to_string(),
+        )
     }
 }
 

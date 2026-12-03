@@ -322,7 +322,10 @@ impl Session {
         let user = self.user_db()?;
         let now = i64::try_from(crate::get_bibles::now_secs()).unwrap_or(0);
         let contents = user.contents()?;
-        let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default();
+        // Keys sorted, as the egui build writes them, whatever `preserve_order` says (#424).
+        let pretty = |v: &Value| {
+            serde_json::to_string_pretty(&obs_model::canonical_json(v)).unwrap_or_default()
+        };
         // Saved JSON stays JSON; anything else is kept as text.
         let parsed = |s: &str| serde_json::from_str::<Value>(s).unwrap_or_else(|_| json!(s));
         let mut files = Vec::new();
