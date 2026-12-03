@@ -673,8 +673,8 @@ fn focus_text(cx: &mut impl Ctx, a: &A, id: &str) {
 // ---------------------------------------------------------------------------------------
 // Names and roles.
 
-/// The roles a screen reader announces as something to act on: what AccessKit can click or
-/// focus in the egui audit's `unnamed`. ARIA asks no name of a window or a scroll bar.
+/// The roles a screen reader announces as something to act on: what AccessKit can click in the
+/// egui audit's `unnamed` (what it can focus: [`is_interactive`]).
 const INTERACTIVE: [Role; 20] = [
     Role::Button,
     Role::Link,
@@ -698,6 +698,17 @@ const INTERACTIVE: [Role; 20] = [
     Role::Splitter,
 ];
 
+/// Whether a screen reader can act on node `e` (the egui audit's `unnamed`: AccessKit can
+/// click or focus it): its role is one of [`INTERACTIVE`], or it has a role and takes the
+/// keyboard (a focus binding was seen on it; GPUI then offers AccessKit's Focus). A node with
+/// no role is no AccessKit node, and ARIA asks no name of a window or a scroll bar.
+fn is_interactive(e: &ElementSnapshot) -> bool {
+    match e.role() {
+        None | Some(Role::Window | Role::ScrollBar) => false,
+        Some(r) => INTERACTIVE.contains(&r) || e.focused().is_some(),
+    }
+}
+
 /// A node's accessible name: its label, else (a Label's) its value.
 fn name_of(e: &ElementSnapshot) -> String {
     match e.label().filter(|l| !l.trim().is_empty()) {
@@ -716,14 +727,13 @@ fn unnamed(cx: &mut impl Ctx, a: &A) -> Vec<String> {
 
 fn unnamed_in(elements: &[ElementSnapshot]) -> Vec<String> {
     let mut out: Vec<String> = (elements.iter())
-        .filter(|e| e.visible())
-        .filter(|e| e.role().is_some_and(|r| INTERACTIVE.contains(&r)))
+        .filter(|e| e.visible() && is_interactive(e))
         .filter(|e| name_of(e).trim().is_empty())
         .map(|e| {
             let b = e.bounds();
             format!(
                 "{:?} at ({:.0}, {:.0})–({:.0}, {:.0}) {:?}{}",
-                e.role().unwrap(),
+                e.role(),
                 f32::from(b.origin.x),
                 f32::from(b.origin.y),
                 f32::from(b.right()),
@@ -757,7 +767,7 @@ fn audit_tabs(cx: &mut TestAppContext, a: &A, kinds: &[TabKind]) -> (Vec<String>
 /// How many visible interactive nodes there are.
 fn interactive(elements: &[ElementSnapshot]) -> usize {
     (elements.iter())
-        .filter(|e| e.visible() && e.role().is_some_and(|r| INTERACTIVE.contains(&r)))
+        .filter(|e| e.visible() && is_interactive(e))
         .count()
 }
 
