@@ -799,6 +799,29 @@ fn an_empty_save_keeps_the_layout_prompt_open_with_the_keyboard_in_its_box(
     close(cx, o);
 }
 
+/// #432: a dialog opened from a menu bar menu gives the keyboard back to that menu's button
+/// when it closes: the menu gives it back to its button as it runs the item, and the dialog
+/// notes it there as it opens (egui's leaves it nowhere; see `docs/dev/ui-gpui.md`).
+#[gpui_kit::test]
+fn a_dialog_opened_from_the_menu_bar_gives_the_keyboard_back_to_its_menu(cx: &mut TestAppContext) {
+    let o = launch(cx, "overlays-menu-bar-dialog");
+    into_kjv_text(cx, &o);
+    click(cx, &o, "File");
+    click(cx, &o, "Save Layout as…");
+    assert!(shows(cx, &o, "Layout name"));
+    assert_eq!(
+        keyboard(cx, &o).map(|(_, name)| name),
+        Some("Layout name".to_string())
+    );
+    press(cx, &o, "escape");
+    assert!(!shows(cx, &o, "Layout name"));
+    assert_eq!(
+        keyboard(cx, &o).map(|(_, name)| name),
+        Some("File".to_string())
+    );
+    close(cx, o);
+}
+
 /// #432: a press outside a menu or pop-up closes it, as egui's popups close on a click
 /// elsewhere (here a click in the KJV's text).
 #[gpui_kit::test]

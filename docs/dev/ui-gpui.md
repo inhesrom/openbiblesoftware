@@ -2667,7 +2667,10 @@ audited against egui; those already right were left alone.
 - **Intended differences:**
   - focus returns: egui leaves the keyboard nowhere when a menu or dialog closes (the widget
     that had it is gone); GPUI gives it back to the control that opened it, or where it was,
-    as #432's criterion asks;
+    as #432's criterion asks. A dialog opened from a menu bar menu gives it back to that
+    menu's button ("File" for Save Layout as…): the menu gives the keyboard to its button as it
+    runs the item, before the dialog opens and notes where it is (`overlays.rs`
+    `a_dialog_opened_from_the_menu_bar_gives_the_keyboard_back_to_its_menu`);
   - no dialog traps the keyboard where egui's would not: egui's dialogs are `egui::Window`s,
     which never trap it. The modal ones GPUI already had (About, Remove…, Import…, the
     Collection window, Move Note, Delete Notebook) keep their focus trap; the Layout-name
