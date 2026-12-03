@@ -204,23 +204,38 @@ jobs:
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+      # The GPUI headless bench (#384) builds GPUI, which links these on Linux.
+      - name: GPUI's build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev
+      # Both UIs until the cutover (#384, ADR 0025), each held to xtask/bench.toml.
       - name: cargo xtask bench
         run: cargo xtask bench
-      - name: Seeded slowdown must fail the gate
+      - name: Seeded slowdown must fail the gate (egui)
         run: |
-          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench; then
-            echo "the bench gate did not catch a 3 ms per-layout slowdown" >&2
+          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
+            echo "the egui bench gate did not catch a 3 ms per-layout slowdown" >&2
             exit 1
           fi
+      - name: Seeded slowdown must fail the gate (GPUI)
+        run: |
+          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui; then
+            echo "the GPUI bench gate did not catch a 3 ms per-layout slowdown" >&2
+            exit 1
+          fi
+      # The feature and action slowdowns are in the egui Shell's feature Tabs; the GPUI bench
+      # does not drive the Shell's feature scenarios yet ([gpui] not_yet in xtask/bench.toml).
       - name: Seeded feature work within a frame must fail the gate
         run: |
-          if OBS_BENCH_FEATURE_SLOWDOWN_MS=3 cargo xtask bench; then
+          if OBS_BENCH_FEATURE_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
             echo "the bench gate did not catch 3 ms of synchronous feature work a frame" >&2
             exit 1
           fi
       - name: Seeded work only when the catalog query changes must fail the gate
         run: |
-          if OBS_BENCH_ACTION_SLOWDOWN_MS=3 cargo xtask bench; then
+          if OBS_BENCH_ACTION_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
             echo "the bench gate did not catch 3 ms of synchronous work in the frame a query changes" >&2
             exit 1
           fi

@@ -4,8 +4,9 @@
 //! Four bare [`ReadingPane`]s, 480 points wide and 900 high, side by side in one window, over
 //! the egui bench's synthetic Torah (`obs_ui_egui::bench::synthetic_bible`), frame by frame at
 //! the display refresh rate and paced in real time, so the layout workers get the time a frame
-//! leaves them. A frame is GPUI's `Window::draw`: layout, prepaint (each pane lays out within
-//! its 2 ms budget) and paint, our glyphs through `Window::paint_glyph` (ADR 0004's #372
+//! leaves them. A frame is GPUI's `Window::draw`: layout, prepaint (the panes lay out within
+//! one 2 ms budget a frame, shared as the egui bench shares it: `reading::bench_budget`) and
+//! paint, our glyphs through `Window::paint_glyph` (ADR 0004's #372
 //! amendment) with the platform's own text system rasterizing them into GPUI's sprite atlas.
 //! GPU work is not included: GPUI's `HeadlessAppContext` runs on its test platform with no
 //! renderer, as egui's bench stops before the GPU.
@@ -177,6 +178,8 @@ impl Bench {
     ) -> Vec<usize> {
         let panes = self.panes.clone();
         let start = Instant::now();
+        // One UI budget per frame, shared by every pane (#19: ≤ 2 ms a frame), as egui's.
+        obs_ui_gpui::reading::bench_budget::share(Some(obs_reading::SYNC_BUDGET));
         self.cx.update(|cx| extra(&panes, cx));
         let drawn = self.cx.update_window(self.window, |_, window, cx| {
             window.refresh();
@@ -184,7 +187,8 @@ impl Bench {
         });
         let elapsed = start.elapsed();
         if let Err(e) = drawn {
-            panic!("bench (gpui): the window did not draw: {e}");
+            eprintln!("bench (gpui): the window did not draw: {e}");
+            std::process::exit(1);
         }
         let (sync, placeholders) = self.cx.update(|cx| {
             let mut sync = Duration::ZERO;
@@ -297,7 +301,10 @@ fn run(doc: Arc<ReadingDoc>, cfg: &BenchConfig) -> BenchReport {
     };
     let window: AnyWindowHandle = match opened {
         Ok(w) => w.into(),
-        Err(e) => panic!("bench (gpui): the window did not open: {e}"),
+        Err(e) => {
+            eprintln!("bench (gpui): the window did not open: {e}");
+            std::process::exit(1);
+        }
     };
     let mut bench = Bench {
         cx,

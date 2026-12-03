@@ -1771,7 +1771,9 @@ impl Element for PaneElement {
                     finding = bar.is_finding();
                 }
                 let drag_scrolled = pane.drag_scroll();
-                let frame = pane.view.frame(height, Some(SYNC_BUDGET));
+                let frame = pane.view.frame(height, Some(sync_budget()));
+                #[cfg(feature = "bench")]
+                bench_budget::spend(frame.stats.sync_layout);
                 if drag_scrolled {
                     pane.follow_drag();
                 }
@@ -2235,6 +2237,46 @@ impl ParaElement {
                 (link.span, node)
             })
             .collect()
+    }
+}
+
+/// What a pane may lay out on the UI thread this frame: [`SYNC_BUDGET`], or what is left of
+/// the headless bench's shared budget ([`bench_budget`]).
+fn sync_budget() -> std::time::Duration {
+    #[cfg(feature = "bench")]
+    if let Some(left) = bench_budget::left() {
+        return left;
+    }
+    SYNC_BUDGET
+}
+
+/// The headless bench's frame budget (#384): one [`SYNC_BUDGET`] a frame shared by every pane,
+/// as the egui bench shares it between its panes, so the two benches measure alike. The app
+/// gives each pane its own. Only built with the `bench` feature, and only in effect while the
+/// bench has [`share`]d a budget.
+#[cfg(feature = "bench")]
+pub mod bench_budget {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    /// Before a frame: what every pane drawn in it may lay out together (`None`: each its own
+    /// [`super::SYNC_BUDGET`], as in the app).
+    pub fn share(budget: Option<Duration>) {
+        LEFT.set(budget);
+    }
+
+    pub(super) fn left() -> Option<Duration> {
+        LEFT.get()
+    }
+
+    pub(super) fn spend(spent: Duration) {
+        if let Some(left) = LEFT.get() {
+            LEFT.set(Some(left.saturating_sub(spent)));
+        }
     }
 }
 

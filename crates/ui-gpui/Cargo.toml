@@ -38,6 +38,11 @@ core-graphics = "0.24"
 # The test driver's hook (#379): `Shell::override_chrome`, the rendering test's seeded colour
 # change. Only the crate's own tests turn it on (the dev-dependency on itself below).
 test-support = []
+# The benches' hooks (#384): the windowed bench's (`windowed_bench`: `openbible
+# --bench-windowed` drives the Shell frame by frame and times each frame's paint) and the
+# headless bench's shared frame budget (`reading::bench_budget`). `openbible`'s
+# `bench-windowed` feature and this crate's own benches and tests turn it on.
+bench = []
 
 [dev-dependencies]
 # GPUI's own test support, named directly at the versions gpui-kit pins, not GPUI Kit's
@@ -48,7 +53,7 @@ test-support = []
 gpui-pre = { version = "=0.3.12", features = ["test-support"] }
 gpui-pre-platform = { version = "=0.3.12", features = ["test-support"] }
 gpui-base = { version = "=0.10.0", features = ["test-support"] }
-obs-ui-gpui = { path = ".", features = ["test-support"] }
+obs-ui-gpui = { path = ".", features = ["test-support", "bench"] }
 # The fixtures the egui tests use: the Starter subset, the BSB's Genesis 1, the fixed clock.
 obs-engine = { workspace = true, features = ["test-support"] }
 obs-store = { workspace = true, features = ["test-support"] }

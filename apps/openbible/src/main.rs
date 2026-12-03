@@ -4,7 +4,9 @@
 //! [--interlinear-panes N] [--quick] [--no-shell-scenarios]` runs the headless
 //! scroll/fling/jump benchmark and its feature scenarios (`cargo xtask bench`).
 //! `openbible --bench --scale [--dir DIR] [--resources N] [--quick] [--json OUT]` runs the
-//! scale scenario over a generated library (`cargo xtask bench --scale`, #227).
+//! scale scenario over a generated library (`cargo xtask bench --scale`, #227). Built with
+//! the `bench-windowed` feature, `openbible --bench-windowed --ui gpui|egui …` runs the
+//! windowed bench's scenario in a real window (`cargo xtask bench --windowed`, #384).
 //!
 //! The UI is chosen when the app is built (ADR 0025, rule 2): egui by default, the GPUI UI
 //! being built (#371) with `--features gpui`, which then wins if both are compiled in. The GPUI
@@ -33,6 +35,8 @@ mod live_tests;
 #[cfg_attr(feature = "gpui", allow(dead_code))]
 mod system_motion;
 // macOS: the menu bar is the window's title bar (#297); elsewhere only `main_viewport` is used.
+#[cfg(feature = "bench-windowed")]
+mod bench_windowed;
 #[cfg(feature = "egui")]
 #[cfg_attr(any(not(target_os = "macos"), feature = "gpui"), allow(dead_code))]
 mod title_bar;
@@ -279,6 +283,12 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "--version") {
         println!("openbible {}", obs_engine::updates::APP_VERSION);
         return ExitCode::SUCCESS;
+    }
+    #[cfg(feature = "bench-windowed")]
+    match args.first().map(String::as_str) {
+        Some("--bench-windowed") => return bench_windowed::run(started, &args[1..]),
+        Some("--bench-windowed-prepare") => return bench_windowed::prepare(&args[1..]),
+        _ => {}
     }
     #[cfg(feature = "egui")]
     {
