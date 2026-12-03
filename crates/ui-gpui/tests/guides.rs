@@ -233,6 +233,20 @@ fn settle(cx: &mut TestAppContext, o: &Open) {
     for _ in 0..120 {
         step(cx, o);
     }
+    still(cx, o);
+}
+
+/// Draws the frames the window asks for until it asks for none: the layout workers' snippets
+/// and the one-line previews read a frame at a time are in, so nothing moves between where a
+/// click is measured and the click. A Guide's rows can fill in under a click otherwise (a
+/// Commentaries header measured above Cross-references still unread landed on a row once they
+/// were read).
+fn still(cx: &mut TestAppContext, o: &Open) {
+    assert!(
+        scheduled_frames(cx, o).is_some(),
+        "the window kept asking for frames: {:?}",
+        texts(&shown(cx, o))
+    );
 }
 
 /// A text the last frame showed in view, and where.
@@ -414,8 +428,10 @@ fn click_label(cx: &mut TestAppContext, o: &Open, label: &str) {
     frames(cx, o, 2);
 }
 
-/// Click the element labelled `label` whose path has `scope` in it (the first, top to bottom).
+/// Click the element labelled `label` whose path has `scope` in it (the first, top to bottom),
+/// once the window is [`still`].
 fn click_in(cx: &mut TestAppContext, o: &Open, scope: &str, label: &str) {
+    still(cx, o);
     let at = cx
         .update_window(o.handle, |_, window, cx| {
             window.frame(cx);
@@ -745,11 +761,34 @@ fn arrangement_changes_apply_to_every_passage_guide_and_persist_across_restarts(
 
     // Collapse Commentaries from the second Guide: its hint goes from both.
     let hint = "None in your library. Add a Commentary";
-    until(cx, &o, "the hint", |s| has_prefix(s, hint));
+    let hint_in =
+        |s: &[Shown], tab: TabId| s.iter().any(|x| x.text.starts_with(hint) && x.in_tab(tab));
+    until(cx, &o, "the hint in both", |s| {
+        hint_in(s, first) && hint_in(s, second)
+    });
     click_in(cx, &o, &mine(second), "Commentaries section, expanded");
-    assert!(!has_prefix(&shown(cx, &o), hint));
+    let s = shown(cx, &o);
+    assert!(!hint_in(&s, first), "{:?}", texts(&s));
+    assert!(!hint_in(&s, second), "{:?}", texts(&s));
     assert_eq!(headers(cx, &o, first), MOVED);
-    assert!(has_label(cx, &o, "Commentaries section, collapsed"));
+    let collapsed = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.label() == Some("Commentaries section, collapsed"))
+                .map(|e| format!("{:?}", e.path()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    for tab in [first, second] {
+        assert!(
+            collapsed.iter().any(|p| p.contains(&mine(tab))),
+            "Commentaries collapsed in Tab {}: {collapsed:?}",
+            tab.0
+        );
+    }
 
     // Quit and relaunch: the Guides come back with the same arrangement.
     o.shell
@@ -998,6 +1037,7 @@ fn key_words_lead_with_rare_words_and_a_click_opens_a_word_study(cx: &mut TestAp
     // Scroll the Guide so Show all is in view, show the rest, and scroll back.
     let middle = page_middle(cx, &o, guide);
     wheel_to(cx, &o, guide, middle, "Show all 13");
+    still(cx, &o);
     let all = find_in(cx, &o, guide, "Show all 13").unwrap().center();
     click_at(cx, &o, all, Modifiers::default());
     assert!(has_label(cx, &o, "Show fewer"), "{:?}", labels(cx, &o));
@@ -1021,6 +1061,7 @@ fn key_words_lead_with_rare_words_and_a_click_opens_a_word_study(cx: &mut TestAp
 
     // A click opens a Word Study at the word's Strong's number; the Guide stays put.
     let before = tabs(cx, &o);
+    still(cx, &o);
     let love = find_in(cx, &o, guide, "agapao").unwrap().center();
     click_at(cx, &o, love, Modifiers::default());
     assert_eq!(tabs(cx, &o), before + 1);
@@ -1037,6 +1078,7 @@ fn key_words_lead_with_rare_words_and_a_click_opens_a_word_study(cx: &mut TestAp
 
     // Another word reuses that Word Study; Ctrl/Cmd-click opens a new one.
     focus(cx, &o, guide);
+    still(cx, &o);
     let only = find_in(cx, &o, guide, "monogenes").unwrap().center();
     click_at(cx, &o, only, Modifiers::default());
     assert_eq!(tabs(cx, &o), before + 1);
@@ -1045,6 +1087,7 @@ fn key_words_lead_with_rare_words_and_a_click_opens_a_word_study(cx: &mut TestAp
         Some(Key::StrongsNumber("G3439".parse().unwrap()))
     );
     focus(cx, &o, guide);
+    still(cx, &o);
     let world = find_in(cx, &o, guide, "kosmos").unwrap().center();
     click_at(cx, &o, world, cx.update(|cx| Modifiers::secondary_key(cx)));
     assert_eq!(tabs(cx, &o), before + 2);
@@ -1437,6 +1480,7 @@ fn topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link
         })
         .unwrap()
     };
+    still(cx, &o);
     let (toggle, _) = toggle_beside(cx, "Esau forgives Jacob").unwrap();
     click_at(cx, &o, toggle, Modifiers::default());
     until(cx, &o, "Esau's Passage inline", |_| true);
@@ -1468,6 +1512,7 @@ fn topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link
         }
         wheel(cx, &o, middle, 60.0);
     }
+    still(cx, &o);
     let (injuries, _) = toggle_beside(cx, "Christ set an example of").unwrap();
     click_at(cx, &o, injuries, Modifiers::default());
     assert_eq!(
@@ -1503,6 +1548,7 @@ fn topic_guide_on_forgiveness_shows_naves_subtopics_and_a_passage_moves_the_link
             .read_with(cx, |s, _| obs_ui_gpui::workspace::location_text(s, topic)),
         "forgiveness"
     );
+    still(cx, &o);
     let injuries = find_in(cx, &o, topic, "Forgiveness of Injuries").unwrap();
     click_at(cx, &o, injuries.center(), Modifiers::default());
     assert_eq!(
@@ -1807,7 +1853,8 @@ fn in_section(
     .unwrap()
 }
 
-/// Click `label` under `section` of Guide `guide` (the egui `click_action`).
+/// Click `label` under `section` of Guide `guide` (the egui `click_action`), once the window
+/// is [`still`].
 fn click_action(
     cx: &mut TestAppContext,
     o: &Open,
@@ -1815,6 +1862,7 @@ fn click_action(
     section: GuideSection,
     label: &str,
 ) {
+    still(cx, o);
     let at = in_section(cx, o, guide, section, label)
         .unwrap_or_else(|| panic!("no {label:?} under {section:?}: {:?}", labels(cx, o)));
     click_at(cx, o, at, Modifiers::default());
