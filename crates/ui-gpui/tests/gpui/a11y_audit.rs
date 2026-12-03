@@ -1,0 +1,1527 @@
+//! The accessibility audit on GPUI (#398): the egui `a11y_audit_tests.rs` (#182, #224) on the
+//! GPUI app, by the same test names.
+//!
+//! - every Tab kind, toolbar pane, menu and window: no visible control without a name;
+//! - each surface by keyboard alone: open, use, close, with a focus ring painted round the
+//!   control that has the keyboard;
+//! - every text the chrome paints, in each theme × Page tone, against what it is painted on:
+//!   WCAG AA (4.5:1, 3:1 for large text), and AAA in the High contrast themes (7:1, 4.5:1 for
+//!   large text, #224).
+//!
+//! The names and keyboard tests run on GPUI's TestPlatform. GPUI's test windows never turn
+//! accessibility on, so a node is what the app's elements record for headless tests (gpui-base's
+//! `.test_support()`): its role, label, value, focus and bounds. The contrast test draws in a
+//! headless context with a real text system and a renderer that records what each frame
+//! painted (`support::paint`).
+//!
+//! Some of the audit's keyboard-only tests live beside the surface they drive (they name the
+//! egui test they port): `tests/resources.rs`, `tests/guides.rs`, `tests/favorites.rs`,
+//! `tests/interlinear.rs`, `tests/search.rs`, `tests/reading_plans.rs`,
+//! `tests/notes_keyboard.rs`, `tests/floating_windows.rs` and `tests/text_comparison.rs`.
+//! Findings and the gaps left are in `docs/dev/accessibility.md`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use crate::support;
+
+use std::time::Duration;
+
+use gpui_base::test_support::ElementSnapshot;
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Role, TestAppContext, Window};
+use obs_engine::{Guide, Launcher, PageTone, Session, TabId, TabKind, Tool};
+use obs_ui_gpui::Shell;
+use serde_json::{Value, json};
+use support::Driver as _;
+
+// ---------------------------------------------------------------------------------------
+// The driver, on the TestPlatform and on the headless context alike.
+
+/// What the audit drives a window through: GPUI's `TestAppContext` (names, keyboard) and
+/// `HeadlessAppContext` (contrast).
+trait Ctx {
+    fn app<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R;
+    fn win<R>(&mut self, h: AnyWindowHandle, f: impl FnOnce(&mut Window, &mut App) -> R) -> R;
+    fn park(&mut self);
+}
+
+impl Ctx for TestAppContext {
+    fn app<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
+        self.update(f)
+    }
+    fn win<R>(&mut self, h: AnyWindowHandle, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        self.update_window(h, |_, w, cx| f(w, cx)).unwrap()
+    }
+    fn park(&mut self) {
+        self.run_until_parked();
+    }
+}
+
+impl Ctx for gpui_kit::HeadlessAppContext {
+    fn app<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
+        self.update(f)
+    }
+    fn win<R>(&mut self, h: AnyWindowHandle, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        self.update_window(h, |_, w, cx| f(w, cx)).unwrap()
+    }
+    fn park(&mut self) {
+        self.run_until_parked();
+    }
+}
+
+/// The main window over a Session, and the Session's scratch folder.
+struct A {
+    handle: AnyWindowHandle,
+    shell: Entity<Shell>,
+    lab: support::Lab,
+}
+
+/// The audit's launch (the egui `audit_harness`): the Starter subset and the BSB's Genesis 1,
+/// a topical index and Easton's topics, and the Theographic events (#185), with jobs run
+/// inline; `empty`: an empty Library instead (the Guides' get-the-Resource buttons). Motion is
+/// reduced, so each frame shows what a fade settles to.
+fn launch(cx: &mut impl Ctx, name: &str, empty: bool) -> A {
+    let (mut session, lab) = support::session(name);
+    if empty {
+        // As the egui `missing_resource_tests::setup`: what the empty states offer to fill
+        // themselves from (Get Resources' repositories, the Starter library's release).
+        let repos =
+            std::sync::Arc::new(obs_engine::testing::MockRepos::new(&lab.root.join("repos")));
+        let release = lab.root.join("release");
+        obs_engine::testing::write_starter_bundle(&release, &support::starter_subset());
+        session.set_fetch(repos);
+        (session.get_bibles).set_cache_path(lab.root.join("sword-catalog.json"));
+        session.get_bibles.set_sword_dir(lab.root.join("sword"));
+        (session.starter).set_download_base(&obs_engine::sword_repo::file_url(&release));
+        support::only(&mut session, &lab, &[]);
+    } else {
+        let tipnr = obs_engine::testing::tipnr();
+        for r in [
+            obs_engine::testing::topical_index("nave"),
+            obs_engine::testing::easton_topics(),
+            obs_engine::testing::theographic(Some(&tipnr)),
+        ] {
+            support::add_resource(&mut session, &lab, &r);
+        }
+    }
+    session.appearance.reduce_motion = true;
+    open(cx, session, lab)
+}
+
+fn open(cx: &mut impl Ctx, session: Session, lab: support::Lab) -> A {
+    let (handle, shell) = cx.app(|cx| {
+        obs_ui_gpui::install(cx);
+        let bounds = gpui_kit::Bounds {
+            origin: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
+            size: gpui_kit::size(
+                gpui_kit::px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                gpui_kit::px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+            ),
+        };
+        let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+        options.show = false;
+        obs_ui_gpui::open_main_window(session, options, cx).unwrap()
+    });
+    let a = A { handle, shell, lab };
+    // As the egui harness launches: no First-run tour, and no Home over the Tabs.
+    cx.app(|cx| {
+        a.shell.update(cx, |s, _| {
+            s.restore_at_launch();
+            if s.session().tour().is_running() {
+                s.run("tour.skip", &json!({}));
+            }
+            let homes: Vec<TabId> = (s.session().workspace.tabs())
+                .filter(|tab| tab.kind == TabKind::Home)
+                .map(|tab| tab.id)
+                .collect();
+            for home in homes {
+                s.run("tab.close", &json!({ "tab": home.0 }));
+            }
+        })
+    });
+    cx.win(a.handle, |w, _| w.activate_window());
+    settle(cx, &a);
+    a
+}
+
+fn close(cx: &mut impl Ctx, a: A) {
+    let A { handle, shell, lab } = a;
+    drop(shell);
+    cx.win(handle, |w, _| w.remove_window());
+    cx.park();
+    drop(lab);
+}
+
+/// `n` frames of every window: the main one, then each floating one (as each draws its own
+/// frames on the desktop).
+fn frames(cx: &mut impl Ctx, a: &A, n: usize) {
+    for _ in 0..n {
+        cx.win(a.handle, |w, cx| w.frame(cx));
+        cx.park();
+        for h in floating_handles(cx, a) {
+            cx.win(h, |w, cx| w.frame(cx));
+            cx.park();
+        }
+    }
+}
+
+/// The floating windows' GPUI windows, oldest first.
+fn floating_handles(cx: &mut impl Ctx, a: &A) -> Vec<AnyWindowHandle> {
+    cx.app(|cx| {
+        let s = a.shell.read(cx);
+        (s.floating_windows().into_iter())
+            .filter_map(|w| s.floating_window(w))
+            .collect()
+    })
+}
+
+/// Run queued engine jobs and draw until no shown pane has a layout pending (one
+/// `Session::poll_imports` a frame, as the app polls).
+fn settle(cx: &mut impl Ctx, a: &A) {
+    for _ in 0..400 {
+        cx.app(|cx| a.shell.update(cx, |s, _| s.session().jobs().pump(16)));
+        frames(cx, a, 1);
+        let busy = cx.app(|cx| {
+            let s = a.shell.read(cx);
+            let ws = &s.session().workspace;
+            ws.tabs().any(|tab| {
+                let shown = ws.panel_of(tab.id).and_then(|p| ws.active_in(p)) == Some(tab.id);
+                shown
+                    && s.pane(tab.id).is_some_and(|p| {
+                        p.read(cx).view().has_pending() || p.read(cx).view().is_following()
+                    })
+            })
+        });
+        if !busy {
+            frames(cx, a, 2);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("never settled");
+}
+
+/// Run command `id` in the Shell; its result.
+fn run(cx: &mut impl Ctx, a: &A, id: &str, params: Value) -> Option<Value> {
+    let out = cx.app(|cx| {
+        a.shell.update(cx, |s, cx| {
+            cx.notify();
+            s.run(id, &params)
+        })
+    });
+    settle(cx, a);
+    out
+}
+
+fn press(cx: &mut impl Ctx, a: &A, key: &str) {
+    press_in(cx, a, a.handle, key);
+}
+
+fn press_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle, key: &str) {
+    cx.win(handle, |w, cx| w.press(key, cx));
+    settle(cx, a);
+}
+
+fn type_text(cx: &mut impl Ctx, a: &A, text: &str) {
+    type_text_in(cx, a, a.handle, text);
+}
+
+fn type_text_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle, text: &str) {
+    cx.win(handle, |w, cx| w.type_text(text, cx));
+    settle(cx, a);
+}
+
+fn elements(cx: &mut impl Ctx, a: &A) -> Vec<ElementSnapshot> {
+    cx.win(a.handle, |w, _| w.elements())
+}
+
+/// Click the visible element labelled `label` (the lowest, if more than one).
+fn click(cx: &mut impl Ctx, a: &A, label: &str) {
+    let at = (elements(cx, a).into_iter())
+        .filter(|e| e.visible() && e.label() == Some(label))
+        .max_by(|p, q| {
+            p.bounds()
+                .origin
+                .y
+                .partial_cmp(&q.bounds().origin.y)
+                .unwrap()
+        })
+        .unwrap_or_else(|| panic!("{label:?} is not shown"))
+        .bounds()
+        .center();
+    cx.win(a.handle, |w, cx| {
+        w.pointer_move(at, cx);
+        w.pointer_down(at, cx);
+        w.pointer_up(at, cx);
+    });
+    settle(cx, a);
+}
+
+/// Every visible accessible label (for failure messages).
+fn labels(cx: &mut impl Ctx, a: &A) -> Vec<String> {
+    (elements(cx, a).into_iter())
+        .filter(|e| e.visible())
+        .filter_map(|e| e.label().map(str::to_string))
+        .collect()
+}
+
+fn shows_label(cx: &mut impl Ctx, a: &A, label: &str) -> bool {
+    (elements(cx, a).iter()).any(|e| e.visible() && e.label() == Some(label))
+}
+
+fn focused_kind(cx: &mut impl Ctx, a: &A) -> Option<TabKind> {
+    cx.app(|cx| {
+        let ws = &a.shell.read(cx).session().workspace;
+        ws.tab(ws.focused()?).map(|t| t.kind.clone())
+    })
+}
+
+fn focused_tab(cx: &mut impl Ctx, a: &A) -> TabId {
+    cx.app(|cx| a.shell.read(cx).session().workspace.focused().unwrap())
+}
+
+fn focused_resource(cx: &mut impl Ctx, a: &A) -> Option<String> {
+    match focused_kind(cx, a)? {
+        TabKind::Resource(id) => Some(id),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The surfaces.
+
+/// Every Tab kind, as the audit opens it. The match has no catch-all, so a new Tab kind does
+/// not build until the audit covers it.
+fn every_tab_kind() -> Vec<TabKind> {
+    let mut kinds = Vec::new();
+    for kind in [
+        TabKind::Library,
+        TabKind::Resource("tagnt-grace".into()),
+        TabKind::About("kjv-strongs".into()),
+        TabKind::ImportReport(String::new()),
+        TabKind::GetBibles,
+        TabKind::StarterLibrary,
+        TabKind::Credits,
+        TabKind::Home,
+        TabKind::KeyboardShortcuts,
+        TabKind::Settings,
+        TabKind::Backups,
+        TabKind::UserGuide,
+        TabKind::Guide(Guide::PassageGuide),
+        TabKind::Tool(Tool::Search),
+    ] {
+        match &kind {
+            TabKind::Guide(_) => kinds.extend(Guide::ALL.map(TabKind::Guide)),
+            TabKind::Tool(_) => kinds.extend(
+                [
+                    Tool::Search,
+                    Tool::TextComparison,
+                    Tool::Notes,
+                    Tool::WordInfo,
+                    Tool::CrossReferences,
+                    Tool::Favorites,
+                    Tool::History,
+                    Tool::ReadingPlans,
+                    Tool::Atlas,
+                    Tool::Timeline,
+                ]
+                .map(TabKind::Tool),
+            ),
+            TabKind::Library
+            | TabKind::Resource(_)
+            | TabKind::About(_)
+            | TabKind::ImportReport(_)
+            | TabKind::GetBibles
+            | TabKind::StarterLibrary
+            | TabKind::Credits
+            | TabKind::Home
+            | TabKind::KeyboardShortcuts
+            | TabKind::Settings
+            | TabKind::Backups
+            | TabKind::UserGuide => kinds.push(kind),
+        }
+    }
+    kinds
+}
+
+/// Open a Tab of `kind` (with something in it to use) in its own Panel and draw it (the egui
+/// audit's `open_tab`).
+fn open_tab(cx: &mut impl Ctx, a: &A, kind: &TabKind) {
+    let split = json!({ "split": true });
+    let (id, params) = match kind {
+        TabKind::Library => ("library.open", split),
+        TabKind::Resource(id) => {
+            let tab = run(cx, a, "resource.open", json!({ "id": id, "split": true }))
+                .expect("resource.open")["tab"]
+                .as_u64()
+                .unwrap();
+            run(cx, a, "tab.go", json!({ "tab": tab, "text": "Lk 1:30" }));
+            ("tab.interlinear", json!({ "tab": tab, "on": true }))
+        }
+        TabKind::About(id) => ("resource.about", json!({ "id": id })),
+        TabKind::ImportReport(_) => {
+            let source = a.lab.root.join("usfm");
+            std::fs::create_dir_all(&source).unwrap();
+            std::fs::write(
+                source.join("GEN.usfm"),
+                "\\id GEN\n\\c 1\n\\p\n\\v 1 In the beginning.\n\\ip Dropped.\n",
+            )
+            .unwrap();
+            let path = source.to_string_lossy().to_string();
+            ("import.start", json!({ "path": path }))
+        }
+        TabKind::GetBibles => ("library.get_resources", split),
+        TabKind::StarterLibrary => ("library.starter", split),
+        TabKind::Credits => ("help.credits", split),
+        TabKind::Home => {
+            run(
+                cx,
+                a,
+                "reading_plan.create",
+                json!({ "template": "nt-90-days" }),
+            );
+            ("home.open", split)
+        }
+        TabKind::KeyboardShortcuts => ("help.keyboard_shortcuts", split),
+        TabKind::Settings => ("app.settings", split),
+        TabKind::Backups => ("data.backups", split),
+        TabKind::UserGuide => ("help.user_guide", split),
+        TabKind::Guide(Guide::PassageGuide) => (
+            "guide.passage_guide",
+            json!({ "passage": "Jn 3:16", "split": true }),
+        ),
+        TabKind::Guide(Guide::WordStudy) => (
+            "guide.word_study",
+            json!({ "strongs": "G26", "split": true }),
+        ),
+        TabKind::Guide(Guide::Factbook) => {
+            ("guide.factbook", json!({ "name": "John", "split": true }))
+        }
+        TabKind::Guide(Guide::ExegeticalGuide) => (
+            "guide.exegetical_guide",
+            json!({ "passage": "Jn 3:16", "split": true }),
+        ),
+        TabKind::Guide(Guide::TopicGuide) => (
+            "guide.topic_guide",
+            json!({ "topic": "Forgiveness", "split": true }),
+        ),
+        TabKind::Tool(Tool::Search) => {
+            run(cx, a, "tool.search", split);
+            ("search.run", json!({ "text": "God" }))
+        }
+        TabKind::Tool(Tool::TextComparison) => (
+            "tool.text_comparison",
+            json!({ "passage": "Gen 1:1", "split": true }),
+        ),
+        TabKind::Tool(Tool::Notes) => {
+            run(
+                cx,
+                a,
+                "annotation.note",
+                json!({ "resource": "kjv-strongs", "passage": "Gen 1:1", "body": "A note" }),
+            );
+            ("tool.notes", split)
+        }
+        TabKind::Tool(Tool::WordInfo) => ("tool.word_info", split),
+        TabKind::Tool(Tool::CrossReferences) => (
+            "tool.cross_references",
+            json!({ "passage": "Jn 3:16", "split": true }),
+        ),
+        TabKind::Tool(Tool::Favorites) => {
+            run(cx, a, "favorite.add", json!({}));
+            ("tool.favorites", split)
+        }
+        TabKind::Tool(Tool::History) => ("tool.history", split),
+        TabKind::Tool(Tool::ReadingPlans) => {
+            run(
+                cx,
+                a,
+                "reading_plan.create",
+                json!({ "template": "nt-90-days" }),
+            );
+            ("tool.reading_plans", split)
+        }
+        TabKind::Tool(Tool::Atlas) => {
+            ("tool.atlas", json!({ "passage": "Acts 13", "split": true }))
+        }
+        TabKind::Tool(Tool::Timeline) => (
+            "tool.timeline",
+            json!({ "passage": "1 Kings 6", "split": true }),
+        ),
+    };
+    run(cx, a, id, params);
+    settle(cx, a);
+}
+
+/// Open each of `kinds` over the default layout and hand each state of it to `visit`, named:
+/// the Tab as it opens, a Resource Tab also with its Contents pane open (#176), and the Search
+/// Tab also in its Grid, Chart and Analysis views and in Library mode (the Resource and
+/// Collection choosers, #153) and Notes mode (the egui audit's `each_tab_state`).
+fn each_tab_state<C: Ctx>(
+    cx: &mut C,
+    a: &A,
+    kinds: &[TabKind],
+    mut visit: impl FnMut(&mut C, &A, String),
+) {
+    for kind in kinds {
+        run(cx, a, "layout.reset", json!({}));
+        open_tab(cx, a, kind);
+        frames(cx, a, 2);
+        let opened = focused_kind(cx, a);
+        assert!(
+            opened.as_ref() == Some(kind)
+                || matches!(kind, TabKind::ImportReport(_))
+                    && matches!(opened, Some(TabKind::ImportReport(_))),
+            "{kind:?} did not open: {opened:?}"
+        );
+        visit(cx, a, format!("{kind:?}"));
+        if matches!(kind, TabKind::Resource(_)) {
+            let tab = focused_tab(cx, a);
+            run(cx, a, "tab.contents", json!({ "tab": tab.0, "on": true }));
+            let contents = cx.app(|cx| {
+                (a.shell.read(cx).session().workspace.tab(tab)).is_some_and(|t| t.contents)
+            });
+            assert!(contents, "the Contents pane did not open");
+            visit(cx, a, format!("{kind:?} with its Contents pane"));
+        }
+        if *kind == TabKind::Tool(Tool::TextComparison) && shows_label(cx, a, "+ Bible") {
+            click(cx, a, "+ Bible");
+            visit(cx, a, format!("{kind:?} with its + Bible menu"));
+            press(cx, a, "escape");
+        }
+        if *kind != TabKind::Tool(Tool::Search) {
+            continue;
+        }
+        let tab = focused_tab(cx, a);
+        for view in ["grid", "chart", "analysis"] {
+            run(cx, a, "search.view", json!({ "tab": tab.0, "value": view }));
+            visit(cx, a, format!("{kind:?} in the {view} view"));
+        }
+        for mode in ["library", "notes"] {
+            run(cx, a, "search.mode", json!({ "tab": tab.0, "value": mode }));
+            run(cx, a, "search.run", json!({ "tab": tab.0, "text": "love" }));
+            let now = cx.app(|cx| {
+                (a.shell.read(cx).session().search_tab(tab)).map(|st| st.mode.id().to_string())
+            });
+            assert_eq!(now.as_deref(), Some(mode));
+            visit(cx, a, format!("{kind:?} in {mode} mode"));
+        }
+    }
+}
+
+/// The toolbar panes, the Command box, the menus and the windows, each opened over the default
+/// layout: what opens it, and what shows it is open (the egui audit's `every_overlay`).
+type Overlay<C> = (&'static str, fn(&mut C, &A), fn(&mut C, &A) -> bool);
+
+fn pane_open(cx: &mut impl Ctx, a: &A, which: Launcher) -> bool {
+    cx.app(|cx| a.shell.read(cx).toolbar().open == Some(which))
+}
+
+/// Open the menu bar's `title` menu with a click on its trigger (the egui harness's
+/// `open_menu`).
+fn open_menu(cx: &mut impl Ctx, a: &A, title: &str) {
+    let trigger = (elements(cx, a).into_iter())
+        .find(|e| {
+            e.label() == Some(title) && format!("{:?}", e.path()).contains(&format!("menu-{title}"))
+        })
+        .unwrap_or_else(|| panic!("no {title} menu"));
+    let at = trigger.bounds().center();
+    cx.win(a.handle, |w, cx| {
+        w.pointer_move(at, cx);
+        w.pointer_down(at, cx);
+        w.pointer_up(at, cx);
+    });
+    settle(cx, a);
+}
+
+fn every_overlay<C: Ctx>() -> Vec<Overlay<C>> {
+    vec![
+        (
+            "Library pane",
+            |cx, a| press(cx, a, "alt-l"),
+            |cx, a| pane_open(cx, a, Launcher::Library),
+        ),
+        (
+            "Library pane, searching",
+            |cx, a| {
+                press(cx, a, "alt-l");
+                type_text(cx, a, "kjv");
+            },
+            |cx, a| pane_open(cx, a, Launcher::Library),
+        ),
+        (
+            "Guides pane",
+            |cx, a| press(cx, a, "alt-g"),
+            |cx, a| pane_open(cx, a, Launcher::Guides),
+        ),
+        (
+            "Tools pane",
+            |cx, a| press(cx, a, "alt-t"),
+            |cx, a| pane_open(cx, a, Launcher::Tools),
+        ),
+        (
+            "Layouts pane",
+            |cx, a| press(cx, a, "alt-y"),
+            |cx, a| pane_open(cx, a, Launcher::Layouts),
+        ),
+        (
+            "Command box",
+            |cx, a| {
+                press(cx, a, "secondary-l");
+                type_text(cx, a, "gen 1");
+            },
+            |cx, a| shows_label(cx, a, obs_ui_gpui::command_box::DROPDOWN_LABEL),
+        ),
+        (
+            "View menu",
+            |cx, a| open_menu(cx, a, "View"),
+            |cx, a| shows_label(cx, a, "Toolbar position"),
+        ),
+        (
+            "Help menu",
+            |cx, a| open_menu(cx, a, "Help"),
+            |cx, a| shows_label(cx, a, "Credits"),
+        ),
+        (
+            "First-run tour",
+            |cx, a| {
+                run(cx, a, "help.tour", json!({}));
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).session().tour().is_running()),
+        ),
+        (
+            "Customize toolbar",
+            |cx, a| {
+                run(cx, a, "view.toolbar_customize", json!({}));
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).toolbar().customizing.is_some()),
+        ),
+        (
+            "Fonts",
+            |cx, a| {
+                run(cx, a, "view.fonts", json!({}));
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).fonts_window().is_some()),
+        ),
+        (
+            "Highlight styles",
+            |cx, a| {
+                run(cx, a, "view.highlight_styles", json!({}));
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).styles_window().is_some()),
+        ),
+        (
+            "Theme editor",
+            |cx, a| {
+                run(cx, a, "view.theme_editor", json!({}));
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).theme_editor().is_some()),
+        ),
+        (
+            "Copy verses",
+            |cx, a| {
+                run(
+                    cx,
+                    a,
+                    "tool.copy_verses",
+                    json!({ "passages": "Gen 1:1-3" }),
+                );
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).copy_window().is_some()),
+        ),
+        (
+            "New Collection",
+            |cx, a| {
+                // The default layout's Library Tab is behind Word Info here.
+                run(cx, a, "library.open", json!({}));
+                tab_to(cx, a, obs_ui_gpui::library::NEW_COLLECTION);
+                press(cx, a, "enter");
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).library_ui().editor.is_some()),
+        ),
+        (
+            "Right-click menu",
+            |cx, a| {
+                focus_text(cx, a, "kjv-strongs");
+                press(cx, a, "shift-f10");
+            },
+            |cx, a| cx.app(|cx| a.shell.read(cx).context_menu().is_some()),
+        ),
+    ]
+}
+
+/// Click in the reading pane of the Tab showing Resource `id`, so the keyboard is in its text
+/// (the egui harness's pointer over the text).
+fn focus_text(cx: &mut impl Ctx, a: &A, id: &str) {
+    let tab = tab_of(cx, a, id);
+    let at = cx.app(|cx| {
+        a.shell
+            .read(cx)
+            .pane(tab)
+            .unwrap()
+            .read(cx)
+            .bounds()
+            .center()
+    });
+    cx.win(a.handle, |w, cx| {
+        w.pointer_move(at, cx);
+        w.pointer_down(at, cx);
+        w.pointer_up(at, cx);
+    });
+    settle(cx, a);
+}
+
+// ---------------------------------------------------------------------------------------
+// Names and roles.
+
+/// The roles a screen reader announces as something to act on: what AccessKit can click or
+/// focus in the egui audit's `unnamed`. ARIA asks no name of a window or a scroll bar.
+const INTERACTIVE: [Role; 20] = [
+    Role::Button,
+    Role::Link,
+    Role::CheckBox,
+    Role::Switch,
+    Role::RadioButton,
+    Role::TextInput,
+    Role::MultilineTextInput,
+    Role::SearchInput,
+    Role::ComboBox,
+    Role::MenuItem,
+    Role::MenuItemCheckBox,
+    Role::MenuItemRadio,
+    Role::ListItem,
+    Role::ListBoxOption,
+    Role::Tab,
+    Role::Cell,
+    Role::Slider,
+    Role::SpinButton,
+    Role::TreeItem,
+    Role::Splitter,
+];
+
+/// A node's accessible name: its label, else (a Label's) its value.
+fn name_of(e: &ElementSnapshot) -> String {
+    match e.label().filter(|l| !l.trim().is_empty()) {
+        Some(l) => l.to_string(),
+        None if e.role() == Some(Role::Label) => e.value().unwrap_or_default().to_string(),
+        None => String::new(),
+    }
+}
+
+/// The visible interactive nodes of the last frame with no accessible name, described by role,
+/// bounds and path (the egui audit's `unnamed`).
+fn unnamed(cx: &mut impl Ctx, a: &A) -> Vec<String> {
+    frames(cx, a, 1);
+    unnamed_in(&elements(cx, a))
+}
+
+fn unnamed_in(elements: &[ElementSnapshot]) -> Vec<String> {
+    let mut out: Vec<String> = (elements.iter())
+        .filter(|e| e.visible())
+        .filter(|e| e.role().is_some_and(|r| INTERACTIVE.contains(&r)))
+        .filter(|e| name_of(e).trim().is_empty())
+        .map(|e| {
+            let b = e.bounds();
+            format!(
+                "{:?} at ({:.0}, {:.0})–({:.0}, {:.0}) {:?}{}",
+                e.role().unwrap(),
+                f32::from(b.origin.x),
+                f32::from(b.origin.y),
+                f32::from(b.right()),
+                f32::from(b.bottom()),
+                e.path().last(),
+                e.value()
+                    .map(|v| format!(" value {v:?}"))
+                    .unwrap_or_default()
+            )
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What [`unnamed`] finds in each state of each of `kinds`.
+fn audit_tabs(cx: &mut TestAppContext, a: &A, kinds: &[TabKind]) -> (Vec<String>, usize) {
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    each_tab_state(cx, a, kinds, |cx, a, what| {
+        checked += interactive(&elements(cx, a));
+        let bad = unnamed(cx, a);
+        if !bad.is_empty() {
+            failures.push(format!("{what}: {bad:#?}"));
+        }
+    });
+    (failures, checked)
+}
+
+/// How many visible interactive nodes there are.
+fn interactive(elements: &[ElementSnapshot]) -> usize {
+    (elements.iter())
+        .filter(|e| e.visible() && e.role().is_some_and(|r| INTERACTIVE.contains(&r)))
+        .count()
+}
+
+/// Acceptance (#182, #398): every Tab kind, with the Starter library's Resources and with an
+/// empty Library (the Guides' get-the-Resource buttons), has no unnamed interactive node.
+#[gpui_kit::test]
+fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
+    let a = launch(cx, "a11y-tabs", false);
+    let (mut failures, mut checked) = audit_tabs(cx, &a, &every_tab_kind());
+    close(cx, a);
+    let a = launch(cx, "a11y-tabs-empty", true);
+    let without_resources: Vec<TabKind> = (every_tab_kind().into_iter())
+        .filter(|k| !matches!(k, TabKind::Resource(_) | TabKind::About(_)))
+        .collect();
+    let (empty, n) = audit_tabs(cx, &a, &without_resources);
+    failures.extend(empty);
+    checked += n;
+    // And the Guides a Key is typed into, opened with none (their hint pages).
+    let mut offered = false;
+    for id in [
+        "guide.passage_guide",
+        "guide.exegetical_guide",
+        "guide.topic_guide",
+    ] {
+        run(cx, &a, "layout.reset", json!({}));
+        run(cx, &a, id, json!({ "split": true }));
+        let bad = unnamed(cx, &a);
+        if !bad.is_empty() {
+            failures.push(format!("{id} with no Key: {bad:#?}"));
+        }
+    }
+    // The empty pass reached the get-the-Resource buttons.
+    for kind in [
+        TabKind::Guide(Guide::PassageGuide),
+        TabKind::Guide(Guide::WordStudy),
+    ] {
+        run(cx, &a, "layout.reset", json!({}));
+        open_tab(cx, &a, &kind);
+        offered |= shows_label(cx, &a, obs_ui_gpui::library::ADD_STARTER);
+    }
+    assert!(offered, "the empty pass reached no get-the-Resource button");
+    close(cx, a);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    eprintln!("every_tab_kind_names_its_interactive_nodes: {checked} interactive nodes checked");
+    assert!(checked > 2_000, "only {checked} interactive nodes checked");
+}
+
+/// Acceptance (#182, #398): every toolbar pane, the Command box's suggestions, the menus, the
+/// windows and the right-click menu have no unnamed interactive node, and Esc closes each.
+#[gpui_kit::test]
+fn every_pane_menu_and_window_names_its_interactive_nodes(cx: &mut TestAppContext) {
+    let a = launch(cx, "a11y-overlays", false);
+    let mut failures = Vec::new();
+    for (name, open, is_open) in every_overlay::<TestAppContext>() {
+        run(cx, &a, "layout.reset", json!({}));
+        open(cx, &a);
+        frames(cx, &a, 3);
+        assert!(is_open(cx, &a), "{name} did not open: {:?}", labels(cx, &a));
+        let bad = unnamed(cx, &a);
+        if !bad.is_empty() {
+            failures.push(format!("{name}: {bad:#?}"));
+        }
+        press(cx, &a, "escape");
+        if is_open(cx, &a) {
+            // A field in it had the keyboard: the first Esc left the field.
+            press(cx, &a, "escape");
+        }
+        assert!(!is_open(cx, &a), "Esc leaves {name} open");
+    }
+    close(cx, a);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// ---------------------------------------------------------------------------------------
+// The keyboard alone: open, use, close.
+
+/// The node that has the keyboard: the innermost focused node with a name, and its bounds.
+fn focused(cx: &mut impl Ctx, a: &A) -> Option<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+    focused_in(cx, a, a.handle)
+}
+
+/// [`focused`] in window `handle`.
+fn focused_in(
+    cx: &mut impl Ctx,
+    a: &A,
+    handle: AnyWindowHandle,
+) -> Option<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+    frames(cx, a, 1);
+    (cx.win(handle, |w, _| w.elements()).into_iter())
+        .filter(|e| e.focused() == Some(true) && !name_of(e).is_empty())
+        .max_by_key(|e| e.path().len())
+        .map(|e| (name_of(&e), e.bounds()))
+}
+
+/// A border in the focus colour (lapis; a primary button's inner ring in its label's colour)
+/// is painted round the focused node (the egui audit's `assert_focus_ring`).
+fn assert_focus_ring(cx: &mut impl Ctx, a: &A) {
+    assert_focus_ring_in(cx, a, a.handle);
+}
+
+/// [`assert_focus_ring`] in window `handle`.
+fn assert_focus_ring_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle) {
+    let (name, bounds) = focused_in(cx, a, handle).expect("something has the keyboard");
+    let (quads, scale, look) = cx.win(handle, |w, cx| {
+        (
+            w.painted_quads(),
+            w.scale_factor(),
+            obs_ui_gpui::theme::look(cx),
+        )
+    });
+    let lapis = obs_ui_gpui::tokens::rgba(look.chrome.lapis);
+    let inner = obs_ui_gpui::tokens::rgba(obs_ui_gpui::components::on_lapis(&look));
+    let same = |a: gpui_kit::Hsla, b: gpui_kit::Rgba| {
+        let a = gpui_kit::Rgba::from(a);
+        (a.r - b.r).abs() < 0.01
+            && (a.g - b.g).abs() < 0.01
+            && (a.b - b.b).abs() < 0.01
+            && a.a > 0.99
+    };
+    let px = |v: gpui_kit::ScaledPixels| v.0 / scale;
+    let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+    let (x1, y1) = (f32::from(bounds.right()), f32::from(bounds.bottom()));
+    let found = quads.iter().any(|q| {
+        let ring = same(q.border_color, lapis)
+            || (same(q.border_color, inner)
+                && q.background.as_solid().is_some_and(|b| same(b, lapis)));
+        let width = q.border_widths.top.0.max(q.border_widths.left.0) / scale;
+        let (qx0, qy0) = (px(q.bounds.origin.x), px(q.bounds.origin.y));
+        let (qx1, qy1) = (
+            qx0 + px(q.bounds.size.width),
+            qy0 + px(q.bounds.size.height),
+        );
+        ring && width >= 1.0
+            // The ring round the node: it holds the node (4 points to spare) and is no more
+            // than 12 points bigger (a field's ring is round its frame, padding and all).
+            && qx0 <= x0 + 4.0
+            && qy0 <= y0 + 4.0
+            && qx1 >= x1 - 4.0
+            && qy1 >= y1 - 4.0
+            && qx0 >= x0 - 12.0
+            && qy0 >= y0 - 12.0
+            && qx1 <= x1 + 12.0
+            && qy1 <= y1 + 12.0
+    });
+    assert!(found, "no focus ring round {name:?} at {bounds:?}");
+}
+
+/// Press Tab until the node named `name` has the keyboard, and check it shows it (the egui
+/// audit's `tab_to`).
+fn tab_to(cx: &mut impl Ctx, a: &A, name: &str) {
+    tab_to_in(cx, a, a.handle, name);
+}
+
+/// [`tab_to`] in window `handle`.
+fn tab_to_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle, name: &str) {
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        if let Some((n, _)) = focused_in(cx, a, handle) {
+            if n == name {
+                assert_focus_ring_in(cx, a, handle);
+                return;
+            }
+            seen.push(n);
+        }
+        press_in(cx, a, handle, "tab");
+    }
+    panic!("Tab never reached {name:?}; it went through {seen:?}");
+}
+
+/// Ctrl+L (Cmd+L), `text`, Enter: the Command box runs its best suggestion.
+fn command(cx: &mut impl Ctx, a: &A, text: &str) {
+    press(cx, a, "secondary-l");
+    type_text(cx, a, text);
+    press(cx, a, "enter");
+}
+
+fn count_of(cx: &mut impl Ctx, a: &A, kind: &TabKind) -> usize {
+    cx.app(|cx| {
+        (a.shell.read(cx).session().workspace.tabs())
+            .filter(|t| t.kind == *kind)
+            .count()
+    })
+}
+
+/// Ctrl+W (Cmd+W) closes the focused Tab, of `kind`.
+fn close_tab(cx: &mut impl Ctx, a: &A, kind: &TabKind) {
+    assert_eq!(focused_kind(cx, a).as_ref(), Some(kind));
+    let before = count_of(cx, a, kind);
+    press(cx, a, "secondary-w");
+    assert_eq!(
+        count_of(cx, a, kind),
+        before - 1,
+        "Ctrl+W left {kind:?} open"
+    );
+}
+
+/// The Tab showing Resource `id`.
+fn tab_of(cx: &mut impl Ctx, a: &A, id: &str) -> TabId {
+    cx.app(|cx| {
+        (a.shell.read(cx).session().workspace.tabs())
+            .find(|t| t.kind == TabKind::Resource(id.into()))
+            .map(|t| t.id)
+            .unwrap_or_else(|| panic!("no {id} Tab"))
+    })
+}
+
+/// Where Tab `tab` is (its history's current Verse).
+fn location(cx: &mut impl Ctx, a: &A, tab: TabId) -> Option<obs_scripture::Verse> {
+    cx.app(|cx| {
+        let ws = &a.shell.read(cx).session().workspace;
+        ws.tab(tab).and_then(|t| t.history.current())
+    })
+}
+
+/// The audit's launch with the keyboard in the KJV's text (the egui `keyboard_harness`).
+fn keyboard_harness(cx: &mut TestAppContext, name: &str) -> A {
+    let a = launch(cx, name, false);
+    focus_text(cx, &a, "kjv-strongs");
+    a
+}
+
+/// A list or menu drawn over a window (a font list, a drop-down): its options are shown.
+fn list_open(cx: &mut impl Ctx, a: &A) -> bool {
+    frames(cx, a, 1);
+    (elements(cx, a).iter()).any(|e| {
+        e.visible()
+            && matches!(
+                e.role(),
+                Some(Role::ListBoxOption | Role::MenuItem | Role::MenuItemRadio)
+            )
+    })
+}
+
+/// Fonts (#138): open the window, open a font list, close both with Esc.
+#[gpui_kit::test]
+fn keyboard_only_fonts(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-fonts");
+    command(cx, &a, "fonts");
+    assert!(cx.app(|cx| a.shell.read(cx).fonts_window().is_some()));
+    tab_to(cx, &a, "Latin text font");
+    press(cx, &a, "space");
+    assert!(list_open(cx, &a), "the font list did not open");
+    press(cx, &a, "escape");
+    assert!(!list_open(cx, &a), "Esc left the font list open");
+    assert!(
+        cx.app(|cx| a.shell.read(cx).fonts_window().is_some()),
+        "one Esc closes the list only"
+    );
+    press(cx, &a, "escape");
+    assert!(cx.app(|cx| a.shell.read(cx).fonts_window().is_none()));
+    close(cx, a);
+}
+
+/// The Command box (#139): Ctrl+L, a reference, Enter; Esc leaves it.
+#[gpui_kit::test]
+fn keyboard_only_command_box(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-command-box");
+    press(cx, &a, "secondary-l");
+    assert_eq!(
+        focused(cx, &a).map(|f| f.0).as_deref(),
+        Some(obs_ui_gpui::command_box::BOX_LABEL)
+    );
+    assert_focus_ring(cx, &a);
+    type_text(cx, &a, "gen 1:3");
+    assert!(shows_label(
+        cx,
+        &a,
+        obs_ui_gpui::command_box::DROPDOWN_LABEL
+    ));
+    press(cx, &a, "enter");
+    let kjv = tab_of(cx, &a, "kjv-strongs");
+    assert_eq!(
+        location(cx, &a, kjv),
+        Some(obs_scripture::Verse::new(
+            obs_scripture::Book::Genesis,
+            1,
+            3
+        ))
+    );
+    press(cx, &a, "secondary-l");
+    press(cx, &a, "escape");
+    assert_ne!(
+        focused(cx, &a).map(|f| f.0).as_deref(),
+        Some(obs_ui_gpui::command_box::BOX_LABEL)
+    );
+    close(cx, a);
+}
+
+/// Customize toolbar… (#141): open it, pick Labels only, close it with Esc.
+#[gpui_kit::test]
+fn keyboard_only_customize_toolbar(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-customize");
+    command(cx, &a, "customize toolbar");
+    assert!(cx.app(|cx| a.shell.read(cx).toolbar().customizing.is_some()));
+    tab_to(cx, &a, "Labels only");
+    press(cx, &a, "space");
+    assert_eq!(
+        cx.app(|cx| a.shell.read(cx).session().toolbar.labels),
+        obs_engine::LauncherLabels::LabelsOnly
+    );
+    press(cx, &a, "escape");
+    assert!(cx.app(|cx| a.shell.read(cx).toolbar().customizing.is_none()));
+    close(cx, a);
+}
+
+/// The right-click menu (#142) from the keyboard alone: Shift+F10 in a Bible acts on the
+/// Verse at the top of the view; Passage Guide opens it.
+#[gpui_kit::test]
+fn keyboard_only_right_click_menu(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-menu");
+    assert_eq!(focused_resource(cx, &a).as_deref(), Some("kjv-strongs"));
+    let menu =
+        |cx: &mut TestAppContext, a: &A| cx.app(|cx| a.shell.read(cx).context_menu().is_some());
+    press(cx, &a, "shift-f10");
+    assert!(menu(cx, &a), "Shift+F10 opened no menu");
+    press(cx, &a, "escape");
+    assert!(!menu(cx, &a), "Esc left the menu open");
+    press(cx, &a, "shift-f10");
+    tab_to(cx, &a, "Verse: Gen 1:1");
+    tab_to(cx, &a, "Passage Guide");
+    press(cx, &a, "enter");
+    assert_eq!(
+        focused_kind(cx, &a),
+        Some(TabKind::Guide(Guide::PassageGuide))
+    );
+    close_tab(cx, &a, &TabKind::Guide(Guide::PassageGuide));
+    close(cx, a);
+}
+
+/// Home (#178): Alt+H opens it; a card moves down and Open Home at launch turns on from the
+/// keyboard; a Quick start opens its Guide.
+#[gpui_kit::test]
+fn keyboard_only_home(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-home");
+    press(cx, &a, "alt-h");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Home));
+    tab_to(cx, &a, "Open Home at launch");
+    press(cx, &a, "space");
+    assert!(cx.app(|cx| a.shell.read(cx).session().home_opens_at_launch()));
+    tab_to(cx, &a, "Move Today's reading down");
+    press(cx, &a, "enter");
+    assert_eq!(
+        cx.app(|cx| a.shell.read(cx).session().home_settings().cards[1].card),
+        obs_engine::HomeCard::TodaysReading
+    );
+    tab_to(cx, &a, "Word Study");
+    press(cx, &a, "enter");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::WordStudy)));
+    close(cx, a);
+}
+
+/// Parallel resources (#151): Ctrl+] shows the next Bible in the same Tab; its Previous
+/// button goes back.
+#[gpui_kit::test]
+fn keyboard_only_parallel_resources(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-parallel");
+    assert_eq!(focused_resource(cx, &a).as_deref(), Some("kjv-strongs"));
+    press(cx, &a, "secondary-]");
+    let next = focused_resource(cx, &a).unwrap();
+    assert_ne!(next, "kjv-strongs");
+    tab_to(cx, &a, "Previous of your Bibles");
+    press(cx, &a, "enter");
+    assert_eq!(focused_resource(cx, &a).as_deref(), Some("kjv-strongs"));
+    close(cx, a);
+}
+
+/// Keyboard shortcuts (#177): filter to Larger text, record Ctrl+Up (Cmd+Up) for it, Reset,
+/// close.
+#[gpui_kit::test]
+fn keyboard_only_keyboard_shortcuts(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-keys");
+    command(cx, &a, "keyboard shortcuts");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::KeyboardShortcuts));
+    // GPUI names a header's Filter box for its Tab, where egui's is "Filter".
+    let filter =
+        obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Filter, "Keyboard shortcuts");
+    tab_to(cx, &a, &filter);
+    type_text(cx, &a, "larger");
+    let shown = obs_ui_gpui::workspace::key_label("Ctrl+Plus");
+    tab_to(
+        cx,
+        &a,
+        &obs_ui_gpui::keys::shortcut_name("Larger text", &shown),
+    );
+    press(cx, &a, "enter");
+    assert!(cx.app(|cx| a.shell.read(cx).keys_ui().is_recording()));
+    press(cx, &a, "secondary-up");
+    let shortcut = |cx: &mut TestAppContext, a: &A| {
+        cx.app(|cx| {
+            (a.shell.read(cx).session())
+                .shortcut("view.text_larger")
+                .map(str::to_string)
+        })
+    };
+    assert_eq!(shortcut(cx, &a).as_deref(), Some("Ctrl+Up"));
+    tab_to(cx, &a, "Reset the Larger text shortcut");
+    press(cx, &a, "enter");
+    assert_eq!(shortcut(cx, &a).as_deref(), Some("Ctrl+Plus"));
+    close_tab(cx, &a, &TabKind::KeyboardShortcuts);
+    close(cx, a);
+}
+
+/// Settings (#213): Ctrl+, opens it with the search box ready; pick a Page tone, Reset it,
+/// turn a toggle on and off, close.
+#[gpui_kit::test]
+fn keyboard_only_settings(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-settings");
+    press(cx, &a, "secondary-,");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Settings));
+    // The search box has the keyboard already.
+    assert_eq!(
+        focused(cx, &a).map(|f| f.0).as_deref(),
+        Some("Search settings")
+    );
+    type_text(cx, &a, "page tone");
+    tab_to(cx, &a, "Page tone: Sepia");
+    press(cx, &a, "space");
+    let tone = |cx: &mut TestAppContext, a: &A| {
+        cx.app(|cx| a.shell.read(cx).session().appearance.page_tone)
+    };
+    assert_eq!(tone(cx, &a), PageTone::Sepia);
+    tab_to(cx, &a, "Reset Page tone");
+    press(cx, &a, "enter");
+    assert_eq!(tone(cx, &a), PageTone::Auto);
+    tab_to(cx, &a, "Search settings");
+    press(cx, &a, "secondary-a");
+    type_text(cx, &a, "red letter");
+    tab_to(cx, &a, "Red letter");
+    press(cx, &a, "space");
+    let red =
+        |cx: &mut TestAppContext, a: &A| cx.app(|cx| a.shell.read(cx).session().text.red_letter);
+    assert!(!red(cx, &a));
+    tab_to(cx, &a, "Reset Red letter");
+    press(cx, &a, "enter");
+    assert!(red(cx, &a));
+    close_tab(cx, &a, &TabKind::Settings);
+    close(cx, a);
+}
+
+/// A separator between Panels (#182): Tab reaches it and the arrow keys move it.
+#[gpui_kit::test]
+fn keyboard_only_panel_separator(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-separator");
+    // The KJV fills the left Panel: its pane widens as the Panel does.
+    let kjv = tab_of(cx, &a, "kjv-strongs");
+    let left = |cx: &mut TestAppContext, a: &A| -> f32 {
+        cx.app(|cx| {
+            f32::from(
+                a.shell
+                    .read(cx)
+                    .pane(kjv)
+                    .unwrap()
+                    .read(cx)
+                    .bounds()
+                    .size
+                    .width,
+            )
+        })
+    };
+    let before = left(cx, &a);
+    tab_to(cx, &a, SEPARATOR);
+    press(cx, &a, "right");
+    press(cx, &a, "right");
+    let after = left(cx, &a);
+    assert!((after - before - 48.0).abs() < 2.0, "{before} -> {after}");
+    assert_eq!(
+        focused(cx, &a).map(|f| f.0).as_deref(),
+        Some(SEPARATOR),
+        "the arrow keys moved the focus away"
+    );
+    close(cx, a);
+}
+
+/// A floating window that is an OS window of its own (#152, #388) is as usable by keyboard
+/// and screen reader as the main window (#182): no unnamed control, the focus ring on the
+/// control Tab reaches (the Search Tab's own view buttons), and a named separator between its
+/// Panels that the arrow keys move.
+#[gpui_kit::test]
+fn keyboard_only_floating_window(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-floating");
+    press(cx, &a, "secondary-shift-f");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Tool(Tool::Search)));
+    let search = focused_tab(cx, &a);
+    run(cx, &a, "tab.float", json!({ "tab": search.0 }));
+    let w = cx.app(|cx| a.shell.read(cx).floating_windows()[0]);
+    let fh = floating_handles(cx, &a)[0];
+    // A Bible in a Panel beside the Search Tab, in the same window.
+    run(
+        cx,
+        &a,
+        "resource.open",
+        json!({ "id": "kjv-strongs", "split": true }),
+    );
+    let tabs = cx.app(|cx| a.shell.read(cx).session().workspace.window_tabs(w).len());
+    assert_eq!(tabs, 2, "the Bible opened in the floating window");
+    frames(cx, &a, 2);
+    let bad = unnamed_in(&cx.win(fh, |w, _| w.elements()));
+    assert!(bad.is_empty(), "unnamed in the floating window: {bad:#?}");
+
+    tab_to_in(cx, &a, fh, "Search for");
+    type_text_in(cx, &a, fh, "God");
+    press_in(cx, &a, fh, "enter");
+    tab_to_in(cx, &a, fh, "Grid");
+    press_in(cx, &a, fh, "enter");
+    let view = cx.app(|cx| {
+        a.shell
+            .read(cx)
+            .session()
+            .search_tab(search)
+            .map(|t| t.view)
+    });
+    assert_eq!(view, Some(obs_engine::ResultsView::Grid));
+
+    // The Bible fills the right Panel: its pane narrows as the left Panel widens.
+    let kjv = cx.app(|cx| {
+        let ws = &a.shell.read(cx).session().workspace;
+        (ws.window_tabs(w).into_iter())
+            .find(|t| {
+                ws.tab(*t)
+                    .is_some_and(|t| t.kind == TabKind::Resource("kjv-strongs".into()))
+            })
+            .unwrap()
+    });
+    let width = |cx: &mut TestAppContext, a: &A| -> f32 {
+        cx.app(|cx| {
+            f32::from(
+                a.shell
+                    .read(cx)
+                    .pane(kjv)
+                    .unwrap()
+                    .read(cx)
+                    .bounds()
+                    .size
+                    .width,
+            )
+        })
+    };
+    let before = width(cx, &a);
+    tab_to_in(cx, &a, fh, SEPARATOR);
+    press_in(cx, &a, fh, "right");
+    press_in(cx, &a, fh, "right");
+    let after = width(cx, &a);
+    assert!((before - after - 48.0).abs() < 2.0, "{before} -> {after}");
+    assert_eq!(
+        focused_in(cx, &a, fh).map(|f| f.0).as_deref(),
+        Some(SEPARATOR),
+        "the arrow keys moved the focus away"
+    );
+    close(cx, a);
+}
+
+/// A separator between Panels' accessible name (the egui `tile_handles::SEPARATOR`).
+const SEPARATOR: &str = "Resize Panels";
+
+// ---------------------------------------------------------------------------------------
+// Contrast: every theme × Page tone.
+
+/// The headless context the contrast audit draws in: the platform's text system (on Linux,
+/// the bundled fonts only, as `tests/rendering.rs` draws), read through
+/// [`support::paint::RecordingTextSystem`], and the recording renderer.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn painting_context() -> gpui_kit::HeadlessAppContext {
+    use std::sync::Arc;
+    #[cfg(target_os = "linux")]
+    let platform: Arc<dyn gpui_kit::PlatformTextSystem> =
+        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            obs_ui_gpui::theme::DEFAULT_INTERFACE_FAMILY,
+        ));
+    #[cfg(target_os = "macos")]
+    let platform: Arc<dyn gpui_kit::PlatformTextSystem> =
+        Arc::new(gpui_apple::AppleTextSystem::new());
+    let text = Arc::new(support::paint::RecordingTextSystem::new(platform));
+    let mut cx = gpui_kit::HeadlessAppContext::with_platform(
+        text.clone(),
+        Arc::new(()),
+        support::paint::renderer(text, PAINT_SCALE),
+    );
+    cx.update(obs_ui_gpui::install);
+    cx
+}
+
+/// The scale GPUI's headless windows are drawn at.
+const PAINT_SCALE: f32 = 2.0;
+
+/// What the window painted in its last frame.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn painted(cx: &mut gpui_kit::HeadlessAppContext, a: &A) -> support::paint::PaintedFrame {
+    frames(cx, a, 1);
+    cx.capture_screenshot(a.handle)
+        .expect("the recording renderer");
+    support::paint::last_frame()
+}
+
+/// The bounds of the controls that are disabled (WCAG asks no contrast of an inactive
+/// control's text) and of pictures of another theme (the Theme editor's preview, #224: a
+/// sample of colours the user is choosing, part of an image; the editor lists the pairs that
+/// do not read).
+fn exempt(elements: &[ElementSnapshot]) -> Vec<gpui_kit::Bounds<f32>> {
+    (elements.iter())
+        .filter(|e| e.visible())
+        .filter(|e| {
+            e.disabled() == Some(true)
+                || (e.role() == Some(Role::Image)
+                    && e.label().is_some_and(|l| l.starts_with("Preview of")))
+        })
+        .map(|e| {
+            let b = e.bounds();
+            gpui_kit::Bounds::new(
+                gpui_kit::point(f32::from(b.origin.x), f32::from(b.origin.y)),
+                gpui_kit::size(f32::from(b.size.width), f32::from(b.size.height)),
+            )
+        })
+        .collect()
+}
+
+/// The text runs of the last frame and those below AA (AAA in High contrast), described (the
+/// egui audit's `contrast_failures`). Unlike egui's, text laid out by the layout workers
+/// (Resource text, a Note's, the User guide's) is checked too, against what it is painted on.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn contrast_failures(cx: &mut gpui_kit::HeadlessAppContext, a: &A) -> (usize, Vec<String>) {
+    let frame = painted(cx, a);
+    let look = cx.app(|cx| obs_ui_gpui::theme::look(cx));
+    let base = support::paint::Srgb::of(look.chrome.shell);
+    let viewport = gpui_kit::Bounds::new(
+        gpui_kit::point(0.0, 0.0),
+        gpui_kit::size(
+            obs_ui_gpui::tokens::WINDOW_WIDTH,
+            obs_ui_gpui::tokens::WINDOW_HEIGHT,
+        ),
+    );
+    let exempt = exempt(&elements(cx, a));
+    let texts: Vec<_> = (frame.texts(base, viewport).into_iter())
+        .filter(|t| !exempt.iter().any(|d| d.contains(&t.bounds.center())))
+        .collect();
+    let mut out: Vec<String> = (texts.iter())
+        .filter_map(|t| {
+            let ratio = obs_reading::contrast(t.color.rgb(), t.background.rgb());
+            let needs = t.required(look.chrome.high_contrast);
+            (ratio < needs).then(|| {
+                format!(
+                    "{}{:?} {} on {}: {ratio:.2}:1 (needs {needs}:1)",
+                    if t.laid { "laid " } else { "" },
+                    t.text,
+                    t.color,
+                    t.background
+                )
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    (texts.len(), out)
+}
+
+/// Every theme × Page tone, applied and drawn (the egui audit's `each_theme_and_tone`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn each_theme_and_tone(
+    cx: &mut gpui_kit::HeadlessAppContext,
+    a: &A,
+    mut check: impl FnMut(&mut gpui_kit::HeadlessAppContext, &str, &str),
+) {
+    for theme in ["light", "dark", "high_contrast_light", "high_contrast_dark"] {
+        for (_, tone, _) in PageTone::ALL {
+            run(cx, a, "view.theme", json!({ "value": theme }));
+            run(cx, a, "view.page_tone", json!({ "value": tone }));
+            let high_contrast = cx.app(|cx| obs_ui_gpui::theme::look(cx).chrome.high_contrast);
+            assert_eq!(
+                high_contrast,
+                theme.starts_with("high_contrast"),
+                "{theme} is drawn"
+            );
+            check(cx, theme, tone);
+        }
+    }
+}
+
+/// Acceptance (#182, #398): no text on any Tab kind, toolbar pane, menu or window is below
+/// WCAG AA in Light or Dark with any Page tone; nor below AAA in High contrast light or dark
+/// (#224).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
+    let mut cx = painting_context();
+    let a = launch(&mut cx, "a11y-contrast", false);
+    let scale = cx.win(a.handle, |w, _| w.scale_factor());
+    assert_eq!(scale, PAINT_SCALE, "the recording renderer's scale");
+    let mut failures = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut checked = 0;
+    let mut record =
+        |cx: &mut gpui_kit::HeadlessAppContext, surface: &str, theme: &str, tone: &str| {
+            let (n, bad) = contrast_failures(cx, &a);
+            checked += n;
+            for f in bad {
+                failures
+                    .entry(f)
+                    .or_default()
+                    .push(format!("{surface} ({theme}, {tone})"));
+            }
+        };
+    each_tab_state(&mut cx, &a, &every_tab_kind(), |cx, a, what| {
+        each_theme_and_tone(cx, a, |cx, theme, tone| record(cx, &what, theme, tone));
+        run(cx, a, "view.theme", json!({ "value": "light" }));
+        run(cx, a, "view.page_tone", json!({ "value": "auto" }));
+    });
+    for (name, open, is_open) in every_overlay::<gpui_kit::HeadlessAppContext>() {
+        run(&mut cx, &a, "layout.reset", json!({}));
+        open(&mut cx, &a);
+        frames(&mut cx, &a, 3);
+        assert!(is_open(&mut cx, &a), "{name} did not open");
+        each_theme_and_tone(&mut cx, &a, |cx, theme, tone| record(cx, name, theme, tone));
+        press(&mut cx, &a, "escape");
+        if is_open(&mut cx, &a) {
+            press(&mut cx, &a, "escape");
+        }
+    }
+    eprintln!("contrast: {checked} text runs checked");
+    assert!(checked > 10_000, "only {checked} text runs checked");
+    let report: Vec<String> = (failures.iter())
+        .map(|(f, at)| format!("{f}\n    in {} (and {} more)", at[0], at.len() - 1))
+        .collect();
+    assert!(
+        report.is_empty(),
+        "{} failures:\n{}",
+        report.len(),
+        report.join("\n")
+    );
+    close(&mut cx, a);
+}
+
+/// The chrome's colours themselves, for states the rendered check does not catch (hover, a
+/// selected row): every text colour on every background it can sit on meets AA in Light and
+/// Dark and AAA in High contrast (#224), the star and the focus ring 3:1, and in High
+/// contrast the borders 3:1: the check the Theme editor warns with
+/// (`theme_editor::contrast_shorts`, the egui `theme::contrast_shorts`). And the Grid view's
+/// heat cells, at every heat, their text. GPUI's Link set chip is a plain button with the
+/// set's colour as a mark, not a filled chip with text, so it has no chip text to check; the
+/// rendered check reads its letter. The heat cells are held to AA in every Theme (egui checks
+/// Light's): a mid heat between white and black text reaches no more in High contrast either.
+#[test]
+fn chrome_text_colours_meet_wcag_aa_on_every_chrome_background() {
+    use obs_ui_gpui::tokens::{DARK, HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT, LIGHT};
+    for (name, ch) in [
+        ("Light", LIGHT),
+        ("Dark", DARK),
+        ("High contrast light", HIGH_CONTRAST_LIGHT),
+        ("High contrast dark", HIGH_CONTRAST_DARK),
+    ] {
+        let shorts = obs_ui_gpui::theme_editor::contrast_shorts(&ch);
+        assert!(
+            shorts.is_empty(),
+            "{name} theme:\n{}",
+            (shorts.iter().map(ToString::to_string))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let look = obs_ui_gpui::theme::Look {
+            chrome: ch,
+            ..Default::default()
+        };
+        let needed = obs_reading::palette::TEXT_CONTRAST;
+        for heat in 0..=20 {
+            let fill = obs_ui_gpui::search_views::heat_fill(heat as f32 / 20.0, &look);
+            let c = obs_reading::contrast(obs_ui_gpui::search_views::text_on(fill, &look), fill);
+            assert!(c >= needed, "{name}: heat {heat}/20: {c:.2}:1");
+        }
+    }
+}

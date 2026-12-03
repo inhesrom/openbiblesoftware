@@ -1,7 +1,8 @@
 //! Text Comparison on GPUI (#393), driven headlessly. Each test ports the egui test of the same
 //! name (`crates/ui-egui/src/shell_tests.rs`' `text_comparison` module, `compare_view.rs`'s
 //! tests, `find_tests.rs`, `resource_text_size_tests.rs`, `context_menu_tests.rs`,
-//! `narrow_panels_tests.rs`, `pane_states_tests.rs` and `a11y_audit_tests.rs`): TB, HEB and
+//! `narrow_panels_tests.rs`, `pane_states_tests.rs` and `a11y_audit_tests.rs`'s keyboard tests;
+//! its unnamed-node audit, with the + Bible menu open, is in `tests/a11y_audit.rs`): TB, HEB and
 //! HNUM compared beside TB in Link set A, the chips' ☆ and × and + Bible, the word differences
 //! and their ‸, the Bibles' own numbers, Absent verses, an unreadable Bible's row and error
 //! state, the Find bar in its rows, the right-click menu, each row's own Text size, the rows'
@@ -1689,8 +1690,8 @@ fn comparison_copy_cites_the_rows_own_numbering(cx: &mut TestAppContext) {
 }
 
 // ------------------------------------------------------------------------------------------
-// A narrow Panel (narrow_panels_tests.rs), the error and empty states
-// (pane_states_tests.rs) and the accessibility audit (a11y_audit_tests.rs).
+// A narrow Panel (narrow_panels_tests.rs) and the error and empty states
+// (pane_states_tests.rs).
 
 /// GUIDES-15: the Bible chips wrap whole onto the next row, and each Bible's text wraps at the
 /// Panel's width. As egui's `comparison_from_parallels`: the KJV's John, the Bibles with
@@ -1862,69 +1863,6 @@ fn no_tab_is_blank_in_an_empty_library(cx: &mut TestAppContext) {
     let said = texts_in(cx, &t, cmp);
     assert!(said.iter().any(|s| s == NOTHING_TO_COMPARE), "{said:?}");
     close(cx, t);
-}
-
-/// The controls a screen reader reaches that have no name, in the last frame.
-fn unnamed(cx: &mut TestAppContext, t: &T) -> Vec<String> {
-    frame(cx, t);
-    elements(cx, t)
-        .into_iter()
-        .filter(|e| {
-            matches!(
-                e.role(),
-                Some(
-                    Role::Button
-                        | Role::Link
-                        | Role::ComboBox
-                        | Role::MenuItem
-                        | Role::CheckBox
-                        | Role::Switch
-                )
-            ) && e.label().is_none_or(str::is_empty)
-        })
-        .map(|e| format!("{:?} {:?}", e.role(), e.path().last()))
-        .collect()
-}
-
-/// The Text Comparison part of the egui `every_tab_kind_names_its_interactive_nodes`: with the
-/// Starter subset and with an empty Library, opened at Genesis 1:1, its + Bible menu open too.
-#[gpui_kit::test]
-fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
-    let (session, lab) = support::session("compare-audit");
-    let t = open(cx, session, &lab.root.clone());
-    run_ok(
-        cx,
-        &t,
-        "tool.text_comparison",
-        json!({ "passage": "Gen 1:1", "split": true }),
-    );
-    settle_all(cx, &t);
-    let mut failures = Vec::new();
-    let bad = unnamed(cx, &t);
-    if !bad.is_empty() {
-        failures.push(format!("Text Comparison: {bad:#?}"));
-    }
-    click(cx, &t, "+ Bible");
-    let bad = unnamed(cx, &t);
-    if !bad.is_empty() {
-        failures.push(format!("Text Comparison's + Bible: {bad:#?}"));
-    }
-    close(cx, t);
-    drop(lab);
-    let t = launch_with(cx, "audit-empty", &[]);
-    run_ok(
-        cx,
-        &t,
-        "tool.text_comparison",
-        json!({ "passage": "Gen 1:1", "split": true }),
-    );
-    settle_all(cx, &t);
-    let bad = unnamed(cx, &t);
-    if !bad.is_empty() {
-        failures.push(format!("Text Comparison, empty Library: {bad:#?}"));
-    }
-    close(cx, t);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 // ------------------------------------------------------------------------------------------

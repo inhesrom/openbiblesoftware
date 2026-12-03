@@ -2,8 +2,9 @@
 //! TestPlatform: the egui `guide_tests.rs` tests under the same names (sections fill in as their
 //! jobs finish, the Guide arrangement is shared and persisted, empty-state hints, the navigation
 //! rules of their links), the Guide ones of `missing_resource_tests.rs`, the Guides'
-//! keyboard-only tests of `a11y_audit_tests.rs`, and a Passage Guide floated into a window of
-//! its own (#388).
+//! keyboard-only tests of `a11y_audit_tests.rs` (their unnamed-node audit, keyed, unkeyed
+//! and in an empty Library, is in `tests/a11y_audit.rs`), and a Passage Guide floated into a
+//! window of its own (#388).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -3131,122 +3132,6 @@ fn a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window(
     assert!(s.iter().any(|t| t == "Alpha Commentary"), "{s:?}");
     assert!(s.iter().any(|t| t == "Beta Notes"), "{s:?}");
     let _ = cx.update_window(f, |_, window, _| window.remove_window());
-    close(cx, o);
-}
-
-/// The controls a screen reader reaches (a button, a link, a chooser) that have no name, in the
-/// last frame.
-fn unnamed(cx: &mut TestAppContext, o: &Open) -> Vec<String> {
-    use gpui_kit::Role;
-    cx.update_window(o.handle, |_, window, cx| {
-        window.frame(cx);
-        window
-            .elements()
-            .into_iter()
-            .filter(|e| {
-                matches!(
-                    e.role(),
-                    Some(
-                        Role::Button
-                            | Role::Link
-                            | Role::ComboBox
-                            | Role::MenuItem
-                            | Role::CheckBox
-                    )
-                ) && e.label().is_none_or(str::is_empty)
-            })
-            .map(|e| format!("{:?}", e.path().last()))
-            .collect()
-    })
-    .unwrap()
-}
-
-/// Each Guide opened over the default layout as `opens` says, and what [`unnamed`] finds in it.
-fn audit_guides(
-    cx: &mut TestAppContext,
-    o: &Open,
-    opens: &[(&str, serde_json::Value)],
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for (id, params) in opens {
-        run(cx, o, "layout.reset", json!({}));
-        run(cx, o, id, params.clone());
-        settle(cx, o);
-        let bad = unnamed(cx, o);
-        if !bad.is_empty() {
-            failures.push(format!("{id} {params}: unnamed {bad:?}"));
-        }
-    }
-    failures
-}
-
-/// The Guide, Factbook, Atlas and Timeline part of
-/// `a11y_audit_tests.rs::every_tab_kind_names_its_interactive_nodes`: a Passage Guide, an
-/// Exegetical Guide, a Topic Guide and a Factbook (at egui's Jn 3:16, Forgiveness and John), an
-/// Atlas at Acts 13 and a Timeline at 1 Kings 6 (Theographic's events in the Library, as egui's
-/// audit has them), with everything filled in and with an empty Library (the get-the-Resource
-/// buttons), each control a screen reader reaches has a name. The empty pass also opens each
-/// with no Key (its hint page), which egui's does not.
-#[gpui_kit::test]
-fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
-    let (mut session, lab) = support::session("a11y-guides");
-    let tipnr = obs_engine::testing::tipnr();
-    for r in [
-        obs_engine::testing::topical_index("nave"),
-        obs_engine::testing::easton_topics(),
-        obs_engine::testing::theographic(Some(&tipnr)),
-    ] {
-        support::add_resource(&mut session, &lab, &r);
-    }
-    let o = open_session(cx, session, lab);
-    let keyed = [
-        (
-            "guide.passage_guide",
-            json!({ "passage": "Jn 3:16", "split": true }),
-        ),
-        (
-            "guide.exegetical_guide",
-            json!({ "passage": "Jn 3:16", "split": true }),
-        ),
-        (
-            "guide.topic_guide",
-            json!({ "topic": "Forgiveness", "split": true }),
-        ),
-        ("guide.factbook", json!({ "name": "John", "split": true })),
-        ("tool.atlas", json!({ "passage": "Acts 13", "split": true })),
-        (
-            "tool.timeline",
-            json!({ "passage": "1 Kings 6", "split": true }),
-        ),
-    ];
-    let mut failures = audit_guides(cx, &o, &keyed);
-    close(cx, o);
-    let o = setup_missing(cx, "a11y-guides-empty", &[]);
-    let unkeyed = [
-        ("guide.passage_guide", json!({ "split": true })),
-        ("guide.exegetical_guide", json!({ "split": true })),
-        ("guide.topic_guide", json!({ "split": true })),
-        ("guide.factbook", json!({ "split": true })),
-        ("tool.atlas", json!({ "split": true })),
-        ("tool.timeline", json!({ "split": true })),
-    ];
-    for (id, params) in &unkeyed {
-        run(cx, &o, "layout.reset", json!({}));
-        let out = run(cx, &o, id, params.clone());
-        let tab = TabId(out["tab"].as_u64().unwrap());
-        let keyless = o.shell.read_with(cx, |s, _| {
-            let t = s.session().workspace.tab(tab).unwrap();
-            t.history.current().is_none() && t.entry_history.current().is_none()
-        });
-        assert!(keyless, "{id} opened at a Key");
-    }
-    failures.extend(audit_guides(cx, &o, &keyed));
-    assert!(
-        has_label(cx, &o, ADD_STARTER),
-        "the empty pass reached no get-the-Resource button"
-    );
-    failures.extend(audit_guides(cx, &o, &unkeyed));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
     close(cx, o);
 }
 
