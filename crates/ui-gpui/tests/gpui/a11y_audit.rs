@@ -1465,6 +1465,45 @@ fn a_separator_moves_on_from_the_last_arrow_key_without_a_frame_between(cx: &mut
     close(cx, a);
 }
 
+/// The first arrow key after a layout no key made (the default layout, a Panel opened beside
+/// another) moves the separator exactly [`STEP`](obs_ui_gpui::separators::STEP) points, as egui's
+/// does, and so does the next (#398 review NB1: the dock's divider used to add half a point).
+#[gpui_kit::test]
+fn a_separators_first_arrow_key_moves_it_exactly_one_step(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-separator-step");
+    let step = obs_ui_gpui::separators::STEP;
+    let mut steps = Vec::new();
+    for layout in ["default", "History | Favorites"] {
+        if layout != "default" {
+            let tabs: Vec<TabId> = cx.app(|cx| {
+                (a.shell.read(cx).session().workspace.tabs())
+                    .map(|t| t.id)
+                    .collect()
+            });
+            for tab in tabs {
+                run(cx, &a, "tab.close", json!({ "tab": tab.0 }));
+            }
+            run(cx, &a, "tool.history", json!({}));
+            run(cx, &a, "tool.favorites", json!({ "split": true }));
+        }
+        tab_to(cx, &a, SEPARATOR);
+        for key in ["right", "right", "left"] {
+            let at = f32::from(separator_drawn(cx, &a).origin.x);
+            press(cx, &a, key);
+            let moved = f32::from(separator_drawn(cx, &a).origin.x) - at;
+            steps.push((layout, key, moved));
+        }
+    }
+    let off: Vec<_> = (steps.iter())
+        .filter(|(_, key, moved)| {
+            let want = if *key == "left" { -step } else { step };
+            (moved - want).abs() > 0.01
+        })
+        .collect();
+    assert!(off.is_empty(), "steps not {step} pt: {off:?} of {steps:?}");
+    close(cx, a);
+}
+
 /// The Timeline (#185): Tab reaches every entry on the axis. Enter on Fit shows the whole
 /// Timeline, on an Era fits the view to it (the keyboard stays on it), on an Event moves the
 /// Link set's Bible to its Passage, on a Lifespan opens the person's Factbook.

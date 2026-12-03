@@ -2345,11 +2345,12 @@ impl TabGroupRenderer for TabStrip {
             let panel = *s.map.groups.get(&group.node())?;
             Some((panel, Rc::clone(&s.panel_motion.drawn)))
         });
-        // Where the Panel is laid out, margin and all, for its separators (#398).
+        // Where the Panel's slot is laid out, for its separators (#398): the recorder fills the
+        // frame inside its 1-px border, and the slot is that with the border and the margin.
         let separators = self.shell.upgrade().map(|s| {
             s.read(cx)
                 .separators
-                .recorder(self.window, group.node(), look.pt(space::XXS))
+                .recorder(self.window, group.node(), look.pt(space::XXS) + 1.0)
         });
         div()
             .id(("panel", group.node().as_u64()))

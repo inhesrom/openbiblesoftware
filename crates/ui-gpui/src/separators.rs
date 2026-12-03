@@ -30,21 +30,18 @@ pub const STEP: f32 = 24.0;
 /// The narrowest an arrow key makes a Panel, in points (the egui `tile_handles`' `MIN_PANEL`).
 const MIN_PANEL: f32 = 120.0;
 
-/// How far a Panel's frame may sit from the size the dock was given for it, in points: half the
-/// dock's 1-pt divider at each end.
-const LAID_SLACK: f32 = 1.0;
-
 /// How thick a separator's Tab stop is, in points: the gap between two Panels.
 const THICKNESS: f32 = 6.0;
 
-/// Where the dock laid out each Panel (with its margin) and each split in the last frame, by
-/// window (none: the main window) and dock node.
+/// Where the dock laid out each Panel's slot (its frame with the frame's margin and border) and
+/// each split in the last frame, by window (none: the main window) and dock node. The slots of
+/// a split's children tile it, so their sizes are the sizes the dock lays them out at.
 type Drawn = Rc<RefCell<HashMap<(Option<WindowId>, NodeId), Bounds<Pixels>>>>;
 
-/// The sizes an arrow key last gave each split, by window and split, with the sizes [`Drawn`]
-/// held when it did: the next key moves on from them until a frame lays the split out other
-/// than they say (see [`Split::extents`]).
-type Asked = Rc<RefCell<HashMap<(Option<WindowId>, NodeId), (Vec<f32>, Vec<f32>)>>>;
+/// The sizes an arrow key last gave each split, by window and split, with the split's children:
+/// the next key moves on from them until a frame lays one of the children out anew (see
+/// [`Split::extents`]).
+type Asked = Rc<RefCell<HashMap<(Option<WindowId>, NodeId), (Vec<NodeId>, Vec<f32>)>>>;
 
 /// Where each dock node was laid out ([`Drawn`]), the sizes the arrow keys gave ([`Asked`]),
 /// and each separator's keyboard focus.
@@ -81,23 +78,19 @@ impl Split {
             .collect()
     }
 
-    /// Each child's size along the axis where the last frame laid it out, and now: the sizes
-    /// the last arrow key gave, while no frame has laid the split out since or the frame laid
-    /// it out as they say (the dock's 1-pt divider shifts a Panel's frame by up to
-    /// [`LAID_SLACK`]); else the laid ones (a drag, a window resized, a Panel opened).
-    fn extents(&self, drawn: &Drawn, asked: &Asked) -> Option<(Vec<f32>, Vec<f32>)> {
+    /// Each child's size along the axis now: the sizes the last arrow key gave while no frame
+    /// has laid a child out anew since (a second key can come before the frame that lays out
+    /// the first), else where the last frame laid them out (the key's sizes, or a drag, a
+    /// window resized, a Panel opened or a Layout restored since).
+    fn extents(&self, drawn: &Drawn, asked: &Asked) -> Option<Vec<f32>> {
         let laid: Vec<f32> = (self.slots(drawn)?.iter())
             .map(|b| self.along(b).1)
             .collect();
-        let as_asked = |sizes: &[f32]| {
-            sizes.len() == laid.len()
-                && (laid.iter().zip(sizes)).all(|(l, s)| (l - s).abs() <= LAID_SLACK)
-        };
-        let now = match asked.borrow().get(&(self.window, self.node)) {
-            Some((seen, sizes)) if *seen == laid || as_asked(sizes) => sizes.clone(),
-            _ => laid.clone(),
-        };
-        Some((laid, now))
+        let asked = asked.borrow();
+        Some(match asked.get(&(self.window, self.node)) {
+            Some((_, sizes)) if sizes.len() == laid.len() => sizes.clone(),
+            _ => laid,
+        })
     }
 }
 
@@ -110,16 +103,14 @@ impl Separators {
         node: NodeId,
         margin: f32,
     ) -> AnyElement {
-        let drawn = Rc::clone(&self.drawn);
+        let (drawn, asked) = (Rc::clone(&self.drawn), Rc::clone(&self.asked));
         gpui_kit::canvas(
             move |bounds, w, cx| {
-                let bounds = bounds.dilate(px(margin));
-                let old = drawn.borrow_mut().insert((window, node), bounds);
                 // The separators were drawn from the last frame's layout, before this one's:
                 // when it moved them, ask for the frame that draws them where they now are
                 // (after this draw: GPUI ignores a refresh during one; gpui-base's
                 // `resizable/panel.rs` defers its notify for the same reason).
-                if old != Some(bounds) {
+                if lay(&drawn, &asked, window, node, bounds.dilate(px(margin))) {
                     w.defer(cx, |w, _| w.refresh());
                 }
             },
@@ -278,13 +269,16 @@ impl Separators {
                 cx.stop_propagation();
                 // Read when the key comes, not when the separator was drawn: a second key
                 // may come before the frame that lays out the first.
-                let Some((laid, extents)) = split.extents(&drawn, &asked) else {
+                let Some(extents) = split.extents(&drawn, &asked) else {
                     return;
                 };
                 let Some(sizes) = moved(&extents, i, step) else {
                     return;
                 };
-                (asked.borrow_mut()).insert((split.window, split.node), (laid, sizes.clone()));
+                (asked.borrow_mut()).insert(
+                    (split.window, split.node),
+                    (split.children.clone(), sizes.clone()),
+                );
                 let _ = dock.update(cx, |d, cx| {
                     d.set_split_sizes(split.node, sizes.into_iter().map(px).collect(), window, cx);
                 });
@@ -292,6 +286,25 @@ impl Separators {
             .test_support()
             .track_focus(focus)
     }
+}
+
+/// Record that dock node `node` of window `window` is laid out at `bounds`; whether that is
+/// anew. A node laid out anew has what an arrow key gave the split it is in laid out (or undone
+/// by a drag or a Layout restored), so that is forgotten and the next key moves on from the
+/// layout (#398 review NB3).
+fn lay(
+    drawn: &Drawn,
+    asked: &Asked,
+    window: Option<WindowId>,
+    node: NodeId,
+    bounds: Bounds<Pixels>,
+) -> bool {
+    let anew = drawn.borrow_mut().insert((window, node), bounds) != Some(bounds);
+    if anew {
+        (asked.borrow_mut())
+            .retain(|(w, _), (children, _)| *w != window || !children.contains(&node));
+    }
+    anew
 }
 
 /// `extents` with the boundary after slot `i` moved by `step`, neither slot left narrower than
@@ -443,6 +456,51 @@ mod tests {
         assert_eq!(
             moved(&[200.0, 300.0, 400.0], 1, STEP),
             Some(vec![200.0, 324.0, 376.0])
+        );
+    }
+
+    /// An arrow key moves on from the sizes the last key gave until a frame lays the split's
+    /// Panels out anew, and then from where they are laid out, even when that is where they
+    /// were before the keys (a Layout restored; #398 review NB3).
+    #[test]
+    fn an_arrow_key_moves_on_from_the_last_key_until_a_frame_lays_the_panels_out() {
+        let id = || PaneTree::new(RootKind::Any).root().id();
+        let (node, a, b) = (id(), id(), id());
+        let split = Split {
+            window: None,
+            node,
+            axis: Axis::Horizontal,
+            children: vec![a, b],
+        };
+        let s = Separators::default();
+        let laid_out = |widths: [f32; 2]| {
+            let at = |x: f32, w: f32| {
+                Bounds::new(
+                    gpui_kit::point(px(x), px(0.0)),
+                    gpui_kit::size(px(w), px(10.0)),
+                )
+            };
+            lay(&s.drawn, &s.asked, None, a, at(0.0, widths[0]));
+            lay(&s.drawn, &s.asked, None, b, at(widths[0], widths[1]));
+        };
+        let key = || {
+            let sizes = moved(&split.extents(&s.drawn, &s.asked).unwrap(), 0, STEP).unwrap();
+            (s.asked.borrow_mut()).insert((None, node), (split.children.clone(), sizes.clone()));
+            sizes
+        };
+        laid_out([300.0, 500.0]);
+        assert_eq!(key(), vec![324.0, 476.0]);
+        // A second key before a frame lays out the first, and a frame that lays out nothing new.
+        assert_eq!(key(), vec![348.0, 452.0]);
+        laid_out([300.0, 500.0]);
+        assert_eq!(key(), vec![372.0, 428.0]);
+        // The frame lays them out; a Layout restored puts back the Panels as they were.
+        laid_out([372.0, 428.0]);
+        laid_out([300.0, 500.0]);
+        assert_eq!(
+            key(),
+            vec![324.0, 476.0],
+            "moved on from sizes not laid out"
         );
     }
 
