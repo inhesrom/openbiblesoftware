@@ -271,17 +271,21 @@ impl Separators {
     }
 }
 
-/// `extents` with the boundary after slot `i` moved by `step`, neither slot made narrower than
-/// [`MIN_PANEL`]; `None` when it cannot move.
+/// `extents` with the boundary after slot `i` moved by `step`, neither slot left narrower than
+/// [`MIN_PANEL`] (the egui `tile_handles::resize`); `None` when it does not move.
 fn moved(extents: &[f32], i: usize, step: f32) -> Option<Vec<f32>> {
     let (a, b) = (*extents.get(i)?, *extents.get(i + 1)?);
-    let step = step.clamp(-(a - MIN_PANEL).max(0.0), (b - MIN_PANEL).max(0.0));
-    if step == 0.0 {
+    let total = a + b;
+    if total <= 2.0 * MIN_PANEL {
+        return None;
+    }
+    let new_a = (a + step).clamp(MIN_PANEL, total - MIN_PANEL);
+    if new_a == a {
         return None;
     }
     let mut out = extents.to_vec();
-    out[i] = a + step;
-    out[i + 1] = b - step;
+    out[i] = new_a;
+    out[i + 1] = total - new_a;
     Some(out)
 }
 
@@ -393,5 +397,29 @@ mod tests {
                 assert_eq!(node.orientation(), Some(lies), "{axis:?}");
             }
         });
+    }
+
+    /// An arrow key moves a boundary as egui's `tile_handles::resize` does: the slot before it
+    /// ends up between [`MIN_PANEL`] and the pair's size less [`MIN_PANEL`], so a Panel already
+    /// narrower than that widens to it; a pair too narrow for two does not move (#398 review
+    /// N11).
+    #[test]
+    fn an_arrow_key_moves_a_boundary_as_egui_does() {
+        assert_eq!(moved(&[300.0, 500.0], 0, STEP), Some(vec![324.0, 476.0]));
+        assert_eq!(moved(&[300.0, 500.0], 0, -STEP), Some(vec![276.0, 524.0]));
+        assert_eq!(moved(&[130.0, 500.0], 0, -STEP), Some(vec![120.0, 510.0]));
+        assert_eq!(moved(&[500.0, 130.0], 0, STEP), Some(vec![510.0, 120.0]));
+        // Already narrower than the least: either key leaves it at least that wide.
+        assert_eq!(moved(&[100.0, 500.0], 0, -STEP), Some(vec![120.0, 480.0]));
+        assert_eq!(moved(&[100.0, 500.0], 0, STEP), Some(vec![124.0, 476.0]));
+        assert_eq!(moved(&[500.0, 100.0], 0, STEP), Some(vec![480.0, 120.0]));
+        // At the least, or a pair too narrow for two: nothing moves.
+        assert_eq!(moved(&[120.0, 500.0], 0, -STEP), None);
+        assert_eq!(moved(&[100.0, 140.0], 0, STEP), None);
+        // The other slots keep their size.
+        assert_eq!(
+            moved(&[200.0, 300.0, 400.0], 1, STEP),
+            Some(vec![200.0, 324.0, 376.0])
+        );
     }
 }
