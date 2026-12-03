@@ -2665,9 +2665,11 @@ audited against egui; those already right were left alone.
   (`#[gpui_kit::test]`) makes its own context with no asset source and draws no pixels, so
   there is nothing to register there.
 - **Intended differences:**
-  - focus returns: egui leaves the keyboard nowhere when a menu or dialog closes (the widget
-    that had it is gone); GPUI gives it back to the control that opened it, or where it was,
-    as #432's criterion asks. A dialog opened from a menu bar menu gives it back to that
+  - focus returns: menus are not a difference: a menu that closes gives the keyboard back to
+    its control, where egui leaves it when the menu was opened from the keyboard. Dialogs
+    are: egui leaves the keyboard nowhere when a dialog closes (the widget that had it is
+    gone); GPUI gives it back to the control that opened it, or where it was, as #432's
+    criterion asks. A dialog opened from a menu bar menu gives it back to that
     menu's button ("File" for Save Layout as…): the menu gives the keyboard to its button as it
     runs the item, before the dialog opens and notes where it is (`overlays.rs`
     `a_dialog_opened_from_the_menu_bar_gives_the_keyboard_back_to_its_menu`);
