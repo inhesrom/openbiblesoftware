@@ -886,6 +886,7 @@ impl Shell {
             return;
         };
         let d = self.windows.docks.remove(i);
+        self.dialog_keyboard.window_closed(d.id);
         close_window(&d, cx);
         // Its Panels get views in the main window; the main window's Tabs keep theirs.
         self.build_main_dock(true, window, cx);
@@ -904,6 +905,7 @@ impl Shell {
     /// Close every floating window (a Workspace rebuilt or reset replaces them).
     pub(crate) fn close_floating_windows(&mut self, cx: &mut Context<Self>) {
         for d in std::mem::take(&mut self.windows.docks) {
+            self.dialog_keyboard.window_closed(d.id);
             close_window(&d, cx);
         }
     }
@@ -1079,7 +1081,10 @@ impl Shell {
                     });
                     kept.push(d);
                 }
-                None => close_window(&d, cx),
+                None => {
+                    self.dialog_keyboard.window_closed(d.id);
+                    close_window(&d, cx);
+                }
             }
         }
         self.windows.docks = kept;

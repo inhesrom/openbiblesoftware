@@ -3069,6 +3069,43 @@ fn the_move_note_box_in_a_floating_window_gives_the_keyboard_back_to_its_bible(
     close(cx, handle, shell, lab);
 }
 
+/// #432: a floating window that closes while its Move Note box is open forgets where that box
+/// took the keyboard from: docked back, the box is drawn in the main window and settles there.
+#[gpui_kit::test]
+fn a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-move-note-closed");
+    let w = window_id(cx, &shell, 0);
+    click_pane(cx, fh, &shell, heb);
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.confirm_reanchor(
+                "n".into(),
+                "Genesis 30:1 (TB)".into(),
+                heb,
+                json!({}),
+                "Genesis 30:5 (HEB)".into(),
+            );
+            cx.notify();
+        })
+    });
+    frames(cx, fh, &shell, 2);
+    let held = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).dialogs_holding_keyboard());
+    assert_eq!(held(cx), [Some(w)], "the box took the keyboard there");
+    run(cx, &shell, "tab.dock", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    assert!(floating(cx, &shell).is_empty());
+    assert!(
+        drew(cx, handle, "Move Note", None),
+        "in the main window now"
+    );
+    assert_eq!(held(cx), [None], "it holds the keyboard in the main window");
+    press_in(cx, handle, &shell, "escape");
+    assert!(cx.update(|cx| shell.read(cx).reanchor().is_none()));
+    frames(cx, handle, &shell, 2);
+    assert!(held(cx).is_empty(), "settled");
+    close(cx, handle, shell, lab);
+}
+
 /// Text fields made with the window showing their Tab (#388, #395): a Note card's editor, half
 /// typed in the main window, is made again in the floating window its Tab moves to with the
 /// text kept (still editing), typed into there, and made again in the main window when docked

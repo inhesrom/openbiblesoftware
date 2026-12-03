@@ -54,6 +54,19 @@ impl DialogKeyboard {
         });
     }
 
+    /// Floating window `id` has closed: its dialogs went with it, so where they took the
+    /// keyboard from is forgotten (one drawn again in another window takes it there anew).
+    pub fn window_closed(&mut self, id: WindowId) {
+        self.took.retain(|_, t| t.window != Some(id));
+    }
+
+    /// Tests: the window of each dialog that took the keyboard and has not closed yet (none:
+    /// the main one).
+    #[cfg(feature = "test-support")]
+    pub fn windows(&self) -> Vec<Option<WindowId>> {
+        self.took.values().map(|t| t.window).collect()
+    }
+
     /// Dialog `id` is drawn in this frame.
     pub fn drawn(&mut self, id: &'static str) {
         self.drawn.insert(id);

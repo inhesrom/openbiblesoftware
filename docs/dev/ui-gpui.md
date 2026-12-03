@@ -2635,7 +2635,9 @@ audited against egui; those already right were left alone.
   goes back there, or to the window when that is gone too, as Customize toolbar… did. Only
   when the dialog still had the keyboard as it closed: one the user clicked away from leaves
   the keyboard where it is, and so does one that closes in the frame something else takes the
-  keyboard (a button of it that opens a Tab leaves the keyboard with that Tab). Help → About's window, Remove…, Import…, New and Edit Collection,
+  keyboard (a button of it that opens a Tab leaves the keyboard with that Tab). A floating
+  window that closes forgets its dialogs' notes; one drawn again in the main window (Move Note
+  over a Tab docked back) takes the keyboard there anew. Help → About's window, Remove…, Import…, New and Edit Collection,
   Move Note (in a floating window too), Report a problem and the Fonts, Highlight styles,
   Visual filters and Theme editor windows; before, the keyboard was left on a control no
   longer drawn (or the window).
@@ -2693,7 +2695,8 @@ audited against egui; those already right were left alone.
     `tests/gpui/floating_windows.rs`
     `the_move_note_box_in_a_floating_window_gives_the_keyboard_back_to_its_bible`: a click in
     a floating Bible's text, the Move Note box over it, Escape there, and the keyboard is back
-    on the node it was on in that Bible's pane.
+    on the node it was on in that Bible's pane;
+    `a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard`.
     The list includes the Library's row menu (by right-click and by Shift+F10; Escape gives
     the keyboard back to the row) and its Collections submenu (Escape closes the submenu and
     gives the keyboard back to "Collections"). The overlays not in the list, each tested where

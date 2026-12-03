@@ -424,6 +424,13 @@ impl Shell {
         out
     }
 
+    /// Tests: the window of each open dialog that took the keyboard (none: the main one), as
+    /// [`dialogs::DialogKeyboard`] keeps them.
+    #[cfg(feature = "test-support")]
+    pub fn dialogs_holding_keyboard(&self) -> Vec<Option<obs_engine::WindowId>> {
+        self.dialog_keyboard.windows()
+    }
+
     /// Tests: whether the keyboard is in something the window drew in its last frame, or in
     /// the window itself, not in a control no longer drawn (a closed pane's).
     #[cfg(feature = "test-support")]
