@@ -18,7 +18,8 @@ Typed structs are not affected: they are written in field order either way, so
   hashed or printed** goes through `obs_model::canonical_json` first: keys sorted at every level,
   arrays in order, which is what the egui build has always written.
 - Prefer a typed struct for a new record. A `BTreeMap` field is sorted in both builds; a
-  `HashMap` field is not deterministic in either.
+  `HashMap` field is not deterministic in either. A typed struct holding a `Value` or
+  `serde_json::Map` field is **not** the same in both builds: canonicalize it, or type the field.
 - Code that **reads** a JSON object never depends on the order of its keys: it reads by key,
   or iterates in sorted order (`BTreeMap`, `min`) when two keys can decide the same thing.
 - A `Value` that only lives in memory (command parameters and results, the USJ tree) may keep
@@ -44,8 +45,8 @@ fixtures with `UPDATE_GOLDEN=1` and review the diff. `obs-cli`'s
 
 ## The audit (#424)
 
-Every non-test place that turns JSON into text, at the time of #424 (paths under `crates/`,
-but `apps/` and `xtask/`). **Canonical**: built from a
+Every non-test place that turns JSON into text, at the time of #424 (paths are relative to
+`crates/`, except those starting `apps/` or `xtask/`). **Canonical**: built from a
 `Value`, now written through `canonical_json`. **Typed**: written from a typed struct, so the
 same in both builds. **Doesn't matter**: the text is only parsed back, or the `Value` never
 becomes stored text.
@@ -61,7 +62,7 @@ becomes stored text.
 | Resources' own Text sizes | `engine/src/resource_text_size.rs:150` | `ResourceTextSizes::to_json` (a `Map`) |
 | First-run tour (`tour`) | `engine/src/tour.rs:163` | `{"shown": true}`: one key, canonical for the rule's sake |
 | Export everything | `engine/src/backups.rs:327` | `manifest`, `annotations`, `layouts`, `last-session`, `favorites`, `history`, `reading-plans`, `preferred-order` and `settings.json`: typed rows and stored JSON put in `json!` objects |
-| Trial restore: view | `engine/src/backup_check.rs:248` | what the app would write back, the same text as the writer (`written_value`, line 70) |
+| Trial restore: view | `engine/src/backup_check.rs:248` | what the app would write back, the same text as the writer (`written_value`, line 70); only parsed back and compared as JSON, so canonical for consistency, not because the bytes matter |
 | Trial restore: toolbar | `engine/src/backup_check.rs:258` | as above |
 | Trial restore: keyboard shortcuts | `engine/src/backup_check.rs:309` | as above |
 | Trial restore: Update settings | `engine/src/backup_check.rs:319` | as above |
@@ -97,7 +98,7 @@ becomes stored text.
 | Trial restore: typed records (`written`) | `engine/src/backup_check.rs:65` |
 | Span order tie-break (`compare_spans`) | `model/src/builder.rs:523` |
 | `Resource::content_hash` (hashed) | `model/src/builder.rs:566` |
-| Store columns (`codec::json`: anchors, Passages, attributes) | `store/src/codec.rs:36` |
+| Store columns (`codec::json`: entity `other_names` and `relations`, event `people` and `places`, manifest `key_schemes`; `store/src/obr.rs:530-531,607-608,695`) | `store/src/codec.rs:36` |
 | `obs-cli inspect` span kinds | `apps/obs-cli/src/inspect.rs:179` |
 | `openbible --bench` report | `apps/openbible/src/main.rs:119` |
 | `openbible --bench --scale` report | `apps/openbible/src/main.rs:237` |
@@ -117,7 +118,7 @@ The Notes export writes Markdown and HTML, no JSON.
 | Command parameters | `json!` in `ui-egui` and `ui-gpui`, `settings.rs` resets | in memory, read by key |
 | USJ tree | `formats/src/usfm_tree.rs` | in memory, read by key; arrays keep their order |
 | Mock Starter manifest | `engine/src/testing.rs:2587` | test support; parsed back |
-| Mock GitHub releases | `engine/src/testing.rs:2916` | test support; parsed back |
+| Mock GitHub releases | `engine/src/testing.rs:2910`, `:2916` | test support; parsed back |
 | Update e2e scripts | `xtask/src/update_e2e.rs:245`, `:285` | parsed by the app's automation |
 | Update e2e Starter manifest | `xtask/src/update_e2e.rs:573` | parsed by the app |
 | Update e2e latest release | `xtask/src/update_e2e.rs:603` | parsed by the app |
