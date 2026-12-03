@@ -526,14 +526,33 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
     }
     let follow = worst(reports, "gpui", "follow.settle_frames_max");
     let unsettled = worst(reports, "gpui", "follow.unsettled_jumps").unwrap_or(0.0);
+    // A jump `tab.go` refused is a jump whose follow was never timed.
+    let mut failed: Vec<&str> = (reports.iter())
+        .filter(|(u, _)| u == "gpui")
+        .filter_map(|(_, r)| r["follow"]["failed_jumps"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    failed.sort_unstable();
+    failed.dedup();
+    let failed = if failed.is_empty() {
+        String::new()
+    } else {
+        format!("; jumps that went nowhere: {}", failed.join(", "))
+    };
     out.push(match follow {
         Some(frames) => (
-            Status::held(frames <= MAX_FOLLOW_FRAMES as f64 && unsettled == 0.0),
+            Status::held(
+                frames <= MAX_FOLLOW_FRAMES as f64 && unsettled == 0.0 && failed.is_empty(),
+            ),
             format!(
-                "GPUI Link-set follow: followers settled in at most {frames:.0} frames, {unsettled:.0} jumps never (at most {MAX_FOLLOW_FRAMES}, #19, #386)"
+                "GPUI Link-set follow: followers settled in at most {frames:.0} frames, {unsettled:.0} jumps never (at most {MAX_FOLLOW_FRAMES}, every jump going, #19, #386){failed}"
             ),
         ),
-        None => (Status::Fail, "GPUI Link-set follow: not measured".into()),
+        None => (
+            Status::Fail,
+            format!("GPUI Link-set follow: not measured{failed}"),
+        ),
     });
     let layout = worst(reports, "gpui", "phases.all.ui_layout.p99_ms");
     let held_back = "reported, not held: each pane has 2 ms of its own in the app, #461";
@@ -796,6 +815,23 @@ mod tests {
         assert!(s.contains("- PASS GPUI fling"), "{s}");
         assert!(s.contains("#433"), "{s}");
         assert!(s.contains("| all | p99_ms | 1.50 | 1.50 |"), "{s}");
+    }
+
+    /// A jump that went nowhere fails the follow check, however fast the others settled.
+    #[test]
+    fn a_failed_jump_fails_the_follow_check() {
+        let (ui, mut r) = report("gpui", 0.0, 0.0, 1);
+        r["follow"]["failed_jumps"] = json!(["Isaiah 53:1"]);
+        let checks = verdicts(&[(ui, r)]);
+        let follow = checks
+            .iter()
+            .find(|(_, w)| w.starts_with("GPUI Link-set follow"))
+            .unwrap();
+        assert_eq!(follow.0, Status::Fail, "{follow:?}");
+        assert!(
+            follow.1.ends_with("jumps that went nowhere: Isaiah 53:1"),
+            "{follow:?}"
+        );
     }
 
     /// A run timed at 60 Hz on a display GPUI reads as 120 Hz (xrandr's other monitor, an
