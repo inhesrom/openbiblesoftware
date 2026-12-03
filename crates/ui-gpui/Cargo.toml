@@ -85,5 +85,13 @@ name = "rendering"
 path = "tests/rendering.rs"
 harness = false
 
+# The headless bench (#384): `cargo xtask bench --ui gpui` runs it (docs/dev/bench.md). A bench
+# target, so it may use GPUI's test support and the egui bench's synthetic Bible, both
+# dev-dependencies, and nothing of it ships in the app.
+[[bench]]
+name = "headless"
+path = "benches/headless.rs"
+harness = false
+
 [lints]
 workspace = true
