@@ -134,7 +134,7 @@ max_action_ms = 150.0
 
 # The GPUI headless bench (#384) drives the reading panes' scenarios (steady, fling, jumps,
 # interlinear, reading-layout, find, filters, resize). The Shell-driven feature scenarios
-# below are not driven through GPUI yet (#FOLLOWUP): the gate reports them and holds the rest. One
+# below are not driven through GPUI yet (#459): the gate reports them and holds the rest. One
 # listed here that the GPUI bench measures fails the gate: take it out when it lands.
 [gpui]
 not_yet = [

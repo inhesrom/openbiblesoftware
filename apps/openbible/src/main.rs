@@ -21,6 +21,10 @@ use std::sync::Arc;
 #[cfg(feature = "egui")]
 use obs_ui_egui::bench::{BenchConfig, run, scale, synthetic_bible};
 
+// The windowed bench (#384): both UIs' runs of its scenario.
+#[cfg(feature = "bench-windowed")]
+mod bench_windowed;
+
 // The apps' glue: what their Shell is handed at launch.
 mod clipboard;
 mod fetch;
@@ -31,8 +35,6 @@ mod live_tests;
 #[cfg_attr(feature = "gpui", allow(dead_code))]
 mod system_motion;
 // macOS: the menu bar is the window's title bar (#297); elsewhere only `main_viewport` is used.
-#[cfg(feature = "bench-windowed")]
-mod bench_windowed;
 #[cfg(feature = "egui")]
 #[cfg_attr(any(not(target_os = "macos"), feature = "gpui"), allow(dead_code))]
 mod title_bar;
