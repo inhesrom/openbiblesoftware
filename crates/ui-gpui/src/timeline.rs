@@ -875,7 +875,10 @@ impl Shell {
                 .bg(rgba(shade)),
             );
         }
-        // Ticks, under the Eras' names.
+        // Ticks, under the Eras' names. Each grid line is a stroke (a border with no fill), as
+        // egui's `line_segment`: a line the labels cross, not what they are drawn on. The line
+        // is the left border of a quad twice as wide: a quad only as wide as its border drew
+        // it one device pixel wide at 2x, not the hairline's two.
         let grid = mix(ch.field, ch.rule, chart::GRID);
         for (year, tick) in v.ticks(wf, f64::from(m.pt(chart::TICK_SPACING))) {
             let tx = x(year);
@@ -883,11 +886,12 @@ impl Shell {
                 R {
                     l: tx - m.pt(stroke::HAIR) / 2.0,
                     t: era_top - m.pt(chart::TICK),
-                    r: tx + m.pt(stroke::HAIR) / 2.0,
+                    r: tx + m.pt(stroke::HAIR) * 1.5,
                     b: height,
                 }
                 .div()
-                .bg(rgba(grid)),
+                .border_l(px(m.pt(stroke::HAIR)))
+                .border_color(rgba(grid)),
             );
             let tw = m.width(&tick, text::CAPTION);
             let at = tx - tw / 2.0;
