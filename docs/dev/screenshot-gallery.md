@@ -109,3 +109,79 @@ Left out: Report a problem (it shows the operating system and the log) and a fon
 style chooser (only for installed fonts, which differ by computer). The toolbar's right-click
 menu is drawn once (from a Launcher; its background and grip open the same menu), as are a
 Note card's menu (from its … button) and the Visual filters items (from the Filters menu).
+
+## The gallery drawn by GPUI (#399)
+
+The desktop UI moves to GPUI (ADR 0025), and the cutover waits for every surface of this gallery
+to be drawn by GPUI and approved by the owner (ADR 0025 rule 9, ADR 0020 as amended by the GPUI
+port). So the same gallery is drawn by GPUI too, beside egui's:
+
+    cargo xtask gallery --gpui           # draw and compare (goldens on Linux)
+    cargo xtask gallery --gpui --bless   # on Linux: write new and changed goldens, remove stale
+                                         # ones, write crates/ui-gpui/goldens/gallery.md
+    cargo xtask gallery --side-by-side   # the owner's review page (below)
+
+- **The test:** `gallery` in `crates/ui-gpui/tests/rendering.rs` (the GPUI rendering harness
+  lists two tests, `rendering` and `gallery`; `tests/rendering/gallery.rs`). `cargo xtask ci`
+  runs it in its `test` gate on Linux, macOS and Windows, as it runs the egui gallery, so the
+  gallery is green on all three systems when CI is. `OBS_GPUI_GALLERY=slug,slug` draws only
+  those surfaces.
+- **Every egui surface, in each Look at 1× and 2×:** `surfaces()` lists every surface of
+  `docs/previews/gallery.md` in its order (the test fails when the egui gallery has one it does
+  not list), with how GPUI draws it: a scene of the rendering test, by its golden's name; the
+  gallery's own steps from the egui gallery's launch (`Step`: commands, menu clicks, keys, typed
+  text); or not yet, and why. `crates/ui-gpui/goldens/gallery.md` is that list, written on
+  bless and checked on every run.
+- **The same Looks, sizes and fixtures:** Light, Dark and Sepia (the Light theme over the Sepia
+  Page tone); the window 1400 × 900 points unless the egui image is another size (1280 × 800 for
+  the panel-fit cases, 690 × 900 for narrow Library rows, 1100 × 600 for More launchers; the
+  front page's scenes size their own); the egui launch's fixtures: the Starter subset, the BSB's
+  Genesis 1, Nave's topical index and the Theographic events, the mock SWORD repositories and
+  Starter release, the clock fixed at the gallery's time. The steps start from the default
+  layout, the pointer in the window's bottom-right corner, as egui's do. A scene of the
+  rendering test keeps its own start; where that differs from egui's, the list's note says so.
+- **1× and 2×:** each scene is drawn at 2× (GPUI's headless windows are), then the window's
+  display scale is set to 1 and it is drawn again. gpui-pre 0.3.12 cannot change a headless
+  window's scale, so the workspace carries gpui-pre with one added method,
+  `HeadlessAppContext::simulate_window_scale_factor_change`, as ADR 0019 (amended by #374) rule
+  4 says: `vendor/gpui-pre-0.3.12`, put in place by `[patch.crates-io]` in the root
+  `Cargo.toml`. `vendor/README.md` says how to check and drop it.
+- **Goldens:** `crates/ui-gpui/goldens/gallery/<surface>-<look>-<1x|2x>.png`, the egui file
+  names, drawn on Linux (lavapipe, the bundled fonts only) and compared there under this
+  page's tolerance. On macOS every image must be drawn and not blank (Core Text draws text
+  differently; ADR 0019 as amended by #374 rule 3); on Windows GPUI has no headless renderer, so
+  the test says so and passes. A scene of the gallery's own is drawn twice in Light and the two
+  must be identical; the rendering test checks its scenes three times. Frames go to
+  `ui-gpui-frames/gallery/` in the target folder, with `*-actual.png` for one off its golden.
+- **Not drawn yet:** the Cross-references Tool's four surfaces (#468, not on master yet) and the
+  surfaces whose egui fixtures are not ported (the list says which and why). The surfaces of
+  the pull requests open at the freeze (Books and printed pages #351/#352, the historic-Book
+  collections #365/#366/#368, the Christian Open Library #363, Sync conflicts #402) are in
+  neither gallery yet: #414 ports them, and each adds its surfaces to both.
+
+### The owner's side-by-side review (ADR 0020)
+
+`cargo xtask gallery --side-by-side` writes `target/gallery-review/index.html`: a static page
+(no script, nothing from the network) with, for every surface in each Look at 1× and 2×, the
+egui golden on the left and the GPUI golden on the right, how far apart they are (the share
+of pixels with a channel more than 2 levels off, and the mean difference; or that their sizes
+differ, or that GPUI does not draw it yet, and why), and the owner's verdict so far. The
+images are the committed goldens, linked from the repository, so the page needs a checkout and
+nothing else: open the file in a browser (`open target/gallery-review/index.html` on macOS,
+`xdg-open` on Linux). The numbers say where to look, not whether a difference is wrong: the
+fonts are rasterized differently, so no pair is pixel-identical.
+
+The verdicts are kept in `docs/previews/gallery-gpui-review.md`, a checklist with a line per
+surface, which the command adds new surfaces to and otherwise leaves as it is:
+
+    - [x] `tab-library` Library →
+    - [ ] `find-bar` Find bar → the match count is cut at 1×
+
+1. Tick a surface whose GPUI images are approved; for one that is not, leave it unticked and
+   write after its arrow what must change.
+2. Run the command again to see the verdicts on the page, and commit the checklist.
+3. Each note becomes a fix (or an issue) before the cutover (#401); its pull request ticks the
+   surface once the owner has seen the new images.
+4. When every surface is ticked, tick the first line ("The whole GPUI gallery is approved") and
+   approve the pull request that carries the checklist. That approval is #399's acceptance
+   criterion.
