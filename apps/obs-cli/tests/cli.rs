@@ -76,6 +76,28 @@ fn run_dispatches_engine_commands() {
     assert!(err.contains("does not exist"), "{err}");
 }
 
+/// #424: a command's output has its keys sorted in every build, also where `serde_json`
+/// keeps insertion order (the GPUI build, the whole-workspace test run).
+#[test]
+fn run_writes_its_output_with_sorted_keys() {
+    let (ok, out, err) = cli(&["run", "reference.parse", "text=jn 3:16"]);
+    assert!(ok, "{err}");
+    assert_eq!(
+        out.replace("\r\n", "\n"),
+        r#"{
+  "passages": [
+    {
+      "end": "John.3.16",
+      "start": "John.3.16",
+      "text": "John 3:16"
+    }
+  ],
+  "text": "John 3:16"
+}
+"#
+    );
+}
+
 #[test]
 fn import_usfm_then_inspect() {
     let fixtures = concat!(
