@@ -1003,3 +1003,48 @@ fn the_tools_error_state_asks_for_no_frames_once_idle(cx: &mut TestAppContext) {
     still(cx, &o);
     close(cx, o);
 }
+
+/// The hint with no Passage is at the top left of the Tool's body, Show John 3:16 under it at
+/// its left, as egui's `components::empty_state` lays it out (the #468 review's N4; the Atlas's
+/// hint is drawn by the same `tool_hint`).
+#[gpui_kit::test]
+fn the_tools_hint_is_at_its_top_left(cx: &mut TestAppContext) {
+    let o = launch(cx, "xrefs-hint-layout");
+    let library = tab_of(cx, &o, &TabKind::Library).unwrap();
+    let tool = o.shell.update(cx, |s, cx| {
+        let ws = &mut s.session_mut().workspace;
+        ws.user_focused(library);
+        let request = obs_engine::OpenRequest {
+            panel: None,
+            split: true,
+        };
+        let tab = ws.open(
+            TabKind::Tool(Tool::CrossReferences),
+            "Cross-references".into(),
+            request,
+        );
+        ws.user_focused(tab);
+        cx.notify();
+        tab
+    });
+    frames(cx, &o, 2);
+    let text = control_in(cx, &o, tool, EMPTY_HINT).expect("the hint");
+    let button = control_in(cx, &o, tool, SHOW_EXAMPLE).expect("Show John 3:16");
+    // The header's lowest control above the hint: the Tab's body starts under it.
+    let mine = format!("\"tab-view\", {})", tool.0);
+    let header = controls(cx, &o)
+        .into_iter()
+        .filter(|(_, b, path)| path.contains(&mine) && b.bottom() <= text.top())
+        .map(|(_, b, _)| b.bottom())
+        .fold(px(0.0), |a, b| if b > a { b } else { a });
+    assert!(
+        (button.left() - text.left()).abs() < px(1.0),
+        "the button is not at the hint's left: {button:?} {text:?}"
+    );
+    assert!(button.top() >= text.bottom(), "{button:?} {text:?}");
+    assert!(
+        text.top() < header + px(16.0),
+        "the hint is not at the top: {text:?}, the header ends at {header:?}"
+    );
+    close(cx, o);
+}

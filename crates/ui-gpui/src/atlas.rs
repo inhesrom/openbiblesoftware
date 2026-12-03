@@ -184,7 +184,9 @@ pub(crate) fn onward(
         .child(Icon::ChevronRight.element(look.pt(size::ICON_SMALL), rgba(look.chrome.muted)))
 }
 
-/// An empty Tool: what to do, and a Button that shows an example (#223).
+/// An empty Tool: what to do, and a Button that shows an example (#223), at the top left of
+/// its body, the Button under the text at its left, as egui's `components::empty_state` lays
+/// them out (not centred as [`components::empty_state`] does elsewhere).
 pub(crate) fn tool_hint(
     tab: TabId,
     text_: &str,
@@ -202,11 +204,23 @@ pub(crate) fn tool_hint(
         this.session_mut().workspace.user_focused(tab);
         this.run_in(cx, run.0, &run.1);
     }));
+    let message =
+        gpui_kit::base::TestTextExt::test_text(div().child(text_.to_string()), text_.to_string());
     tool_frame(look)
-        .child(gpui_kit::base::TestTextExt::test_text(
-            components::empty_state(text_.to_string(), button, look),
-            text_.to_string(),
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(look.pt(space::XS)))
+                .text_color(rgba(look.chrome.muted))
+                .child(crate::guide::labelled(
+                    SharedString::from(format!("hint-text-{}", tab.0)),
+                    text_.to_string(),
+                    message,
+                ))
+                .child(button),
+        )
         .into_any_element()
 }
 

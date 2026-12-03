@@ -1522,7 +1522,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   location and how sure, "N of M possible locations", the Verses, "Click for its Factbook");
   a click opens its Factbook (Ctrl/Cmd: a new one). It is laid out in its canvas's prepaint
   with its own bounds, and asks for no frame.
-- **The Atlas (#150):** with no Passage, the hint and Show Acts 13; with no People & places
+- **The Atlas (#150):** with no Passage, the hint and Show Acts 13 (at the top left, as egui's,
+  since #468); with no People & places
   index, the missing-resource state (`Session::atlas_empty_state`); Finding the places of …,
   or its error with Retry and Details. Then: the search box ("Find a place…", named "Find a
   place on the map"), Zoom out, Zoom in, Fit (every place of the Passage again) and "Acts 13 ·
@@ -1718,7 +1719,10 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
 `passage_guide.rs`). The Tab draws with the Session at hand (`Shell::tool_content`).
 
 - **States:** with no Passage, the hint "Enter a Bible reference (John 3:16) in the box above,
-  or put this Tool in a Bible's Link set to follow it." and Show John 3:16 (`tab.go` Jn 3:16);
+  or put this Tool in a Bible's Link set to follow it." and Show John 3:16 (`tab.go` Jn 3:16),
+  at the top left of its body, the Button under the text at its left, as egui's
+  `components::empty_state` (`atlas::tool_hint`, the Atlas's too; since the #468 review's N4,
+  before which it was centred and lower, as GPUI's other empty states);
   while the groups are read, Loading Cross-references…; their error, "Cross-references could
   not be loaded." with Retry and Details (#223); none for the Passage, the missing-resource
   state of the Cross-references section (`Session::guide_empty_state`, #135: "None in your
@@ -1828,6 +1832,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `the_tools_hint_asks_for_no_frames_once_idle`,
     `the_tools_missing_resource_state_asks_for_no_frames_once_idle`,
     `the_tools_error_state_asks_for_no_frames_once_idle` (N6),
+    `the_tools_hint_is_at_its_top_left` (N4),
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
     poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,
     `a_restored_layouts_cross_references_start_afresh` and
