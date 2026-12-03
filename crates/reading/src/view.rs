@@ -778,6 +778,13 @@ impl ReadingView {
         self.drawn.is_some_and(|s| s.placeholders == 0)
     }
 
+    /// What the last frame cost the UI thread (the windowed bench's UI-thread layout a frame,
+    /// #384).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn drawn_stats(&self) -> Option<FrameStats> {
+        self.drawn
+    }
+
     /// Layouts the workers did for this view, stale ones included (tests).
     #[cfg(any(test, feature = "test-support"))]
     pub fn worker_layouts(&self) -> u64 {

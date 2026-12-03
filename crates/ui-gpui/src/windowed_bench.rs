@@ -43,6 +43,9 @@ pub struct BenchFrame<'a> {
     pub first_painted: Option<Instant>,
     /// The display's refresh interval, as GPUI's platform reports it.
     pub refresh_interval: Option<Duration>,
+    /// What the reading panes laid out on the UI thread in the last frame, all together (each
+    /// pane within its own budget, as in the app).
+    pub last_ui_layout: Duration,
     shell: &'a Entity<Shell>,
     tabs: &'a [TabId],
     cx: &'a mut App,
@@ -217,6 +220,7 @@ pub fn start(
 fn tick(run: Rc<RefCell<Run>>, window: &mut Window, cx: &mut App) {
     let started = Instant::now();
     let refresh_interval = window.refresh_interval(cx);
+    let last_ui_layout = crate::reading::bench_tally::take();
     let go_on = {
         let mut r = run.borrow_mut();
         let Run {
@@ -233,6 +237,7 @@ fn tick(run: Rc<RefCell<Run>>, window: &mut Window, cx: &mut App) {
             last_painted,
             first_painted,
             refresh_interval,
+            last_ui_layout,
             shell,
             tabs,
             cx,

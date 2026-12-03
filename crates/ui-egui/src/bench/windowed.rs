@@ -43,6 +43,9 @@ pub struct BenchFrame<'a> {
     /// eframe's CPU time of the last frame: the UI pass, tessellation and the GL calls, not
     /// the buffer swap.
     pub last_frame_cpu: Option<Duration>,
+    /// What the reading panes laid out on the UI thread in the last frame, all together (each
+    /// pane within its own budget, as in the app).
+    pub last_ui_layout: Option<Duration>,
     shell: &'a mut Shell,
     tabs: &'a [TabId],
     input: &'a mut egui::RawInput,
@@ -128,6 +131,7 @@ struct BenchApp {
     last_painted: Option<Instant>,
     first_painted: Option<Instant>,
     last_frame_cpu: Option<Duration>,
+    last_ui_layout: Option<Duration>,
     done: bool,
 }
 
@@ -141,6 +145,7 @@ impl eframe::App for BenchApp {
                 last_painted: self.last_painted,
                 first_painted: self.first_painted,
                 last_frame_cpu,
+                last_ui_layout: self.last_ui_layout,
                 shell: &mut self.app.shell,
                 tabs: &self.tabs,
                 input,
@@ -169,6 +174,15 @@ impl eframe::App for BenchApp {
             .map(|secs| Duration::from_secs_f32(secs.max(0.0)));
         eframe::App::ui(&mut self.app, ui, frame);
         let end = Instant::now();
+        // Every pane draws each frame (all four are in view), so their last frames are this
+        // one's.
+        let shell = &self.app.shell;
+        self.last_ui_layout = Some(
+            (self.tabs.iter())
+                .filter_map(|tab| shell.reading_view(*tab)?.drawn_stats())
+                .map(|s| s.sync_layout)
+                .sum(),
+        );
         self.first_painted.get_or_insert(end);
         self.last_painted = Some(end);
         if !self.done {
@@ -220,6 +234,7 @@ pub fn run(bench: WindowedBench, script: Script) -> Result<(), String> {
         last_painted: None,
         first_painted: None,
         last_frame_cpu: None,
+        last_ui_layout: None,
         done: false,
     });
     eframe::run_native(

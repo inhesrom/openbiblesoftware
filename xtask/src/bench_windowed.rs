@@ -22,6 +22,32 @@ use crate::bench::target_dir;
 /// The #19 targets the GPUI runs are held to.
 const MAX_MISSED_PCT: f64 = 1.0;
 const MAX_FOLLOW_FRAMES: u64 = 3;
+/// #19's UI-thread text work a frame (p99), against which the app's real per-frame layout
+/// (every pane's together) is reported. Reported, not held: the app gives each pane 2 ms of
+/// its own, so four Panels may spend ~8 ms a frame, a rule for the owner to settle (#461).
+const MAX_UI_LAYOUT_MS: f64 = 2.0;
+
+/// A check's outcome: a `Fail` fails the run, a `Warn` is reported only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Pass,
+    Warn,
+    Fail,
+}
+
+impl Status {
+    fn label(self) -> &'static str {
+        match self {
+            Status::Pass => "PASS",
+            Status::Warn => "WARN",
+            Status::Fail => "FAIL",
+        }
+    }
+
+    fn held(ok: bool) -> Self {
+        if ok { Status::Pass } else { Status::Fail }
+    }
+}
 
 /// Longest one run may take before it is stopped.
 const RUN_LIMIT: Duration = Duration::from_secs(900);
@@ -388,11 +414,13 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     std::fs::write(out.join("summary.md"), &summary)?;
     println!("{summary}");
     eprintln!("bench --windowed: reports and summary in {}", out.display());
-    failures.extend(
-        verdicts(&reports)
-            .into_iter()
-            .filter_map(|(ok, what)| (!ok).then_some(what)),
-    );
+    for (status, what) in verdicts(&reports) {
+        match status {
+            Status::Fail => failures.push(what),
+            Status::Warn => eprintln!("bench --windowed: WARN {what}"),
+            Status::Pass => {}
+        }
+    }
     if failures.is_empty() {
         return Ok(());
     }
@@ -430,8 +458,8 @@ fn worst(reports: &[(String, Value)], ui: &str, path: &str) -> Option<f64> {
         .reduce(f64::max)
 }
 
-/// The #19 checks on the GPUI runs: (passed, what).
-fn verdicts(reports: &[(String, Value)]) -> Vec<(bool, String)> {
+/// The #19 checks on the GPUI runs: (outcome, what).
+fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
     if !reports.iter().any(|(u, _)| u == "gpui") {
         return Vec::new();
     }
@@ -441,22 +469,40 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(bool, String)> {
         let missed = worst(reports, "gpui", &path);
         out.push(match missed {
             Some(pct) => (
-                pct <= MAX_MISSED_PCT,
+                Status::held(pct <= MAX_MISSED_PCT),
                 format!("GPUI {phase}: {pct:.2}% of frames missed (at most {MAX_MISSED_PCT}%, #19, #372)"),
             ),
-            None => (false, format!("GPUI {phase}: not measured")),
+            None => (Status::Fail, format!("GPUI {phase}: not measured")),
         });
     }
     let follow = worst(reports, "gpui", "follow.settle_frames_max");
     let unsettled = worst(reports, "gpui", "follow.unsettled_jumps").unwrap_or(0.0);
     out.push(match follow {
         Some(frames) => (
-            frames <= MAX_FOLLOW_FRAMES as f64 && unsettled == 0.0,
+            Status::held(frames <= MAX_FOLLOW_FRAMES as f64 && unsettled == 0.0),
             format!(
                 "GPUI Link-set follow: followers settled in at most {frames:.0} frames, {unsettled:.0} jumps never (at most {MAX_FOLLOW_FRAMES}, #19, #386)"
             ),
         ),
-        None => (false, "GPUI Link-set follow: not measured".into()),
+        None => (Status::Fail, "GPUI Link-set follow: not measured".into()),
+    });
+    let layout = worst(reports, "gpui", "phases.all.ui_layout.p99_ms");
+    let held_back = "reported, not held: each pane has 2 ms of its own in the app, #461";
+    out.push(match layout {
+        Some(ms) => (
+            if ms <= MAX_UI_LAYOUT_MS {
+                Status::Pass
+            } else {
+                Status::Warn
+            },
+            format!(
+                "GPUI UI-thread layout a frame, every Panel's together: p99 {ms:.2} ms (at most {MAX_UI_LAYOUT_MS} ms, #19; {held_back})"
+            ),
+        ),
+        None => (
+            Status::Warn,
+            format!("GPUI UI-thread layout a frame: not measured ({held_back})"),
+        ),
     });
     out
 }
@@ -530,6 +576,19 @@ fn summary(reports: &[(String, Value)], hz: f64, source: &str) -> String {
             }
         }
     }
+    s.push_str(&format!(
+        "\n## UI-thread layout a frame (every reading pane's together; #19: p99 at most {MAX_UI_LAYOUT_MS} ms, each pane having 2 ms of its own in the app: #461)\n\n| Phase | Stat | GPUI | egui |\n|---|---|---:|---:|\n"
+    ));
+    for phase in ["all", "scroll", "fling", "jump", "idle"] {
+        for stat in ["p50_ms", "p99_ms", "max_ms", "frames_over_budget"] {
+            let path = format!("phases.{phase}.ui_layout.{stat}");
+            s.push_str(&format!(
+                "| {phase} | {stat} | {} | {} |\n",
+                cell(median(reports, "gpui", &path)),
+                cell(median(reports, "egui", &path))
+            ));
+        }
+    }
     if reports
         .iter()
         .any(|(u, r)| u == "egui" && !r["phases"]["all"]["frame_cpu"].is_null())
@@ -554,8 +613,8 @@ fn summary(reports: &[(String, Value)], hz: f64, source: &str) -> String {
     let checks = verdicts(reports);
     if !checks.is_empty() {
         s.push_str("\n## #19 checks (GPUI, worst run)\n\n");
-        for (ok, what) in checks {
-            s.push_str(&format!("- {} {what}\n", if ok { "PASS" } else { "FAIL" }));
+        for (status, what) in checks {
+            s.push_str(&format!("- {} {what}\n", status.label()));
         }
         s.push_str("- SKIP GPUI Link-set follow of an entry-keyed Lexicon: settles off the UI thread only once #433 lands\n");
     }
@@ -609,7 +668,7 @@ mod tests {
                 "phases": {
                     "scroll": { "interval": { "missed_pct": scroll_missed, "p50_ms": 8.3 } },
                     "fling": { "interval": { "missed_pct": fling_missed } },
-                    "all": { "frame_cpu": null },
+                    "all": { "frame_cpu": null, "ui_layout": { "p99_ms": 1.5 } },
                 },
                 "follow": { "settle_frames_max": follow, "unsettled_jumps": 0 },
             }),
@@ -622,14 +681,14 @@ mod tests {
     fn the_gpui_runs_are_held_to_the_19_targets() {
         let good = [report("gpui", 0.5, 1.0, 3), report("egui", 30.0, 18.0, 9)];
         assert!(
-            verdicts(&good).iter().all(|(ok, _)| *ok),
+            verdicts(&good).iter().all(|(st, _)| *st == Status::Pass),
             "{:?}",
             verdicts(&good)
         );
         let bad = [report("gpui", 0.5, 1.0, 1), report("gpui", 2.5, 0.0, 4)];
         let failed: Vec<String> = verdicts(&bad)
             .into_iter()
-            .filter_map(|(ok, w)| (!ok).then_some(w))
+            .filter_map(|(st, w)| (st == Status::Fail).then_some(w))
             .collect();
         assert_eq!(failed.len(), 2, "{failed:?}");
         assert!(failed[0].starts_with("GPUI scroll: 2.50% of frames missed"));
@@ -639,5 +698,22 @@ mod tests {
         assert!(s.contains("| scroll | p50_ms | 8.30 | 8.30 |"), "{s}");
         assert!(s.contains("- PASS GPUI fling"), "{s}");
         assert!(s.contains("#433"), "{s}");
+        assert!(s.contains("| all | p99_ms | 1.50 | 1.50 |"), "{s}");
+    }
+
+    /// The app's real UI-thread layout a frame is held against #19's 2 ms only as a warning,
+    /// until the owner settles how the budget applies to several Panels (#461).
+    #[test]
+    fn the_ui_thread_layout_over_2_ms_warns_and_does_not_fail() {
+        let (ui, mut r) = report("gpui", 0.5, 1.0, 3);
+        r["phases"]["all"]["ui_layout"]["p99_ms"] = json!(4.0);
+        let checks = verdicts(&[(ui, r)]);
+        let layout = checks
+            .iter()
+            .find(|(_, w)| w.contains("UI-thread layout"))
+            .unwrap();
+        assert_eq!(layout.0, Status::Warn, "{layout:?}");
+        assert!(layout.1.contains("p99 4.00 ms") && layout.1.contains("#461"));
+        assert!(checks.iter().all(|(st, _)| *st != Status::Fail));
     }
 }

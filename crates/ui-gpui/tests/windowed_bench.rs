@@ -21,6 +21,8 @@ struct Seen {
     frames: usize,
     ready_at: Option<usize>,
     painted_after_start: usize,
+    /// The most the panes laid out on the UI thread in one frame, all together.
+    most_ui_layout: Duration,
     scrolled_from: Option<Option<Verse>>,
     scrolled_to: Option<Option<Verse>>,
     jumped_at: Option<usize>,
@@ -51,6 +53,7 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
             if f.last_painted.is_some_and(|p| p <= f.started) {
                 s.painted_after_start += 1;
             }
+            s.most_ui_layout = s.most_ui_layout.max(f.last_ui_layout);
             let Some(ready) = s.ready_at else {
                 if f.ready() {
                     s.ready_at = Some(k);
@@ -109,6 +112,10 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
     let s = seen.borrow();
     assert!(s.ready_at.is_some(), "the Panels never showed their text");
     assert!(s.painted_after_start > 0, "no frame's paint end was told");
+    assert!(
+        s.most_ui_layout > Duration::ZERO,
+        "no frame's UI-thread layout was told"
+    );
     assert_ne!(s.scrolled_from, s.scrolled_to, "the leader did not scroll");
     let follow = s.follow_frames.expect("the followers never settled");
     assert!(follow <= 3, "the followers took {follow} frames (#19: 3)");
