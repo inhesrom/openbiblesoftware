@@ -17,6 +17,9 @@ egui = ["dep:obs-ui-egui", "dep:eframe", "dep:fontdb", "dep:arboard"]
 # The GPUI build has the egui build's automation (`OBS_STEPS`, `OBS_SHOT`, #400) and its
 # installed fonts and rich clipboard (#396).
 gpui = ["dep:obs-ui-gpui", "obs-ui-gpui/automation", "dep:fontdb", "dep:arboard"]
+# The windowed bench (#384, `--bench-windowed`): both UIs in one binary, with GPUI's bench
+# hooks. `cargo xtask bench --windowed` builds it; the shipped app does not.
+bench-windowed = ["egui", "gpui", "obs-ui-gpui/bench"]
 
 [dependencies]
 obs-ui-egui = { workspace = true, optional = true }

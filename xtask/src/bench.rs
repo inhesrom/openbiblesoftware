@@ -1,12 +1,17 @@
 //! `cargo xtask bench`: run the headless reading-pane benchmark and its feature scenarios
 //! (#183) in release mode and fail if any number is past its threshold in `xtask/bench.toml`
-//! (#19), or a feature scenario listed there did not run.
+//! (#19), or a feature scenario listed there did not run. It measures both UIs until the
+//! cutover (ADR 0025, #384): the egui app's (`openbible --bench`) and GPUI's
+//! (`crates/ui-gpui/benches/headless.rs`), each held to the same thresholds; `--ui egui` or
+//! `--ui gpui` runs one.
+//!
+//! `cargo xtask bench --windowed` runs the windowed scenario instead ([`crate::bench_windowed`]).
 //!
 //! `cargo xtask bench --scale` runs the scale scenario (#227) instead: the app over a
 //! generated library of 2,000 Resources, held to `[scale]` in `xtask/bench.toml`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -22,6 +27,53 @@ pub struct Thresholds {
     /// Feature scenarios (#183) by name; every one listed must be in the report.
     pub features: BTreeMap<String, FeatureLimits>,
     pub scale: ScaleLimits,
+    pub gpui: GpuiLimits,
+}
+
+/// What the GPUI headless bench does not measure yet (#384).
+#[derive(Debug, Deserialize)]
+pub struct GpuiLimits {
+    /// Feature scenarios not yet driven through GPUI: reported, not held to their budgets.
+    /// A scenario listed here that the GPUI bench does measure fails the gate, so the list
+    /// shrinks as they land.
+    pub not_yet: Vec<String>,
+}
+
+/// The UI a headless bench report is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ui {
+    Egui,
+    Gpui,
+}
+
+impl Ui {
+    pub fn name(self) -> &'static str {
+        match self {
+            Ui::Egui => "egui",
+            Ui::Gpui => "gpui",
+        }
+    }
+}
+
+/// What `cargo xtask bench` is asked: the UIs (`--ui egui|gpui|both`, both by default) and
+/// whether `--quick`.
+pub fn options(args: &[String]) -> Result<(Vec<Ui>, bool)> {
+    let mut it = args.iter();
+    let (mut asked, mut quick) = ("both", false);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--ui" => asked = it.next().context("--ui needs egui, gpui or both")?,
+            "--quick" => quick = true,
+            other => bail!("bench: unknown option {other}"),
+        }
+    }
+    let uis = match asked {
+        "egui" => vec![Ui::Egui],
+        "gpui" => vec![Ui::Gpui],
+        "both" => vec![Ui::Egui, Ui::Gpui],
+        other => bail!("--ui {other}: expected egui, gpui or both"),
+    };
+    Ok((uis, quick))
 }
 
 /// The scale scenario's budgets (#227).
@@ -122,7 +174,10 @@ pub struct Report {
     pub sync_layout_p99_ms: f64,
     pub jump_origin_settle_frames_max: usize,
     pub jump_all_settle_frames_max: usize,
-    pub text_gpu_mib: f64,
+    /// The egui glyph atlas as uploaded; GPUI's sprite atlas is GPUI's own and is not
+    /// measured headless (`null`).
+    #[serde(default)]
+    pub text_gpu_mib: Option<f64>,
     /// Find in Resource (#175): matches drawn over every pane each frame, and the time the
     /// whole-document find took (reported, not a threshold: it runs on a worker).
     #[serde(default)]
@@ -134,8 +189,8 @@ pub struct Report {
     pub feature_errors: Vec<String>,
 }
 
-/// Every threshold the report breaks, as messages.
-pub fn violations(report: &Report, t: &Thresholds) -> Vec<String> {
+/// Every threshold `ui`'s report breaks, as messages.
+pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
     let mut out = Vec::new();
     let mut check = |ok: bool, what: String| {
         if !ok {
@@ -190,18 +245,31 @@ pub fn violations(report: &Report, t: &Thresholds) -> Vec<String> {
             report.sync_layout_p99_ms, t.budget.max_sync_layout_p99_ms
         ),
     );
-    check(
-        report.text_gpu_mib <= t.budget.max_text_gpu_mib,
-        format!(
-            "text GPU memory {:.1} MiB (max {})",
-            report.text_gpu_mib, t.budget.max_text_gpu_mib
+    match (ui, report.text_gpu_mib) {
+        (_, Some(mib)) => check(
+            mib <= t.budget.max_text_gpu_mib,
+            format!(
+                "text GPU memory {mib:.1} MiB (max {})",
+                t.budget.max_text_gpu_mib
+            ),
         ),
-    );
+        (Ui::Egui, None) => check(false, "text GPU memory not measured".into()),
+        // GPUI's sprite atlas is not measured headless.
+        (Ui::Gpui, None) => {}
+    }
     for e in &report.feature_errors {
         check(false, format!("feature scenario failed: {e}"));
     }
     for (name, limits) in &t.features {
-        let Some(s) = report.scenarios.iter().find(|s| s.name == *name) else {
+        let measured = report.scenarios.iter().find(|s| s.name == *name);
+        if ui == Ui::Gpui && t.gpui.not_yet.contains(name) {
+            check(
+                measured.is_none(),
+                format!("{name}: measured on GPUI; take it out of [gpui] not_yet"),
+            );
+            continue;
+        }
+        let Some(s) = measured else {
             check(false, format!("{name}: not measured"));
             continue;
         };
@@ -438,12 +506,49 @@ pub fn run_scale(root: &Path, args: &[String]) -> Result<()> {
     bail!("{} scale threshold(s) exceeded", v.len())
 }
 
-pub fn run(root: &Path) -> Result<()> {
+/// The build's target folder: `CARGO_TARGET_DIR` when set, else the workspace's `target/`.
+pub fn target_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) => root.join(dir),
+        None => root.join("target"),
+    }
+}
+
+/// `cargo xtask bench [--ui egui|gpui|both] [--quick]`: each UI's headless bench, held to
+/// `xtask/bench.toml`. Every UI asked for runs, then the gate fails if any broke a threshold.
+pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let thresholds = thresholds(root)?;
-    let json = root.join("target/bench-report.json");
+    let (uis, quick) = options(args)?;
+    let mut failed = Vec::new();
+    for ui in uis {
+        let report = run_ui(root, ui, thresholds.refresh_hz, quick)?;
+        print_report(ui, &report, &thresholds);
+        let v = violations(&report, &thresholds, ui);
+        if v.is_empty() {
+            eprintln!("bench ({}): all thresholds met", ui.name());
+        }
+        for m in &v {
+            eprintln!("bench ({}): REGRESSION {m}", ui.name());
+        }
+        failed.extend(v.into_iter().map(|m| format!("{}: {m}", ui.name())));
+    }
+    if failed.is_empty() {
+        return Ok(());
+    }
+    bail!("{} performance threshold(s) exceeded", failed.len())
+}
+
+/// Run `ui`'s headless bench at `hz` and read its report.
+fn run_ui(root: &Path, ui: Ui, hz: f32, quick: bool) -> Result<Report> {
+    let json = target_dir(root).join(format!("bench-report-{}.json", ui.name()));
+    let _ = std::fs::remove_file(&json);
+    if let Some(dir) = json.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(&cargo)
-        .args([
+    let mut cmd = Command::new(&cargo);
+    match ui {
+        Ui::Egui => cmd.args([
             "run",
             "--release",
             "--locked",
@@ -452,21 +557,37 @@ pub fn run(root: &Path) -> Result<()> {
             "openbible",
             "--",
             "--bench",
-            "--hz",
-        ])
-        .arg(thresholds.refresh_hz.to_string())
-        .arg("--json")
-        .arg(&json)
+        ]),
+        // A bench target (bench profile: release), so it may use GPUI's test support.
+        Ui::Gpui => cmd.args([
+            "bench",
+            "--locked",
+            "--quiet",
+            "-p",
+            "obs-ui-gpui",
+            "--bench",
+            "headless",
+            "--",
+        ]),
+    };
+    cmd.arg("--hz").arg(hz.to_string()).arg("--json").arg(&json);
+    if quick {
+        cmd.arg("--quick");
+    }
+    let status = cmd
         .current_dir(root)
         .stdout(std::process::Stdio::null())
         .status()
-        .context("could not run the bench")?;
+        .with_context(|| format!("could not run the {} bench", ui.name()))?;
     if !status.success() {
-        bail!("the bench exited with {status}");
+        bail!("the {} bench exited with {status}", ui.name());
     }
-    let report: Report = serde_json::from_str(&std::fs::read_to_string(&json)?)
-        .context("cannot parse the bench report")?;
-    eprintln!("bench at {} Hz, 4 panes:", thresholds.refresh_hz);
+    serde_json::from_str(&std::fs::read_to_string(&json)?)
+        .with_context(|| format!("cannot parse the {} bench report", ui.name()))
+}
+
+fn print_report(ui: Ui, report: &Report, t: &Thresholds) {
+    eprintln!("bench ({}) at {} Hz, 4 panes:", ui.name(), t.refresh_hz);
     for s in &report.scenarios {
         let settle = s
             .settle_frames_max
@@ -478,30 +599,33 @@ pub fn run(root: &Path) -> Result<()> {
             .action_ms_max
             .map_or(String::new(), |ms| format!("  action max {ms:.1} ms"));
         eprintln!(
-            "  {:<16} missed {:>5.2}%  placeholder frames {:>3}  frame CPU p50 {:>5.2} ms, p99 {:>5.2} ms{sync}{settle}{action}",
+            "  {:<18} missed {:>5.2}%  placeholder frames {:>3}  frame CPU p50 {:>5.2} ms, p99 {:>5.2} ms{sync}{settle}{action}",
             s.name, s.missed_pct, s.placeholder_frames, s.cpu_p50_ms, s.cpu_p99_ms
         );
     }
+    let gpu = report
+        .text_gpu_mib
+        .map_or("not measured headless".into(), |mib| {
+            format!("{mib:.1} MiB")
+        });
     eprintln!(
-        "  jumps settle: origin {} frames, all panes {} frames; UI layout p99 {:.2} ms; text GPU {:.1} MiB",
+        "  jumps settle: origin {} frames, all panes {} frames; UI layout p99 {:.2} ms; text GPU {gpu}",
         report.jump_origin_settle_frames_max,
         report.jump_all_settle_frames_max,
         report.sync_layout_p99_ms,
-        report.text_gpu_mib
     );
-    eprintln!(
-        "  find: {} matches drawn over each pane; whole-document find {:.1} ms (worker)",
-        report.find_matches, report.find_ms
-    );
-    let v = violations(&report, &thresholds);
-    if v.is_empty() {
-        eprintln!("bench: all thresholds met");
-        return Ok(());
+    if ui == Ui::Egui {
+        eprintln!(
+            "  find: {} matches drawn over each pane; whole-document find {:.1} ms (worker)",
+            report.find_matches, report.find_ms
+        );
     }
-    for m in &v {
-        eprintln!("bench: REGRESSION {m}");
+    if ui == Ui::Gpui && !t.gpui.not_yet.is_empty() {
+        eprintln!(
+            "  not on GPUI yet ([gpui] not_yet): {}",
+            t.gpui.not_yet.join(", ")
+        );
     }
-    bail!("{} performance threshold(s) exceeded", v.len())
 }
 
 #[cfg(test)]
@@ -545,7 +669,7 @@ mod tests {
             sync_layout_p99_ms: sync_p99,
             jump_origin_settle_frames_max: 1,
             jump_all_settle_frames_max: 2,
-            text_gpu_mib: 4.0,
+            text_gpu_mib: Some(4.0),
             find_matches: 0,
             find_ms: 0.0,
             feature_errors: Vec::new(),
@@ -555,14 +679,14 @@ mod tests {
     #[test]
     fn a_good_report_passes() {
         assert_eq!(
-            violations(&report(0.0, 0, 1.2), &thresholds()),
+            violations(&report(0.0, 0, 1.2), &thresholds(), Ui::Egui),
             Vec::<String>::new()
         );
     }
 
     #[test]
     fn regressions_are_named() {
-        let v = violations(&report(3.5, 12, 4.0), &thresholds());
+        let v = violations(&report(3.5, 12, 4.0), &thresholds(), Ui::Egui);
         assert_eq!(v.len(), 3, "{v:?}");
         assert!(v[0].starts_with("steady: 3.50% missed frames"));
         assert!(v[1].starts_with("steady: 12 placeholder frames"));
@@ -614,7 +738,7 @@ mod tests {
         }
         r.feature_errors
             .push("topic-guide: never saw the Prayer topic".into());
-        let v = violations(&r, &thresholds());
+        let v = violations(&r, &thresholds(), Ui::Egui);
         for expected in [
             "feature scenario failed: topic-guide: never saw the Prayer topic",
             "atlas: not measured",
@@ -647,7 +771,7 @@ mod tests {
             }
         }
         assert_eq!(
-            violations(&r, &t),
+            violations(&r, &t, Ui::Egui),
             [
                 "text-size: an action took 530.0 ms to show (max 100)",
                 "text-size-tools: no action time measured",
@@ -668,7 +792,7 @@ mod tests {
             }
         }
         assert_eq!(
-            violations(&r, &t),
+            violations(&r, &t, Ui::Egui),
             ["search-preview: an action took 400.0 ms to show (max 150)"]
         );
         for s in &mut r.scenarios {
@@ -677,7 +801,7 @@ mod tests {
             }
         }
         assert_eq!(
-            violations(&r, &t),
+            violations(&r, &t, Ui::Egui),
             ["search-preview: no action time measured"]
         );
     }
@@ -756,6 +880,58 @@ mod tests {
         );
     }
 
+    /// GPUI's report (#384) is held to the same budgets, less the feature scenarios not yet
+    /// driven through GPUI; its glyph atlas is not measured headless. One of those measured
+    /// on GPUI fails until it leaves `[gpui] not_yet`; egui's report must still have them all.
+    #[test]
+    fn the_gpui_report_is_held_to_the_same_budgets_less_those_not_yet_on_gpui() {
+        let t = thresholds();
+        assert!(!t.gpui.not_yet.is_empty());
+        for name in &t.gpui.not_yet {
+            assert!(t.features.contains_key(name), "{name} has no budget");
+        }
+        let mut r = report(0.0, 0, 1.2);
+        r.scenarios.retain(|s| !t.gpui.not_yet.contains(&s.name));
+        r.text_gpu_mib = None;
+        assert_eq!(violations(&r, &t, Ui::Gpui), Vec::<String>::new());
+        let egui = violations(&r, &t, Ui::Egui);
+        assert!(
+            egui.iter().any(|m| m == "text GPU memory not measured"),
+            "{egui:?}"
+        );
+        assert!(egui.iter().any(|m| m == "atlas: not measured"), "{egui:?}");
+        // The reading panes' scenarios are held on GPUI as on egui.
+        for s in &mut r.scenarios {
+            match s.name.as_str() {
+                "steady" => s.missed_pct = 2.0,
+                "resize" => s.sync_layout_p99_ms = Some(4.0),
+                _ => {}
+            }
+        }
+        r.scenarios.push(scenario("atlas", 0.0, 0, Some(0)));
+        assert_eq!(
+            violations(&r, &t, Ui::Gpui),
+            [
+                "steady: 2.00% missed frames (max 1%)",
+                "atlas: measured on GPUI; take it out of [gpui] not_yet",
+                "resize: synchronous work p99 4.00 ms a frame (max 2)",
+            ]
+        );
+    }
+
+    /// `--ui` picks the UIs, both by default.
+    #[test]
+    fn bench_runs_both_uis_unless_one_is_asked() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(options(&[]).unwrap(), (vec![Ui::Egui, Ui::Gpui], false));
+        assert_eq!(
+            options(&args(&["--ui", "gpui", "--quick"])).unwrap(),
+            (vec![Ui::Gpui], true)
+        );
+        assert!(options(&args(&["--ui", "qt"])).is_err());
+        assert!(options(&args(&["--fast"])).is_err());
+    }
+
     /// 3 ms of synchronous work in every frame fits a 60 Hz frame (no missed frames) but is
     /// over #19's 2 ms budget, so it fails the gate; a feature that did not measure its
     /// synchronous work fails too.
@@ -769,7 +945,7 @@ mod tests {
                 _ => {}
             }
         }
-        let v = violations(&r, &thresholds());
+        let v = violations(&r, &thresholds(), Ui::Egui);
         assert_eq!(
             v,
             [

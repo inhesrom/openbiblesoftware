@@ -14,6 +14,8 @@ pub(crate) mod search_preview;
 pub(crate) mod text_size;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tools;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod windowed;
 
 use std::sync::Arc;
 
