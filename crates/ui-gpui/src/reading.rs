@@ -2181,6 +2181,8 @@ impl Element for ParaElement {
             Some(&self.colors),
             window,
         );
+        #[cfg(feature = "bench")]
+        bench_tally::painted(painted.len());
         #[cfg(feature = "test-support")]
         observed::record(observed::Paragraph {
             role: Role::Paragraph,
@@ -2283,26 +2285,45 @@ pub mod bench_budget {
     }
 }
 
-/// The windowed bench's tally (#384): what every reading pane laid out on the UI thread since
-/// the bench last [`take`]s it (it takes it at each frame's start, so one frame's, all panes
-/// together: the app's real UI-thread layout a frame, each pane with its own budget). Only
-/// built with the `bench` feature.
+/// The windowed bench's tally (#384): what every reading pane laid out on the UI thread and
+/// the glyphs they painted since the bench last [`take`]s it (it takes it at each frame's
+/// start, so one frame's, all panes together: the app's real UI-thread layout a frame, each
+/// pane with its own budget, and the frame's text load). Only built with the `bench` feature.
 #[cfg(feature = "bench")]
 pub mod bench_tally {
     use std::cell::Cell;
     use std::time::Duration;
 
+    /// One frame's, every reading pane's together.
+    #[derive(Debug, Clone, Copy, Default, PartialEq)]
+    pub struct Tally {
+        /// Laid out on the UI thread.
+        pub sync_layout: Duration,
+        /// Glyphs painted.
+        pub glyphs: usize,
+    }
+
     thread_local! {
-        static SYNC_LAYOUT: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+        static TALLY: Cell<Tally> = const {
+            Cell::new(Tally { sync_layout: Duration::ZERO, glyphs: 0 })
+        };
     }
 
     pub(super) fn laid_out(spent: Duration) {
-        SYNC_LAYOUT.set(SYNC_LAYOUT.get() + spent);
+        let mut t = TALLY.get();
+        t.sync_layout += spent;
+        TALLY.set(t);
     }
 
-    /// The UI-thread layout of every pane since the last take; the tally starts again.
-    pub fn take() -> Duration {
-        SYNC_LAYOUT.replace(Duration::ZERO)
+    pub(super) fn painted(glyphs: usize) {
+        let mut t = TALLY.get();
+        t.glyphs += glyphs;
+        TALLY.set(t);
+    }
+
+    /// Every pane's since the last take; the tally starts again.
+    pub fn take() -> Tally {
+        TALLY.take()
     }
 }
 

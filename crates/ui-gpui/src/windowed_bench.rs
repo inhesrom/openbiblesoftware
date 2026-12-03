@@ -46,6 +46,10 @@ pub struct BenchFrame<'a> {
     /// What the reading panes laid out on the UI thread in the last frame, all together (each
     /// pane within its own budget, as in the app).
     pub last_ui_layout: Duration,
+    /// The glyphs the reading panes painted in the last frame, all together.
+    pub last_glyphs: usize,
+    /// The window's drawn size, in points (a tiling desktop may not give the size asked).
+    pub window_size: (f32, f32),
     shell: &'a Entity<Shell>,
     tabs: &'a [TabId],
     cx: &'a mut App,
@@ -220,7 +224,8 @@ pub fn start(
 fn tick(run: Rc<RefCell<Run>>, window: &mut Window, cx: &mut App) {
     let started = Instant::now();
     let refresh_interval = window.refresh_interval(cx);
-    let last_ui_layout = crate::reading::bench_tally::take();
+    let tally = crate::reading::bench_tally::take();
+    let viewport = window.viewport_size();
     let go_on = {
         let mut r = run.borrow_mut();
         let Run {
@@ -237,7 +242,9 @@ fn tick(run: Rc<RefCell<Run>>, window: &mut Window, cx: &mut App) {
             last_painted,
             first_painted,
             refresh_interval,
-            last_ui_layout,
+            last_ui_layout: tally.sync_layout,
+            last_glyphs: tally.glyphs,
+            window_size: (f32::from(viewport.width), f32::from(viewport.height)),
             shell,
             tabs,
             cx,
