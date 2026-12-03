@@ -1248,6 +1248,44 @@ fn keyboard_only_settings(cx: &mut TestAppContext) {
     close(cx, a);
 }
 
+/// The Command box's rows lie the same in High contrast, where the highlighted one is framed:
+/// the frame is drawn inside the row, as egui's `components::selected_row` strokes it (#398
+/// review N6).
+#[gpui_kit::test]
+fn the_command_boxs_rows_do_not_grow_in_high_contrast(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-command-box-rows");
+    press(cx, &a, "secondary-l");
+    type_text(cx, &a, "gen");
+    // Each row's size (the box itself sits where High contrast's toolbar puts it).
+    let rows = |cx: &mut TestAppContext, a: &A| -> Vec<gpui_kit::Size<gpui_kit::Pixels>> {
+        frames(cx, a, 1);
+        (elements(cx, a).into_iter())
+            .filter(|e| e.visible() && e.role() == Some(Role::ListBoxOption))
+            .map(|e| e.bounds().size)
+            .collect()
+    };
+    let light = rows(cx, &a);
+    assert!(
+        light.len() > 1,
+        "the Command box shows {} rows",
+        light.len()
+    );
+    run(
+        cx,
+        &a,
+        "view.theme",
+        json!({ "value": "high_contrast_light" }),
+    );
+    assert!(cx.app(|cx| obs_ui_gpui::theme::look(cx).chrome.high_contrast));
+    assert!(shows_label(
+        cx,
+        &a,
+        obs_ui_gpui::command_box::DROPDOWN_LABEL
+    ));
+    assert_eq!(rows(cx, &a), light);
+    close(cx, a);
+}
+
 /// A separator between Panels (#182): Tab reaches it and the arrow keys move it.
 #[gpui_kit::test]
 fn keyboard_only_panel_separator(cx: &mut TestAppContext) {

@@ -657,14 +657,20 @@ impl Shell {
             .text_color(rgba(ch.ink))
             // The highlighted row is the selection, framed in High contrast, as egui's
             // `components::selected_row`: on the lapis tint it was, Dark's muted detail read
-            // at 4.497:1 (#398).
-            .when(ch.high_contrast, |d| {
-                d.border(px(crate::tokens::stroke::MEDIUM))
-                    .border_color(gpui_kit::transparent_black())
-            })
+            // at 4.497:1 (#398). The frame is drawn inside the row, as egui strokes it, so the
+            // rows lie the same in every Theme.
+            .relative()
             .when(here, |d| {
-                d.bg(rgba(ch.selection))
-                    .when(ch.high_contrast, |d| d.border_color(rgba(ch.rule)))
+                d.bg(rgba(ch.selection)).when(ch.high_contrast, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(look.pt(crate::tokens::radius::S)))
+                            .border(px(crate::tokens::stroke::MEDIUM))
+                            .border_color(rgba(ch.rule)),
+                    )
+                })
             })
             .hover(move |s| s.bg(rgba(ch.hover)))
             .child(
