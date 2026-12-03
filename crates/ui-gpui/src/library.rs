@@ -397,7 +397,7 @@ pub fn drop_slot(
 }
 
 /// `text`'s width on one line in the Interface font at `size` points, in points.
-fn text_width(window: &Window, look: &Look, text: &str, size: f32) -> f32 {
+pub(crate) fn text_width(window: &Window, look: &Look, text: &str, size: f32) -> f32 {
     shaped(window, look, text, size).map_or(0.0, |l| f32::from(l.width) / look.zoom)
 }
 

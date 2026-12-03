@@ -312,12 +312,26 @@ fn add_to_panel(node: &mut LayoutNode, id: u64, tabs: &[u64]) -> bool {
 }
 
 /// The text the Tab header's box shows: the Tab's location in its own numbering (a Verse or
-/// a Passage), or its entry Key, as the egui Shell's `location_text`; a Word Study's or Topic
-/// Guide's chooser shows its words (simplified: the Factbook's comes with its Tool, #392).
+/// a Passage), or its entry Key, as the egui Shell's `location_text`; a Word Study's, Topic
+/// Guide's or Factbook's chooser shows its words, and a Factbook its entity's name.
 pub fn location_text(shell: &Shell, tab: TabId) -> String {
     let Some(t) = shell.session().workspace.tab(tab) else {
         return String::new();
     };
+    // A Factbook's chooser shows the name typed, else the entity's name, not its id (#392):
+    // from the directory when it is loaded (`current` never reads a file).
+    if t.header_box() == HeaderBox::Name {
+        if let Some(name) = shell.session().factbooks.choosing(tab) {
+            return name.to_string();
+        }
+        let Some(obs_model::Key::Headword(id)) = t.entry_history.current() else {
+            return String::new();
+        };
+        let s = shell.session();
+        return (s.guides.directory().current(&s.library))
+            .and_then(|d| d.card(&id))
+            .map_or_else(|| obs_engine::people_places::display_name(&id), |c| c.name);
+    }
     // The words a Word Study's chooser is showing (#390).
     if t.header_box() == HeaderBox::Word
         && let Some(words) = shell.session().word_study.choosing(tab)
@@ -332,11 +346,7 @@ pub fn location_text(shell: &Shell, tab: TabId) -> String {
     }
     if matches!(
         t.header_box(),
-        HeaderBox::Lexicon
-            | HeaderBox::Headword
-            | HeaderBox::Word
-            | HeaderBox::Topic
-            | HeaderBox::Name
+        HeaderBox::Lexicon | HeaderBox::Headword | HeaderBox::Word | HeaderBox::Topic
     ) {
         return t
             .entry_history
@@ -1555,6 +1565,8 @@ impl TabView {
         let stop_choosing = crate::word_study::can_stop_choosing(session, self.tab);
         // So does a Topic Guide's (#391).
         let stop_choosing_topic = crate::topic_guide::can_stop_choosing_topic(session, self.tab);
+        // And a Factbook's (#392).
+        let stop_choosing_factbook = crate::factbook::can_stop_choosing_factbook(session, self.tab);
         let pane = shell.read(cx).pane(self.tab).cloned();
         // Esc puts the selection toolbar away wherever in the Tab the keyboard is, as egui's
         // does (#382); the key goes on.
@@ -1600,7 +1612,20 @@ impl TabView {
                 }
             });
         }
-        find_open || unpin || stop_choosing || stop_choosing_topic
+        if stop_choosing_factbook {
+            window.focus(&self.focus, cx);
+            let (shell, tab) = (self.shell.clone(), self.tab);
+            cx.defer(move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        s.session_mut().workspace.user_focused(tab);
+                        s.session_mut().stop_choosing_factbook(tab);
+                        cx.notify();
+                    });
+                }
+            });
+        }
+        find_open || unpin || stop_choosing || stop_choosing_topic || stop_choosing_factbook
     }
 
     pub(crate) fn run(&self, cx: &mut App, id: &'static str, params: serde_json::Value) {
@@ -3426,6 +3451,12 @@ impl Shell {
         self.panes.clear();
         self.parked.clear();
         self.comparisons_rebuilt();
+        // egui makes every Tab's state again (`rebuild` clears its `TabUi`s): a Guide's page
+        // (what is expanded, the Factbook's Map), an Atlas's map and search, a Timeline's view
+        // start afresh (#392).
+        self.tab_pages.clear();
+        self.maps.clear();
+        self.timelines.clear();
         let ids: Vec<TabId> = self.session.workspace.tabs().map(|t| t.id).collect();
         for t in ids {
             self.load_pane(t, cx);

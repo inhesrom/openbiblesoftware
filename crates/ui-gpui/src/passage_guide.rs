@@ -153,8 +153,12 @@ impl Shell {
         e: &gpui_kit::ClickEvent,
         cx: &mut Context<Self>,
     ) {
-        // A topic chosen in the chooser replaces the page, and the control with it.
-        let replaces = matches!(action, Action::Topic(_, false));
+        // A topic chosen in the chooser, or a person or place in a Factbook, replaces the page,
+        // and the control with it.
+        let replaces = matches!(
+            action,
+            Action::Topic(_, false) | Action::FactbookEntity(_, false)
+        );
         self.page_act(tab, action, cx);
         if !matches!(e, gpui_kit::ClickEvent::Keyboard(_)) {
             return;

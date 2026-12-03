@@ -23,6 +23,7 @@ use serde_json::Value;
 
 pub mod about;
 pub mod annotate;
+pub mod atlas;
 pub mod backups;
 pub mod catalogue;
 pub mod command_box;
@@ -34,6 +35,7 @@ pub mod copy_verses;
 pub mod drafts;
 pub mod exegetical_guide;
 pub mod export;
+pub mod factbook;
 pub mod favorites;
 pub mod filters;
 pub mod find;
@@ -49,6 +51,7 @@ pub mod interlinear;
 pub mod keyboard;
 pub mod keys;
 pub mod library;
+pub mod map;
 pub mod marks;
 pub mod menu_bar;
 pub mod menu_state;
@@ -74,7 +77,9 @@ pub mod text_jumps;
 pub mod text_size;
 pub mod theme;
 pub mod theme_editor;
+pub mod timeline;
 pub mod tokens;
+pub mod tool_queries;
 pub mod tool_views;
 pub mod toolbar;
 pub mod topic_guide;
@@ -265,6 +270,11 @@ pub struct Shell {
     pub(crate) copy_ui: copy_verses::CopyUi,
     /// Notes export and print pages (#154, #395).
     pub(crate) export_ui: export::ExportUi,
+    /// The Atlas's places and the Timeline, read on a worker (#392).
+    pub(crate) tool_queries: tool_queries::ToolQueries,
+    /// The Atlas and Timeline Tabs' views between frames (#392): where each looks, its search.
+    pub(crate) maps: std::collections::BTreeMap<obs_engine::TabId, atlas::AtlasUi>,
+    pub(crate) timelines: std::collections::BTreeMap<obs_engine::TabId, timeline::TimelineUi>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -328,6 +338,9 @@ impl Shell {
             note_editor: None,
             copy_ui: copy_verses::CopyUi::default(),
             export_ui: export::ExportUi::default(),
+            tool_queries: Default::default(),
+            maps: std::collections::BTreeMap::new(),
+            timelines: std::collections::BTreeMap::new(),
         }
     }
 
@@ -433,6 +446,7 @@ impl Shell {
         self.jobs_polled_at = Some(cx.background_executor().now());
         let events = self.poll_session_jobs();
         self.passage_previews.begin_frame(&self.session.library);
+        self.tool_queries.begin_frame(&self.session.library);
         events
     }
 

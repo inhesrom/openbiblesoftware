@@ -106,6 +106,8 @@ pub mod alpha {
     pub const HALF: f32 = 0.5;
     pub const SOFT: f32 = 0.6;
     pub const STRONG: f32 = 0.75;
+    /// The halo behind a map label, out of 255 (#150).
+    pub const HALO: u8 = 210;
 }
 
 /// Control and row sizes, in points: the ones the shared components use.
@@ -240,7 +242,65 @@ pub mod chart {
     pub const ANALYSIS_CONTEXT_MIN: f32 = 260.0;
     /// The least each column (Context last) gives way to in a narrow Tab (#303).
     pub const ANALYSIS_COLUMNS_LEAST: [f32; 6] = [84.0, 48.0, 72.0, 72.0, 96.0, 120.0];
+
+    /// The Timeline's axis (#185): the tick labels, the Eras' band; a tick's length into the
+    /// axis and the room each tick label is given; a point Event's diamond (half its width).
+    pub const TICKS: f32 = 20.0;
+    pub const BAND: f32 = 22.0;
+    pub const TICK: f32 = 5.0;
+    pub const TICK_SPACING: f32 = 70.0;
+    pub const DIAMOND: f32 = 4.5;
+    /// The shortest an axis gets under its list.
+    pub const AXIS_MIN: f32 = 120.0;
+    /// A place marker's radius, a strong one's (named by the Verse or picked), and the gap
+    /// to the ring round a picked one (#150).
+    pub const MARKER: f32 = 5.0;
+    pub const MARKER_STRONG: f32 = 6.5;
+    pub const RING_GAP: f32 = 3.5;
+    /// How near the pointer must be to a marker to hover or click it.
+    pub const HIT: f32 = 10.0;
+    /// The Factbook's map.
+    pub const MINI_MAP: f32 = 240.0;
+    /// The room round places when a map fits them.
+    pub const MAP_FIT_PAD: f64 = 28.0;
+    /// A map's share of a narrow Tab, above its place list.
+    pub const MAP_SHARE: f32 = 0.62;
+    /// Mixes into the field colour: an Era's shade over the rows, its band, a bar, a point
+    /// Event, a grid line (each weak, then strong where the Passage names it).
+    pub const SHADE: f32 = 0.05;
+    pub const SHADE_STRONG: f32 = 0.1;
+    pub const TINT: f32 = 0.16;
+    pub const TINT_STRONG: f32 = 0.32;
+    pub const POINT: f32 = 0.8;
+    pub const GRID: f32 = 0.6;
 }
+
+/// The Atlas's map colours in one theme (#150).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapColors {
+    pub water: Rgb,
+    pub land: Rgb,
+    pub coast: Rgb,
+    pub river: Rgb,
+    /// Behind a place's label, so it reads over coast and river lines (at [`alpha::HALO`]).
+    pub halo: Rgb,
+}
+
+pub const MAP_LIGHT: MapColors = MapColors {
+    water: c(203, 220, 230),
+    land: c(240, 235, 221),
+    coast: c(140, 150, 150),
+    river: c(120, 160, 192),
+    halo: c(255, 255, 253),
+};
+
+pub const MAP_DARK: MapColors = MapColors {
+    water: c(27, 38, 50),
+    land: c(55, 58, 52),
+    coast: c(98, 108, 108),
+    river: c(68, 106, 138),
+    halo: c(40, 45, 50),
+};
 
 /// Insets of frames, as (horizontal, vertical) points.
 pub mod inset {

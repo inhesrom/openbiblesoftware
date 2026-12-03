@@ -320,6 +320,21 @@ fn labels(cx: &mut TestAppContext, o: &Open) -> Vec<String> {
     .unwrap()
 }
 
+/// The accessible names of the elements in Tab `tab`'s view.
+fn labels_in(cx: &mut TestAppContext, o: &Open, tab: TabId) -> Vec<String> {
+    let mine = format!("\"tab-view\", {})", tab.0);
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window
+            .elements()
+            .iter()
+            .filter(|e| format!("{:?}", e.path()).contains(&mine))
+            .filter_map(|e| e.label().map(str::to_string))
+            .collect()
+    })
+    .unwrap()
+}
+
 fn has_label(cx: &mut TestAppContext, o: &Open, label: &str) -> bool {
     labels(cx, o).iter().any(|l| l == label)
 }
@@ -1141,12 +1156,13 @@ fn gen_12_1_lists_abram_and_its_link_opens_eastons_abraham(cx: &mut TestAppConte
     close(cx, o);
 }
 
-/// Ports the Passage Guide part of `guide_tests.rs::abram_opens_his_factbook_and_the_john_chooser_lists_the_johns`
-/// (#149): clicking Abram in People & places opens Abraham's Factbook. The Factbook's page and
-/// its chooser are #392's.
+/// Ports `guide_tests.rs::abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (#149):
+/// clicking Abram in People & places opens Abraham's Factbook (family, name meaning, the Map
+/// under the Summary, Key Passages, Easton's article further down); a name typed into its box
+/// lists the distinct Johns, each told apart by his facts, and choosing one shows it.
 #[gpui_kit::test]
 fn abram_opens_his_factbook_and_the_john_chooser_lists_the_johns(cx: &mut TestAppContext) {
-    use obs_engine::testing::{dictionary, hitchcock, johns, kjv_genesis_12, tipnr};
+    use obs_engine::testing::{APOSTLE, dictionary, hitchcock, johns, kjv_genesis_12, tipnr};
     let (o, _bible, guide) = setup_words(
         cx,
         "pg-factbook",
@@ -1176,6 +1192,252 @@ fn abram_opens_his_factbook_and_the_john_chooser_lists_the_johns(cx: &mut TestAp
         key_of(cx, &o, factbook),
         Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()))
     );
+    let mine = |s: &[Shown], t: &str| s.iter().any(|x| x.text == t && x.in_tab(factbook));
+    until(cx, &o, "Abraham's Factbook", |s| {
+        mine(s, "son of Terah")
+            && mine(s, "Terah")
+            && mine(s, "“father of a great multitude”")
+            && s.iter()
+                .any(|x| x.text.starts_with("Genesis · ") && x.in_tab(factbook))
+    });
+    for text in ["Abraham", "Father", "Partners", "Abram"] {
+        assert!(
+            find_in(cx, &o, factbook, text).is_some(),
+            "{text}: {:?}",
+            texts(&shown(cx, &o))
+        );
+    }
+    // The header box shows the name, not the entity's id.
+    let shown_in_box = o.shell.read_with(cx, |s, _| {
+        obs_ui_gpui::workspace::location_text(s, factbook)
+    });
+    assert_eq!(shown_in_box, "Abraham");
+    let titles = headers(cx, &o, factbook);
+    // Map (#150) sits under the Summary.
+    assert_eq!(
+        titles[..3],
+        ["Summary", "Map", "Key Passages"],
+        "{titles:?}"
+    );
+    // The Dictionary articles are further down (the Map sits above them): wheel down to them.
+    let middle = page_middle(cx, &o, factbook);
+    wheel_to(cx, &o, factbook, middle, "Easton: Abraham");
+    // A name several people share: the chooser lists each John, told apart by his facts.
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": factbook.0, "text": "John" }),
+    );
+    until(cx, &o, "the John chooser", |s| {
+        mine(s, "John (son of Zebedee)")
+    });
+    for title in [
+        "John (son of Zechariah)",
+        "John (son of Zebedee)",
+        "John (father of Peter)",
+        "John (Tribe of Levi)",
+        "Mark (son of Mary)",
+    ] {
+        assert!(
+            find_in(cx, &o, factbook, title).is_some(),
+            "{title}: {:?}",
+            texts(&shown(cx, &o))
+        );
+    }
+    assert!(find_in(cx, &o, factbook, "also called John").is_some());
+    let in_box = o.shell.read_with(cx, |s, _| {
+        obs_ui_gpui::workspace::location_text(s, factbook)
+    });
+    assert_eq!(in_box, "John", "the box shows the name typed");
+    let apostle = find_in(cx, &o, factbook, "John (son of Zebedee)")
+        .unwrap()
+        .center();
+    click_at(cx, &o, apostle, Modifiers::default());
+    assert_eq!(
+        key_of(cx, &o, factbook),
+        Some(Key::Headword(APOSTLE.into()))
+    );
+    until(cx, &o, "the apostle's Factbook", |s| {
+        mine(s, "son of Zebedee")
+    });
+    close(cx, o);
+}
+
+/// egui's Factbook keeps "Show all" (its `guide_expanded`) from one person or place to the
+/// next; only the Passage-keyed Guides and the Topic Guide clear it. Show all on Abraham's Key
+/// Passages, go to Terah and back: Abraham's Key Passages are all still shown.
+#[gpui_kit::test]
+fn the_factbook_keeps_show_all_from_one_person_to_the_next(cx: &mut TestAppContext) {
+    use obs_engine::testing::{kjv_genesis_12, tipnr};
+    let (o, _bible, guide) = setup_words(
+        cx,
+        "pg-factbook-show-all",
+        &[kjv_genesis_12(), tipnr()],
+        "Gen 12:1",
+        GuideSection::PeopleAndPlaces,
+    );
+    until(cx, &o, "Abram's row", |s| find(s, "Abram").is_some());
+    settle(cx, &o);
+    let abram = find_in(cx, &o, guide, "Abram").unwrap().center();
+    click_at(cx, &o, abram, Modifiers::default());
+    let factbook = focused(cx, &o).unwrap();
+    let abraham = Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()));
+    assert_eq!(key_of(cx, &o, factbook), abraham);
+    until(cx, &o, "Abraham's Key Passages", |s| {
+        s.iter()
+            .any(|x| x.text.starts_with("Genesis · ") && x.in_tab(factbook))
+    });
+    // Down to the Key Passages' Show all, and show them all (the pointer first rests on it,
+    // so no Passage preview from a link it passed is over it).
+    let middle = page_middle(cx, &o, factbook);
+    wheel_to(cx, &o, factbook, middle, "Show all 183");
+    let all = find_in(cx, &o, factbook, "Show all 183").unwrap().center();
+    cx.update_window(o.handle, |_, window, cx| window.pointer_move(all, cx))
+        .unwrap();
+    settle(cx, &o);
+    click_at(cx, &o, all, Modifiers::default());
+    assert!(
+        labels_in(cx, &o, factbook)
+            .iter()
+            .any(|l| l == "Show fewer"),
+        "Show all did not show them all"
+    );
+    // To his father, and back.
+    for (text, key) in [
+        ("Terah", Key::Headword("Terah@Gen.11.24-Luk".into())),
+        ("Abraham", Key::Headword("Abraham@Gen.11.26-1Pe".into())),
+    ] {
+        run(cx, &o, "tab.go", json!({ "tab": factbook.0, "text": text }));
+        until(cx, &o, text, |_| true);
+        assert_eq!(key_of(cx, &o, factbook), Some(key));
+    }
+    until(cx, &o, "Abraham's Key Passages again", |s| {
+        s.iter()
+            .any(|x| x.text.starts_with("Genesis · ") && x.in_tab(factbook))
+    });
+    let labels = labels_in(cx, &o, factbook);
+    assert!(
+        labels.iter().any(|l| l == "Show fewer") && !labels.iter().any(|l| l == "Show all 183"),
+        "the Factbook forgot Show all on the way: {labels:?}"
+    );
+    close(cx, o);
+}
+
+/// Ports `guide_tests.rs::a_cold_factbook_chooser_loads_the_directory_by_itself` (#149): a
+/// Factbook chooser opened first thing (no Guide open, so no Guide job to step) loads the
+/// People & places directory by itself: the tick's one poll applies its job, and frames keep
+/// coming while it loads, and stop once it has. The one worker is held until the test has seen
+/// the loading frames: a tiny directory loads within a frame, and GPUI's test flush draws a
+/// dirtied window again, so the poll of the next draw could otherwise apply it first.
+#[gpui_kit::test]
+fn a_cold_factbook_chooser_loads_the_directory_by_itself(cx: &mut TestAppContext) {
+    use obs_engine::testing::johns;
+    let o = setup_with(cx, "cold-chooser", &[johns()], JobMode::Threads(1));
+    run(cx, &o, "layout.reset", json!({}));
+    let (release, held) = mpsc::channel::<()>();
+    o.shell.read_with(cx, |s, _| {
+        s.session().jobs().submit_fn("held worker", move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(20));
+            Ok(())
+        })
+    });
+    // Not notified: no frame draws the chooser yet.
+    let tab = o.shell.update(cx, |s, _| {
+        TabId(
+            s.run("guide.factbook", &json!({ "name": "John" })).unwrap()["tab"]
+                .as_u64()
+                .unwrap(),
+        )
+    });
+    let busy = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            let s = s.session();
+            (
+                s.guides.is_busy(),
+                s.word_study.is_busy(),
+                s.factbooks.is_busy(),
+            )
+        })
+    };
+    let (guides, words, factbooks) = busy(cx);
+    assert!(!guides, "no Guide job to piggyback on");
+    assert!(!words);
+    assert!(
+        !factbooks,
+        "the directory was asked for before the chooser drew"
+    );
+    // The chooser's first frame asks for the directory (after its one poll, so that poll cannot
+    // apply it); while it loads, frames keep coming. The frame is read before the update ends,
+    // where GPUI's test flush draws the window again if the frame dirtied it (the Tab's first
+    // does).
+    let (polls, asked, next) = cx
+        .update_window(o.handle, |_, window, cx| {
+            let before = obs_ui_gpui::job_polls();
+            window.frame(cx);
+            let polls = obs_ui_gpui::job_polls() - before;
+            let asked = o.shell.read(cx).session().factbooks.is_busy();
+            (polls, asked, window.simulate_next_frame(cx))
+        })
+        .unwrap();
+    assert_eq!(polls, 1, "one poll a frame");
+    assert!(asked, "the chooser's frame did not ask for the directory");
+    assert!(next > 0, "a loading directory asks for no frame");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        let next = cx
+            .update_window(o.handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        assert!(next > 0, "a loading directory stopped asking for frames");
+        assert!(busy(cx).2);
+    }
+    drop(release);
+    until(cx, &o, "the cold John chooser", |s| {
+        find(s, "John (son of Zebedee)").is_some()
+    });
+    assert!(find_in(cx, &o, tab, "John (son of Zechariah)").is_some());
+    assert!(!busy(cx).2);
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the loaded chooser kept asking for frames"
+    );
+    close(cx, o);
+}
+
+/// The Factbook's chooser goes back to the person or place shown before with Cancel, and with
+/// Esc (the egui `factbook_chooser_page`'s), the box showing the name typed meanwhile.
+#[gpui_kit::test]
+fn the_factbook_chooser_goes_back_with_cancel_or_esc(cx: &mut TestAppContext) {
+    use obs_engine::testing::{johns, tipnr};
+    let o = setup_with(cx, "factbook-cancel", &[tipnr(), johns()], JobMode::Inline);
+    run(cx, &o, "layout.reset", json!({}));
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "entity": "Abraham@Gen.11.26-1Pe", "split": true }),
+    );
+    let factbook = TabId(out["tab"].as_u64().unwrap());
+    let choosing = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            s.session().factbooks.choosing(factbook).is_some()
+        })
+    };
+    let abraham = Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()));
+    for leave in ["Cancel", "escape"] {
+        type_in_box(cx, &o, "Look up a name in Factbook", "John");
+        until(cx, &o, "the chooser", |s| {
+            find(s, "John (son of Zebedee)").is_some()
+        });
+        assert!(choosing(cx));
+        if leave == "Cancel" {
+            click_label(cx, &o, "Cancel");
+        } else {
+            press(cx, &o, "escape");
+        }
+        assert!(!choosing(cx), "{leave} goes back");
+        assert_eq!(key_of(cx, &o, factbook), abraham);
+    }
     close(cx, o);
 }
 
@@ -2253,6 +2515,178 @@ fn word_study_g26_adds_the_starter_library_in_one_more_click_and_refreshes(
     close(cx, o);
 }
 
+/// Wheel Guide `tab`'s page until `label` under `section` shows inside the window; where.
+fn bring_into_view(
+    cx: &mut TestAppContext,
+    o: &Open,
+    tab: TabId,
+    section: GuideSection,
+    label: &str,
+) {
+    let middle = page_middle(cx, o, tab);
+    wheel(cx, o, middle, -4000.0);
+    for _ in 0..60 {
+        if in_section(cx, o, tab, section, label)
+            .is_some_and(|p| p.y < px(obs_ui_gpui::tokens::WINDOW_HEIGHT - 40.0))
+        {
+            return;
+        }
+        wheel(cx, o, middle, 60.0);
+    }
+}
+
+/// Ports `missing_resource_tests.rs::every_factbook_section_and_its_chooser_have_a_working_action`
+/// (#149): the Factbook with an empty Library: its chooser and every section offer the way to
+/// get TIPNR (the Starter library; SWORD repositories offer no People & places index), and
+/// Dictionary articles Get Dictionaries….
+#[gpui_kit::test]
+fn every_factbook_section_and_its_chooser_have_a_working_action(cx: &mut TestAppContext) {
+    use GuideSection::*;
+    use obs_engine::get_bibles::ResourceFilter;
+    use obs_model::ResourceType;
+    let o = setup_missing(cx, "missing-factbook", &[]);
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "name": "John", "split": true }),
+    );
+    let chooser = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "the chooser's buttons", |s| {
+        find(
+            s,
+            "No People & places index in your library. Add one (TIPNR) to look up people and \
+             places.",
+        )
+        .is_some()
+    });
+    assert!(has_label(cx, &o, ADD_STARTER));
+    assert!(!has_label(cx, &o, "Get People & places indexes…"));
+    click_in(cx, &o, &format!("missing-{}-", chooser.0), ADD_STARTER);
+    settle(cx, &o);
+    expect_starter_library(cx, &o);
+    run(cx, &o, "tab.close", json!({ "tab": chooser.0 }));
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "entity": "Abraham@Gen.11.26-1Pe", "split": true }),
+    );
+    let factbook = TabId(out["tab"].as_u64().unwrap());
+    settle(cx, &o);
+    for section in [Summary, KeyPassages, Related] {
+        bring_into_view(cx, &o, factbook, section, ADD_STARTER);
+        assert!(
+            in_section(cx, &o, factbook, section, ADD_STARTER).is_some(),
+            "{section:?}: {:?}",
+            labels(cx, &o)
+        );
+    }
+    bring_into_view(cx, &o, factbook, DictionaryArticles, "Get Dictionaries…");
+    click_action(cx, &o, factbook, DictionaryArticles, "Get Dictionaries…");
+    expect_get_resources(cx, &o, ResourceFilter::Type(ResourceType::Dictionary));
+    for section in [Summary, KeyPassages, Related] {
+        bring_into_view(cx, &o, factbook, section, ADD_STARTER);
+        click_action(cx, &o, factbook, section, ADD_STARTER);
+        expect_starter_library(cx, &o);
+    }
+    for section in [Summary, KeyPassages, DictionaryArticles, Related] {
+        bring_into_view(cx, &o, factbook, section, IMPORT);
+        click_action(cx, &o, factbook, section, IMPORT);
+        expect_import(cx, &o);
+    }
+    close(cx, o);
+}
+
+/// Ports `missing_resource_tests.rs::factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh`:
+/// a Factbook with Easton's but no People & places index: Dictionary articles ask for TIPNR
+/// (the Starter library), not for more Dictionaries, and the same Tab fills once it is added.
+#[gpui_kit::test]
+fn factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh(cx: &mut TestAppContext) {
+    let easton = obs_engine::testing::dictionary("easton");
+    let o = setup_missing(cx, "missing-factbook-no-index", &[easton]);
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "entity": "Abraham@Gen.11.26-1Pe", "split": true }),
+    );
+    let factbook = TabId(out["tab"].as_u64().unwrap());
+    let articles = GuideSection::DictionaryArticles;
+    until(cx, &o, "the Dictionary articles hint", |s| {
+        find(
+            s,
+            "None in your library. Add a People & places index (TIPNR) to find the Dictionary \
+             articles on them.",
+        )
+        .is_some()
+    });
+    bring_into_view(cx, &o, factbook, articles, ADD_STARTER);
+    assert!(in_section(cx, &o, factbook, articles, ADD_STARTER).is_some());
+    assert!(in_section(cx, &o, factbook, articles, "Get Dictionaries…").is_none());
+    click_action(cx, &o, factbook, articles, ADD_STARTER);
+    expect_starter_library(cx, &o);
+    run(cx, &o, "starter.add", json!({}));
+    settle(cx, &o);
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.session().library.get("tipnr").is_some())
+    );
+    for _ in 0..60 {
+        bring_into_view(cx, &o, factbook, articles, "Easton: Abraham");
+        if in_section(cx, &o, factbook, articles, "Easton: Abraham").is_some() {
+            break;
+        }
+        step(cx, &o);
+    }
+    assert!(in_section(cx, &o, factbook, articles, "Easton: Abraham").is_some());
+    assert!(in_section(cx, &o, factbook, articles, ADD_STARTER).is_none());
+    assert!(kind_of(cx, &o, factbook).is_some());
+    close(cx, o);
+}
+
+/// Ports `missing_resource_tests.rs::the_atlas_without_a_people_and_places_index_offers_the_starter_library`
+/// (#261 GUIDES-14): an Atlas with no People & places index says where places come from and
+/// offers the Starter library, like the Timeline, instead of claiming the Passage names no
+/// place; it shows the map once an index arrives.
+#[gpui_kit::test]
+fn the_atlas_without_a_people_and_places_index_offers_the_starter_library(cx: &mut TestAppContext) {
+    let o = setup_missing(cx, "missing-atlas", &[]);
+    let out = run(
+        cx,
+        &o,
+        "tool.atlas",
+        json!({ "passage": "Acts 13", "split": true }),
+    );
+    let atlas = TabId(out["tab"].as_u64().unwrap());
+    let hint = obs_engine::atlas::ATLAS_NO_INDEX;
+    until(cx, &o, "the Atlas's hint", |s| find(s, hint).is_some());
+    assert!(has_label(cx, &o, ADD_STARTER));
+    assert!(has_label(cx, &o, IMPORT));
+    assert!(
+        !texts(&shown(cx, &o))
+            .iter()
+            .any(|t| t.contains("No place is listed")),
+        "{:?}",
+        texts(&shown(cx, &o))
+    );
+    click_in(cx, &o, &format!("missing-{}-", atlas.0), ADD_STARTER);
+    settle(cx, &o);
+    expect_starter_library(cx, &o);
+    // TIPNR joins the Library (as the Starter library would add it): the map comes back.
+    let tipnr = obs_engine::testing::tipnr_acts_13();
+    let path = o.lab.root.join("library").join("tipnr.obr");
+    obs_store::write_obr(&tipnr, &path).unwrap();
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().library.add_file(&path).unwrap();
+        cx.notify();
+    });
+    until(cx, &o, "the Atlas's places", |s| {
+        find(s, hint).is_none() && s.iter().any(|t| t.text.contains("Perga"))
+    });
+    close(cx, o);
+}
+
 // ---------------------------------------------------------------------------------------
 // From the keyboard alone (the egui `a11y_audit_tests.rs` tests of the Guides).
 
@@ -2339,6 +2773,66 @@ fn keyboard_only_exegetical_guide(cx: &mut TestAppContext) {
     close_tab(cx, &o, &TabKind::Guide(Guide::WordStudy));
     command(cx, &o, "exegetical guide");
     close_tab(cx, &o, &TabKind::Guide(Guide::ExegeticalGuide));
+    close(cx, o);
+}
+
+/// Ports `a11y_audit_tests.rs::keyboard_only_factbook` (#149): from the Guides pane, a name,
+/// Enter; then the Summary's link to his father opens the father's Factbook in the same Tab,
+/// which Ctrl+W closes. Adapted: the GPUI Guides pane is a menu of its items (docs "The chrome"
+/// Not yet: no name field), so Down to Factbook and Enter open it, and the name goes into the
+/// Factbook's own box, which egui's pane field fills in.
+#[gpui_kit::test]
+fn keyboard_only_factbook(cx: &mut TestAppContext) {
+    let o = keyboard_window(cx, "kb-factbook");
+    press(cx, &o, "alt-g");
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.toolbar().open),
+        Some(obs_engine::Launcher::Guides)
+    );
+    let focused_label = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.focused() == Some(true))
+                .find_map(|e| e.label().map(str::to_string))
+        })
+        .unwrap()
+    };
+    for _ in 0..30 {
+        if focused_label(cx).as_deref() == Some("Factbook") {
+            break;
+        }
+        press(cx, &o, "down");
+    }
+    assert_eq!(focused_label(cx).as_deref(), Some("Factbook"));
+    press(cx, &o, "enter");
+    settle(cx, &o);
+    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
+    tab_to(cx, &o, "Look up a name in Factbook");
+    cx.update_window(o.handle, |_, window, cx| {
+        window.type_text("Abraham", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    settle(cx, &o);
+    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
+    let factbook = focused(cx, &o).unwrap();
+    assert_eq!(
+        key_of(cx, &o, factbook),
+        Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()))
+    );
+    tab_to(cx, &o, "Terah");
+    press(cx, &o, "enter");
+    settle(cx, &o);
+    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
+    assert_eq!(
+        key_of(cx, &o, factbook),
+        Some(Key::Headword("Terah@Gen.11.24-Luk".into())),
+        "the link went nowhere"
+    );
+    close_tab(cx, &o, &TabKind::Guide(Guide::Factbook));
     close(cx, o);
 }
 
@@ -2686,17 +3180,21 @@ fn audit_guides(
     failures
 }
 
-/// The Guide part of `a11y_audit_tests.rs::every_tab_kind_names_its_interactive_nodes`: a
-/// Passage Guide, an Exegetical Guide and a Topic Guide (at egui's Jn 3:16 and Forgiveness),
-/// with every section filled in and with an empty Library (the get-the-Resource buttons), each
-/// control a screen reader reaches has a name. The empty pass also opens each with no Key (its
-/// hint page), which egui's does not.
+/// The Guide, Factbook, Atlas and Timeline part of
+/// `a11y_audit_tests.rs::every_tab_kind_names_its_interactive_nodes`: a Passage Guide, an
+/// Exegetical Guide, a Topic Guide and a Factbook (at egui's Jn 3:16, Forgiveness and John), an
+/// Atlas at Acts 13 and a Timeline at 1 Kings 6 (Theographic's events in the Library, as egui's
+/// audit has them), with everything filled in and with an empty Library (the get-the-Resource
+/// buttons), each control a screen reader reaches has a name. The empty pass also opens each
+/// with no Key (its hint page), which egui's does not.
 #[gpui_kit::test]
 fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
     let (mut session, lab) = support::session("a11y-guides");
+    let tipnr = obs_engine::testing::tipnr();
     for r in [
         obs_engine::testing::topical_index("nave"),
         obs_engine::testing::easton_topics(),
+        obs_engine::testing::theographic(Some(&tipnr)),
     ] {
         support::add_resource(&mut session, &lab, &r);
     }
@@ -2714,6 +3212,12 @@ fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
             "guide.topic_guide",
             json!({ "topic": "Forgiveness", "split": true }),
         ),
+        ("guide.factbook", json!({ "name": "John", "split": true })),
+        ("tool.atlas", json!({ "passage": "Acts 13", "split": true })),
+        (
+            "tool.timeline",
+            json!({ "passage": "1 Kings 6", "split": true }),
+        ),
     ];
     let mut failures = audit_guides(cx, &o, &keyed);
     close(cx, o);
@@ -2722,6 +3226,9 @@ fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
         ("guide.passage_guide", json!({ "split": true })),
         ("guide.exegetical_guide", json!({ "split": true })),
         ("guide.topic_guide", json!({ "split": true })),
+        ("guide.factbook", json!({ "split": true })),
+        ("tool.atlas", json!({ "split": true })),
+        ("tool.timeline", json!({ "split": true })),
     ];
     for (id, params) in &unkeyed {
         run(cx, &o, "layout.reset", json!({}));
