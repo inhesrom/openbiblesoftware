@@ -502,7 +502,8 @@ pub fn text_reads_on(ch: &Chrome, ground: obs_engine::Rgb) -> bool {
 }
 
 /// Whether `palette`'s text, drawn on the chrome's surface (a page laid out as a Note's text
-/// is, the User guide's), reads there: its ink at AA (AAA in High contrast). Where it does
+/// is, the User guide's), reads there: its ink, links, accent and verse numbers at AA (AAA in
+/// High contrast). Where it does
 /// not (a Page tone that is not the Theme's), the text is drawn on its own page (#398).
 pub fn text_reads_on_page(palette: &obs_reading::TonePalette, look: &Look) -> bool {
     let needed = if look.chrome.high_contrast {
@@ -510,7 +511,14 @@ pub fn text_reads_on_page(palette: &obs_reading::TonePalette, look: &Look) -> bo
     } else {
         obs_reading::palette::TEXT_CONTRAST
     };
-    obs_reading::contrast(palette.ink, look.chrome.surface) >= needed
+    [
+        palette.ink,
+        palette.link,
+        palette.accent,
+        palette.verse_number,
+    ]
+    .into_iter()
+    .all(|c| obs_reading::contrast(c, look.chrome.surface) >= needed)
 }
 
 /// The rectangles over the clusters of bytes `range` in a laid snippet, one per line run, as
@@ -1678,4 +1686,46 @@ pub fn guide_menu_items(
         json!({ "guide": guide.id() }),
     ));
     items
+}
+
+#[cfg(test)]
+mod tests {
+    use obs_reading::TonePalette;
+
+    use super::*;
+    use crate::tokens::{DARK, HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT, LIGHT};
+
+    /// Set one colour of a palette.
+    type Fade = fn(&mut TonePalette, obs_engine::Rgb);
+
+    /// A page's text reads on the chrome's surface only when every colour it is drawn in does:
+    /// its ink, its links, its accent and its verse numbers (#398 review N12). Each Theme's own
+    /// Page tone reads there, so its User guide keeps the chrome's surface.
+    #[test]
+    fn a_pages_text_reads_on_the_chrome_only_in_every_colour() {
+        for ch in [LIGHT, DARK, HIGH_CONTRAST_LIGHT, HIGH_CONTRAST_DARK] {
+            let look = Look {
+                chrome: ch,
+                ..Look::default()
+            };
+            let tone = if ch.dark {
+                obs_engine::PageTone::Dark
+            } else {
+                obs_engine::PageTone::Paper
+            };
+            let own = TonePalette::for_theme(tone, ch.high_contrast);
+            assert!(text_reads_on_page(&own, &look), "{tone:?} on its Theme");
+            let faint = look.chrome.surface;
+            let fades: [(&str, Fade); 3] = [
+                ("link", |p, c| p.link = c),
+                ("accent", |p, c| p.accent = c),
+                ("verse number", |p, c| p.verse_number = c),
+            ];
+            for (what, fade) in fades {
+                let mut palette = own;
+                fade(&mut palette, faint);
+                assert!(!text_reads_on_page(&palette, &look), "{what} unread");
+            }
+        }
+    }
 }
