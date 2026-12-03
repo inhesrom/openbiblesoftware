@@ -51,9 +51,14 @@ impl Shell {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Jn 3:16" }));
             return tool_hint(tab, EMPTY_HINT, SHOW_EXAMPLE, run, look, cx);
         };
-        // Another Passage starts the groups' Show all again (the egui `reference_at`).
+        // Another Passage starts the groups' Show all again (the egui `reference_at`), and its
+        // list at its top (egui's scroll area is the Passage's own).
         let key = Key::Passage(passage);
-        self.tab_page(tab).show_key(&key);
+        let page = self.tab_page(tab);
+        if page.key_for.as_ref() != Some(&key) {
+            (page.scroll.handle).set_offset(gpui_kit::point(px(0.0), px(0.0)));
+        }
+        page.show_key(&key);
         let threaded = self.session.jobs().is_threaded();
         let got = (self.tool_queries).cross_references(&self.session.library, passage, threaded);
         let groups = match got {

@@ -330,6 +330,67 @@ fn the_tools_targets_and_show_all_work_from_the_keyboard(cx: &mut TestAppContext
     close(cx, o);
 }
 
+/// Another Passage's Cross-references start at their top, as egui's scroll area, the
+/// Passage's own, does: scrolled past John 3:16's first targets in a short window, Genesis
+/// 1:1's show their first group's heading (`Gen 1:1`; the box above says `Genesis 1:1`).
+#[gpui_kit::test]
+fn another_passages_cross_references_start_at_their_top(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session_with("xrefs-top", JobMode::Inline);
+    only(
+        &mut session,
+        &lab,
+        &[obs_store::sample_resource(), references(true)],
+    );
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = cx.update(|cx| {
+        obs_ui_gpui::install(cx);
+        let bounds = gpui_kit::Bounds {
+            origin: gpui_kit::point(px(0.), px(0.)),
+            size: gpui_kit::size(px(obs_ui_gpui::tokens::WINDOW_WIDTH), px(420.0)),
+        };
+        let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+        obs_ui_gpui::open_main_window(session, options, cx).unwrap()
+    });
+    let o = Open { handle, shell, lab };
+    run(cx, &o, "layout.reset", json!({}));
+    let bible = tab_of(cx, &o, &TabKind::Resource("kjv-sample".into())).unwrap();
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Jn 3:16" }),
+    );
+    let tool = open_tab(cx, &o, "tool.cross_references", json!({ "split": true }));
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    still(cx, &o);
+    let middle = find_in(cx, &o, tool, "John 11:25-26").unwrap().center();
+    for _ in 0..10 {
+        wheel_down(cx, &o, middle, 200.0);
+    }
+    assert!(
+        find_in(cx, &o, tool, "John 11:25-26").is_none(),
+        "the list did not scroll"
+    );
+    // Typed into the Tool's box (the sample Bible has no Genesis).
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": tool.0, "text": "Gen 1:1" }),
+    );
+    until(cx, &o, "Genesis 1:1's Cross-references", |cx, o| {
+        find_in(cx, o, tool, "Acts 14:15").is_some()
+    });
+    assert!(
+        find_in(cx, &o, tool, "Gen 1:1").is_some(),
+        "Genesis 1:1's list did not start at its top: {:?}",
+        texts(cx, &o)
+    );
+    close(cx, o);
+}
+
 /// A restored Workspace starts each Cross-references Tool afresh, as egui's `rebuild` makes
 /// every Tab's state again: Show all on before is not on in the restored Tool.
 #[gpui_kit::test]

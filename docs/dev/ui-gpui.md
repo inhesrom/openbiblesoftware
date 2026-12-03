@@ -1724,7 +1724,8 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   follows); unlinked, the most recent Bible Tab goes there; Ctrl/Cmd-click opens the ★ Bible in
   a new Tab in the Tool's Link set, at the target once its Verse map is read
   (`Shell::reference_navigate`, shared with the Guides and the Footnotes). Another Passage
-  starts Show all again (egui's `reference_at`; `TabPage::show_key`).
+  starts Show all again (egui's `reference_at`; `TabPage::show_key`) and its list at the top
+  (egui's scroll area is salted with the Passage).
 - **Previews:** a row's one-line preview is read on a worker (#391's `PassagePreviews`, only
   the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
   to your library to see previews."; a failed read, "The preview could not be read.", the
@@ -1759,7 +1760,10 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   is (the Tool shares its drawing): egui's `.strong()` is lapis in its regular weight, the
   mismatch #452 follows up for the Guides; the popover's "<set> · N votes" is its first line,
   as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
-  faint bar where egui's shows nothing until the text comes.
+  faint bar where egui's leaves the line blank until the text comes; egui keeps each
+  Passage's scroll position for the session (its scroll area's memory, by Passage), so going
+  back to a Passage scrolls back where it was, where GPUI starts each Passage shown at its
+  top.
 - **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'
   pages.
 - **Tests** (`tests/gpui/cross_references.rs`; the missing-resource one in
@@ -1795,6 +1799,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the
     scenes.
   - **New:** `a_targets_popover_reads_its_passage_on_a_worker`,
+    `another_passages_cross_references_start_at_their_top`,
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
     poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,
