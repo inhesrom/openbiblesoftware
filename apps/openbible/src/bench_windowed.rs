@@ -5,14 +5,16 @@
 //! The scenario is the GPUI prototype's (`prototype/gpui-shell/scenario.json` on the
 //! `prototype-gpui-instead-of-egui` branch, less its screenshots): four Bibles side by side in
 //! Link set A at Genesis 1:1; the leader still, scrolled 600 frames at 12 points a frame,
-//! flung three times, jumped to eight places, scrolled back, still. Both UIs run the same
-//! script through the same few hooks (`obs_ui_gpui::windowed_bench`,
-//! `obs_ui_egui::bench::windowed`), so their reports compare like for like.
+//! flung three times (still 20 frames after each, counted idle), jumped to eight places,
+//! scrolled back, still. Both UIs run the same script through the same few hooks
+//! (`obs_ui_gpui::windowed_bench`, `obs_ui_egui::bench::windowed`), so their reports compare
+//! like for like.
 //!
 //! Each frame's interval is from its start to the next frame's start (what the user sees);
 //! its work is from its start to the end of the UI's paint (GPUI: the Shell's paint; egui: its
 //! UI pass, with eframe's own CPU time of the frame beside it). A frame missed is one whose
-//! interval is over 1.5 refresh intervals. After each jump, the frames until every follower
+//! interval is over 1.5 refresh intervals (one frame, however many refreshes it took). After
+//! each jump, the frames until every follower
 //! shows its place (no placeholder, not waiting for a layout) are the Link-set follow time
 //! (#386, #19: within 3 frames; 0 is the jump's own frame).
 //!
@@ -68,7 +70,8 @@ fn scenario(quick: bool) -> Vec<(&'static str, Action)> {
             push("fling", Action::Scroll(v), 1);
             v *= 0.94;
         }
-        push("fling", Action::None, 20);
+        // Still after the fling: idle, so the fling's missed share is of moving frames only.
+        push("idle", Action::None, 20);
     }
     let jumps: &[&'static str] = if quick {
         &["Psalm 119:1", "John 3:16"]
@@ -679,16 +682,21 @@ mod tests {
         assert_eq!(parse_ps_time("x"), None);
     }
 
-    /// The scenario is the prototype's: still, scrolled, flung three times, eight jumps,
-    /// scrolled back, still; every jump has 30 frames for its followers.
+    /// The scenario is the prototype's: still, scrolled, flung three times (each then still
+    /// for 20 frames, counted idle), eight jumps, scrolled back, still; every jump has 30
+    /// frames for its followers.
     #[test]
     fn the_scenario_scrolls_flings_and_jumps() {
         let frames = scenario(false);
         let count = |p: &str| frames.iter().filter(|(phase, _)| *phase == p).count();
         assert_eq!(count("scroll"), 900);
         assert_eq!(count("jump"), 8 * 30);
-        assert_eq!(count("idle"), 90);
-        assert!(count("fling") > 3 * 20);
+        assert_eq!(count("idle"), 90 + 3 * 20);
+        // Only moving frames are fling frames: 150 points a frame, 6 % less each, to 1.
+        assert_eq!(count("fling"), 3 * 81);
+        assert!(
+            (frames.iter()).all(|(phase, a)| *phase != "fling" || matches!(a, Action::Scroll(_)))
+        );
         let jumps = frames
             .iter()
             .filter(|(_, a)| matches!(a, Action::Jump(_)))
