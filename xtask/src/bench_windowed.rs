@@ -465,14 +465,30 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
     }
     let mut out = Vec::new();
     for phase in ["scroll", "fling"] {
-        let path = format!("phases.{phase}.interval.missed_pct");
-        let missed = worst(reports, "gpui", &path);
+        let missed = worst(
+            reports,
+            "gpui",
+            &format!("phases.{phase}.interval.missed_pct"),
+        );
+        // Intervals over 1 s are left out of the missed share (a hidden window's), so a stall
+        // fails the check on its own: a freeze of seconds is no frame missed otherwise.
+        let stalls = worst(
+            reports,
+            "gpui",
+            &format!("phases.{phase}.interval.stalls_over_1s"),
+        )
+        .unwrap_or(0.0);
         out.push(match missed {
             Some(pct) => (
-                Status::held(pct <= MAX_MISSED_PCT),
-                format!("GPUI {phase}: {pct:.2}% of frames missed (at most {MAX_MISSED_PCT}%, #19, #372)"),
+                Status::held(pct <= MAX_MISSED_PCT && stalls == 0.0),
+                format!(
+                    "GPUI {phase}: {pct:.2}% of frames missed, {stalls:.0} stalls over 1 s (at most {MAX_MISSED_PCT}% and no stall, #19, #372)"
+                ),
             ),
-            None => (Status::Fail, format!("GPUI {phase}: not measured")),
+            None => (
+                Status::Fail,
+                format!("GPUI {phase}: not measured ({stalls:.0} stalls over 1 s)"),
+            ),
         });
     }
     let follow = worst(reports, "gpui", "follow.settle_frames_max");
@@ -566,7 +582,14 @@ fn summary(reports: &[(String, Value)], hz: f64, source: &str) -> String {
             "\n## {title}\n\n| Phase | Stat | GPUI | egui |\n|---|---|---:|---:|\n"
         ));
         for phase in ["all", "scroll", "fling", "jump", "idle"] {
-            for stat in ["p50_ms", "p95_ms", "p99_ms", "max_ms", "missed_pct"] {
+            for stat in [
+                "p50_ms",
+                "p95_ms",
+                "p99_ms",
+                "max_ms",
+                "missed_pct",
+                "stalls_over_1s",
+            ] {
                 let path = format!("phases.{phase}.{measure}.{stat}");
                 s.push_str(&format!(
                     "| {phase} | {stat} | {} | {} |\n",
@@ -691,7 +714,7 @@ mod tests {
             .filter_map(|(st, w)| (st == Status::Fail).then_some(w))
             .collect();
         assert_eq!(failed.len(), 2, "{failed:?}");
-        assert!(failed[0].starts_with("GPUI scroll: 2.50% of frames missed"));
+        assert!(failed[0].starts_with("GPUI scroll: 2.50% of frames missed, 0 stalls"));
         assert!(failed[1].contains("at most 4 frames"));
         assert!(verdicts(&[report("egui", 50.0, 50.0, 9)]).is_empty());
         let s = summary(&good, 120.0, "Hyprland hyprctl");
@@ -699,6 +722,23 @@ mod tests {
         assert!(s.contains("- PASS GPUI fling"), "{s}");
         assert!(s.contains("#433"), "{s}");
         assert!(s.contains("| all | p99_ms | 1.50 | 1.50 |"), "{s}");
+    }
+
+    /// A GPUI freeze of over a second while scrolling or flinging fails its check, however few
+    /// frames were missed otherwise, and the summary shows it.
+    #[test]
+    fn a_stall_fails_the_scroll_and_fling_checks() {
+        let (ui, mut r) = report("gpui", 0.0, 0.0, 1);
+        r["phases"]["fling"]["interval"]["stalls_over_1s"] = json!(1);
+        let reports = [(ui, r)];
+        let failed: Vec<String> = verdicts(&reports)
+            .into_iter()
+            .filter_map(|(st, w)| (st == Status::Fail).then_some(w))
+            .collect();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(failed[0].contains("GPUI fling: 0.00% of frames missed, 1 stalls over 1 s"));
+        let s = summary(&reports, 120.0, "--hz");
+        assert!(s.contains("| fling | stalls_over_1s | 1.00 | – |"), "{s}");
     }
 
     /// The app's real UI-thread layout a frame is held against #19's 2 ms only as a warning,
