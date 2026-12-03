@@ -1631,18 +1631,22 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     frames asked for, at most one poll a frame, none once loaded); from
     `missing_resource_tests.rs`: `every_factbook_section_and_its_chooser_have_a_working_action`,
     `factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh`,
-    `the_atlas_without_a_people_and_places_index_offers_the_starter_library`; from
-    `a11y_audit_tests.rs`: `keyboard_only_timeline`; the Factbook and `factbook_tab.rs` unit
+    `the_atlas_without_a_people_and_places_index_offers_the_starter_library`; the Factbook and
+    `factbook_tab.rs` unit
     tests `the_chooser_heading_tells_exact_names_from_longer_ones` and
     `in_book_drops_the_whole_book_abbreviation` (`src/factbook.rs`).
-  - **Partial:** `every_tab_kind_names_its_interactive_nodes` (the Factbook, the Atlas and the
-    Timeline, both passes, in `tests/gpui/guides.rs`); from `pane_states_tests.rs`, their parts of
+  - **In the audit (#398):** `a11y_audit_tests.rs`' `keyboard_only_factbook` and
+    `keyboard_only_timeline`, and the Factbook, Atlas and Timeline parts of
+    `every_tab_kind_names_its_interactive_nodes` (both passes, and each with no Key) and of
+    `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone`, are in
+    `tests/gpui/a11y_audit.rs` (Accessibility parity).
+  - **Partial:** from `pane_states_tests.rs`, their parts of
     `error_states_hide_the_error_until_details_and_retry_asks_again`,
     `empty_states_offer_a_button_that_fills_the_tab` ("Atlas: empty") and
     `no_tab_is_blank_in_an_empty_library` (`tests/gpui/pane_states.rs`, `people_states`).
-  - **Adapted:** `keyboard_only_factbook`: the GPUI Guides pane is a menu (The chrome, Not
-    yet), so Down to Factbook and Enter open it, and the name goes into its own box, which
-    egui's pane field fills in; the rest is egui's (Terah's link, Ctrl+W). The map tests read
+  - **Adapted:** `keyboard_only_factbook` (in the audit): the GPUI Guides pane is a menu (The
+    chrome, Not yet), so Down to Factbook and Enter open it, and the name goes into its own
+    box, which egui's pane field fills in; the rest is egui's (Terah's link, Ctrl+W). The map tests read
     the labels and markers the map drew (`MapDrawn`) where egui's read its painted shapes. The
     narrow-Panel ones look for any text drawn past the Panel's edge (`spills`: past the map
     and list, or the axis, which fill it) as egui's `check` does, and for text cut with "…"
@@ -1653,10 +1657,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     comma here is a text right after its name in one row item); the Factbook part of
     `page_tone_tests.rs::every_guide_is_on_the_page_tone_its_snippets_are_on` (no GPUI port of
     that test yet for any Guide, a cross-Guide follow-up, #453: the Factbook is on the Guides'
-    shared `guide_frame`); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes; the
-    Factbook, Atlas and Timeline parts of `a11y_audit_tests.rs::every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone`
-    (no GPUI port of the contrast audit yet: it reads every painted text and the fill under it,
-    which GPUI's test support does not record; #398). The egui context-menu, text-size
+    shared `guide_frame`); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes. The
+    egui context-menu, text-size
     and other narrow-Panel tests have no Factbook, Atlas or Timeline part.
   - **New:** `the_factbook_chooser_goes_back_with_cancel_or_esc`;
     `the_atlas_asks_for_no_frames_once_idle_after_zoom_and_pan` and
@@ -2547,7 +2549,7 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
 
 ## Accessibility parity (#398)
 
-The egui accessibility audit runs on GPUI (`tests/a11y_audit.rs`; what it covers, how to run
+The egui accessibility audit runs on GPUI (`tests/gpui/a11y_audit.rs`; what it covers, how to run
 it and the owner's screen-reader checklist are in `accessibility.md`). What it found, fixed to
 match egui:
 
@@ -2565,11 +2567,14 @@ match egui:
 - **Panel separators from the keyboard** (`separators.rs`, egui's `shell/tile_handles.rs`): a
   splitter named "Resize Panels" over each divider of the dock's splits, in the main window and
   each floating window, a Tab stop after the Panels with the focus ring, lying as the divider
-  does (upright between Panels side by side); ← and → (↑ and ↓) move it 24 points, no Panel
-  left narrower than 120 points (egui's `resize`). A key reads the split's sizes when it comes
-  (those the last key gave until a frame lays them out), so keys faster than frames each move
-  it; a Panel laid out anew asks for the frame that draws its separators there. What they keep
-  goes with the node or window. The dock still draws and drags them.
+  does (upright between Panels side by side); ← and → (↑ and ↓) move it exactly 24 points, no
+  Panel left narrower than 120 points (egui's `resize`). Each Panel's slot is recorded as the
+  dock lays it out (its frame with the frame's margin and border), so the sizes a key reads are
+  the dock's own. A key reads them when it comes: those the last key gave until a frame lays a
+  Panel of the split out anew (then the layout, which may be a drag or a Layout restored), so
+  keys faster than frames each move it; a Panel laid out anew asks for the frame that draws its
+  separators there. What they keep goes with the node or window. The dock still draws and drags
+  them.
 - **The Command box's highlighted row** is the selection, framed in the Borders colour in High
   contrast (egui's `components::selected_row`; the frame drawn inside the row, so rows lie the
   same in every Theme), not the lapis tint (Dark's muted detail read 4.497:1 on it).
@@ -2579,6 +2584,10 @@ match egui:
   chrome's surface only when the tone's ink, links, accent and verse numbers all read on it.
   egui's User guide draws the same way and its audit, which reads text shapes, not glyph
   quads, does not see it (#462).
+- **The Timeline's grid lines** (#392) are strokes the labels cross (a border with no fill), as
+  egui's `line_segment`s: drawn as fills, a label's glyph where a line crosses it read as drawn
+  on the line, black on #8c8c8c (6.25:1) in High contrast light and white on #777777 (4.48:1)
+  in High contrast dark, where AAA needs 7:1. The same hairline in the same colour.
 - **The toolbar's hidden-Launcher anchor** (a 1-point button a pane opened from the toolbar's
   end hangs from) is presentational, not an unnamed button.
 - **Customize toolbar's focus** is observed for headless tests (`.test_support().track_focus`).
@@ -2588,4 +2597,7 @@ match egui:
 - **Where the audit differs from egui's** (`accessibility.md` has the detail): a text field's
   focus ring may be 12 points bigger than its node, not 8 (the node is the editing area inside
   the frame's padding); the contrast test reads laid text too but not SVG icons (egui's icons
-  are glyphs it reads).
+  are glyphs it reads), and takes each glyph's background under the glyph (egui's, under its
+  row's middle); like egui's, it takes fills, not strokes, as backgrounds. The names and
+  contrast tests also open the Guides, the Factbook, the Atlas and the Timeline with no Key
+  (in an empty Library), which egui's do not.

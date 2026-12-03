@@ -2,7 +2,7 @@
 //! name (`crates/ui-egui/src/shell_tests.rs`' `text_comparison` module, `compare_view.rs`'s
 //! tests, `find_tests.rs`, `resource_text_size_tests.rs`, `context_menu_tests.rs`,
 //! `narrow_panels_tests.rs`, `pane_states_tests.rs` and `a11y_audit_tests.rs`'s keyboard tests;
-//! its unnamed-node audit, with the + Bible menu open, is in `tests/a11y_audit.rs`): TB, HEB and
+//! its unnamed-node audit, with the + Bible menu open, is in `a11y_audit.rs`): TB, HEB and
 //! HNUM compared beside TB in Link set A, the chips' ☆ and × and + Bible, the word differences
 //! and their ‸, the Bibles' own numbers, Absent verses, an unreadable Bible's row and error
 //! state, the Find bar in its rows, the right-click menu, each row's own Text size, the rows'

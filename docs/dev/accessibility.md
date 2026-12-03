@@ -178,15 +178,15 @@ components, `components.rs`), Resource text from one node a paragraph (#19).
 
 ## What the audit covers
 
-`crates/ui-gpui/tests/a11y_audit.rs` ports the egui audit above, test for test and by the same
-names. Some of its keyboard tests live beside the surface they drive, named for the egui test
-they port:
+`crates/ui-gpui/tests/gpui/a11y_audit.rs` ports the egui audit above, test for test and by the
+same names. Some of its keyboard tests live beside the surface they drive (in
+`crates/ui-gpui/tests/gpui/`), named for the egui test they port:
 
 | egui test (`a11y_audit_tests.rs`) | GPUI test |
 |---|---|
-| `every_tab_kind_names_its_interactive_nodes` | `a11y_audit.rs` (every Tab kind and state, with the Starter subset and with an empty Library; also the Guides with no Key and Text Comparison's + Bible menu) |
+| `every_tab_kind_names_its_interactive_nodes` | `a11y_audit.rs` (every Tab kind and state, with the Starter subset and with an empty Library; also the Guides, the Factbook, the Atlas and the Timeline with no Key, and Text Comparison's + Bible menu) |
 | `every_pane_menu_and_window_names_its_interactive_nodes` | `a11y_audit.rs` (the four toolbar panes, the Command box, the View and Help menus, the tour, Customize toolbar, Fonts, Highlight styles, the Theme editor, Copy verses, New Collection, the right-click menu; Esc closes each) |
-| `keyboard_only_fonts`, `_command_box`, `_customize_toolbar`, `_right_click_menu`, `_home`, `_parallel_resources`, `_keyboard_shortcuts`, `_settings`, `_panel_separator`, `_floating_window` | `a11y_audit.rs` |
+| `keyboard_only_fonts`, `_command_box`, `_customize_toolbar`, `_right_click_menu`, `_home`, `_factbook`, `_parallel_resources`, `_keyboard_shortcuts`, `_settings`, `_panel_separator`, `_timeline`, `_floating_window` | `a11y_audit.rs` (the Factbook's adapted: the Guides pane is a menu with no name field, so the name goes into the Factbook's own box) |
 | `keyboard_only_starter_library`, `_get_resources`, `_collections` | `resources.rs` |
 | `keyboard_only_missing_resource_buttons`, `_exegetical_guide`, `_topic_guide` | `guides.rs` |
 | `keyboard_only_toolbar_pane_and_history`, `_favorites` | `favorites.rs` |
@@ -194,8 +194,7 @@ they port:
 | `keyboard_only_search_views` | `search.rs` |
 | `keyboard_only_reading_plans` | `reading_plans.rs` |
 | `keyboard_only_copy_verses`, `escape_closes_the_window_with_the_keyboard_not_the_one_behind`, `escape_in_the_note_editor_leaves_the_window_behind_open` | `notes_keyboard.rs` |
-| `keyboard_only_factbook`, `keyboard_only_timeline` | with the Factbook and the Timeline (#392) |
-| `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` | `a11y_audit.rs` |
+| `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` | `a11y_audit.rs` (also the Guides, the Factbook, the Atlas and the Timeline with no Key, in an empty Library) |
 | `chrome_text_colours_meet_wcag_aa_on_every_chrome_background` | `a11y_audit.rs` |
 | `previews` | not ported: GPUI's frames are its rendering goldens (`tests/rendering.rs`) |
 
@@ -204,8 +203,8 @@ menus and dialogs (`notes_keyboard.rs`), the #397 Tabs' windows (`tool_tabs.rs`)
 Tab's results (`search.rs`).
 
 ```sh
-cargo test -p obs-ui-gpui --test a11y_audit       # the audit
-cargo test -p obs-ui-gpui                         # and every surface's own keyboard tests
+cargo test -p obs-ui-gpui --test gpui a11y_audit::   # the audit
+cargo test -p obs-ui-gpui                            # and every surface's own keyboard tests
 ```
 
 It runs in `cargo xtask ci` with the rest of the crate's tests.
@@ -214,11 +213,12 @@ It runs in `cargo xtask ci` with the rest of the crate's tests.
 
 GPUI's test windows never turn accessibility on, so there is no AccessKit tree to read in a
 test. A node is what the element records for headless tests (gpui-base's `.test_support()`):
-its role, label, value, focus and bounds. A node is **interactive**, as egui's audit's nodes
-AccessKit can click or focus, when its role is one a screen reader announces as something to
+its role, label, value, focus and bounds. A node is **interactive** (egui's audit's: a node
+AccessKit can click or focus) when its role is one a screen reader announces as something to
 act on (button, link, check box, switch, radio button, text field, combo box, menu item, list
 item or option, tab, cell, slider, splitter), or it has any role and takes the keyboard (a
-focus binding; GPUI then offers AccessKit's Focus). A node with no role is no AccessKit node; a
+focus binding; GPUI then offers AccessKit's Focus). A node with another role (a group, an
+image) that can only be clicked is not seen: the snapshot has no actions (see Gaps left). A node with no role is no AccessKit node; a
 window and a scroll bar need no name. Its **name** is its label (a Label's value). Every
 visible interactive node must have one. The match in `every_tab_kind` has no catch-all, as
 egui's, and the test asserts it read more than 2,000 interactive nodes, so a pass that drew
@@ -248,7 +248,10 @@ neighbouring glyphs on a row in one colour on one background are a run. The thre
 egui's: 4.5:1, or 3:1 for large text (24 pt, or 18.66 pt bold) and for symbols that are not
 words, in Light and Dark; 7:1, or 4.5:1 for large text, in High contrast light and dark; with
 each Page tone (Auto, Paper, Sepia, Dark): 16 combinations, every Tab state and overlay of
-section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. The recorder
+section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. A stroke (a
+border with no fill, such as the Timeline's grid lines, egui's `line_segment`s) is not a
+background, as in egui's, which reads text on filled rectangles only; unlike egui's, which
+takes a row's background under the row's middle, each glyph's is under its own middle. The recorder
 reads glyphs only: the icons, which GPUI draws as SVG sprites (egui as glyphs, which its audit
 reads as symbols at 3:1), are not checked against what they are drawn on. They are drawn in the
 chrome's text colours (ink, muted, lapis and the like), which `contrast_shorts` below holds to
@@ -275,11 +278,12 @@ detail.
 | A Launcher's pane opened from the toolbar's end hung from an unnamed 1-point button | Presentational |
 | Alt+H's Home left the keyboard in the Bible's pane, no longer drawn: Tab moved nowhere and no shortcut ran | A control that had the keyboard and is drawn no more gives it to the window (main and floating windows) |
 | Shift+F10, Passage Guide, Enter: the keyboard went back to the Bible, so Ctrl+W closed the Bible | An action chosen from the keyboard that shows a Tab gives that Tab the keyboard, as the Command box does |
-| Panel dividers were for the pointer only | "Resize Panels" splitters lying as the divider does, Tab stops that the arrow keys move 24 points, as egui's, however fast the keys come |
+| Panel dividers were for the pointer only | "Resize Panels" splitters lying as the divider does, Tab stops that the arrow keys move exactly 24 points, as egui's, however fast the keys come |
 | In a floating Search Tab whose Bible was being indexed, Enter gave the keyboard to a results list not drawn | The Tool holds it until the list is drawn |
 | Dark: the Command box's muted detail on its highlighted row (lapis tint) 4.497:1 | The highlighted row is the selection, framed inside in High contrast, as egui's |
 | The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page unless the tone's ink, links, accent and verse numbers all read on the chrome, as a Guide's snippets do. egui's User guide has the same fault (#462); its audit does not read glyph quads |
 | Customize toolbar's focus was not observed for tests | Observed (tests only) |
+| High contrast: a Timeline label's glyph where a tick's grid line crosses it read as drawn on the line, black on #8c8c8c 6.25:1, white on #777777 4.48:1 (#392) | The grid lines are strokes, as egui's `line_segment`s, which the labels cross, not fills they sit on |
 
 ## Gaps left (GPUI)
 
@@ -287,9 +291,6 @@ detail.
   without `.test_support()` is not seen. `components.rs`' controls all record themselves;
   a raw `div().role(…)` must too. The shape of the AccessKit tree (parents, `labelled_by`,
   actions) cannot be checked headlessly (#374); the screen-reader passes below check it.
-- **The Factbook, the Atlas and the Timeline** (#392) draw a placeholder until #392 lands;
-  the audit opens them already (their Tab kinds are in `every_tab_kind`), and
-  `keyboard_only_factbook` and `keyboard_only_timeline` come with them.
 - **#414's surfaces** (Books, the historic-Book collections, the Christian Open Library, Sync
   conflicts) are not on GPUI yet. A new Tab kind will not build until `every_tab_kind` opens it;
   a new window or menu is added to `every_overlay`.

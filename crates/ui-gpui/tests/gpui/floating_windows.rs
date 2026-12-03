@@ -1807,7 +1807,7 @@ fn a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box(
 
 /// A floating window with two Bibles in two Panels names every control it exposes, and Tab
 /// reaches a Tab's header box there. The egui `a11y_audit_tests::keyboard_only_floating_window`
-/// itself (a Search Tab's view buttons, the Panel separator) is in `tests/a11y_audit.rs`.
+/// itself (a Search Tab's view buttons, the Panel separator) is in `a11y_audit.rs`.
 #[gpui_kit::test]
 fn a_floating_window_names_its_controls_and_tab_reaches_a_header_box(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "float-keyboard-only");
