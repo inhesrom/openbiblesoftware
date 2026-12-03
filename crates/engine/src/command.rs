@@ -150,10 +150,12 @@ impl CommandSpec {
                 )));
             }
         };
-        for name in map.keys() {
-            if !self.params.iter().any(|p| p.name == name) {
-                return Err(self.invalid(format!("unknown parameter `{name}`")));
-            }
+        // The first unknown name in sorted order, whatever order the object keeps (#424).
+        let unknown = (map.keys())
+            .filter(|name| !self.params.iter().any(|p| p.name == *name))
+            .min();
+        if let Some(name) = unknown {
+            return Err(self.invalid(format!("unknown parameter `{name}`")));
         }
         for spec in self.params {
             match map.get(spec.name) {
