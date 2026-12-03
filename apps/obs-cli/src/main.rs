@@ -115,7 +115,8 @@ fn run(session: &mut Session, args: &[String]) -> ExitCode {
     };
     match session.run(id, &params) {
         Ok(out) => {
-            match serde_json::to_string_pretty(&out) {
+            // Keys sorted in every build, as the egui build writes them (#424).
+            match serde_json::to_string_pretty(&obs_model::canonical_json(&out)) {
                 Ok(text) => println!("{text}"),
                 Err(e) => println!("{out} ({e})"),
             }
