@@ -1425,10 +1425,11 @@ impl Shell {
 
     /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
     /// menu, reference preview, Footnote popover, selection toolbar and Note preview of one of
-    /// its Tabs.
+    /// its Tabs. `root` is the window's own focus.
     fn floating_overlays(
         &mut self,
         id: WindowId,
+        root: &FocusHandle,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1457,7 +1458,7 @@ impl Shell {
         // Its Tabs' popup Note editor and Move Note box (#395).
         out.extend(self.note_overlays(Some(id), look, window, cx));
         // A dialog that closed here gives the keyboard back (#432).
-        for back in self.dialog_keyboard.closed(Some(id), window, cx) {
+        for back in (self.dialog_keyboard).closed(Some(id), Some(root), window, cx) {
             match back {
                 Some(b) => b.focus(window, cx),
                 None => window.blur(cx),
@@ -1653,6 +1654,7 @@ impl Render for FloatingView {
         let ch = look.chrome;
         let id = self.id;
         let dock = self.dock.clone();
+        let root = self.focus.clone();
         let (separators, overlays) = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
             s.keys_frame(window);
@@ -1664,7 +1666,10 @@ impl Render for FloatingView {
             s.floating_jobs(window, cx);
             // The Panel separators from the keyboard (#398).
             let separators = s.separators.elements(Some(id), &dock, &look, cx);
-            (separators, s.floating_overlays(id, &look, window, cx))
+            (
+                separators,
+                s.floating_overlays(id, &root, &look, window, cx),
+            )
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));
         let (capture, keys, modifiers) =

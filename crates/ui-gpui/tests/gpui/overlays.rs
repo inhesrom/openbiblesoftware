@@ -718,6 +718,58 @@ fn every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back(cx: &mut Tes
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// #432 (`crate::dialogs`): a dialog that closes in the same frame as the keyboard is sent
+/// to a Tab (a button of it that opens one) leaves the keyboard with that Tab: Escape closes
+/// Help → About's window, and in the same frame Ctrl+2's Effect sends the keyboard to the
+/// second Panel's Tab.
+#[gpui_kit::test]
+fn a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there(cx: &mut TestAppContext) {
+    let o = launch(cx, "overlays-dialog-to-tab");
+    into_kjv_text(cx, &o);
+    let before = keyboard(cx, &o);
+    run(cx, &o, "help.about", json!({}));
+    let about =
+        |cx: &mut TestAppContext| cx.update(|cx| o.shell.read(cx).library_ui().window.is_some());
+    assert!(about(cx));
+    assert_eq!(
+        keyboard(cx, &o).and_then(|(role, _)| role),
+        Some(Role::Dialog),
+        "About took the keyboard"
+    );
+    // Escape's key down closes it; Ctrl+2's command runs before the next frame, which applies
+    // its Effect (a key event draws a frame waiting first, so the key up comes after).
+    let shell = o.shell.clone();
+    cx.update_window(o.handle, |_, w, cx| {
+        let escape = gpui_kit::Keystroke::parse("escape").unwrap();
+        w.dispatch_event(
+            gpui_kit::KeyDownEvent {
+                keystroke: escape.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        shell.update(cx, |s, _| s.run("panel.focus_2", &json!({})));
+        w.frame(cx);
+        w.dispatch_event(
+            gpui_kit::KeyUpEvent { keystroke: escape }.to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, &o);
+    assert!(!about(cx));
+    let to = cx.update(|cx| {
+        let ws = &o.shell.read(cx).session().workspace;
+        ws.tab(ws.focused().unwrap()).unwrap().title.clone()
+    });
+    let now = keyboard(cx, &o);
+    assert_ne!(now, before, "the keyboard was pulled back into the KJV");
+    assert_eq!(now, Some((Some(Role::Tab), to)));
+    close(cx, o);
+}
+
 /// #432: a press outside a menu or pop-up closes it, as egui's popups close on a click
 /// elsewhere (here a click in the KJV's text).
 #[gpui_kit::test]

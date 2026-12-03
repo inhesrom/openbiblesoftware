@@ -2634,7 +2634,8 @@ audited against egui; those already right were left alone.
   opens notes where the keyboard was; in the first frame it is no longer drawn, the keyboard
   goes back there, or to the window when that is gone too, as Customize toolbar… did. Only
   when the dialog still had the keyboard as it closed: one the user clicked away from leaves
-  the keyboard where it is. Help → About's window, Remove…, Import…, New and Edit Collection,
+  the keyboard where it is, and so does one that closes in the frame something else takes the
+  keyboard (a button of it that opens a Tab leaves the keyboard with that Tab). Help → About's window, Remove…, Import…, New and Edit Collection,
   Move Note (in a floating window too), Report a problem and the Fonts, Highlight styles,
   Visual filters and Theme editor windows; before, the keyboard was left on a control no
   longer drawn (or the window).

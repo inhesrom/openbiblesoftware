@@ -766,7 +766,7 @@ impl Render for Shell {
         overlays.extend(self.notices_overlay(&look, window, cx));
         overlays.extend(self.report_problem_window(&look, window, cx));
         // A dialog that closed gives the keyboard back (#432).
-        let closed = self.dialog_keyboard.closed(None, window, cx);
+        let closed = (self.dialog_keyboard).closed(None, Some(&root_focus), window, cx);
         for back in closed {
             self.give_keyboard_back(back, window, cx);
         }

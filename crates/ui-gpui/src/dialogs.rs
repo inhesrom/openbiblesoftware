@@ -1,8 +1,10 @@
 //! Dialogs give the keyboard back (#432): a dialog that takes the keyboard when it opens notes
 //! where the keyboard was, and in the first frame it is no longer drawn, the keyboard goes back
 //! there (else to the window, when that is no longer drawn either), as Customize toolbar…
-//! does. It goes back only when it is still in the closed dialog or nowhere: a dialog whose
-//! button sent it elsewhere (a Tab opened) leaves it there.
+//! does. It goes back only when it is still in the closed dialog, or the dialog had it as the
+//! last frame was drawn and it is now nowhere (on the window itself: the control that had it
+//! is gone with the dialog). Sent elsewhere in the closing frame (a button of the dialog
+//! opened a Tab), or taken elsewhere before by the user, it stays there.
 //!
 //! Each window settles its own dialogs as it draws ([`DialogKeyboard::closed`]): a dialog is
 //! drawn in the window that shows its Tab.
@@ -77,14 +79,19 @@ impl DialogKeyboard {
     /// After window `in_window`'s dialogs are built for this frame: those that took the
     /// keyboard there and are not drawn now have closed. Where the keyboard goes back to for
     /// each that had it as it closed (none: the window); one the keyboard had left (the user
-    /// clicked elsewhere) leaves it where it is.
+    /// clicked elsewhere, or the closing frame sent it to a Tab) leaves it where it is.
+    /// `root` is the window's own focus, which holds the keyboard when no control has it.
     pub fn closed(
         &mut self,
         in_window: Option<WindowId>,
+        root: Option<&FocusHandle>,
         window: &Window,
         cx: &App,
     ) -> Vec<Option<FocusHandle>> {
         let mut back = Vec::new();
+        let nowhere = window
+            .focused(cx)
+            .is_none_or(|f| root.is_some_and(|r| *r == f));
         let drawn = &self.drawn;
         self.took.retain(|id, t| {
             if t.window != in_window {
@@ -97,7 +104,7 @@ impl DialogKeyboard {
                 t.laid_out = true;
                 return true;
             }
-            if t.has_keyboard || t.dialog.contains_focused(window, cx) {
+            if t.dialog.contains_focused(window, cx) || (t.has_keyboard && nowhere) {
                 back.push(t.came_from.clone());
             }
             false
