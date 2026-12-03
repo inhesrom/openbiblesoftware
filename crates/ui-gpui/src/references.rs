@@ -325,10 +325,11 @@ impl crate::Shell {
     }
 }
 
-/// The one-line previews of a Guide's rows (a Cross-reference, a Parallel passage, a Key
-/// Passage): the ★ Bible's text of a Passage, read on a worker (the egui `References::previews`
-/// query cache): a cache miss only submits the read, so no frame reads a Resource. Results are
-/// kept until the library changes.
+/// The one-line previews of a Guide's or the Cross-references Tool's rows (a Cross-reference,
+/// a Parallel passage, a Key Passage), and their links' popovers: the ★ Bible's text of a
+/// Passage, read on a worker (the egui `References::previews` query cache): a cache miss only
+/// submits the read, so no frame reads a Resource. Results are kept until the library
+/// changes.
 #[derive(Default)]
 pub struct PassagePreviews {
     jobs: Option<obs_engine::JobQueue>,

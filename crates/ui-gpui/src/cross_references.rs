@@ -98,9 +98,7 @@ impl Shell {
             )
             .into_any_element()
     }
-}
 
-impl Shell {
     /// The source Verses whose Cross-references show every target in Tab `tab` (Show all; the
     /// egui `expanded_references`; tests).
     pub fn expanded_references(&self, tab: TabId) -> Vec<obs_scripture::Verse> {

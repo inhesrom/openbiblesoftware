@@ -1362,7 +1362,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   read, so no frame reads a Resource; frames are asked for until it comes), then laid out the
   same way; with no Bible, "Add a Bible to your library to see previews."; a failed read, "The
   preview could not be read." with the error on hover. Retry forgets the failed previews too. A
-  hover popover's Passage is read once per link hovered, as a reference in the text is (#381).
+  hover popover's Passage is read once per link hovered, as a reference in the text is (#381);
+  since #468 on a worker too (`PassagePreviews`), as egui's.
 - **Jobs:** the sections are the engine's Guide jobs: the tick's one poll applies them
   (`Shell::poll_jobs`; a floating window's deferred poll), never a second.
 - **Text fields:** the Passage and topic box is the Tab header's box, made with the window that
@@ -1449,7 +1450,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     with `tab.go` back to 3:16 between them: the 3:17 → 3:16 step itself is not clicked (the
     #391 review's N6). The keyboard tests wait for the sections (`until`) where egui's settle.
   - **Not ported:** `the_cross_references_tool_offers_the_starter_library_and_refreshes` (the
-    Cross-references Tool, not this ticket); the tests' screenshot steps (`UPDATE_PREVIEWS`) are
+    Cross-references Tool's, ported with it in #468); the tests' screenshot steps (`UPDATE_PREVIEWS`) are
     the scenes. The Factbook and Atlas tests listed here before are #392's (below).
 - **Scenes** (`tests/rendering.rs`, `GUIDES`, beside the gallery's frames of the same names):
   `tab-passage-guide`, `passage-guide-empty`, `-loading`, `-error`, `tab-exegetical-guide`,
@@ -1698,6 +1699,115 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   `factbook-abraham` and `factbook-john-chooser` (the egui guide tests' previews of those
   names) and `timeline-empty` (the whole Timeline with no Passage), which the gallery lacks.
 
+## The Cross-references Tool (#468)
+
+The egui app's `references.rs` (`cross_references_body`, sharing `reference_groups` and
+`preview` with the Passage Guide), drawn from the same engine data
+(`obs_engine::cross_references::library_references`): `cross_references.rs`, which draws the
+groups with the Passage Guide's Cross-references section (#391's `Shell::reference_groups`,
+`passage_guide.rs`). The Tab draws with the Session at hand (`Shell::tool_content`).
+
+- **States:** with no Passage, the hint "Enter a Bible reference (John 3:16) in the box above,
+  or put this Tool in a Bible's Link set to follow it." and Show John 3:16 (`tab.go` Jn 3:16);
+  while the groups are read, Loading Cross-references…; their error, "Cross-references could
+  not be loaded." with Retry and Details (#223); none for the Passage, the missing-resource
+  state of the Cross-references section (`Session::guide_empty_state`, #135: "None in your
+  library. Add a Cross-reference set to see related Passages." with Add the Starter library…
+  and Import a file…, or "None in your library: …" when the Library has a set). Each on the
+  Panel's ground with no inset, as egui's Tool body (and the Atlas's).
+- **The groups:** by source Verse (its reference in lapis), the top eight targets of each with
+  Show all / Show less, each a Link named for its Passage with the ★ Bible's first line under
+  it (on the Page tone, as egui's snippet); scrolled by the wheel and the page keys, the
+  focused control kept in view (#390's `PageScroll`).
+- **The Link set:** the Tool follows its Link set as every Tab does (the box above, a Bible
+  moved, a Guide's link); a click on a target moves the Tool's Link set there (the Bible
+  follows); unlinked, the most recent Bible Tab goes there; Ctrl/Cmd-click opens the ★ Bible in
+  a new Tab in the Tool's Link set, at the target once its Verse map is read
+  (`Shell::reference_navigate`, shared with the Guides and the Footnotes). Another Passage
+  starts Show all again (egui's `reference_at`; `TabPage::show_key`).
+- **Previews:** a row's one-line preview is read on a worker (#391's `PassagePreviews`, only
+  the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
+  to your library to see previews."; a failed read, "The preview could not be read.", the
+  error on hover. The pointer on a target shows its popover: "<set> · N votes" (egui's
+  tooltip), then the target and the ★ Bible's text of it. Since #468 that popover's Passage is
+  read on a worker too (`PassagePreviews`, as egui's `reference_popup` reads through its
+  `previews` queue), a faint bar where the text goes until it is in, so no frame reads a
+  Resource: this changes every Guide link's popover (the Passage Guide's Cross-references and
+  Parallel passages, the Topic Guide's Passages), which #391 read on the UI thread once per
+  link hovered. A reference in a Resource's text still reads its preview on the UI thread
+  (#381's Not yet).
+- **The right-click menu:** a Verse's Cross-references (`MenuAction::CrossReferences`, #381)
+  opens the Tool at that Verse, from a reading pane, a Text Comparison block or a Search result
+  row; a Cross-reference set's Resource Tab's Show John 3:16 opens it too (#383).
+- **Jobs and frames:** the groups are read as egui reads them, on a queue of their own
+  (#392's `ToolQueries`, the egui `References::groups`: a worker thread when the Session's jobs
+  run on threads, else the tests' inline queue), kept until the library changes (checked once
+  a frame after the tick's one job poll, so a Cross-reference set added fills the Tool in) or,
+  failed, until Retry (which forgets the failed previews too). While they are read the Tab
+  asks for frames; once they and the previews are in, none. No job poll of its own.
+- **Text fields:** none of its own: the Passage is typed into the Tab header's box, made with
+  the window that shows the Tab (floated, in its own window, #388).
+- **Keyboard and AccessKit:** each target is a Link named for its Passage, Show all / Show less
+  a Button, the hint's Show John 3:16 and the states' Retry, Details and offers Buttons, the
+  source Verse and the previews Labels; every control is in the Tab order and runs with Enter
+  or Space. A target pressed from the keyboard that focuses a Bible Tab (unlinked) takes the
+  keyboard to its tab (#391's keyboard-follow); linked, the keyboard stays on the Tool.
+- **Per-Tab state:** a Workspace rebuilt (a Layout or the Last session restored) starts the
+  Tool's page afresh (Show all), as egui's `rebuild` makes each `TabUi` again; a Resource
+  replaced keeps it, as egui's; the groups are read again when the library changes.
+- **Intended differences:** the source Verse's reference is drawn bold, as the Passage Guide's
+  is (the Tool shares its drawing): egui's `.strong()` is lapis in its regular weight, the
+  mismatch #452 follows up for the Guides; the popover's "<set> · N votes" is its first line,
+  as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
+  faint bar where egui's shows nothing until the text comes.
+- **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'
+  pages.
+- **Tests** (`tests/gpui/cross_references.rs`; the missing-resource one in
+  `tests/gpui/guides.rs`, the right-click menu's in `tests/gpui/context_menu.rs`):
+  - **Ported** from `reference_tests.rs`:
+    `cross_references_follow_john_3_16_ranked_snapshot_and_show_all`,
+    `reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map`; from
+    `missing_resource_tests.rs`: `the_cross_references_tool_offers_the_starter_library_and_refreshes`;
+    from `pane_states_tests.rs`: `an_unreadable_cross_reference_preview_says_so_plainly`.
+  - **Partial:** from `pane_states_tests.rs`, the Tool's parts of
+    `error_states_hide_the_error_until_details_and_retry_asks_again` ("Cross-references:
+    loading" and "Cross-references: error", then the groups once let go),
+    `empty_states_offer_a_button_that_fills_the_tab` ("Cross-references: empty") and
+    `no_tab_is_blank_in_an_empty_library`; from `context_menu_tests.rs`, the Search half of
+    `text_comparison_and_search_rows_offer_their_verse` (a Search row's Cross-references; its
+    Text Comparison half is #393's).
+  - **In the audit (#398):** the Tool's parts of `every_tab_kind_names_its_interactive_nodes`
+    and `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` (Jn 3:16, with the
+    Starter subset and with an empty Library) were in `tests/gpui/a11y_audit.rs` over the
+    placeholder and now read the Tool; it is also opened there with no Key (its hint page),
+    which egui's audit does not do (`UNKEYED`). egui's audit has no keyboard-only test of the
+    Tool.
+  - **Not ported:** from `reference_tests.rs`, the tests of a reference in a Resource's text,
+    whose `setup` opens the Tool only to watch its Link set:
+    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews`,
+    `reference_clicks_preserve_standard_target_with_non_reversible_maps`,
+    `linked_lexicon_reference_click_moves_bible_without_moving_lexicon`,
+    `a_pending_reference_click_does_not_move_a_restored_layout`,
+    `descending_scripture_reference_click_keeps_first_written_target` and
+    `range_and_split_map_reference_popups_keep_one_preview_per_written_target` (a click on a
+    reference in the text does not go there yet, #381's Not yet; the popups are #381's); and
+    `replacing_a_library_resource_leaves_a_worker_open_earlier_revision_untouched` (the egui
+    tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the
+    scenes.
+  - **New:** `a_targets_popover_reads_its_passage_on_a_worker`,
+    `the_cross_references_tool_asks_for_no_frames_once_idle`,
+    `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
+    poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,
+    `a_restored_layouts_cross_references_start_afresh` and
+    `a_floated_cross_references_tool_draws_and_follows_in_its_window` (#388: one job poll a tick
+    with both windows drawing, a click there moving the Link set).
+- **Scenes** (`tests/rendering.rs`, `CROSS_REFERENCES`, the Factbook's Library: the gallery's),
+  beside the egui gallery's frames of the same names, each `-light-2x`: `tab-cross-references`
+  (the gallery's KJV has no John: "— not in this Bible —" previews, as egui's),
+  `cross-references-empty`, `cross-references-loading`, `cross-references-error`; and the Dark
+  and High contrast Looks of the Tab: `tab-cross-references-dark-2x`,
+  `tab-cross-references-high-contrast-2x`.
+
 ## The Library (#389)
 
 The egui app's `shell/library_tab.rs` and `shell/collections_ui.rs`, on the same engine data and
@@ -1889,8 +1999,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
   focused, `PageScroll::keep`), and so do the interlinear lines' hint (#382) and the Passage,
   Exegetical and Topic Guides' empty sections and topic chooser (#391), and the Factbook's
-  sections and chooser, the Atlas and the Timeline (#392); the Cross-references Tool uses it
-  with its ticket. Since #391 an offer pressed from the keyboard that focuses another Tab (Get
+  sections and chooser, the Atlas and the Timeline (#392), and the Cross-references Tool
+  (#468). Since #391 an offer pressed from the keyboard that focuses another Tab (Get
   Resources, the Starter library) takes the keyboard to that Tab's tab (`missing::run_later`),
   in every one of these, the Word Study's and the interlinear hint's included: an intended
   difference, the keyboard-follow one of #391's section. A Resource Tab's own states (nothing to read; could not
@@ -2603,8 +2713,8 @@ match egui:
   the frame's padding); the contrast test reads laid text too but not SVG icons (egui's icons
   are glyphs it reads), and takes each glyph's background under the glyph (egui's, under its
   row's middle); like egui's, it takes fills, not strokes, as backgrounds. The names and
-  contrast tests also open the Guides, the Factbook, the Atlas and the Timeline with no Key
-  (in an empty Library), which egui's do not.
+  contrast tests also open the Guides, the Factbook, the Atlas, the Timeline and the
+  Cross-references Tool (#468) with no Key (in an empty Library), which egui's do not.
 
 ## Menus, popovers, dialogs and toasts; the + menu, Aa and Tab drags (#432)
 
