@@ -11,6 +11,9 @@ right-click menu. It checks three things, and all three run in `cargo xtask ci` 
 cargo xtask a11y   # cargo test -p obs-ui-egui --lib a11y_audit
 ```
 
+The GPUI app's audit, and the screen-reader checklist for macOS, Windows and Linux, are in
+[The GPUI app (#398)](#the-gpui-app-398) at the end.
+
 The tests are in `crates/ui-egui/src/a11y_audit_tests.rs` and use the shell's real-event
 headless harness with AccessKit on (the same harness every UI test uses; no second test
 dependency, as decided in `resource-tabs.md`).
@@ -165,3 +168,232 @@ ffmpeg:
 - [Focus ring on Get Resources' Lexicons chip, reached with Tab](../previews/a11y-focus-ring-get-resources-kittest.png)
 - [The right-click menu from Shift+F10 alone: the top Verse selected, its target focused](../previews/a11y-keyboard-menu-kittest.png)
 - [Dark theme: the Tools pane's selected row and the Link set chip's dark text](../previews/a11y-dark-tools-pane-kittest.png)
+
+# The GPUI app (#398)
+
+The desktop UI is moving to GPUI (ADR 0025); its cutover waits for this audit to be green and
+for a screen reader to work on macOS, Windows and Linux. GPUI's AccessKit is on by default:
+each control's role, name and state come from the element that draws it (gpui-base's
+components, `components.rs`), Resource text from one node a paragraph (#19).
+
+## What the audit covers
+
+`crates/ui-gpui/tests/a11y_audit.rs` ports the egui audit above, test for test and by the same
+names. Some of its keyboard tests live beside the surface they drive, named for the egui test
+they port:
+
+| egui test (`a11y_audit_tests.rs`) | GPUI test |
+|---|---|
+| `every_tab_kind_names_its_interactive_nodes` | `a11y_audit.rs` (every Tab kind and state, with the Starter subset and with an empty Library; also the Guides with no Key and Text Comparison's + Bible menu) |
+| `every_pane_menu_and_window_names_its_interactive_nodes` | `a11y_audit.rs` (the four toolbar panes, the Command box, the View and Help menus, the tour, Customize toolbar, Fonts, Highlight styles, the Theme editor, Copy verses, New Collection, the right-click menu; Esc closes each) |
+| `keyboard_only_fonts`, `_command_box`, `_customize_toolbar`, `_right_click_menu`, `_home`, `_parallel_resources`, `_keyboard_shortcuts`, `_settings`, `_panel_separator`, `_floating_window` | `a11y_audit.rs` |
+| `keyboard_only_starter_library`, `_get_resources`, `_collections` | `resources.rs` |
+| `keyboard_only_missing_resource_buttons`, `_exegetical_guide`, `_topic_guide` | `guides.rs` |
+| `keyboard_only_toolbar_pane_and_history`, `_favorites` | `favorites.rs` |
+| `keyboard_only_interlinear` | `interlinear.rs` |
+| `keyboard_only_search_views` | `search.rs` |
+| `keyboard_only_reading_plans` | `reading_plans.rs` |
+| `keyboard_only_copy_verses`, `escape_closes_the_window_with_the_keyboard_not_the_one_behind`, `escape_in_the_note_editor_leaves_the_window_behind_open` | `notes_keyboard.rs` |
+| `keyboard_only_factbook`, `keyboard_only_timeline` | with the Factbook and the Timeline (#392) |
+| `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` | `a11y_audit.rs` |
+| `chrome_text_colours_meet_wcag_aa_on_every_chrome_background` | `a11y_audit.rs` |
+| `previews` | not ported: GPUI's frames are its rendering goldens (`tests/rendering.rs`) |
+
+Beside them, unnamed-control audits over the states the audit does not open: the Notes Tool's
+menus and dialogs (`notes_keyboard.rs`), the #397 Tabs' windows (`tool_tabs.rs`), the Search
+Tab's results (`search.rs`).
+
+```sh
+cargo test -p obs-ui-gpui --test a11y_audit       # the audit
+cargo test -p obs-ui-gpui                         # and every surface's own keyboard tests
+```
+
+It runs in `cargo xtask ci` with the rest of the crate's tests.
+
+### 1. Every control has a role and a name
+
+GPUI's test windows never turn accessibility on, so there is no AccessKit tree to read in a
+test. A node is what the element records for headless tests (gpui-base's `.test_support()`):
+its role, label, value, focus and bounds. A node is **interactive** when its role is one a
+screen reader announces as something to act on (button, link, check box, switch, radio
+button, text field, combo box, menu item, list item or option, tab, cell, slider, splitter);
+its **name** is its label (a Label's value). Every visible interactive node must have one. The
+match in `every_tab_kind` has no catch-all, as egui's, and the test asserts it read more than
+2,000 interactive nodes, so a pass that drew nothing fails.
+
+### 2. Everything works from the keyboard, with a visible focus ring
+
+As egui's: keyboard events only, open, use, close. `tab_to` presses Tab until the named
+control has the keyboard (the innermost node that says it is focused) and then checks a border
+in the focus colour (lapis; a primary button's inner ring in its label's colour) is painted
+round it: the window's painted quads, the ring holding the node and no more than 12 points
+bigger. Ctrl is pressed as Cmd on macOS. Steps differ from egui's only where GPUI names a
+control differently (a header's Filter box is "Filter Keyboard shortcuts", not "Filter").
+
+### 3. Contrast meets WCAG AA in every Look × Page tone
+
+GPUI's test windows draw text with no glyphs and keep their scene private, so the contrast test
+draws in a headless context (as `tests/rendering.rs` does) with the platform's text system
+(Linux: the bundled fonts only; macOS: CoreText) and a renderer of its own
+(`tests/support/paint.rs`). GPUI hands it each frame's scene; it keeps each glyph's colour,
+place, font size and weight and draw order, and each solid fill with its clip. A glyph's
+background is the fills drawn before it under its middle, composited over the shell colour;
+neighbouring glyphs on a row in one colour on one background are a run. The thresholds are
+egui's: 4.5:1, or 3:1 for large text (24 pt, or 18.66 pt bold) and for symbols that are not
+words, in Light and Dark; 7:1, or 4.5:1 for large text, in High contrast light and dark; with
+each Page tone (Auto, Paper, Sepia, Dark): 16 combinations, every Tab state and overlay of
+section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. Unlike
+egui's, text laid out by the layout workers (Resource text, a Note's, the User guide's) is
+checked too, against what it is drawn on: about 400,000 runs a pass.
+
+`chrome_text_colours_meet_wcag_aa_on_every_chrome_background` runs
+`theme_editor::contrast_shorts` (egui's `theme::contrast_shorts`) on the four built-in themes
+and checks the Grid view's heat cells' text at every heat, in every Theme at AA.
+
+The contrast test runs on Linux and macOS (the platforms with a text system it can make off the
+main thread); Windows runs the other tests.
+
+## Findings and fixes (GPUI)
+
+Each fix is its own commit after the audit's; `ui-gpui.md` ("Accessibility parity") has the
+detail.
+
+| Finding | Fix |
+|---|---|
+| A Launcher's pane opened from the toolbar's end hung from an unnamed 1-point button | Presentational |
+| Alt+H's Home left the keyboard in the Bible's pane, no longer drawn: Tab moved nowhere and no shortcut ran | A control that had the keyboard and is drawn no more gives it to the window (main and floating windows) |
+| Shift+F10, Passage Guide, Enter: the keyboard went back to the Bible, so Ctrl+W closed the Bible | An action chosen from the keyboard that shows a Tab gives that Tab the keyboard, as the Command box does |
+| Panel dividers were for the pointer only | "Resize Panels" splitters, Tab stops that the arrow keys move 24 points, as egui's |
+| In a floating Search Tab whose Bible was being indexed, Enter gave the keyboard to a results list not drawn | The Tool holds it until the list is drawn |
+| Dark: the Command box's muted detail on its highlighted row (lapis tint) 4.497:1 | The highlighted row is the selection, framed in High contrast, as egui's |
+| The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page then, as a Guide's snippets do. egui's User guide has the same fault; its audit does not read glyph quads |
+| Customize toolbar's focus was not observed for tests | Observed (tests only) |
+
+## Gaps left (GPUI)
+
+- **What the names test reads** is what the app's elements record for tests: a control drawn
+  without `.test_support()` is not seen. `components.rs`' controls all record themselves;
+  a raw `div().role(…)` must too. The shape of the AccessKit tree (parents, `labelled_by`,
+  actions) cannot be checked headlessly (#374); the screen-reader passes below check it.
+- **The Factbook, the Atlas and the Timeline** (#392) draw a placeholder until #392 lands;
+  the audit opens them already (their Tab kinds are in `every_tab_kind`), and
+  `keyboard_only_factbook` and `keyboard_only_timeline` come with them.
+- **#414's surfaces** (Books, the historic-Book collections, the Christian Open Library, Sync
+  conflicts) are not on GPUI yet. A new Tab kind will not build until `every_tab_kind` opens it;
+  a new window or menu is added to `every_overlay`.
+- **Upstream** (from #373): on Windows, NVDA and Narrator reach the window's content only after
+  focus leaves the window and comes back; cached views lose their accessibility nodes
+  (zed-industries/zed#66690); Orca on Wayland was untested upstream.
+- egui's gaps that GPUI shares: no keyboard way to dock a Tab elsewhere (Move to a new
+  window and the Tab menu's commands are the way), no keyboard caret in Resource text
+  (Shift+F10 acts on the Verse at the top of the view).
+
+## Screen-reader QA (owner)
+
+The audit checks what the app publishes; only a screen reader shows what a user hears. Run this
+on a release candidate built with `--features gpui`, on each system, with the Starter library
+installed (Library → Starter library). Use the default Look and Text size first; repeat
+"Reading" in High contrast dark.
+
+### Where to record results
+
+Add one row per run to the table below (system and version, screen reader and version, build,
+date, and pass or the issue numbers). File each gap as a GitHub issue labelled
+`accessibility`, titled "GPUI screen reader: <system> <screen reader>: <what>", with the step,
+what was announced and what was expected; link it from the row. A gap in GPUI itself (not this
+app) is filed upstream too and linked.
+
+| System | Screen reader | Build | Date | Reading | Navigating | Searching | Annotating |
+|---|---|---|---|---|---|---|---|
+| | | | | | | | |
+
+### Each system
+
+Run the four tasks below once for each screen reader, with the keys and reading commands of
+that system. Ctrl in the steps is Cmd on macOS.
+
+- **VoiceOver, macOS** (Cmd+F5 to turn it on; VO is Control+Option). Read the Bible's text with
+  VO+→ (next item) and VO+A (read from here); interact with the text group with
+  VO+Shift+↓ first if VoiceOver reads it as one group. Check the rotor (VO+U): the Bible's
+  headings and links are listed. Reading, step 2 passes when VO+→ moves paragraph by paragraph
+  through the verses; Navigating, step 3, uses Control+Tab. Known to check: the menu bar is
+  the window's title bar (#297): VO+M reaches the app's menu bar too.
+- **NVDA, Windows** (Ctrl+Alt+N). Reading, step 2: NVDA+Space switches browse mode on;
+  ↓ reads line by line, NVDA+↓ reads all; in focus mode Tab moves between controls. The known
+  upstream bug: if the window is silent at Start, Alt+Tab away and back, and record it.
+  Navigating: check NVDA+T reads the window's title and NVDA+Tab reads the focused control's
+  name and role.
+- **Narrator, Windows** (Ctrl+Win+Enter). Reading, step 2: scan mode (Caps Lock+Space), ↓ by
+  line. Navigating: use Narrator's "read current item" on each control reached. The same
+  upstream bug as NVDA's; record whether Alt+Tab was needed.
+- **Orca, Linux** (Super+Alt+S, or `orca` from a terminal), on X11 and on Wayland (upstream
+  never tried Wayland: record which). Reading, step 2: Orca+A switches browse mode on in the
+  document, ↓ reads by line, Orca's Say all reads on. Navigating: Orca's Where am I reads the
+  focused control's name and role.
+
+### Start (every system)
+
+1. Start the screen reader, then the app. Pass: the window's title ("Open Bible Software") is
+   announced. On Windows, if nothing in the window is announced, press Alt+Tab away and back
+   (the known upstream bug): record whether that was needed.
+2. Press Tab. Pass: the first control (the menu bar's **File**) is announced as a button or
+   menu item with its name.
+
+### Reading
+
+1. Ctrl+L (Cmd+L on macOS), type `jn 3:16`, Enter. Pass: the Command box is announced as a
+   text field named "Command box"; while typing, the suggestions are announced as a list
+   ("Command box suggestions") with the highlighted one's name and place ("John 3:16, 1 of n");
+   after Enter the Bible goes there and the keyboard goes back where it was.
+2. Tab to the Bible's text. Pass: a document named for the Bible ("King James Version…") is
+   announced; reading by line or paragraph (VoiceOver: VO+→; NVDA and Narrator: ↓ in browse
+   or scan mode; Orca: ↓) reads the verses as paragraphs, verse numbers in place.
+3. Page Down, then Ctrl+Page Down (next chapter). Pass: the text read next is the new place;
+   the reference box ("Go to a reference in KJV") says the new reference when tabbed to.
+4. Ctrl+] (Cmd+]). Pass: the next Bible in the same Tab is announced (its tab's name changes);
+   "Previous of your Bibles" is reachable with Tab.
+5. Repeat 2 in High contrast dark (View → Theme). Pass: the same.
+
+### Navigating
+
+1. F6 and Shift+F6. Pass: the menu bar, the toolbar and each Panel are reached in turn and
+   announced.
+2. Ctrl+1 and Ctrl+2 (Cmd on macOS). Pass: the keyboard goes to that Panel's Tab, announced.
+3. Ctrl+Tab (Control+Tab on macOS), hold Ctrl, Tab again, let go. Pass: the switcher's Tabs
+   are announced as you move; letting go opens the chosen one.
+4. Tab to a separator between Panels. Pass: "Resize Panels", a splitter; → twice widens the
+   left Panel and the keyboard stays on the separator.
+5. Alt+T (Tools pane), ↓ to History, Enter. Pass: the pane's items are announced as menu
+   items as ↓ moves; History opens and is announced; Ctrl+W closes it.
+6. Shift+F10 in the Bible's text. Pass: a menu opens; its targets ("Verse: Gen 1:1") and
+   actions ("Passage Guide", "Add Note on verse") are announced as Tab moves; Esc closes it and
+   the keyboard returns to the text.
+7. Ctrl+, (Cmd+,). Pass: Settings opens with "Search settings" announced; typing `page tone`
+   and Tab reaches "Page tone: Sepia"; Space chooses it and its state is announced.
+
+### Searching
+
+1. Ctrl+Shift+F (Cmd+Shift+F). Pass: the Search Tab opens; Tab reaches "Search for", a text
+   field.
+2. Type `love`, Enter. Pass: the result count is announced or reachable ("n verses"); the
+   keyboard is on "Search results", a list; ↓ moves through the hits and each hit's reference
+   and text are announced; Enter opens it in the Bible, which reads from that verse.
+3. Tab to "Grid", Enter. Pass: the Grid view is announced; its cells are reachable and named.
+4. Ctrl+F (Cmd+F) in the Bible's text, type `light`, Enter. Pass: the Find bar's field and its
+   match count are announced; Enter moves to the next match.
+
+### Annotating
+
+1. Shift+F10 in the Bible's text, Tab to "Verse: Gen 1:1", Tab to "Add Note on verse", Enter.
+   Pass: the Note editor opens with the keyboard in it, a text field named "Note".
+2. Type `Light first`, Esc. Pass: the editor closes, the Note is saved (its marker shows by
+   the verse), the keyboard is back in the text.
+3. Select a verse with a screen reader's selection (or Shift+F10 on the verse), then Alt+1.
+   Pass: the Highlight is added; in the selection toolbar, "Highlight: <style>" buttons are
+   announced.
+4. Open Notes (Ctrl+L `notes`). Pass: the Note's card is announced with its reference and text;
+   "Edit the Note on Genesis 1:1" and "Note menu" are reachable with Tab; Esc after editing
+   saves.
+
+Pass for a task: every step's pass holds. Anything announced unnamed ("button", "group" with no
+name), not announced, or announced wrongly is a gap: file it as above.
