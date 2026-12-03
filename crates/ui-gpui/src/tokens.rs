@@ -4,8 +4,8 @@
 //! The values are the egui app's (`obs_ui_egui::tokens` and `obs_ui_egui::Palette`). They are
 //! copied, not shared, because those modules are written in egui's types and a GPUI-only build
 //! compiles no egui; the one place they could both read from would be below the UI layer,
-//! which is outside this crate. `tests/tokens.rs` checks every value here against the egui one,
-//! so the two cannot drift: change a value in both places, or the test fails.
+//! which is outside this crate. `tests/gpui/tokens.rs` checks every value here against the egui
+//! one, so the two cannot drift: change a value in both places, or the test fails.
 
 use gpui_kit::{BoxShadow, Hsla, Rgba, hsla, point, px};
 use obs_engine::Rgb;

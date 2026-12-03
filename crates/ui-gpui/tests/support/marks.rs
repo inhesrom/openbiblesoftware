@@ -1,8 +1,8 @@
 //! What a reading pane painted of its Highlights, Note markers and Visual filters (#382), as
 //! the pane records it (`obs_ui_gpui::reading::observed`), in window points: the GPUI side
-//! of the egui tests' painted rects. Shared by `tests/annotations.rs`,
-//! `tests/annotations_across.rs`, `tests/highlight_styles.rs`, `tests/visual_filters.rs` and
-//! `tests/interlinear.rs`.
+//! of the egui tests' painted rects. Shared by `tests/gpui/annotations.rs`,
+//! `tests/gpui/annotations_across.rs`, `tests/gpui/highlight_styles.rs`,
+//! `tests/gpui/visual_filters.rs` and `tests/gpui/interlinear.rs`.
 
 #![allow(dead_code)] // Each test binary uses part of it.
 

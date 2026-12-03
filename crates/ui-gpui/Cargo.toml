@@ -60,10 +60,10 @@ obs-scripture.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Reads ATTRIBUTION.toml and starter/sources.toml in the Credits tests (#67), as egui's do.
 toml = "1"
-# Opens the Diagnostics zip Report a problem saves (tests/report_problem.rs, #249); the egui
+# Opens the Diagnostics zip Report a problem saves (tests/gpui/report_problem.rs, #249); the egui
 # tests' version and features, so Cargo.lock gains no package, only this crate's edge to it.
 zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
-# The token parity test reads the egui app's tokens (tests/tokens.rs).
+# The token parity test reads the egui app's tokens (tests/gpui/tokens.rs).
 obs-ui-egui.workspace = true
 egui.workspace = true
 
@@ -73,10 +73,8 @@ egui.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui-pre-wgpu = "=0.3.12"
 
-# Interaction tests run on GPUI's TestPlatform with `#[gpui_kit::test]`.
-[[test]]
-name = "interaction"
-path = "tests/interaction.rs"
+# The TestPlatform tests are one binary, `gpui` (tests/gpui/main.rs, found by Cargo), not one
+# per file: on Linux each test binary links all of GPUI with debug info.
 
 # Rendering runs on the main thread (the headless renderer needs it), so it has its own
 # harness, as GPUI Kit's own rendering tests do.

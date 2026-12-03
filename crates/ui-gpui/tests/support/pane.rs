@@ -1,6 +1,6 @@
 //! Driving one reading pane (#381): open a Resource in the Shell, find where a word is drawn,
-//! and click, drag, right-click and type there. Shared by `tests/selection.rs`,
-//! `tests/find.rs` and `tests/context_menu.rs`.
+//! and click, drag, right-click and type there. Shared by `tests/gpui/selection.rs`,
+//! `tests/gpui/find.rs` and `tests/gpui/context_menu.rs`.
 
 #![allow(dead_code)] // Each test binary uses part of it.
 
