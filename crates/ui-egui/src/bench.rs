@@ -22,6 +22,8 @@ pub(crate) mod search_preview;
 pub(crate) mod text_size;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tools;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod windowed;
 
 /// The Shell-driven feature scenarios, in report order.
 pub const SHELL_SCENARIOS: [&str; 10] = [
@@ -728,8 +730,8 @@ pub(crate) fn synthetic_bible_resource() -> Option<obs_model::Resource> {
 
 /// [`synthetic_bible`]'s text as an original-language Bible (`bench-hebrew`) whose Tagged
 /// words carry Morphology too (every "to say" an imperative), for the `filters` scenario to
-/// align `@imperative` through Strong's numbers (#211).
-pub(crate) fn synthetic_hebrew_bible() -> Arc<ReadingDoc> {
+/// align `@imperative` through Strong's numbers (#211). Public for the GPUI bench's (#384).
+pub fn synthetic_hebrew_bible() -> Arc<ReadingDoc> {
     match synthetic_tagged_bible("bench-hebrew", "Bench Hebrew", "BH", "hbo", true) {
         Some(r) => Arc::new(ReadingDoc::from_resource(r)),
         None => unreachable!("synthetic hebrew bible is invalid"),

@@ -1771,7 +1771,12 @@ impl Element for PaneElement {
                     finding = bar.is_finding();
                 }
                 let drag_scrolled = pane.drag_scroll();
-                let frame = pane.view.frame(height, Some(SYNC_BUDGET));
+                let frame = pane.view.frame(height, Some(sync_budget()));
+                #[cfg(feature = "bench")]
+                {
+                    bench_budget::spend(frame.stats.sync_layout);
+                    bench_tally::laid_out(frame.stats.sync_layout);
+                }
                 if drag_scrolled {
                     pane.follow_drag();
                 }
@@ -2121,6 +2126,8 @@ impl Element for ParaElement {
             Some(&self.colors),
             window,
         );
+        #[cfg(feature = "bench")]
+        bench_tally::painted(painted.len());
         #[cfg(feature = "test-support")]
         observed::record(observed::Paragraph {
             role: Role::Paragraph,
@@ -2164,6 +2171,88 @@ impl Element for ParaElement {
             let id = builder.synthetic_node_id(link.start);
             builder.push_child(id, node);
         }
+    }
+}
+
+/// What a pane may lay out on the UI thread this frame: [`SYNC_BUDGET`], or what is left of
+/// the headless bench's shared budget ([`bench_budget`]).
+fn sync_budget() -> std::time::Duration {
+    #[cfg(feature = "bench")]
+    if let Some(left) = bench_budget::left() {
+        return left;
+    }
+    SYNC_BUDGET
+}
+
+/// The headless bench's frame budget (#384): one [`SYNC_BUDGET`] a frame shared by every pane,
+/// as the egui bench shares it between its panes, so the two benches measure alike. The app
+/// gives each pane its own. Only built with the `bench` feature, and only in effect while the
+/// bench has [`share`]d a budget.
+#[cfg(feature = "bench")]
+pub mod bench_budget {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    /// Before a frame: what every pane drawn in it may lay out together (`None`: each its own
+    /// [`super::SYNC_BUDGET`], as in the app).
+    pub fn share(budget: Option<Duration>) {
+        LEFT.set(budget);
+    }
+
+    pub(super) fn left() -> Option<Duration> {
+        LEFT.get()
+    }
+
+    pub(super) fn spend(spent: Duration) {
+        if let Some(left) = LEFT.get() {
+            LEFT.set(Some(left.saturating_sub(spent)));
+        }
+    }
+}
+
+/// The windowed bench's tally (#384): what every reading pane laid out on the UI thread and
+/// the glyphs they painted since the bench last [`take`]s it (it takes it at each frame's
+/// start, so one frame's, all panes together: the app's real UI-thread layout a frame, each
+/// pane with its own budget, and the frame's text load). Only built with the `bench` feature.
+#[cfg(feature = "bench")]
+pub mod bench_tally {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// One frame's, every reading pane's together.
+    #[derive(Debug, Clone, Copy, Default, PartialEq)]
+    pub struct Tally {
+        /// Laid out on the UI thread.
+        pub sync_layout: Duration,
+        /// Glyphs painted.
+        pub glyphs: usize,
+    }
+
+    thread_local! {
+        static TALLY: Cell<Tally> = const {
+            Cell::new(Tally { sync_layout: Duration::ZERO, glyphs: 0 })
+        };
+    }
+
+    pub(super) fn laid_out(spent: Duration) {
+        let mut t = TALLY.get();
+        t.sync_layout += spent;
+        TALLY.set(t);
+    }
+
+    pub(super) fn painted(glyphs: usize) {
+        let mut t = TALLY.get();
+        t.glyphs += glyphs;
+        TALLY.set(t);
+    }
+
+    /// Every pane's since the last take; the tally starts again.
+    pub fn take() -> Tally {
+        TALLY.take()
     }
 }
 

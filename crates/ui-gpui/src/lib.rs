@@ -81,6 +81,8 @@ pub mod topic_guide;
 pub mod tour;
 pub mod user_guide;
 pub mod visual_filters;
+#[cfg(feature = "bench")]
+pub mod windowed_bench;
 pub mod word_info;
 pub mod word_info_tab;
 pub mod word_study;
@@ -155,6 +157,9 @@ pub struct Shell {
     pub(crate) quit_requested: bool,
     /// Set when a frame has finished painting (a smoke run waits for it).
     painted: Rc<Cell<Option<Instant>>>,
+    /// The windowed bench (#384): when the last frame finished painting.
+    #[cfg(feature = "bench")]
+    last_painted: Rc<Cell<Option<Instant>>>,
     /// Tests: colours drawn instead of the theme's (the gallery's seeded change, #379).
     #[cfg(feature = "test-support")]
     chrome_override: Option<tokens::Chrome>,
@@ -281,6 +286,8 @@ impl Shell {
             look_asked: None,
             quit_requested: false,
             painted: Rc::new(Cell::new(None)),
+            #[cfg(feature = "bench")]
+            last_painted: Rc::new(Cell::new(None)),
             #[cfg(feature = "test-support")]
             chrome_override: None,
             dock: None,
@@ -605,6 +612,8 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let painted = self.painted.clone();
+        #[cfg(feature = "bench")]
+        let last_painted = self.last_painted.clone();
         // With nothing else focused, the window itself has the keyboard, so its shortcuts
         // still run (as in egui, where keys reach the app wherever focus is).
         let root_focus = self
@@ -780,6 +789,8 @@ impl Render for Shell {
                         if painted.get().is_none() {
                             painted.set(Some(Instant::now()));
                         }
+                        #[cfg(feature = "bench")]
+                        last_painted.set(Some(Instant::now()));
                     },
                 )
                 .absolute()
