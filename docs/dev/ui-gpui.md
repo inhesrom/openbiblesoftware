@@ -780,7 +780,10 @@ menu do, on the same reading core:
   bar, and another frame asked for, until a worker has laid it out) and painted with
   `paint_glyph` (`reading::SnippetElement`), as ADR 0004 asks of hover popups. Each part's
   text shows in whole lines up to the popover's height (`size::POPOVER`, the egui
-  `whole_lines_height`, #308), and a part cut short adds "Preview shortened". It is kept
+  `whole_lines_height`, #308), and a part cut short adds "Preview shortened". A part that
+  could not be read says so as egui's `preview_body` does (#223): with no Bible, "Add a Bible
+  to your library to see previews."; else "The preview could not be read." in the warn
+  colour, the error on hover (and as its AccessKit description). It is kept
   inside the window (`anchored().snap_to_window()`), and shows and goes in the frame drawn for
   the pointer's move.
 - **The pointer and scrolling:** the pane hit-tests the pointer again in each frame's prepaint,
@@ -808,7 +811,9 @@ menu do, on the same reading core:
     `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
-    shortened" (the egui app adds "click the reference to read").
+    shortened" (the egui app adds "click the reference to read"). A Guide's or the
+    Cross-references Tool's link, whose click does go there, says egui's whole line,
+    "Preview shortened — click the reference to read" (#468).
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 
@@ -1730,7 +1735,11 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
   to your library to see previews."; a failed read, "The preview could not be read.", the
   error on hover. The pointer on a target shows its popover: "<set> · N votes" (egui's
-  tooltip), then the target and the ★ Bible's text of it. Since #468 that popover's Passage is
+  tooltip), then the target and the ★ Bible's text of it; with no Bible, "Add a Bible to your
+  library to see previews."; a failed read, "The preview could not be read." in the warn
+  colour, the error on hover (egui's `preview_body`, never the raw error); cut short, "Preview
+  shortened — click the reference to read" (egui's line: a click on a target goes there).
+  Since #468 that popover's Passage is
   read on a worker too (`PassagePreviews`, as egui's `reference_popup` reads through its
   `previews` queue), a faint bar where the text goes until it is in, so no frame reads a
   Resource: this changes every Guide link's popover (the Passage Guide's Cross-references and
@@ -1799,6 +1808,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the
     scenes.
   - **New:** `a_targets_popover_reads_its_passage_on_a_worker`,
+    `a_targets_popover_says_plainly_that_its_preview_could_not_be_read`,
+    `a_targets_popover_with_no_bible_says_to_add_one`,
+    `a_shortened_targets_popover_says_click_the_reference_to_read` (the #468 review's B1),
     `another_passages_cross_references_start_at_their_top`,
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job

@@ -669,3 +669,151 @@ fn an_unreadable_cross_reference_preview_says_so_plainly(cx: &mut TestAppContext
     );
     close(cx, o);
 }
+
+// ---------------------------------------------------------------------------------------
+// A target's popover as egui's `reference_popup` draws it (#468 review B1).
+
+/// Rest the pointer on target `label` in Tab `tab` until its popover (its "<set> · N votes"
+/// line first) is in and its read is done.
+fn hover_target(cx: &mut TestAppContext, o: &Open, tab: TabId, label: &str) {
+    let at = find_in(cx, o, tab, label)
+        .unwrap_or_else(|| panic!("no {label:?}: {:?}", texts(cx, o)))
+        .center();
+    cx.update_window(o.handle, |_, window, cx| window.pointer_move(at, cx))
+        .unwrap();
+    until(cx, o, "the popover", |cx, o| {
+        texts(cx, o)
+            .iter()
+            .any(|t| t.starts_with("OpenBible.info · ") && t.ends_with(" votes"))
+    });
+    settle(cx, o);
+}
+
+/// The Labels the last frame showed, with their descriptions (what their tooltip says).
+fn described(cx: &mut TestAppContext, o: &Open) -> Vec<(String, Option<String>)> {
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window
+            .elements()
+            .into_iter()
+            .filter(|e| e.visible())
+            .filter_map(|e| Some((e.label()?.to_string(), e.description().map(str::to_string))))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// A target's popover whose ★ Bible cannot be read (its file gone) says so in plain words,
+/// in the warn colour, the read error only on hover (the egui `preview_body`'s, #223), never
+/// the raw error.
+#[gpui_kit::test]
+fn a_targets_popover_says_plainly_that_its_preview_could_not_be_read(cx: &mut TestAppContext) {
+    use obs_ui_gpui::passage_guide::PREVIEW_FAILED;
+    let (o, _bible, tool) = setup(cx, "xrefs-popover-unreadable", true, JobMode::Inline);
+    still(cx, &o);
+    let path = o.shell.read_with(cx, |s, _| {
+        s.session().library.get("kjv-sample").unwrap().path.clone()
+    });
+    std::fs::rename(&path, path.with_extension("obr-away")).unwrap();
+    let range = Passage::new(
+        Verse::new(Book::John, 11, 25),
+        Verse::new(Book::John, 11, 26),
+    );
+    let error = o.shell.read_with(cx, |s, _| {
+        obs_engine::cross_references::preferred_preview(&s.session().library, range.unwrap())
+            .expect_err("the ★ Bible cannot be read")
+    });
+    hover_target(cx, &o, tool, "John 11:25-26");
+    let failed: Vec<_> = described(cx, &o)
+        .into_iter()
+        .filter(|(l, d)| l == PREVIEW_FAILED && d.is_some())
+        .collect();
+    assert_eq!(
+        failed,
+        [(PREVIEW_FAILED.to_string(), Some(error.clone()))],
+        "the popover's failed read, its error on hover"
+    );
+    assert!(
+        !texts(cx, &o).iter().any(|t| t.contains(&error)),
+        "the raw error is on screen: {error}"
+    );
+    close(cx, o);
+}
+
+/// With no Bible in the library, a target's popover says to add one, as its row does (the
+/// egui `preview_body`'s "Add a Bible to your library to see previews.").
+#[gpui_kit::test]
+fn a_targets_popover_with_no_bible_says_to_add_one(cx: &mut TestAppContext) {
+    use obs_ui_gpui::passage_guide::NO_BIBLE_PREVIEW;
+    let o = setup_with(
+        cx,
+        "xrefs-popover-no-bible",
+        &[references(false)],
+        JobMode::Inline,
+    );
+    let tool = open_tab(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16", "split": true }),
+    );
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    still(cx, &o);
+    let said = |cx: &mut TestAppContext| {
+        texts(cx, &o)
+            .iter()
+            .filter(|t| *t == NO_BIBLE_PREVIEW)
+            .count()
+    };
+    let rows = said(cx);
+    assert!(rows > 0, "{:?}", texts(cx, &o));
+    hover_target(cx, &o, tool, "John 11:25-26");
+    assert_eq!(said(cx), rows + 1, "{:?}", texts(cx, &o));
+    let error = "Add a Bible to your library to see previews";
+    assert!(
+        !texts(cx, &o).iter().any(|t| t == error),
+        "the read's own error is on screen"
+    );
+    close(cx, o);
+}
+
+/// A target's popover cut short says egui's whole line, "Preview shortened — click the
+/// reference to read": a click on a Tool's target goes there.
+#[gpui_kit::test]
+fn a_shortened_targets_popover_says_click_the_reference_to_read(cx: &mut TestAppContext) {
+    use obs_ui_gpui::references::{LINK_PREVIEW_SHORTENED, PREVIEW_SHORTENED};
+    let mut long = references(false);
+    long.cross_references.push(obs_model::CrossReference {
+        from: Passage::verse(john(16)),
+        to: Passage::new(john(1), john(25)).unwrap(),
+        votes: 1000,
+    });
+    long.cross_references.sort();
+    long.manifest.content_hash = long.content_hash();
+    let o = setup_with(
+        cx,
+        "xrefs-popover-shortened",
+        &[obs_store::sample_resource(), long],
+        JobMode::Inline,
+    );
+    let tool = open_tab(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16", "split": true }),
+    );
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 3:1-25").is_some()
+    });
+    still(cx, &o);
+    hover_target(cx, &o, tool, "John 3:1-25");
+    let labels: Vec<String> = described(cx, &o).into_iter().map(|(l, _)| l).collect();
+    assert!(
+        labels.iter().any(|l| l == LINK_PREVIEW_SHORTENED),
+        "{labels:?}"
+    );
+    assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
+    close(cx, o);
+}
