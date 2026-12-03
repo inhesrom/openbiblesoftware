@@ -2883,7 +2883,10 @@ audited against egui; those already right were left alone.
     it lives, and why:
     - shown by hovering or by a selection, with no control that opens them: the Footnote
       popover and reference preview (`footnotes.rs`), the selection toolbar and a Note
-      marker's preview (`annotations.rs`);
+      marker's preview (`annotations.rs`), a Cross-references target's popover, shared with
+      the Passage Guide (#468; `cross_references.rs`, which reads it on a worker, says a failed
+      read plainly and reads it again when the library changes; the Tool has no menu or
+      dialog of its own);
     - opened by a key on a selection or by holding a key: the popup Note editor
       (`annotations.rs`, `notes_keyboard.rs`), the Tab switcher (`keyboard_navigation.rs`);
     - in a Tool Tab or a Tab state the default Workspace does not show: the Tools' menus and
