@@ -2820,8 +2820,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre"
 version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29db89613527079737f53752eab27fb65c9a7dd94979256c65a0e590c9fd34d8"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -9347,6 +9345,7 @@ dependencies = [
  "obs-scripture",
  "obs-search",
  "obs-store",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "sha2 0.11.1",
