@@ -213,29 +213,52 @@ jobs:
       # Both UIs until the cutover (#384, ADR 0025), each held to xtask/bench.toml.
       - name: cargo xtask bench
         run: cargo xtask bench
+      # Each seeded run must fail on a threshold: `shell: bash` sets pipefail, so the `if` sees
+      # xtask's exit through `tee`, and the log must say why it failed (a panic or the OOM
+      # killer is not a caught slowdown).
       - name: Seeded slowdown must fail the gate (egui)
+        shell: bash
         run: |
-          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
+          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui egui 2>&1 | tee seeded.log; then
             echo "the egui bench gate did not catch a 3 ms per-layout slowdown" >&2
             exit 1
           fi
+          grep -qF "performance threshold(s) exceeded" seeded.log || {
+            echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
+            exit 1
+          }
       - name: Seeded slowdown must fail the gate (GPUI)
+        shell: bash
         run: |
-          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui; then
+          if OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui 2>&1 | tee seeded.log; then
             echo "the GPUI bench gate did not catch a 3 ms per-layout slowdown" >&2
             exit 1
           fi
+          grep -qF "performance threshold(s) exceeded" seeded.log || {
+            echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
+            exit 1
+          }
       # The feature and action slowdowns are in the egui Shell's feature Tabs; the GPUI bench
       # does not drive the Shell's feature scenarios yet ([gpui] not_yet in xtask/bench.toml).
       - name: Seeded feature work within a frame must fail the gate
+        shell: bash
         run: |
-          if OBS_BENCH_FEATURE_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
+          if OBS_BENCH_FEATURE_SLOWDOWN_MS=3 cargo xtask bench --ui egui 2>&1 | tee seeded.log; then
             echo "the bench gate did not catch 3 ms of synchronous feature work a frame" >&2
             exit 1
           fi
+          grep -qF "performance threshold(s) exceeded" seeded.log || {
+            echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
+            exit 1
+          }
       - name: Seeded work only when the catalog query changes must fail the gate
+        shell: bash
         run: |
-          if OBS_BENCH_ACTION_SLOWDOWN_MS=3 cargo xtask bench --ui egui; then
+          if OBS_BENCH_ACTION_SLOWDOWN_MS=3 cargo xtask bench --ui egui 2>&1 | tee seeded.log; then
             echo "the bench gate did not catch 3 ms of synchronous work in the frame a query changes" >&2
             exit 1
           fi
+          grep -qF "performance threshold(s) exceeded" seeded.log || {
+            echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
+            exit 1
+          }

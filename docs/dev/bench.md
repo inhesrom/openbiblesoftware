@@ -119,7 +119,9 @@ dev-dependencies of `obs-ui-gpui`.
 
 ## The seeded slowdowns
 
-CI runs the gate four more times, each with a seeded slowdown that must fail it:
+CI runs the gate four more times, each with a seeded slowdown that must fail it, on a
+threshold: the step passes only when the run exits non-zero and its output says
+`performance threshold(s) exceeded` (a panic, a build error or the OOM killer fails it):
 
 - `OBS_BENCH_SLOWDOWN_MS=3` adds 3 ms to every reading layout (`obs_reading::set_layout_slowdown`,
   the layout both UIs share), once with `--ui egui` and once with `--ui gpui`.
