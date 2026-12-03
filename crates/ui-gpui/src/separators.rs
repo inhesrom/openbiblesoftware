@@ -1,8 +1,9 @@
 //! The separators between Panels from the keyboard (#398; the egui `shell/tile_handles.rs`,
-//! #182): each divider of a split is a Tab stop named [`SEPARATOR`], a splitter, and ← and →
-//! (↑ and ↓ between Panels above one another) move it [`STEP`] points, as a drag would. The
-//! dock draws and drags the dividers itself; these sit over them, in the main window and in
-//! each floating window, drawn where the dock laid each Panel and split out in the last frame.
+//! #182): each divider of a split is a Tab stop named [`SEPARATOR`], a splitter lying as the
+//! divider does, and ← and → (↑ and ↓ between Panels above one another) move it [`STEP`]
+//! points, as a drag would. The dock draws and drags the dividers itself; these sit over them,
+//! in the main window and in each floating window, drawn where the dock laid each Panel and
+//! split out in the last frame.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ use gpui_kit::base::dock::{DockArea, DockPlacement, NodeId, PaneRef};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, CursorStyle, ElementId, Entity, FocusHandle, KeyDownEvent,
-    Pixels, Role, Window, div, px,
+    Orientation, Pixels, Role, Window, div, px,
 };
 use obs_engine::WindowId;
 
@@ -177,17 +178,20 @@ impl Separators {
                         THICKNESS,
                     ),
                 };
-                out.push(self.separator(
-                    split.clone(),
-                    i,
-                    Bounds::new(
-                        gpui_kit::point(px(left), px(top)),
-                        gpui_kit::size(px(width), px(height)),
-                    ),
-                    &focus,
-                    dock.downgrade(),
-                    look,
-                ));
+                out.push(
+                    self.separator(
+                        split.clone(),
+                        i,
+                        Bounds::new(
+                            gpui_kit::point(px(left), px(top)),
+                            gpui_kit::size(px(width), px(height)),
+                        ),
+                        &focus,
+                        dock.downgrade(),
+                        look,
+                    )
+                    .into_any_element(),
+                );
             }
         }
         out
@@ -202,7 +206,7 @@ impl Separators {
         focus: &FocusHandle,
         dock: gpui_kit::WeakEntity<DockArea>,
         look: &Look,
-    ) -> AnyElement {
+    ) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
         let ch = look.chrome;
         let ring = tokens::rgba(ch.lapis);
         let (drawn, asked) = (Rc::clone(&self.drawn), Rc::clone(&self.asked));
@@ -216,6 +220,12 @@ impl Separators {
             ))
             .role(Role::Splitter)
             .aria_label(SEPARATOR)
+            // Which way the separator lies (the egui `tile_handles`): upright between Panels
+            // side by side.
+            .aria_orientation(match split.axis {
+                Axis::Horizontal => Orientation::Vertical,
+                Axis::Vertical => Orientation::Horizontal,
+            })
             .track_focus(focus)
             .absolute()
             .left(bounds.origin.x)
@@ -258,7 +268,6 @@ impl Separators {
             })
             .test_support()
             .track_focus(focus)
-            .into_any_element()
     }
 }
 
@@ -281,7 +290,9 @@ mod tests {
     use std::cell::Cell;
 
     use gpui_kit::base::dock::{PaneTree, RootKind};
-    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div, px};
+    use gpui_kit::{
+        Context, IntoElement, Render, TestAppContext, WeakEntity, Window, accesskit, div, px,
+    };
 
     use super::*;
 
@@ -348,5 +359,39 @@ mod tests {
             before + 2,
             "the new layout asked for no frame"
         );
+    }
+
+    /// A separator is a splitter that tells a screen reader which way it lies, as the egui
+    /// `tile_handles` says: upright between Panels side by side, level between Panels above
+    /// one another (#398 review B2). Read from the AccessKit node GPUI writes for it.
+    #[gpui_kit::test]
+    fn a_separator_tells_a_screen_reader_which_way_it_lies(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let separators = Separators::default();
+            let focus = cx.focus_handle();
+            for (axis, lies) in [
+                (Axis::Horizontal, Orientation::Vertical),
+                (Axis::Vertical, Orientation::Horizontal),
+            ] {
+                let split = Split {
+                    window: None,
+                    node: PaneTree::new(RootKind::Any).root().id(),
+                    axis,
+                    children: Vec::new(),
+                };
+                let el = separators.separator(
+                    split,
+                    0,
+                    Bounds::default(),
+                    &focus,
+                    WeakEntity::new_invalid(),
+                    &Look::default(),
+                );
+                let mut node = accesskit::Node::new(Role::Splitter);
+                el.write_a11y_info(&mut node);
+                assert_eq!(node.label(), Some(SEPARATOR));
+                assert_eq!(node.orientation(), Some(lies), "{axis:?}");
+            }
+        });
     }
 }
