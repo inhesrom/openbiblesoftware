@@ -265,8 +265,12 @@ impl Overlay {
 }
 
 /// The overlays of [`every_overlay`] that are dialogs and windows.
-const DIALOGS: [&str; 11] = [
+const DIALOGS: [&str; 15] = [
     "Save layout as",
+    "Rename layout",
+    "Visual filters",
+    "Move Note",
+    "Edit Collection",
     "About",
     "Remove a Resource",
     "Import a Resource",
@@ -455,6 +459,14 @@ fn every_overlay() -> Vec<Overlay> {
             back: Back::Before,
         },
         Overlay {
+            name: "Rename layout",
+            open: |cx, o| {
+                run(cx, o, "layout.rename", json!({ "name": "Study" }));
+            },
+            shown: |cx, o| shows(cx, o, "Layout name"),
+            back: Back::Before,
+        },
+        Overlay {
             name: "About",
             open: |cx, o| {
                 run(cx, o, "help.about", json!({}));
@@ -500,6 +512,35 @@ fn every_overlay() -> Vec<Overlay> {
                 run(cx, o, "view.highlight_styles", json!({}));
             },
             shown: |cx, o| cx.update(|cx| o.shell.read(cx).styles_window().is_some()),
+            back: Back::Before,
+        },
+        Overlay {
+            name: "Visual filters",
+            open: |cx, o| {
+                run(cx, o, "view.visual_filters", json!({}));
+            },
+            shown: |cx, o| cx.update(|cx| o.shell.read(cx).filters_window().is_some()),
+            back: Back::Before,
+        },
+        Overlay {
+            name: "Move Note",
+            open: |cx, o| {
+                let tab = kjv(cx, o);
+                cx.update(|cx| {
+                    o.shell.update(cx, |s, cx| {
+                        s.confirm_reanchor(
+                            "n".into(),
+                            "Genesis 1:1".into(),
+                            tab,
+                            json!({}),
+                            "Genesis 1:3 (KJV)".into(),
+                        );
+                        cx.notify();
+                    })
+                });
+                settle(cx, o);
+            },
+            shown: |cx, o| cx.update(|cx| o.shell.read(cx).reanchor().is_some()),
             back: Back::Before,
         },
         Overlay {
@@ -586,8 +627,35 @@ fn every_overlay() -> Vec<Overlay> {
             shown: |cx, o| cx.update(|cx| o.shell.read(cx).report_window().is_some()),
             back: Back::Before,
         },
+        // Last: its Collection stays chosen in the Library Tab, which then lists only it.
+        Overlay {
+            name: "Edit Collection",
+            open: |cx, o| {
+                let made = cx.update(|cx| {
+                    (o.shell.read(cx).session().library)
+                        .collection(COLLECTION)
+                        .is_some()
+                });
+                if !made {
+                    run(cx, o, "collection.save", json!({ "name": COLLECTION }));
+                }
+                click_role(cx, o, "Library", Role::Tab);
+                click(cx, o, COLLECTION);
+                click(cx, o, obs_ui_gpui::library::EDIT_COLLECTION);
+            },
+            shown: |cx, o| {
+                cx.update(|cx| {
+                    (o.shell.read(cx).library_ui().editor.as_ref())
+                        .is_some_and(|e| e.previous.as_deref() == Some(COLLECTION))
+                })
+            },
+            back: Back::To(obs_ui_gpui::library::EDIT_COLLECTION),
+        },
     ]
 }
+
+/// The Collection Edit Collection edits.
+const COLLECTION: &str = "Night reading";
 
 /// The KJV's row in the Library Tab.
 const KJV_ROW: &str = "KJV KJV (test)";

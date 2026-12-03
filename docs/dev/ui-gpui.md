@@ -2679,14 +2679,20 @@ audited against egui; those already right were left alone.
   not a #432 surface.
 - **Tests:**
   - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
-    opens 38 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
+    opens 42 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
     key, a command), checks each shows, closes it with Escape and checks the keyboard is back
-    on its control (or where it was); `every_menu_closes_on_a_press_outside` closes each menu
+    on its control (or where it was), every dialog of the list above among them (Save layout
+    as and Rename layout, Visual filters, Move Note, New and Edit Collection…);
+    `every_menu_closes_on_a_press_outside` closes each menu
     and pop-up with a click in the text; `a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes`;
     `the_plus_menu_opens_under_its_panels_plus_and_runs_there` (the + part of the egui
     `shell_tests::menu_items_are_dispatched_through_the_command_registry`: Cross-references
     from the left Panel's + opens there, a Ctrl/Cmd-clicked Resource in a new split, and the
     menu under that +, not at the window's corner).
+    `tests/gpui/floating_windows.rs`
+    `the_move_note_box_in_a_floating_window_gives_the_keyboard_back_to_its_bible`: a click in
+    a floating Bible's text, the Move Note box over it, Escape there, and the keyboard is back
+    on the node it was on in that Bible's pane.
     The list includes the Library's row menu (by right-click and by Shift+F10; Escape gives
     the keyboard back to the row) and its Collections submenu (Escape closes the submenu and
     gives the keyboard back to "Collections"). The overlays not in the list, each tested where

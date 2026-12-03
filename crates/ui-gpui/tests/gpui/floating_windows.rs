@@ -2993,6 +2993,82 @@ fn the_move_note_box_for_a_floating_bible_is_shown_in_its_window(cx: &mut TestAp
     close(cx, handle, shell, lab);
 }
 
+/// What has the keyboard in window `handle`: the innermost focused node's path and name.
+fn focused_node(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<(String, String)> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        (window.elements().into_iter())
+            .filter(|e| e.focused() == Some(true))
+            .max_by_key(|e| e.path().len())
+            .map(|e| {
+                (
+                    format!("{:?}", e.path()),
+                    e.label().unwrap_or_default().to_string(),
+                )
+            })
+    })
+    .unwrap()
+}
+
+/// Whether Tab `tab`'s pane has the keyboard in window `handle`.
+fn pane_has_keyboard(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    tab: TabId,
+) -> bool {
+    let focus = cx.update(|cx| {
+        shell
+            .read(cx)
+            .pane(tab)
+            .unwrap()
+            .read(cx)
+            .focus_handle()
+            .clone()
+    });
+    cx.update_window(handle, |_, window, cx| focus.contains_focused(window, cx))
+        .unwrap()
+}
+
+/// #432: the Move Note box over a floating Bible gives the keyboard back to that Bible's text,
+/// in its window, when Escape closes it there.
+#[gpui_kit::test]
+fn the_move_note_box_in_a_floating_window_gives_the_keyboard_back_to_its_bible(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-move-note-keyboard");
+    click_pane(cx, fh, &shell, heb);
+    assert!(
+        pane_has_keyboard(cx, fh, &shell, heb),
+        "the click gave HEB's text the keyboard"
+    );
+    let before = focused_node(cx, fh);
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.confirm_reanchor(
+                "n".into(),
+                "Genesis 30:1 (TB)".into(),
+                heb,
+                json!({}),
+                "Genesis 30:5 (HEB)".into(),
+            );
+            cx.notify();
+        })
+    });
+    frames(cx, fh, &shell, 2);
+    assert_eq!(
+        focused_node(cx, fh).map(|(_, name)| name),
+        Some("Move Note".to_string()),
+        "the box takes the keyboard"
+    );
+    press_in(cx, fh, &shell, "escape");
+    assert!(cx.update(|cx| shell.read(cx).reanchor().is_none()));
+    frames(cx, fh, &shell, 2);
+    assert!(pane_has_keyboard(cx, fh, &shell, heb), "back in HEB's pane");
+    assert_eq!(focused_node(cx, fh), before, "where it was");
+    close(cx, handle, shell, lab);
+}
+
 /// Text fields made with the window showing their Tab (#388, #395): a Note card's editor, half
 /// typed in the main window, is made again in the floating window its Tab moves to with the
 /// text kept (still editing), typed into there, and made again in the main window when docked
