@@ -903,12 +903,8 @@ impl Shell {
     /// Launcher pane Customize closed), else to the window, as in egui.
     fn close_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(back) = self.toolbar.customizing.take() {
-            let drawn = (self.root_focus.as_ref()).is_some_and(|root| root.contains(&back, window));
-            if Some(&back) == self.customize_handle.as_ref() || !drawn {
-                window.blur(cx);
-            } else {
-                back.focus(window, cx);
-            }
+            let back = (Some(&back) != self.customize_handle.as_ref()).then_some(back);
+            self.give_keyboard_back(back, window, cx);
         }
         cx.notify();
     }

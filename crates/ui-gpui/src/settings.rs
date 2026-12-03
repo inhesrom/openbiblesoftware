@@ -162,7 +162,13 @@ impl Shell {
 
     /// The appearance windows that are open (#396), over the Workspace without blocking it:
     /// each at the top of the window, the Fonts window in its middle (as egui's).
-    pub(crate) fn appearance_windows(&self, look: &Look) -> Vec<AnyElement> {
+    pub(crate) fn appearance_windows(&mut self, look: &Look) -> Vec<AnyElement> {
+        // Each one open is drawn: one closed gives the keyboard back (#432).
+        for (open, title) in self.appearance_windows_open() {
+            if open {
+                self.dialog_keyboard.drawn(title);
+            }
+        }
         let mut out = Vec::new();
         let ui = &self.settings_ui;
         if let Some(w) = &ui.fonts.window {
@@ -194,6 +200,11 @@ impl Shell {
 
     /// The title of the open appearance window in front (the last drawn), if any.
     pub(crate) fn front_appearance_window(&self) -> Option<&'static str> {
+        (self.appearance_windows_open().into_iter()).find_map(|(open, title)| open.then_some(title))
+    }
+
+    /// Whether each appearance window is open, front first.
+    fn appearance_windows_open(&self) -> [(bool, &'static str); 5] {
         let ui = &self.settings_ui;
         [
             (ui.theme_editor.is_some(), crate::theme_editor::TITLE),
@@ -203,11 +214,10 @@ impl Shell {
             // Copy verses is drawn before them (#154, #395).
             (self.copy_ui.window.is_some(), crate::copy_verses::TITLE),
         ]
-        .into_iter()
-        .find_map(|(open, title)| open.then_some(title))
     }
 
-    /// Close the appearance window named `title`; the keyboard goes back to the window.
+    /// Close the appearance window named `title`; the keyboard goes back where it was when
+    /// the window opened ([`crate::dialogs`]).
     pub(crate) fn close_appearance_window(
         &mut self,
         title: &str,
@@ -225,7 +235,11 @@ impl Shell {
             }
             _ => None,
         };
-        if closed.is_some_and(|f| f.contains_focused(window, cx)) {
+        // Copy verses never took the keyboard (as egui's): one left in it goes to the window.
+        // The others give it back where it was when they opened (`crate::dialogs`).
+        if title == crate::copy_verses::TITLE
+            && closed.is_some_and(|f| f.contains_focused(window, cx))
+        {
             window.blur(cx);
         }
         cx.notify();

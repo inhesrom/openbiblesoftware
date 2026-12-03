@@ -869,9 +869,8 @@ impl Shell {
             .window_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if !focus.contains_focused(window, cx) {
-            window.focus(&focus, cx);
-        }
+        self.dialog_keyboard
+            .take("text-window", None, &focus, window, cx);
         let body: SharedString = body.into();
         let dialog = components::dialog(title, look)
             .track_focus(&focus)

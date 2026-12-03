@@ -1802,13 +1802,18 @@ impl Shell {
             }
             None => (None, Vec::new()),
         };
+        let focus = match &self.library.editor {
+            Some(ed) => ed.focus.clone(),
+            None => cx.focus_handle(),
+        };
+        (self.dialog_keyboard).opened("collection-window", None, &focus, window, cx);
         name_field.update(cx, |s, cx| s.focus(window, cx));
         self.library.editor = Some(CollectionEditor {
             previous,
             name: name_field,
             rules,
             resources,
-            focus: cx.focus_handle(),
+            focus,
         });
         cx.notify();
     }
@@ -1909,6 +1914,7 @@ impl Shell {
         let rules_field =
             components::text_field("collection-rules", &ed.rules, "Rules", look, window, cx);
         let focus = ed.focus.clone();
+        self.dialog_keyboard.drawn("collection-window");
         let label = |t: &str| {
             div()
                 .w(px(look.pt(size::LABEL_COLUMN)))
@@ -2053,9 +2059,8 @@ impl Shell {
             .confirm_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if !focus.contains_focused(window, cx) {
-            window.focus(&focus, cx);
-        }
+        self.dialog_keyboard
+            .take("remove-prompt", None, &focus, window, cx);
         let dialog = components::dialog(title, look)
             .track_focus(&focus)
             .occlude()

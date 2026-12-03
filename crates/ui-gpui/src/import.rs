@@ -540,9 +540,8 @@ impl Shell {
             .chooser_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if !focus.contains_focused(window, cx) {
-            window.focus(&focus, cx);
-        }
+        self.dialog_keyboard
+            .take("import-chooser", None, &focus, window, cx);
         let choice = |id: &'static str, label: &'static str, pick: Pick, cx: &mut Context<Self>| {
             components::button(id, label, look)
                 .on_click(cx.listener(move |s, _, _, cx| s.pick_import_source(pick, cx)))

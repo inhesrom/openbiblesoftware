@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, NodeId, PanelView};
+use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, PanelView};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle,
@@ -387,8 +387,6 @@ pub struct FloatingDock {
     /// Its dock was built from the engine's arrangement.
     built: bool,
     ops: Vec<DockOp>,
-    /// The + menu is open, for this dock group.
-    pub(crate) plus_menu: Option<NodeId>,
     /// The user closed the window (its Panels are docked back; the window is gone).
     closed: bool,
     /// The title its window was last given.
@@ -832,7 +830,6 @@ impl Shell {
             placement: Some(open_at),
             built: false,
             ops: Vec::new(),
-            plus_menu: None,
             closed: false,
             title: String::new(),
         });
@@ -1459,7 +1456,13 @@ impl Shell {
         out.extend(self.annotation_overlays(Some(id), look, cx));
         // Its Tabs' popup Note editor and Move Note box (#395).
         out.extend(self.note_overlays(Some(id), look, window, cx));
-        out.extend(self.plus_menu_overlay(Some(id), look, cx));
+        // A dialog that closed here gives the keyboard back (#432).
+        for back in self.dialog_keyboard.closed(Some(id), window, cx) {
+            match back {
+                Some(b) => b.focus(window, cx),
+                None => window.blur(cx),
+            }
+        }
         out
     }
 }
