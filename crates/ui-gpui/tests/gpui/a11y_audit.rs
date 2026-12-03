@@ -462,7 +462,7 @@ fn open_tab(cx: &mut impl Ctx, a: &A, kind: &TabKind) {
 
 /// The Guides and Tools that open with no Key when none is given: the Passage, Exegetical and
 /// Topic Guides, the Factbook (its hint page), the Atlas and the Timeline (the whole map and
-/// the whole Timeline).
+/// the whole Timeline; in an empty Library, their empty states).
 const UNKEYED: [&str; 6] = [
     "guide.passage_guide",
     "guide.exegetical_guide",
@@ -1201,8 +1201,10 @@ fn keyboard_only_factbook(cx: &mut TestAppContext) {
     type_text(cx, &a, "Abraham");
     press(cx, &a, "enter");
     assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    // The Factbook's own Tab: the Summary's link moves it, it doesn't open another (#392).
+    let factbook = focused_tab(cx, &a);
     let entry = |cx: &mut TestAppContext, a: &A| {
-        let tab = focused_tab(cx, a);
+        let tab = factbook;
         cx.app(|cx| {
             (a.shell.read(cx).session().workspace.tab(tab)).and_then(|t| t.entry_history.current())
         })
@@ -1213,7 +1215,7 @@ fn keyboard_only_factbook(cx: &mut TestAppContext) {
     );
     tab_to(cx, &a, "Terah");
     press(cx, &a, "enter");
-    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    assert_eq!(focused_tab(cx, &a), factbook, "Terah opened in another Tab");
     assert_eq!(
         entry(cx, &a),
         Some(obs_model::Key::Headword("Terah@Gen.11.24-Luk".into())),
