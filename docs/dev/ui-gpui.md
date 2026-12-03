@@ -1794,7 +1794,10 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   `tests/gpui/guides.rs`, the right-click menu's in `tests/gpui/context_menu.rs`):
   - **Ported** from `reference_tests.rs`:
     `cross_references_follow_john_3_16_ranked_snapshot_and_show_all`,
-    `reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map`; from
+    `reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map`,
+    `range_and_split_map_reference_popups_keep_one_preview_per_written_target` (a reference in
+    the sample Bible's text, #381's hover popover; each revision its own library, where egui
+    swaps them into the open one); from
     `missing_resource_tests.rs`: `the_cross_references_tool_offers_the_starter_library_and_refreshes`;
     from `pane_states_tests.rs`: `an_unreadable_cross_reference_preview_says_so_plainly`.
   - **Partial:** from `pane_states_tests.rs`, the Tool's parts of
@@ -1810,15 +1813,17 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     placeholder and now read the Tool; it is also opened there with no Key (its hint page),
     which egui's audit does not do (`UNKEYED`). egui's audit has no keyboard-only test of the
     Tool.
-  - **Not ported:** from `reference_tests.rs`, the tests of a reference in a Resource's text,
-    whose `setup` opens the Tool only to watch its Link set:
-    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews`,
+  - **Not ported:** from `reference_tests.rs`, the tests of a click on a reference in a
+    Resource's text, whose `setup` opens the Tool only to watch its Link set:
     `reference_clicks_preserve_standard_target_with_non_reversible_maps`,
     `linked_lexicon_reference_click_moves_bible_without_moving_lexicon`,
-    `a_pending_reference_click_does_not_move_a_restored_layout`,
-    `descending_scripture_reference_click_keeps_first_written_target` and
-    `range_and_split_map_reference_popups_keep_one_preview_per_written_target` (a click on a
-    reference in the text does not go there yet, #381's Not yet; the popups are #381's); and
+    `a_pending_reference_click_does_not_move_a_restored_layout` and
+    `descending_scripture_reference_click_keeps_first_written_target` (a click on a reference
+    in the text does not go there yet, #381's Not yet);
+    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews`, whose click half waits on
+    the same, and whose hover half needs the pane's previews read on a worker, zero-width
+    references hovered and each reference's AccessKit Link described "Go to <label>" (#471);
+    and
     `replacing_a_library_resource_leaves_a_worker_open_earlier_revision_untouched` (the egui
     tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the
     scenes.

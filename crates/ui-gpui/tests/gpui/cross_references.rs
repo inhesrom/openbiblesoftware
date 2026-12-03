@@ -1068,3 +1068,106 @@ fn the_targets_are_flush_with_their_groups_heading(cx: &mut TestAppContext) {
     );
     close(cx, o);
 }
+
+// ---------------------------------------------------------------------------------------
+// A reference in a Resource's text (`reference_tests.rs`' popups, #381's hover popovers).
+
+/// Ports `reference_tests.rs::range_and_split_map_reference_popups_keep_one_preview_per_written_target`:
+/// a Scripture reference to John 3:16-17 in the sample Bible's text shows one preview per
+/// written target, whatever its Verse map does to it. An identity-mapped range stays one
+/// target ("John 3:16-17"); a Standard Verse split across two native Verses (John 3:17 mapped
+/// to Standard John 3:16 too) previews once ("John 3:16"). Neither becomes per-Verse targets
+/// that the popover's limit cuts short, and each preview holds both Verses' text. (egui swaps
+/// a revision into the open library and pane; here each revision is its own library.)
+#[gpui_kit::test]
+fn range_and_split_map_reference_popups_keep_one_preview_per_written_target(
+    cx: &mut TestAppContext,
+) {
+    use support::pane;
+    let range = Passage::new(john(16), john(17)).unwrap();
+    for (revision, standard_17, heading) in [
+        (2, Passage::verse(john(17)), "John 3:16-17"),
+        (3, Passage::verse(john(16)), "John 3:16"),
+    ] {
+        let mut resource = obs_store::sample_resource();
+        let map = resource.verse_map.take().unwrap();
+        let entries = map
+            .entries()
+            .iter()
+            .map(|e| obs_scripture::VerseMapEntry {
+                standard: (e.verse != john(17))
+                    .then_some(e.standard)
+                    .flatten()
+                    .or(Some(standard_17)),
+                ..*e
+            })
+            .collect();
+        resource.verse_map = Some(obs_scripture::VerseMap::new(
+            entries,
+            map.absent().to_vec(),
+            &obs_scripture::Standard,
+        ));
+        let unit = resource
+            .units
+            .iter_mut()
+            .find(|u| u.id == obs_model::UnitId::book(Book::John))
+            .unwrap();
+        unit.spans.push(obs_model::Span {
+            start: 0,
+            end: 3,
+            kind: obs_model::SpanKind::ScriptureRef {
+                targets: vec![range].into(),
+            },
+        });
+        resource.manifest.revision = revision;
+        resource.manifest.content_hash = resource.content_hash();
+        let (mut session, lab) = support::session(&format!("xrefs-range-popup-{revision}"));
+        only(&mut session, &lab, &[resource, references(false)]);
+        let o = pane::open_session(cx, session, lab, "kjv-sample", "Jn 3:16");
+        let john_unit = o.pane.read_with(cx, |p, _| {
+            (p.view().doc.units.iter())
+                .position(|u| u.id == obs_model::UnitId::book(Book::John))
+                .unwrap()
+        });
+        let at = pane::spot_of(cx, &o, john_unit, 0..3);
+        pane::pointer_move(cx, &o, at);
+        // Hold the hover until the preview is laid out and drawn.
+        let drawn = || {
+            obs_ui_gpui::reading::observed::snippets()
+                .into_iter()
+                .filter(|t| t.starts_with("For God"))
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..300 {
+            cx.run_until_parked();
+            pane::frames(cx, o.handle, 1);
+            if !drawn().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let preview = o
+            .shell
+            .read_with(cx, |s, _| s.reference_preview().cloned())
+            .expect("a preview");
+        let labels: Vec<&str> = preview.parts.iter().map(|p| p.label.as_str()).collect();
+        assert_eq!(labels, [heading], "{heading}");
+        assert!(!preview.shortened, "{heading}: shortened");
+        assert!(
+            !pane::labels(cx, &o)
+                .iter()
+                .any(|l| l.starts_with("Preview shortened")),
+            "{heading}: {:?}",
+            pane::labels(cx, &o)
+        );
+        let previews = drawn();
+        assert_eq!(previews.len(), 1, "{heading}: {previews:?}");
+        assert!(
+            previews[0].starts_with("For God so loved"),
+            "{}",
+            previews[0]
+        );
+        assert!(previews[0].contains("For God sent not"), "{}", previews[0]);
+        pane::close(cx, o);
+    }
+}
