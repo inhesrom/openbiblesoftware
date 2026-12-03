@@ -1457,11 +1457,13 @@ impl Shell {
         out.extend(self.annotation_overlays(Some(id), look, cx));
         // Its Tabs' popup Note editor and Move Note box (#395).
         out.extend(self.note_overlays(Some(id), look, window, cx));
-        // A dialog that closed here gives the keyboard back (#432).
+        // A dialog that closed here gives the keyboard back (#432), to where it was when that
+        // is still drawn in this window (else to the window), as the main window's
+        // `give_keyboard_back`.
         for back in (self.dialog_keyboard).closed(Some(id), Some(root), window, cx) {
             match back {
-                Some(b) => b.focus(window, cx),
-                None => window.blur(cx),
+                Some(b) if root.contains(&b, window) => b.focus(window, cx),
+                _ => window.blur(cx),
             }
         }
         out
