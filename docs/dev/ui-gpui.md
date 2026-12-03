@@ -2683,7 +2683,9 @@ audited against egui; those already right were left alone.
 - **Tests:**
   - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
     opens 42 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
-    key, a command), checks each shows, closes it with Escape and checks the keyboard is back
+    key, a command), checks each shows, closes it with one Escape (none needs two: a field
+    with the keyboard in a dialog passes Escape on, and the Command box's dropdown closes on
+    the first, as egui's `clicking_a_suggestion_runs_it_and_esc_leaves_the_box`) and checks the keyboard is back
     on its control (or where it was), every dialog of the list above among them (Save layout
     as and Rename layout, Visual filters, Move Note, New and Edit Collection…);
     `every_menu_closes_on_a_press_outside` closes each menu

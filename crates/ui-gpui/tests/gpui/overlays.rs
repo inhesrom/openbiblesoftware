@@ -688,11 +688,10 @@ fn every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back(cx: &mut Tes
             failures.push(format!("{}: did not open", ov.name));
             continue;
         }
+        // One Escape closes each, a field in it having the keyboard included (egui's
+        // `layout_prompt` closes on the Escape typed in its box; the Command box's dropdown
+        // goes with the first too).
         press(cx, &o, "escape");
-        if (ov.shown)(cx, &o) {
-            // A field in it had the keyboard: the first Esc left the field.
-            press(cx, &o, "escape");
-        }
         if (ov.shown)(cx, &o) {
             failures.push(format!("{}: Escape left it open", ov.name));
             press(cx, &o, "escape");
