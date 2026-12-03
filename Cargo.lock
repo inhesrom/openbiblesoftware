@@ -5286,8 +5286,11 @@ dependencies = [
  "obs-store",
  "obs-ui-egui",
  "obs-ui-gpui",
+ "raw-window-handle",
+ "serde",
  "serde_json",
  "toml 1.1.8+spec-1.1.0",
+ "x11rb",
  "zip 8.6.0",
 ]
 

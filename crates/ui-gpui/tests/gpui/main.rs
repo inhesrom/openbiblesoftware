@@ -20,6 +20,7 @@ mod about;
 mod annotations;
 mod annotations_across;
 mod atlas;
+mod automation;
 mod backups;
 mod chrome;
 mod components;

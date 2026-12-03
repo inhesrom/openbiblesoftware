@@ -23,7 +23,12 @@ obs-store.workspace = true
 # Find in Resource (#381): the Search normalizer's Finder, as the egui Find bar uses.
 obs-search.workspace = true
 gpui-kit.workspace = true
+# The `automation` feature's: gpui-base and GPUI's platform crate at the versions gpui-kit pins.
+gpui-base = { version = "=0.10.0", optional = true }
+gpui-pre-platform = { version = "=0.3.12", optional = true }
 log.workspace = true
+# `OBS_STEPS` (#400) reads its steps as the egui app does.
+serde.workspace = true
 serde_json.workspace = true
 # The default Interface font: egui's proportional face (Ubuntu Light), so both UIs draw the
 # chrome alike (#378). Already in the build through egui.
@@ -34,10 +39,29 @@ epaint_default_fonts = "0.37"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
 
+# The automation's screenshots (#400) on Linux: GPUI's Linux windows cannot render offscreen,
+# so the window is read back from the X server. Both are in the build through GPUI already.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+
 [features]
 # The test driver's hook (#379): `Shell::override_chrome`, the rendering test's seeded colour
 # change. Only the crate's own tests turn it on (the dev-dependency on itself below).
-test-support = []
+test-support = ["automation"]
+# `OBS_STEPS` and `OBS_SHOT` (#400, `src/automation.rs`): the element snapshots of gpui-base's
+# test support (what the tests find elements by) and GPUI's `render_to_image` (macOS,
+# Windows), or the X server (Linux). GPUI builds its AccessKit tree only while an assistive
+# technology is connected, so the snapshots are what a step can find a button in. `openbible`'s
+# `gpui` feature turns it on. No crate is added: the tests build the same ones.
+automation = [
+    "dep:gpui-base",
+    "gpui-base/test-support",
+    "dep:gpui-pre-platform",
+    "gpui-pre-platform/test-support",
+    "dep:x11rb",
+    "dep:raw-window-handle",
+]
 
 [dev-dependencies]
 # GPUI's own test support, named directly at the versions gpui-kit pins, not GPUI Kit's
