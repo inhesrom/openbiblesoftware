@@ -1535,7 +1535,10 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   points) when the Tab is 2.4 times that wide, else under it (the map 62 % of the room, at least
   240 points): each located place's name (picks it on the map, centred; again: unpicks it) and
   Factbook ›, where it was and how sure, and the Verses that name it; then "Not on the map
-  (location unknown)". A press is a drag once the pointer has gone past 6 points
+  (location unknown)". Another Passage's list starts at its top; back at one shown before, its
+  list is where it was left, as egui's (its list's scroll area is salted with the Passage,
+  `("atlas-places", tab, passage)`; `guide::PassageScroll`, as the Cross-references Tool's,
+  #468). A press is a drag once the pointer has gone past 6 points
   (`reading::CLICK_SLOP`, egui's `max_click_dist`: a shorter press is a click) or off the map
   (no click can come then, egui's `click_and_drag` decision), and pans by the movement from
   then on (egui's `drag_delta`: the map lags the pointer by the first points, as egui's), and
@@ -1584,7 +1587,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   Factbook ›, a Timeline entry or list link); a Factbook link that shows another person in the
   same Tab takes it to the Factbook's own tab, as the Topic Guide's chooser does.
 - **Per-Tab state:** a Workspace rebuilt (a Layout or the Last session restored) starts every
-  Tab's page afresh, as egui's `rebuild` makes each `TabUi` again: the Atlas's map and search,
+  Tab's page afresh, as egui's `rebuild` makes each `TabUi` again: the Atlas's map, search and
+  list places,
   the Timeline's view, and the Guide pages (`Shell::tab_pages`: what is expanded, the
   Factbook's Map, and since #392 the Word Study's and #391's Guides' too, which before kept a
   reused Tab id's page). A Resource replaced keeps them, as egui's; the places and the Timeline
@@ -1679,6 +1683,7 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     `a_floated_timeline_draws_its_axis_and_opens_a_factbook_in_its_window` (#388; the Atlas one
     also checks one `job_polls()` a tick with both windows drawing, as #391's does);
     `a_restored_layouts_atlas_starts_afresh`;
+    `going_back_to_a_passage_scrolls_the_atlas_list_back` (#468's review, N2);
     `the_atlas_and_factbook_maps_are_tab_stops_named_for_their_places`;
     `a_summary_too_long_for_its_row_is_cut_short`;
     `a_drag_from_an_era_or_a_bar_pans_and_clicks_nothing`, `a_drag_from_a_chip_opens_no_menu` and

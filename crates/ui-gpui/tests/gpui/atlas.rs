@@ -762,6 +762,41 @@ fn a_restored_layouts_atlas_starts_afresh(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
+/// Back at a Passage, the Atlas's place list is scrolled where it was, as egui's list keeps
+/// its place by Passage (`id_salt(("atlas-places", tab, passage))`): Acts 13's list scrolled
+/// down to Pisidia, Acts 21's at its top, Acts 13's again where it was left.
+#[gpui_kit::test]
+fn going_back_to_a_passage_scrolls_the_atlas_list_back(cx: &mut TestAppContext) {
+    let o = harness(cx, "scroll-back", false);
+    let atlas = open_atlas(cx, &o);
+    until(cx, &o, "the place list", |cx, o| {
+        control_in(cx, o, atlas, "Factbook").is_some()
+    });
+    let top = control_in(cx, &o, atlas, "Factbook").unwrap();
+    let window_bottom = px(obs_ui_gpui::tokens::WINDOW_HEIGHT - 40.0);
+    for _ in 0..200 {
+        if control_in(cx, &o, atlas, "Pisidia").is_some_and(|b| b.bottom() < window_bottom) {
+            break;
+        }
+        wheel_down(cx, &o, top.center(), 40.0);
+    }
+    settle(cx, &o);
+    let scrolled = control_in(cx, &o, atlas, "Pisidia").expect("Pisidia in the list");
+    let go = |cx: &mut TestAppContext, text: &str, summary: &str| {
+        run(cx, &o, "tab.go", json!({ "tab": atlas.0, "text": text }));
+        until(cx, &o, summary, |cx, o| has_text(cx, o, summary));
+        settle(cx, &o);
+    };
+    go(cx, "Acts 21", "Acts 21 · 2 places");
+    go(cx, "Acts 13", "Acts 13 · 12 places");
+    assert_eq!(
+        control_in(cx, &o, atlas, "Pisidia"),
+        Some(scrolled),
+        "Acts 13's list did not come back where it was"
+    );
+    close(cx, o);
+}
+
 /// egui's map takes clicks and drags (`Sense::click_and_drag`): a press that moves less than
 /// `max_click_dist` is still a click, so a jittery click on Iconium's marker opens its
 /// Factbook and leaves the map where it was; past it the press is a drag, which keeps panning

@@ -22,7 +22,9 @@ use serde_json::json;
 
 use crate::Shell;
 use crate::components::{self, WithTip as _};
-use crate::guide::{PageScroll, hint, label, label_for, loading, small_button, wrapped};
+use crate::guide::{
+    PageScroll, PassageScroll, hint, label, label_for, loading, small_button, wrapped,
+};
 use crate::icons::Icon;
 use crate::map::{Fit, MIN_SPAN, MapScene, MapState, SharedMap, map_element, verse_list};
 use crate::theme::Look;
@@ -64,6 +66,8 @@ pub struct AtlasUi {
     found: Option<MapPlace>,
     /// The place list's scroll, which keeps the focused row in view.
     list: PageScroll,
+    /// The place list's place by Passage.
+    list_scroll: PassageScroll,
     /// The room under the controls, measured in the last frame: the map's and list's.
     area: Rc<Cell<(f32, f32)>>,
 }
@@ -256,10 +260,11 @@ impl Shell {
         };
         let ui = self.maps.entry(tab).or_default();
         if ui.fitted != Some(passage) {
+            // Another Passage's list starts at its top, or where it was left when it was shown
+            // before: egui's list is the Passage's own (`("atlas-places", tab, passage)`).
+            (ui.list_scroll).shows(ui.fitted, passage, &ui.list.handle);
             ui.fitted = Some(passage);
             ui.map.borrow_mut().refit = true;
-            // Another Passage's list starts at its top (egui's list is the Passage's own).
-            ui.list.handle.set_offset(gpui_kit::point(px(0.0), px(0.0)));
         }
         let (field, made) = crate::favorites::field_in(&mut ui.query, FIND_PLACE, window, cx);
         if made {
@@ -559,6 +564,9 @@ impl Shell {
         let scroll = ui.list.clone();
         let selected = ui.selected.clone();
         scroll.begin();
+        if let Some(ui) = self.maps.get_mut(&tab) {
+            ui.list_scroll.restore(&scroll.handle);
+        }
         let mut list = self
             .page_scroll(("atlas-places", tab.0), &scroll, cx)
             .flex_1()
