@@ -1729,8 +1729,11 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   follows); unlinked, the most recent Bible Tab goes there; Ctrl/Cmd-click opens the ★ Bible in
   a new Tab in the Tool's Link set, at the target once its Verse map is read
   (`Shell::reference_navigate`, shared with the Guides and the Footnotes). Another Passage
-  starts Show all again (egui's `reference_at`; `TabPage::show_key`) and its list at the top
-  (egui's scroll area is salted with the Passage).
+  starts Show all again (egui's `reference_at`; `TabPage::show_key`) and its list at the top;
+  back at a Passage shown before, its list is where it was left (egui's scroll area is salted
+  with the Passage and keeps its place for the session; `guide::PassageScroll`, given back
+  once the rows' previews are in and the list is tall enough again). A Workspace rebuilt
+  forgets the places with the rest of the Tab's state.
 - **Previews:** a row's one-line preview is read on a worker (#391's `PassagePreviews`, only
   the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
   to your library to see previews."; a failed read, "The preview could not be read.", the
@@ -1769,10 +1772,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   is (the Tool shares its drawing): egui's `.strong()` is lapis in its regular weight, the
   mismatch #452 follows up for the Guides; the popover's "<set> · N votes" is its first line,
   as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
-  faint bar where egui's leaves the line blank until the text comes; egui keeps each
-  Passage's scroll position for the session (its scroll area's memory, by Passage), so going
-  back to a Passage scrolls back where it was, where GPUI starts each Passage shown at its
-  top.
+  faint bar where egui's leaves the line blank until the text comes.
 - **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'
   pages.
 - **Tests** (`tests/gpui/cross_references.rs`; the missing-resource one in
@@ -1812,6 +1812,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `a_targets_popover_with_no_bible_says_to_add_one`,
     `a_shortened_targets_popover_says_click_the_reference_to_read` (the #468 review's B1),
     `another_passages_cross_references_start_at_their_top`,
+    `going_back_to_a_passage_scrolls_its_cross_references_back` (the #468 review's N2),
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
     poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,

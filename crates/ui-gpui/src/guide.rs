@@ -29,7 +29,7 @@ use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
+    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, point, px,
 };
 use obs_engine::{
     ArticleLink, CommentaryRow, Guide, GuideSection, MissingResource, SectionData, SectionStatus,
@@ -103,6 +103,8 @@ pub struct TabPage {
     /// The Cross-reference groups showing every target, by source Verse (the egui
     /// `expanded_references`).
     pub(crate) expanded_references: BTreeSet<Verse>,
+    /// The Cross-references Tool's list's place by Passage.
+    pub(crate) passage_scroll: PassageScroll,
     /// The Topic Guide's subtopics whose Passages show inline (the egui `topic_previews`).
     pub(crate) topic_previews: BTreeSet<crate::topic_guide::SubtopicId>,
     /// The control the pointer is on whose hover popup shows (a Commentary row, a Passage
@@ -126,6 +128,53 @@ pub struct TabPage {
     pub(crate) preview_tops: Rc<RefCell<HashMap<SharedString, f32>>>,
     /// The Factbook's Map (#150, #392): what it drew, the marker the pointer is on.
     pub(crate) map: crate::map::SharedMap,
+}
+
+/// A list's scroll place by the Passage it shows: egui salts the list's scroll area with the
+/// Passage (the Cross-references Tool's `("cross-references", tab, passage)`, the Atlas's
+/// `("atlas-places", tab, passage)`), so each Passage keeps its place for the session. Leaving
+/// a Passage keeps where its list was; back there, it is there again; another starts at its
+/// top. Kept with the Tab's state, so a Workspace rebuilt forgets it.
+#[derive(Default)]
+pub(crate) struct PassageScroll {
+    offsets: HashMap<Passage, Point<Pixels>>,
+    /// The place being given back, while the list is still shorter than it (its rows'
+    /// previews still being read and laid out), and whether it has been laid out since.
+    restoring: Option<(Point<Pixels>, bool)>,
+}
+
+impl PassageScroll {
+    /// The list of `handle` shows `shown` now, `left` before.
+    pub(crate) fn shows(&mut self, left: Option<Passage>, shown: Passage, handle: &ScrollHandle) {
+        if let Some(left) = left {
+            let at = (self.restoring.take()).map_or_else(|| handle.offset(), |(at, _)| at);
+            self.offsets.insert(left, at);
+        }
+        let at = self.offsets.get(&shown).copied();
+        self.restoring = at.filter(|at| at.y < px(0.0)).map(|at| (at, false));
+        handle.set_offset(at.unwrap_or(point(px(0.0), px(0.0))));
+    }
+
+    /// Each frame the list is drawn: give it back its place ([`Self::shows`]) once the last
+    /// frame's rows reach it; until then it stays at their end, unless scrolled from there.
+    /// The first frame only asks for it: the scroll's size is still the last Passage's.
+    pub(crate) fn restore(&mut self, handle: &ScrollHandle) {
+        let Some((at, laid)) = self.restoring else {
+            return;
+        };
+        let (offset, max) = (handle.offset().y, handle.max_offset().y);
+        if !laid {
+            handle.set_offset(at);
+            self.restoring = Some((at, true));
+        } else if max >= -at.y {
+            handle.set_offset(at);
+            self.restoring = None;
+        } else if offset > -max + px(0.5) {
+            self.restoring = None;
+        } else {
+            handle.set_offset(at);
+        }
+    }
 }
 
 impl TabPage {

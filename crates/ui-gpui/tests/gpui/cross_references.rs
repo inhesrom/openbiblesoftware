@@ -330,12 +330,10 @@ fn the_tools_targets_and_show_all_work_from_the_keyboard(cx: &mut TestAppContext
     close(cx, o);
 }
 
-/// Another Passage's Cross-references start at their top, as egui's scroll area, the
-/// Passage's own, does: scrolled past John 3:16's first targets in a short window, Genesis
-/// 1:1's show their first group's heading (`Gen 1:1`; the box above says `Genesis 1:1`).
-#[gpui_kit::test]
-fn another_passages_cross_references_start_at_their_top(cx: &mut TestAppContext) {
-    let (mut session, lab) = support::session_with("xrefs-top", JobMode::Inline);
+/// The Cross-references Tool beside the sample Bible at John 3:16, in a window 420 points
+/// tall, its rows in: a list that scrolls. Returns the window and the Tool.
+fn short_window(cx: &mut TestAppContext, name: &str) -> (Open, TabId) {
+    let (mut session, lab) = support::session_with(name, JobMode::Inline);
     only(
         &mut session,
         &lab,
@@ -365,29 +363,80 @@ fn another_passages_cross_references_start_at_their_top(cx: &mut TestAppContext)
         find_in(cx, o, tool, "John 11:25-26").is_some()
     });
     still(cx, &o);
-    let middle = find_in(cx, &o, tool, "John 11:25-26").unwrap().center();
+    (o, tool)
+}
+
+/// Scroll Tab `tab`'s list down past its first targets.
+fn scroll_down(cx: &mut TestAppContext, o: &Open, tab: TabId) {
+    let middle = find_in(cx, o, tab, "John 11:25-26").unwrap().center();
     for _ in 0..10 {
-        wheel_down(cx, &o, middle, 200.0);
+        wheel_down(cx, o, middle, 200.0);
     }
     assert!(
-        find_in(cx, &o, tool, "John 11:25-26").is_none(),
+        find_in(cx, o, tab, "John 11:25-26").is_none(),
         "the list did not scroll"
     );
+}
+
+/// Show `text` in Tab `tab` (typed into its box) and wait for `row`.
+fn go(cx: &mut TestAppContext, o: &Open, tab: TabId, text: &str, row: &str) {
+    run(cx, o, "tab.go", json!({ "tab": tab.0, "text": text }));
+    until(cx, o, row, |cx, o| find_in(cx, o, tab, row).is_some());
+    still(cx, o);
+}
+
+/// Another Passage's Cross-references start at their top, as egui's scroll area, the
+/// Passage's own, does: scrolled past John 3:16's first targets in a short window, Genesis
+/// 1:1's show their first group's heading (`Gen 1:1`; the box above says `Genesis 1:1`).
+#[gpui_kit::test]
+fn another_passages_cross_references_start_at_their_top(cx: &mut TestAppContext) {
+    let (o, tool) = short_window(cx, "xrefs-top");
+    scroll_down(cx, &o, tool);
     // Typed into the Tool's box (the sample Bible has no Genesis).
-    run(
-        cx,
-        &o,
-        "tab.go",
-        json!({ "tab": tool.0, "text": "Gen 1:1" }),
-    );
-    until(cx, &o, "Genesis 1:1's Cross-references", |cx, o| {
-        find_in(cx, o, tool, "Acts 14:15").is_some()
-    });
+    go(cx, &o, tool, "Gen 1:1", "Acts 14:15");
     assert!(
         find_in(cx, &o, tool, "Gen 1:1").is_some(),
         "Genesis 1:1's list did not start at its top: {:?}",
         texts(cx, &o)
     );
+    close(cx, o);
+}
+
+/// Back at a Passage, its Cross-references are scrolled where they were, as egui's scroll
+/// area keeps its place by Passage (`id_salt(("cross-references", tab, passage))`): John
+/// 3:16's list scrolled, Genesis 1:1's at its top, John 3:16's again where it was left.
+#[gpui_kit::test]
+fn going_back_to_a_passage_scrolls_its_cross_references_back(cx: &mut TestAppContext) {
+    let (o, tool) = short_window(cx, "xrefs-back");
+    scroll_down(cx, &o, tool);
+    let rows = |cx: &mut TestAppContext| -> Vec<(String, i32)> {
+        shown(cx, &o)
+            .into_iter()
+            .filter(|s| s.in_tab(tool) && s.text.starts_with("John 3:"))
+            .map(|s| (s.text, s.bounds.top().as_f32().round() as i32))
+            .collect()
+    };
+    let scrolled = rows(cx);
+    assert!(!scrolled.is_empty(), "{:?}", texts(cx, &o));
+    go(cx, &o, tool, "Gen 1:1", "Acts 14:15");
+    assert!(find_in(cx, &o, tool, "Gen 1:1").is_some(), "not at its top");
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": tool.0, "text": "Jn 3:16" }),
+    );
+    until(cx, &o, "John 3:16's Cross-references", |cx, o| {
+        verse_of(cx, o, tool) == Some(john(16))
+            && !o.shell.read_with(cx, |s, _| s.tool_queries().is_pending())
+            && !has_text(cx, o, LOADING)
+    });
+    still(cx, &o);
+    assert!(
+        find_in(cx, &o, tool, "John 11:25-26").is_none(),
+        "John 3:16's list started at its top again"
+    );
+    assert_eq!(rows(cx), scrolled);
     close(cx, o);
 }
 

@@ -52,11 +52,16 @@ impl Shell {
             return tool_hint(tab, EMPTY_HINT, SHOW_EXAMPLE, run, look, cx);
         };
         // Another Passage starts the groups' Show all again (the egui `reference_at`), and its
-        // list at its top (egui's scroll area is the Passage's own).
+        // list where it was left, else at its top: egui's scroll area is the Passage's own
+        // (`id_salt(("cross-references", tab, passage))`), its place kept for the session.
         let key = Key::Passage(passage);
         let page = self.tab_page(tab);
         if page.key_for.as_ref() != Some(&key) {
-            (page.scroll.handle).set_offset(gpui_kit::point(px(0.0), px(0.0)));
+            let left = match page.key_for {
+                Some(Key::Passage(left)) => Some(left),
+                _ => None,
+            };
+            (page.passage_scroll).shows(left, passage, &page.scroll.handle);
         }
         page.show_key(&key);
         let threaded = self.session.jobs().is_threaded();
@@ -80,6 +85,8 @@ impl Shell {
             let state = self.missing_resource(tab, empty.message, &empty.missing, look, cx);
             return tool_frame(look).child(state).into_any_element();
         }
+        let page = self.tab_page(tab);
+        page.passage_scroll.restore(&page.scroll.handle);
         let width = std::rc::Rc::clone(&self.tab_page(tab).width);
         let rows = self.reference_groups(tab, &groups, look, window, cx);
         let body = self
