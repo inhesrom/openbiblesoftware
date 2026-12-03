@@ -2628,7 +2628,8 @@ fn plus_menu(
                 .overflow_y_scroll();
             let resources = rows.iter().filter(|r| r.1 == "resource.open").count();
             for (i, (label, command, params)) in rows.into_iter().enumerate() {
-                if i == resources && resources > 0 {
+                // After the Resources, even when there are none, as egui's `ui.separator()`.
+                if i == resources {
                     menu = menu.child(
                         div()
                             .my(px(look.pt(space::XS)))

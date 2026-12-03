@@ -2626,8 +2626,8 @@ audited against egui; those already right were left alone.
   Escape nor a press outside closed it. It is a `Popover` under the + of the Panel it was
   opened from (in a floating window too), kept inside the window, with egui's rows: each
   Resource as "KJV — King James Version", then the Library, the Guides and the Tools of
-  egui's `top_bar_right_ui` (each named by its command), and "Ctrl/Cmd-click opens a new
-  split"; its Cancel row is gone, as egui's menu has none. A row opens in that
+  egui's `top_bar_right_ui` (each named by its command), a rule between the two (drawn with
+  no Resource too, as egui's), and "Ctrl/Cmd-click opens a new split"; its Cancel row is gone, as egui's menu has none. A row opens in that
   Panel; with Ctrl (Cmd on macOS) held, in a new split beside it. The + is named "Open a Tab
   in this Panel", as egui's.
 - **Dialogs give the keyboard back** (`dialogs.rs`): a dialog that takes the keyboard when it
