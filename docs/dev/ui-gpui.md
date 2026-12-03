@@ -281,6 +281,13 @@ feature adds 20 crates to the GPUI build's graph (GPUI's and `gpui-base`'s test 
 `proptest`, `postage`, `futures-concurrency`, `rand`, …, all already in `Cargo.lock` and under
 accepted licences) and about 1 MB.
 
+### Releases
+
+The **Release** workflow builds the GPUI app when it is run by hand with `ui: gpui`: a release
+candidate, never published (a tag push builds egui until the cutover); `macos_sign: true`
+signs and notarizes the macOS executable. [Releasing](releasing.md#a-gpui-release-candidate-400)
+has the workflow and the owner's release-candidate checklist.
+
 ## Dependency
 
 `gpui-kit = { version = "=0.10.0", default-features = false }` in the workspace: GPUI (the
