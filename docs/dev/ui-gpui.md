@@ -2564,19 +2564,28 @@ match egui:
   does, so Ctrl+W closes it, as in egui.
 - **Panel separators from the keyboard** (`separators.rs`, egui's `shell/tile_handles.rs`): a
   splitter named "Resize Panels" over each divider of the dock's splits, in the main window and
-  each floating window, a Tab stop after the Panels with the focus ring; ← and → (↑ and ↓)
-  move it 24 points, no Panel narrower than 120 points. The dock still draws and drags them.
+  each floating window, a Tab stop after the Panels with the focus ring, lying as the divider
+  does (upright between Panels side by side); ← and → (↑ and ↓) move it 24 points, no Panel
+  left narrower than 120 points (egui's `resize`). A key reads the split's sizes when it comes
+  (those the last key gave until a frame lays them out), so keys faster than frames each move
+  it; a Panel laid out anew asks for the frame that draws its separators there. What they keep
+  goes with the node or window. The dock still draws and drags them.
 - **The Command box's highlighted row** is the selection, framed in the Borders colour in High
-  contrast (egui's `components::selected_row`), not the lapis tint (Dark's muted detail read
-  4.497:1 on it).
+  contrast (egui's `components::selected_row`; the frame drawn inside the row, so rows lie the
+  same in every Theme), not the lapis tint (Dark's muted detail read 4.497:1 on it).
 - **The User guide's lines** keep their own page (the Page tone's ground) when the Page tone is
   not the Theme's (Paper in Dark), as a Guide's snippets do (#306): its lines are drawn in the
-  tone's colours on the chrome's surface, which made the page's ink 1.01:1 there. egui's User
-  guide draws the same way and its audit, which reads text shapes, not glyph quads, does not
-  see it.
+  tone's colours on the chrome's surface, which made the page's ink 1.01:1 there. They keep the
+  chrome's surface only when the tone's ink, links, accent and verse numbers all read on it.
+  egui's User guide draws the same way and its audit, which reads text shapes, not glyph
+  quads, does not see it (#462).
 - **The toolbar's hidden-Launcher anchor** (a 1-point button a pane opened from the toolbar's
   end hangs from) is presentational, not an unnamed button.
 - **Customize toolbar's focus** is observed for headless tests (`.test_support().track_focus`).
 - **Intended differences:** a header's Filter box is named for its Tab ("Filter Keyboard
   shortcuts"), where egui's is "Filter"; GPUI's Link set chip is a button with the set's mark,
   not a filled chip, so the chip-text check of egui's colour test has nothing to read.
+- **Where the audit differs from egui's** (`accessibility.md` has the detail): a text field's
+  focus ring may be 12 points bigger than its node, not 8 (the node is the editing area inside
+  the frame's padding); the contrast test reads laid text too but not SVG icons (egui's icons
+  are glyphs it reads).

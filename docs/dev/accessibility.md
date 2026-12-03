@@ -214,23 +214,27 @@ It runs in `cargo xtask ci` with the rest of the crate's tests.
 
 GPUI's test windows never turn accessibility on, so there is no AccessKit tree to read in a
 test. A node is what the element records for headless tests (gpui-base's `.test_support()`):
-its role, label, value, focus and bounds. A node is **interactive** when its role is one a
-screen reader announces as something to act on (button, link, check box, switch, radio
-button, text field, combo box, menu item, list item or option, tab, cell, slider, splitter);
-its **name** is its label (a Label's value). Every visible interactive node must have one. The
-match in `every_tab_kind` has no catch-all, as egui's, and the test asserts it read more than
-2,000 interactive nodes, so a pass that drew nothing fails.
+its role, label, value, focus and bounds. A node is **interactive**, as egui's audit's nodes
+AccessKit can click or focus, when its role is one a screen reader announces as something to
+act on (button, link, check box, switch, radio button, text field, combo box, menu item, list
+item or option, tab, cell, slider, splitter), or it has any role and takes the keyboard (a
+focus binding; GPUI then offers AccessKit's Focus). A node with no role is no AccessKit node; a
+window and a scroll bar need no name. Its **name** is its label (a Label's value). Every
+visible interactive node must have one. The match in `every_tab_kind` has no catch-all, as
+egui's, and the test asserts it read more than 2,000 interactive nodes, so a pass that drew
+nothing fails.
 
 ### 2. Everything works from the keyboard, with a visible focus ring
 
-As egui's: keyboard events only, open, use, close. `tab_to` presses Tab until the named
-control has the keyboard (the innermost node whose focus scope holds it, named or not, as
-egui's AccessKit focus) and then checks a border in the focus colour (lapis; a primary
-button's inner ring in its label's colour) is painted round it: the window's painted quads,
-the ring holding the node and no more than 8 points bigger, as egui's. A text field's ring may
-be 12 points bigger: its node is the editing area inside the 10-point padding of the frame the
-ring goes round, where egui's node is the whole frame. Ctrl is pressed as Cmd on macOS. Steps differ from egui's only where GPUI names a
-control differently (a header's Filter box is "Filter Keyboard shortcuts", not "Filter").
+As egui's: keyboard events only, open, use, close. `tab_to` presses Tab until the named control
+has the keyboard (the innermost node whose focus scope holds it, named or not, as egui's
+AccessKit focus) and then checks a border in the focus colour (lapis; a primary button's inner
+ring in its label's colour) is painted round it: the window's painted quads, the ring holding
+the node and no more than 8 points bigger, as egui's. A text field's ring may be 12 points
+bigger: its node is the editing area inside the 10-point padding of the frame the ring goes
+round, where egui's node is the whole frame. Ctrl is pressed as Cmd on macOS. Steps differ from
+egui's only where GPUI names a control differently (a header's Filter box is "Filter Keyboard
+shortcuts", not "Filter").
 
 ### 3. Contrast meets WCAG AA in every Look × Page tone
 
@@ -244,11 +248,15 @@ neighbouring glyphs on a row in one colour on one background are a run. The thre
 egui's: 4.5:1, or 3:1 for large text (24 pt, or 18.66 pt bold) and for symbols that are not
 words, in Light and Dark; 7:1, or 4.5:1 for large text, in High contrast light and dark; with
 each Page tone (Auto, Paper, Sepia, Dark): 16 combinations, every Tab state and overlay of
-section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. Unlike
-egui's, text laid out by the layout workers (Resource text, a Note's, the User guide's) is
-checked too, against what it is drawn on: about 400,000 runs a pass. The test fails when a
-surface in some Theme and Page tone shows no text it read, or the pass reads fewer than
-300,000 runs (egui's asks only more than 10,000 in all).
+section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. The recorder
+reads glyphs only: the icons, which GPUI draws as SVG sprites (egui as glyphs, which its audit
+reads as symbols at 3:1), are not checked against what they are drawn on. They are drawn in the
+chrome's text colours (ink, muted, lapis and the like), which `contrast_shorts` below holds to
+the text thresholds on every chrome background. Unlike egui's, text laid out by the layout
+workers (Resource text, a Note's, the User guide's) is checked too, against what it is drawn
+on: about 400,000 runs a pass. The test fails when a surface in some Theme and Page tone shows
+no text it read, or the pass reads fewer than 300,000 runs (egui's asks only more than 10,000
+in all).
 
 `chrome_text_colours_meet_wcag_aa_on_every_chrome_background` runs
 `theme_editor::contrast_shorts` (egui's `theme::contrast_shorts`) on the four built-in themes
@@ -267,10 +275,10 @@ detail.
 | A Launcher's pane opened from the toolbar's end hung from an unnamed 1-point button | Presentational |
 | Alt+H's Home left the keyboard in the Bible's pane, no longer drawn: Tab moved nowhere and no shortcut ran | A control that had the keyboard and is drawn no more gives it to the window (main and floating windows) |
 | Shift+F10, Passage Guide, Enter: the keyboard went back to the Bible, so Ctrl+W closed the Bible | An action chosen from the keyboard that shows a Tab gives that Tab the keyboard, as the Command box does |
-| Panel dividers were for the pointer only | "Resize Panels" splitters, Tab stops that the arrow keys move 24 points, as egui's |
+| Panel dividers were for the pointer only | "Resize Panels" splitters lying as the divider does, Tab stops that the arrow keys move 24 points, as egui's, however fast the keys come |
 | In a floating Search Tab whose Bible was being indexed, Enter gave the keyboard to a results list not drawn | The Tool holds it until the list is drawn |
-| Dark: the Command box's muted detail on its highlighted row (lapis tint) 4.497:1 | The highlighted row is the selection, framed in High contrast, as egui's |
-| The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page then, as a Guide's snippets do. egui's User guide has the same fault; its audit does not read glyph quads |
+| Dark: the Command box's muted detail on its highlighted row (lapis tint) 4.497:1 | The highlighted row is the selection, framed inside in High contrast, as egui's |
+| The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page unless the tone's ink, links, accent and verse numbers all read on the chrome, as a Guide's snippets do. egui's User guide has the same fault (#462); its audit does not read glyph quads |
 | Customize toolbar's focus was not observed for tests | Observed (tests only) |
 
 ## Gaps left (GPUI)
@@ -317,19 +325,23 @@ Run the four tasks below once for each screen reader, with the keys and reading 
 that system. Ctrl in the steps is Cmd on macOS.
 
 - **VoiceOver, macOS** (Cmd+F5 to turn it on; VO is Control+Option). Read the Bible's text with
-  VO+→ (next item) and VO+A (read from here); interact with the text group with
-  VO+Shift+↓ first if VoiceOver reads it as one group. Check the rotor (VO+U): the Bible's
-  headings and links are listed. Reading, step 2 passes when VO+→ moves paragraph by paragraph
-  through the verses; Navigating, step 3, uses Control+Tab. Known to check: the menu bar is
-  the window's title bar (#297): VO+M reaches the app's menu bar too.
+  VO+→ (next item) and VO+A (read from here); interact with the text group with VO+Shift+↓
+  first if VoiceOver reads it as one group. Check the rotor (VO+U): the Bible's headings and
+  links are listed. Reading, step 2 passes when VO+→ moves paragraph by paragraph through the
+  verses; Navigating, step 3, uses Control+Tab. Shift+F10 needs Fn on many Mac keyboards
+  (Fn+Shift+F10). VoiceOver's own key for an item's menu, VO+Shift+M, should open the same
+  right-click menu: try both in Navigating, step 6, and Annotating, step 1, and file VO+Shift+M
+  doing nothing as a gap. Alt+1 is Option+1. Known to check: the menu bar is the window's title
+  bar (#297): VO+M reaches the app's menu bar too.
 - **NVDA, Windows** (Ctrl+Alt+N). Reading, step 2: NVDA+Space switches browse mode on;
   ↓ reads line by line, NVDA+↓ reads all; in focus mode Tab moves between controls. The known
   upstream bug: if the window is silent at Start, Alt+Tab away and back, and record it.
   Navigating: check NVDA+T reads the window's title and NVDA+Tab reads the focused control's
   name and role.
-- **Narrator, Windows** (Ctrl+Win+Enter). Reading, step 2: scan mode (Caps Lock+Space), ↓ by
-  line. Navigating: use Narrator's "read current item" on each control reached. The same
-  upstream bug as NVDA's; record whether Alt+Tab was needed.
+- **Narrator, Windows** (Ctrl+Win+Enter; the Narrator key is Caps Lock or Insert). Reading,
+  step 2: scan mode (Narrator+Space), ↓ by line. Navigating: Narrator+Tab (Read item) on each
+  control reached reads its name and role. The same upstream bug as NVDA's; record whether
+  Alt+Tab was needed.
 - **Orca, Linux** (Super+Alt+S, or `orca` from a terminal), on X11 and on Wayland (upstream
   never tried Wayland: record which). Reading, step 2: Orca+A switches browse mode on in the
   document, ↓ reads by line, Orca's Say all reads on. Navigating: Orca's Where am I reads the
@@ -392,7 +404,8 @@ that system. Ctrl in the steps is Cmd on macOS.
    Pass: the Note editor opens with the keyboard in it, a text field named "Note".
 2. Type `Light first`, Esc. Pass: the editor closes, the Note is saved (its marker shows by
    the verse), the keyboard is back in the text.
-3. Select a verse with a screen reader's selection (or Shift+F10 on the verse), then Alt+1.
+3. Select a verse with a screen reader's selection (or Shift+F10 on the verse), then Alt+1
+   (Option+1 on macOS).
    Pass: the Highlight is added; in the selection toolbar, "Highlight: <style>" buttons are
    announced.
 4. Open Notes (Ctrl+L `notes`). Pass: the Note's card is announced with its reference and text;
