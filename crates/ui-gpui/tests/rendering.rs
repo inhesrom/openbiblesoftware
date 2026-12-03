@@ -1,4 +1,5 @@
-//! Headless rendering and goldens for GPUI surfaces (#379, ADR 0019 as amended by #374).
+//! Headless rendering and goldens for GPUI surfaces (#379, ADR 0019 as amended by #374), and
+//! the Screenshot gallery drawn by GPUI (#399, `rendering/gallery.rs`).
 //!
 //! Its own harness, because GPUI's headless renderer runs on the main thread (as GPUI Kit's
 //! own rendering tests do). `cargo test -p obs-ui-gpui --test rendering`:
@@ -15,26 +16,29 @@
 //! and passes, unless `OBS_GPUI_REQUIRE_RENDERER=1` (CI) makes that a failure.
 //!
 //! Frames go to `ui-gpui-frames/` in the target folder (`CARGO_TARGET_DIR`, else the
-//! workspace's `target/`) for review. Only 2× for now: gpui-pre 0.3.12's headless windows are
-//! fixed at 2× (docs/dev/ui-gpui.md).
+//! workspace's `target/`) for review. The rendering goldens are 2× (GPUI's headless windows);
+//! the gallery draws 1× too, through the patched gpui-pre's headless scale (docs/dev/ui-gpui.md).
 //!
-//! Test runners call the binary with libtest's arguments: it lists itself as one test,
-//! `rendering`, for `--list` (nextest), and honours a name filter, `--exact` and `--skip`.
+//! Test runners call the binary with libtest's arguments: it lists two tests, `rendering` and
+//! `gallery`, for `--list` (nextest), and honours a name filter, `--exact` and `--skip`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-/// The one test this harness runs, by the name test runners list and filter it by.
-const TEST_NAME: &str = "rendering";
+/// The tests this harness runs, by the names test runners list and filter them by:
+/// `rendering` (the surfaces' goldens, #379) and `gallery` (the Screenshot gallery drawn by
+/// GPUI, #399).
+const TEST_NAMES: [&str; 2] = ["rendering", "gallery"];
 
 /// What the command line asks of the harness, in the libtest arguments test runners pass:
 /// cargo test (`[FILTER...] [--exact] [--skip FILTER]`) and nextest (`--list --format terse`
 /// to list, `rendering --exact --nocapture` to run).
 #[derive(Debug, PartialEq, Eq)]
 enum Request {
-    /// `--list`: print the test, as `rendering: test` (none with `--ignored`; it is not ignored).
+    /// `--list`: print the tests, as `rendering: test` (none with `--ignored`; they are not
+    /// ignored).
     List { ignored_only: bool },
-    /// Run the test.
-    Run,
+    /// Run these tests, in this order.
+    Run(Vec<&'static str>),
     /// The filters, `--skip` or `--ignored` leave nothing to run.
     Nothing,
 }
@@ -70,18 +74,22 @@ fn request(args: &[String]) -> Request {
     if list {
         return Request::List { ignored_only };
     }
-    let matches = |f: &String| {
+    let matches = |name: &str, f: &String| {
         if exact {
-            f == TEST_NAME
+            f == name
         } else {
-            TEST_NAME.contains(f.as_str())
+            name.contains(f.as_str())
         }
     };
-    let selected = filters.is_empty() || filters.iter().any(matches);
-    if ignored_only || !selected || skips.iter().any(matches) {
+    let run: Vec<&'static str> = TEST_NAMES
+        .into_iter()
+        .filter(|name| filters.is_empty() || filters.iter().any(|f| matches(name, f)))
+        .filter(|name| !skips.iter().any(|f| matches(name, f)))
+        .collect();
+    if ignored_only || run.is_empty() {
         Request::Nothing
     } else {
-        Request::Run
+        Request::Run(run)
     }
 }
 
@@ -90,11 +98,20 @@ fn main() {
     match request(&args) {
         Request::List { ignored_only } => {
             if !ignored_only {
-                println!("{TEST_NAME}: test");
+                for name in TEST_NAMES {
+                    println!("{name}: test");
+                }
             }
         }
-        Request::Nothing => println!("{TEST_NAME}: filtered out"),
-        Request::Run => run(),
+        Request::Nothing => println!("rendering, gallery: filtered out"),
+        Request::Run(names) => {
+            for name in names {
+                match name {
+                    "gallery" => run_gallery(),
+                    _ => run(),
+                }
+            }
+        }
     }
 }
 
@@ -103,12 +120,22 @@ fn run() {
     println!("rendering: skipped; GPUI has no headless renderer on this platform (ADR 0019, #374)");
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_gallery() {
+    println!("gallery: skipped; GPUI has no headless renderer on this platform (ADR 0019, #374)");
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod support;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run() {
     rendering::run();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_gallery() {
+    rendering::gallery::run();
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -132,6 +159,144 @@ mod rendering {
 
     /// Goldens are compared on Linux only (ADR 0019 as amended by #374).
     const GOLDENS: bool = cfg!(target_os = "linux");
+
+    /// The GPUI Screenshot gallery (#399): every egui gallery surface drawn by these scenes in
+    /// each Look at 1× and 2×.
+    pub mod gallery;
+
+    /// A Look of the Screenshot gallery: its file-name slug, and the `view.theme` and
+    /// `view.page_tone` it is drawn in (the egui gallery's `LOOKS`: Sepia is the Light theme
+    /// over the Sepia Page tone).
+    #[derive(Clone, Copy, Debug)]
+    pub struct Look {
+        pub slug: &'static str,
+        pub theme: &'static str,
+        pub page_tone: &'static str,
+    }
+
+    /// What the gallery asks of the scene it is drawing: its Look, and the window's size in
+    /// points where the scene leaves it at the default.
+    #[derive(Clone, Copy, Debug)]
+    struct GalleryShot {
+        look: Look,
+        window: (f32, f32),
+    }
+
+    thread_local! {
+        /// Set while the gallery draws a scene; `None` for the rendering test's own goldens.
+        static GALLERY_SHOT: std::cell::Cell<Option<GalleryShot>> =
+            const { std::cell::Cell::new(None) };
+        /// The gallery's 1× capture of the scene last drawn ([`capture`]).
+        static ONE_X: std::cell::RefCell<Option<RgbaImage>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    fn gallery_shot() -> Option<GalleryShot> {
+        GALLERY_SHOT.with(std::cell::Cell::get)
+    }
+
+    /// A window of `window` points, or of the default size: the gallery's for the surface
+    /// being drawn, else the app's first-launch size.
+    fn window_size(window: Option<(f32, f32)>) -> (f32, f32) {
+        window.unwrap_or_else(|| match gallery_shot() {
+            Some(shot) => shot.window,
+            None => (
+                obs_ui_gpui::tokens::WINDOW_WIDTH,
+                obs_ui_gpui::tokens::WINDOW_HEIGHT,
+            ),
+        })
+    }
+
+    /// The window's bounds at the origin, [`window_size`].
+    fn window_bounds(window: Option<(f32, f32)>) -> Bounds<Pixels> {
+        let (w, h) = window_size(window);
+        Bounds {
+            origin: point(px(0.), px(0.)),
+            size: size(px(w), px(h)),
+        }
+    }
+
+    /// The commands that put a scene in `theme` (a `view.theme` id); while the gallery draws,
+    /// in the gallery's Look instead, its Page tone with it.
+    fn look_commands(theme: &str) -> Vec<(&'static str, serde_json::Value)> {
+        match gallery_shot() {
+            Some(GalleryShot { look, .. }) => vec![
+                ("view.page_tone", json!({ "value": look.page_tone })),
+                ("view.theme", json!({ "value": look.theme })),
+            ],
+            None => vec![("view.theme", json!({ "value": theme }))],
+        }
+    }
+
+    /// [`look_commands`] run on the Shell.
+    fn apply_look(s: &mut Shell, theme: &str) {
+        for (id, params) in look_commands(theme) {
+            assert!(s.run(id, &params).is_some(), "{id} {params}");
+        }
+    }
+
+    /// The fixtures' Session ([`support::session`]); for the gallery with the egui gallery's
+    /// launch too (its `launch` and `missing_resource_tests::setup`): Nave's topical index and
+    /// the Theographic events, and the mock SWORD repositories and Starter library release that
+    /// Get Resources and the Starter library read (nothing reaches the network).
+    fn scene_session(name: &str) -> (obs_engine::Session, support::Lab) {
+        let (mut session, lab) = support::session(name);
+        if gallery_shot().is_some() {
+            let repos =
+                std::sync::Arc::new(obs_engine::testing::MockRepos::new(&lab.root.join("repos")));
+            let release = lab.root.join("release");
+            obs_engine::testing::write_starter_bundle(&release, &support::starter_subset());
+            session.set_fetch(repos);
+            (session.get_bibles).set_cache_path(lab.root.join("sword-catalog.json"));
+            session.get_bibles.set_sword_dir(lab.root.join("sword"));
+            (session.starter).set_download_base(&obs_engine::sword_repo::file_url(&release));
+            let tipnr = obs_engine::testing::tipnr();
+            for r in [
+                obs_engine::testing::topical_index("nave"),
+                obs_engine::testing::theographic(Some(&tipnr)),
+            ] {
+                add_resource(&mut session, &lab, &r);
+            }
+        }
+        (session, lab)
+    }
+
+    /// [`support::add_resource`], unless the library has a Resource of that id already (the
+    /// gallery's launch adds some a scene adds too).
+    fn add_resource(
+        session: &mut obs_engine::Session,
+        lab: &support::Lab,
+        r: &obs_model::Resource,
+    ) {
+        if session.library.get(&r.manifest.resource_id).is_none() {
+            support::add_resource(session, lab, r);
+        }
+    }
+
+    /// A scene's last frame. While the gallery draws, the window's display scale is then set to
+    /// 1, its panes settle again and a 1× frame is kept for [`take_one_x`].
+    fn capture(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> RgbaImage {
+        let image = frame(cx, handle);
+        if gallery_shot().is_some() {
+            cx.simulate_window_scale_factor_change(handle, 1.0);
+            settle_panes(cx, handle, shell);
+            for _ in 0..3 {
+                let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            }
+            let one = frame(cx, handle);
+            ONE_X.with(|o| *o.borrow_mut() = Some(one));
+        }
+        image
+    }
+
+    /// The 1× frame [`capture`] kept for the gallery.
+    fn take_one_x() -> Option<RgbaImage> {
+        ONE_X.with(|o| o.borrow_mut().take())
+    }
 
     /// The text system, built once for the run and shared by every context (as GPUI's
     /// `bench_text_system`): a platform built per context only to take its text system leaks
@@ -178,16 +343,10 @@ mod rendering {
         cx: &mut HeadlessAppContext,
         look: &str,
     ) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
-        let (session, lab) = support::session(&format!("render-{look}"));
+        let (session, lab) = scene_session(&format!("render-{look}"));
         let (handle, shell) = cx
             .update(|cx| {
-                let bounds = Bounds {
-                    origin: point(px(0.), px(0.)),
-                    size: size(
-                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-                    ),
-                };
+                let bounds = window_bounds(None);
                 let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
                 options.focus = false;
                 options.show = false;
@@ -196,10 +355,7 @@ mod rendering {
             .unwrap_or_else(|e| panic!("the window did not open: {e}"));
         cx.update(|cx| {
             shell.update(cx, |s, cx| {
-                assert!(
-                    s.run("view.theme", &json!({ "value": look })).is_some(),
-                    "view.theme {look}"
-                );
+                apply_look(s, look);
                 cx.notify();
             })
         });
@@ -727,23 +883,17 @@ mod rendering {
     /// [`shoot_reading`], with `after` done once the layouts settle, before the capture.
     fn shoot_surface(panels: &[(&str, &str)], after: Option<After>) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session(&format!("render-reading-{}", panels.len()));
+        let (mut session, lab) = scene_session(&format!("render-reading-{}", panels.len()));
         let mut extra = vec![support::hebrew_genesis_1(), support::greek_john_1()];
         if after.is_some() {
             extra.push(support::commentary_citing_genesis_1_1());
         }
         for r in extra {
-            support::add_resource(&mut session, &lab, &r);
+            add_resource(&mut session, &lab, &r);
         }
         let (handle, shell) = cx
             .update(|cx| {
-                let bounds = Bounds {
-                    origin: point(px(0.), px(0.)),
-                    size: size(
-                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-                    ),
-                };
+                let bounds = window_bounds(None);
                 let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
                 options.focus = false;
                 options.show = false;
@@ -754,7 +904,7 @@ mod rendering {
             .update_window(handle, |_, window, cx| {
                 window.frame(cx);
                 shell.update(cx, |s, cx| {
-                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    apply_look(s, "light");
                     assert!(
                         s.run("view.reduce_motion", &json!({ "on": true }))
                             .is_some()
@@ -795,7 +945,7 @@ mod rendering {
         if let Some(after) = after {
             after(&mut cx, handle, &shell, &panes);
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         drop(panes);
         close(cx, shell, lab);
         image
@@ -816,22 +966,16 @@ mod rendering {
     /// click, if any; one capture.
     fn shoot_linked_with(menu: Option<HeaderMenu>) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-linked");
+        let (mut session, lab) = scene_session("render-linked");
         for r in [
             support::numbered_bible("test-bible", "Test Bible", "TB", false),
             support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
         ] {
-            support::add_resource(&mut session, &lab, &r);
+            add_resource(&mut session, &lab, &r);
         }
         let (handle, shell) = cx
             .update(|cx| {
-                let bounds = Bounds {
-                    origin: point(px(0.), px(0.)),
-                    size: size(
-                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-                    ),
-                };
+                let bounds = window_bounds(None);
                 let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
                 options.focus = false;
                 options.show = false;
@@ -842,7 +986,7 @@ mod rendering {
             .update_window(handle, |_, window, cx| {
                 window.frame(cx);
                 shell.update(cx, |s, cx| {
-                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    apply_look(s, "light");
                     assert!(
                         s.run("view.reduce_motion", &json!({ "on": true }))
                             .is_some()
@@ -940,7 +1084,7 @@ mod rendering {
             })
             .unwrap_or_else(|e| panic!("{e}"));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -960,22 +1104,16 @@ mod rendering {
     /// layouts settled; one capture of `shot`.
     fn shoot_floating(shot: FloatingShot) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-floating");
+        let (mut session, lab) = scene_session("render-floating");
         for r in [
             support::numbered_bible("test-bible", "Test Bible", "TB", false),
             support::numbered_bible("heb-num", "Hebrew-numbered Bible", "HNUM", true),
         ] {
-            support::add_resource(&mut session, &lab, &r);
+            add_resource(&mut session, &lab, &r);
         }
         let (handle, shell) = cx
             .update(|cx| {
-                let bounds = Bounds {
-                    origin: point(px(0.), px(0.)),
-                    size: size(
-                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-                    ),
-                };
+                let bounds = window_bounds(None);
                 let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
                 options.focus = false;
                 options.show = false;
@@ -986,7 +1124,7 @@ mod rendering {
             .update_window(handle, |_, window, cx| {
                 window.frame(cx);
                 shell.update(cx, |s, cx| {
-                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    apply_look(s, "light");
                     assert!(
                         s.run("view.reduce_motion", &json!({ "on": true }))
                             .is_some()
@@ -1075,7 +1213,7 @@ mod rendering {
             FloatingShot::Window => floating(&mut cx)[0],
             FloatingShot::Main => handle,
         };
-        let image = frame(&mut cx, target);
+        let image = capture(&mut cx, target, &shell);
         close(cx, shell, lab);
         image
     }
@@ -1098,6 +1236,8 @@ mod rendering {
         ("tour-link-sets-light-2x", tour_link_sets),
     ];
 
+    /// Run `commands` on the Shell. A `view.theme` is the gallery's Look while it draws
+    /// ([`apply_look`]).
     fn run_all(
         cx: &mut HeadlessAppContext,
         shell: &Entity<Shell>,
@@ -1106,7 +1246,10 @@ mod rendering {
         cx.update(|cx| {
             shell.update(cx, |s, cx| {
                 for (id, params) in commands {
-                    assert!(s.run(id, params).is_some(), "{id}");
+                    match (*id, params["value"].as_str()) {
+                        ("view.theme", Some(theme)) => apply_look(s, theme),
+                        _ => assert!(s.run(id, params).is_some(), "{id}"),
+                    }
                 }
                 cx.notify();
             })
@@ -1588,17 +1731,14 @@ mod rendering {
     /// capture.
     fn shoot_study(window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-study");
+        let (mut session, lab) = scene_session("render-study");
         // The ★ Bible is the KJV with Strong's numbers in Genesis 1 (the egui gallery's KJV; the
         // Starter subset's KJV has none).
-        support::add_resource(&mut session, &lab, &kjv_tagged());
+        add_resource(&mut session, &lab, &kjv_tagged());
         let mut order = vec!["kjv-tagged".to_string()];
         order.extend(session.library.preferred_order());
         session.library.set_preferred_order(order);
-        let (w, h) = window.unwrap_or((
-            obs_ui_gpui::tokens::WINDOW_WIDTH,
-            obs_ui_gpui::tokens::WINDOW_HEIGHT,
-        ));
+        let (w, h) = window_size(window);
         let (handle, shell) = cx
             .update(|cx| {
                 let bounds = Bounds {
@@ -1628,7 +1768,7 @@ mod rendering {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -1958,7 +2098,7 @@ mod rendering {
     /// and the Resource text laid out; one capture.
     fn shoot_guide(name: &str, window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-guide");
+        let (mut session, lab) = scene_session("render-guide");
         let tipnr = obs_engine::testing::tipnr();
         let mut extra = vec![
             obs_engine::testing::topical_index("nave"),
@@ -1971,12 +2111,9 @@ mod rendering {
             extra.push(tahot());
         }
         for r in &extra {
-            support::add_resource(&mut session, &lab, r);
+            add_resource(&mut session, &lab, r);
         }
-        let (w, h) = window.unwrap_or((
-            obs_ui_gpui::tokens::WINDOW_WIDTH,
-            obs_ui_gpui::tokens::WINDOW_HEIGHT,
-        ));
+        let (w, h) = window_size(window);
         let (handle, shell) = cx
             .update(|cx| {
                 let bounds = Bounds {
@@ -2006,7 +2143,7 @@ mod rendering {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -2598,18 +2735,15 @@ mod rendering {
     /// the jobs run (unless it holds them) and the Resource text laid out; one capture.
     fn shoot_people(name: &str, window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-people");
+        let (mut session, lab) = scene_session("render-people");
         let tipnr = obs_engine::testing::tipnr();
         for r in [
             obs_engine::testing::topical_index("nave"),
             obs_engine::testing::theographic(Some(&tipnr)),
         ] {
-            support::add_resource(&mut session, &lab, &r);
+            add_resource(&mut session, &lab, &r);
         }
-        let (w, h) = window.unwrap_or((
-            obs_ui_gpui::tokens::WINDOW_WIDTH,
-            obs_ui_gpui::tokens::WINDOW_HEIGHT,
-        ));
+        let (w, h) = window_size(window);
         let (handle, shell) = cx
             .update(|cx| {
                 let bounds = Bounds {
@@ -2646,7 +2780,7 @@ mod rendering {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -3081,7 +3215,7 @@ mod rendering {
         for _ in 0..3 {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -3817,18 +3951,12 @@ mod rendering {
         cache: &std::path::Path,
     ) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-search");
+        let (mut session, lab) = scene_session("render-search");
         session.set_search_cache_dir(cache.to_path_buf());
         session.refresh_search_indexes();
         let (handle, shell) = cx
             .update(|cx| {
-                let bounds = Bounds {
-                    origin: point(px(0.), px(0.)),
-                    size: size(
-                        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
-                        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
-                    ),
-                };
+                let bounds = window_bounds(None);
                 let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
                 options.focus = false;
                 options.show = false;
@@ -3845,7 +3973,7 @@ mod rendering {
             .update_window(handle, |_, window, cx| {
                 window.frame(cx);
                 shell.update(cx, |s, cx| {
-                    assert!(s.run("view.theme", &json!({ "value": "light" })).is_some());
+                    apply_look(s, "light");
                     assert!(
                         s.run("view.reduce_motion", &json!({ "on": true }))
                             .is_some()
@@ -3948,7 +4076,7 @@ mod rendering {
         let _ = cx.update_window(handle, |_, window, cx| {
             window.pointer_move(point(px(1.0), px(1.0)), cx);
         });
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -4164,7 +4292,7 @@ mod rendering {
 
     /// The Look `theme` (a `view.theme` id) made current, in a [`ToolSetup`].
     fn look(s: &mut Shell, theme: &str) {
-        assert!(s.run("view.theme", &json!({ "value": theme })).is_some());
+        apply_look(s, theme);
     }
 
     fn favorites_one_dark(s: &mut Shell) {
@@ -4691,7 +4819,7 @@ mod rendering {
         for _ in 0..3 {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -5034,7 +5162,7 @@ mod rendering {
         clicks: SearchClicks,
     ) -> RgbaImage {
         let mut cx = context();
-        let (mut session, lab) = support::session("render-compare");
+        let (mut session, lab) = scene_session("render-compare");
         match library {
             ComparisonLibrary::Fixtures => {}
             ComparisonLibrary::FrontPage => support::only(&mut session, &lab, &front_page_bibles()),
@@ -5042,14 +5170,11 @@ mod rendering {
                 let mut extra = support::matthew_bibles();
                 extra.push(obs_engine::testing::bsb_parallels());
                 for r in &extra {
-                    support::add_resource(&mut session, &lab, r);
+                    add_resource(&mut session, &lab, r);
                 }
             }
         }
-        let (w, h) = window.unwrap_or((
-            obs_ui_gpui::tokens::WINDOW_WIDTH,
-            obs_ui_gpui::tokens::WINDOW_HEIGHT,
-        ));
+        let (w, h) = window_size(window);
         let (handle, shell) = cx
             .update(|cx| {
                 let bounds = Bounds {
@@ -5126,7 +5251,7 @@ mod rendering {
         for _ in 0..3 {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
         }
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -5170,7 +5295,7 @@ mod rendering {
     fn shoot(look: &str) -> RgbaImage {
         let mut cx = context();
         let (handle, shell, lab) = open(&mut cx, look);
-        let image = frame(&mut cx, handle);
+        let image = capture(&mut cx, handle, &shell);
         close(cx, shell, lab);
         image
     }
@@ -5183,6 +5308,126 @@ mod rendering {
         let root = lab.root.clone();
         drop(lab);
         assert!(!root.exists(), "{} is left behind", root.display());
+    }
+
+    /// A scene: one surface drawn in a fresh context, captured.
+    type Scene = Box<dyn Fn() -> RgbaImage>;
+
+    /// The Search indexes' cache, built once per run and shared by its Search scenes.
+    fn search_cache() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "obs-ui-gpui-render-search-cache-{}",
+            std::process::id()
+        ))
+    }
+
+    /// Every scene with a golden of its own, by golden name, in the order the rendering test
+    /// checks them (the empty Workspace and the menu bar aside). The gallery (#399) draws them
+    /// too, by these names.
+    fn scenes() -> Vec<(&'static str, Scene)> {
+        let mut out: Vec<(&'static str, Scene)> = Vec::new();
+        // An open menu, the toolbar at the Bottom, Left (Collapsed and Expanded) and Right,
+        // Home, and the First-run tour's Coach marks (#387, #218).
+        for (name, setup) in CHROME
+            .into_iter()
+            // Footnotes, the jump flash, the Contents pane's states and a Resource Tab's
+            // (#383).
+            .chain(EXTRAS)
+        {
+            out.push((name, Box::new(move || shoot_chrome(setup))));
+        }
+        // Word Info and the Word Study Guide (#390).
+        for (name, window, setup) in STUDY {
+            out.push((name, Box::new(move || shoot_study(window, setup))));
+        }
+        // The Factbook, the Atlas and the Timeline (#392).
+        for (name, window, setup) in PEOPLE {
+            out.push((name, Box::new(move || shoot_people(name, window, setup))));
+        }
+        // The Cross-references Tool (#468).
+        for (name, window, setup) in CROSS_REFERENCES {
+            out.push((name, Box::new(move || shoot_people(name, window, setup))));
+        }
+        // The Passage, Exegetical and Topic Guides (#391).
+        for (name, window, setup) in GUIDES {
+            out.push((name, Box::new(move || shoot_guide(name, window, setup))));
+        }
+        // The Library (#389); the + menu and the Layout-name prompt (#432); the Page tone
+        // hint (#482); the Tab switcher (#481); Settings, Text size and the appearance
+        // windows (#396).
+        for (name, setup) in LIBRARY
+            .into_iter()
+            .chain(CHROME_GAPS)
+            .chain(LAUNCHER_PANES)
+            .chain(PAGE_TONE)
+            .chain(TAB_SWITCHER)
+            .chain(SETTINGS_SURFACES)
+            .chain(LOOK_SURFACES)
+        {
+            out.push((name, Box::new(move || shoot_chrome(setup))));
+        }
+        // The reading pane (#380): Latin, Hebrew (right to left, with points and
+        // cantillation) and Greek, each through our layout and GPUI's glyph painter.
+        for (name, panels) in READING {
+            out.push((name, Box::new(move || shoot_reading(panels))));
+        }
+        // Two Bibles in one Link set after a scroll (#386): HNUM followed TB through its
+        // Verse map; and the header menus, beside the egui gallery's link-set-menu and
+        // parallel-resources-chooser.
+        for (name, menu) in [
+            ("workspace-linked-scrolled-light-2x", None),
+            ("link-set-menu-light-2x", Some(HeaderMenu::LinkChip)),
+            (
+                "parallel-resources-menu-light-2x",
+                Some(HeaderMenu::Parallel),
+            ),
+        ] {
+            out.push((name, Box::new(move || shoot_linked_with(menu))));
+        }
+        // A Tab floated into a window of its own, following its Link set (#388), beside the
+        // egui previews' floating-window-kittest (the egui gallery has no floating window).
+        for (name, shot) in [
+            ("floating-window-light-2x", FloatingShot::Window),
+            ("floating-window-main-light-2x", FloatingShot::Main),
+        ] {
+            out.push((name, Box::new(move || shoot_floating(shot))));
+        }
+        // Selection and its menu, Find and the reference preview (#381); Highlights, the
+        // selection toolbar, Visual filters and interlinear lines (#382); the popup Note
+        // editor, the Move Note box and Copy verses (#395).
+        for (name, panels, after) in SURFACES
+            .into_iter()
+            .chain(ANNOTATION_SURFACES)
+            .chain(LOOK_READING_SURFACES)
+            .chain(NOTE_WINDOW_SURFACES)
+        {
+            out.push((name, Box::new(move || shoot_surface(panels, Some(after)))));
+        }
+        // The Search Tool (#394), beside the egui gallery's Search surfaces.
+        for (name, setup, clicks) in SEARCH_SURFACES {
+            out.push((
+                name,
+                Box::new(move || shoot_search(setup, clicks, &search_cache())),
+            ));
+        }
+        // Favorites, History, Reading plans, the User guide and Back up & restore (#397); the
+        // Notes Tool (#395).
+        for (name, setup, clicks) in TOOL_SURFACES
+            .into_iter()
+            .chain([BACKUP_SURFACE])
+            .chain(LOOK_TOOL_SURFACES)
+            .chain(NOTES_SURFACES)
+        {
+            out.push((name, Box::new(move || shoot_tool(setup, clicks))));
+        }
+        // Text Comparison (#393), beside the egui gallery's.
+        for (name, window, look, library, setup, clicks) in COMPARISON {
+            out.push((
+                name,
+                Box::new(move || shoot_comparison(window, look, library, setup, clicks)),
+            ));
+        }
+        out
     }
 
     pub fn run() {
@@ -5231,204 +5476,15 @@ mod rendering {
                 failures.push(failure);
             }
         }
-        // The chrome (#387): the menu bar (the top of the empty Light window), an open menu,
-        // the toolbar at the Bottom, Left (Collapsed and Expanded) and Right, Home, and the
-        // First-run tour's Coach marks (#218).
+        // The chrome (#387): the menu bar (the top of the empty Light window); then every
+        // other surface (`scenes`).
         let strips: Vec<RgbaImage> = (0..3).map(|_| menu_bar_strip(&shoot("light"))).collect();
         check_surface("menu-bar-light-2x", &strips, &mut failures);
-        for (name, setup) in CHROME {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+        for (name, scene) in scenes() {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| scene()).collect();
             check_surface(name, &shots, &mut failures);
         }
-        // Footnotes, the jump flash, the Contents pane's states and a Resource Tab's (#383).
-        for (name, setup) in EXTRAS {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // Word Info and the Word Study Guide (#390).
-        for (name, window, setup) in STUDY {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_study(window, setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Factbook, the Atlas and the Timeline (#392).
-        for (name, window, setup) in PEOPLE {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_people(name, window, setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Cross-references Tool (#468).
-        for (name, window, setup) in CROSS_REFERENCES {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_people(name, window, setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Passage, Exegetical and Topic Guides (#391).
-        for (name, window, setup) in GUIDES {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_guide(name, window, setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Library (#389).
-        for (name, setup) in LIBRARY {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The + menu and the Layout-name prompt (#432).
-        for (name, setup) in CHROME_GAPS {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Launchers' panes and Customize toolbar (#478).
-        for (name, setup) in LAUNCHER_PANES {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Page tone hint (#482).
-        for (name, setup) in PAGE_TONE {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The Tab switcher (#481).
-        for (name, setup) in TAB_SWITCHER {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // Settings, Text size and the appearance windows (#396).
-        for (name, setup) in SETTINGS_SURFACES.into_iter().chain(LOOK_SURFACES) {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // The reading pane (#380): Latin, Hebrew (right to left, with points and
-        // cantillation) and Greek, each through our layout and GPUI's glyph painter.
-        for (name, panels) in READING {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_reading(panels)).collect();
-            let first = &shots[0];
-            save(first, &support::frame_dir().join(format!("{name}.png")));
-            if !support::not_blank(first) {
-                failures.push(format!("{name}: the frame is blank"));
-            }
-            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
-            if !identical {
-                failures.push(format!("{name}: the three captures differ"));
-            }
-            println!(
-                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
-                first.width(),
-                first.height()
-            );
-            if GOLDENS && let Some(failure) = check_golden(name, first) {
-                failures.push(failure);
-            }
-        }
-        // Two Bibles in one Link set after a scroll (#386): HNUM followed TB through its
-        // Verse map.
-        for (name, menu) in [
-            ("workspace-linked-scrolled-light-2x", None),
-            // The header menus (#386), beside the egui gallery's link-set-menu and
-            // parallel-resources-chooser.
-            ("link-set-menu-light-2x", Some(HeaderMenu::LinkChip)),
-            (
-                "parallel-resources-menu-light-2x",
-                Some(HeaderMenu::Parallel),
-            ),
-        ] {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_linked_with(menu)).collect();
-            let first = &shots[0];
-            save(first, &support::frame_dir().join(format!("{name}.png")));
-            if !support::not_blank(first) {
-                failures.push(format!("{name}: the frame is blank"));
-            }
-            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
-            if !identical {
-                failures.push(format!("{name}: the three captures differ"));
-            }
-            println!(
-                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
-                first.width(),
-                first.height()
-            );
-            if GOLDENS && let Some(failure) = check_golden(name, first) {
-                failures.push(failure);
-            }
-        }
-        // A Tab floated into a window of its own, following its Link set (#388), beside the
-        // egui previews' floating-window-kittest (the egui gallery has no floating window).
-        for (name, shot) in [
-            ("floating-window-light-2x", FloatingShot::Window),
-            ("floating-window-main-light-2x", FloatingShot::Main),
-        ] {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_floating(shot)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // Selection and its menu, Find and the reference preview (#381); Highlights, the
-        // selection toolbar, Visual filters and interlinear lines (#382).
-        for (name, panels, after) in SURFACES
-            .into_iter()
-            .chain(ANNOTATION_SURFACES)
-            .chain(LOOK_READING_SURFACES)
-            // The popup Note editor, the Move Note box and Copy verses (#395).
-            .chain(NOTE_WINDOW_SURFACES)
-        {
-            let shots: Vec<RgbaImage> =
-                (0..3).map(|_| shoot_surface(panels, Some(after))).collect();
-            let first = &shots[0];
-            save(first, &support::frame_dir().join(format!("{name}.png")));
-            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
-            if !identical {
-                failures.push(format!("{name}: the three captures differ"));
-            }
-            println!(
-                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
-                first.width(),
-                first.height()
-            );
-            if GOLDENS && let Some(failure) = check_golden(name, first) {
-                failures.push(failure);
-            }
-        }
-        // The Search Tool (#394), beside the egui gallery's Search surfaces.
-        let cache = std::env::temp_dir().join(format!(
-            "obs-ui-gpui-render-search-cache-{}",
-            std::process::id()
-        ));
-        for (name, setup, clicks) in SEARCH_SURFACES {
-            let shots: Vec<RgbaImage> = (0..3)
-                .map(|_| shoot_search(setup, clicks, &cache))
-                .collect();
-            let first = &shots[0];
-            save(first, &support::frame_dir().join(format!("{name}.png")));
-            if !support::not_blank(first) {
-                failures.push(format!("{name}: the frame is blank"));
-            }
-            let identical = shots.iter().all(|s| s.as_raw() == first.as_raw());
-            if !identical {
-                failures.push(format!("{name}: the three captures differ"));
-            }
-            println!(
-                "determinism: {name}: 3 captures, {}x{} px, identical: {identical}",
-                first.width(),
-                first.height()
-            );
-            if GOLDENS && let Some(failure) = check_golden(name, first) {
-                failures.push(failure);
-            }
-        }
-        let _ = std::fs::remove_dir_all(&cache);
-        // Favorites, History, Reading plans, the User guide and Back up & restore (#397).
-        for (name, setup, clicks) in TOOL_SURFACES
-            .into_iter()
-            .chain([BACKUP_SURFACE])
-            .chain(LOOK_TOOL_SURFACES)
-            // The Notes Tool (#395).
-            .chain(NOTES_SURFACES)
-        {
-            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_tool(setup, clicks)).collect();
-            check_surface(name, &shots, &mut failures);
-        }
-        // Text Comparison (#393), beside the egui gallery's.
-        for (name, window, look, library, setup, clicks) in COMPARISON {
-            let shots: Vec<RgbaImage> = (0..3)
-                .map(|_| shoot_comparison(window, look, library, setup, clicks))
-                .collect();
-            check_surface(name, &shots, &mut failures);
-        }
+        let _ = std::fs::remove_dir_all(search_cache());
         if GOLDENS && let Some(failure) = seeded_change() {
             failures.push(failure);
         }
@@ -5454,6 +5510,31 @@ mod rendering {
         }
     }
 
+    /// A golden: an opaque frame as RGB at the best compression (about 40 % smaller than
+    /// [`save`]'s, the same pixels), as the egui gallery writes its goldens.
+    fn save_golden(image: &RgbaImage, path: &std::path::Path) {
+        use image::ImageEncoder as _;
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        if image.pixels().any(|p| p.0[3] != u8::MAX) {
+            return save(image, path);
+        }
+        let rgb = image::DynamicImage::ImageRgba8(image.clone()).to_rgb8();
+        let file =
+            std::fs::File::create(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        PngEncoder::new_with_quality(
+            std::io::BufWriter::new(file),
+            CompressionType::Best,
+            FilterType::Adaptive,
+        )
+        .write_image(
+            rgb.as_raw(),
+            rgb.width(),
+            rgb.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+
     fn save(image: &RgbaImage, path: &std::path::Path) {
         image
             .save(path)
@@ -5463,12 +5544,16 @@ mod rendering {
     /// Compare `frame` with its golden; `UPDATE_GOLDEN=1` writes it when it is missing or off.
     /// A missing golden fails otherwise, so a golden left out of a commit is noticed.
     fn check_golden(name: &str, frame: &RgbaImage) -> Option<String> {
-        let dir = support::golden_dir();
+        check_golden_in(&support::golden_dir(), name, frame)
+    }
+
+    /// [`check_golden`] against the goldens in `dir`.
+    fn check_golden_in(dir: &std::path::Path, name: &str, frame: &RgbaImage) -> Option<String> {
         let path = dir.join(format!("{name}.png"));
         if !path.exists() {
             if support::bless() {
-                std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-                save(frame, &path);
+                std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+                save_golden(frame, &path);
                 println!("golden: wrote {} (new)", path.display());
                 return None;
             }
@@ -5497,7 +5582,7 @@ mod rendering {
             return None;
         }
         if support::bless() {
-            save(frame, &path);
+            save_golden(frame, &path);
             println!("golden: rewrote {}", path.display());
             return None;
         }
