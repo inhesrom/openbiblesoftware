@@ -769,6 +769,48 @@ fn a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there(cx: &mut TestA
     close(cx, o);
 }
 
+/// #432 with #398's rule that the keyboard leaves a control no longer drawn
+/// (`Shell::drop_stale_focus`): a dialog gives the keyboard back only to a control still
+/// drawn. Help → About opened from the KJV's text stays open while Home (`home.open`) takes
+/// the KJV's place in its Panel; Escape closes it and the window takes the keyboard, not the
+/// KJV's pane, no longer drawn (the stale rule would leave it there: that pane never had the
+/// keyboard in a drawn frame since), and Tab reaches a control.
+#[gpui_kit::test]
+fn a_dialog_whose_opener_is_no_longer_drawn_gives_the_keyboard_to_the_window(
+    cx: &mut TestAppContext,
+) {
+    let o = launch(cx, "overlays-dialog-opener-gone");
+    into_kjv_text(cx, &o);
+    let before = keyboard(cx, &o);
+    run(cx, &o, "help.about", json!({}));
+    let about =
+        |cx: &mut TestAppContext| cx.update(|cx| o.shell.read(cx).library_ui().window.is_some());
+    assert!(about(cx));
+    run(cx, &o, "home.open", json!({}));
+    let tab = kjv(cx, &o);
+    let kjv_shown = cx.update(|cx| {
+        let ws = &o.shell.read(cx).session().workspace;
+        ws.panel_of(tab).and_then(|p| ws.active_in(p)) == Some(tab)
+    });
+    assert!(!kjv_shown, "Home took the KJV's place");
+    assert!(about(cx), "About stays open over Home");
+    press(cx, &o, "escape");
+    assert!(!about(cx));
+    let drawn = cx
+        .update_window(o.handle, |_, w, cx| {
+            o.shell.read(cx).keyboard_is_drawn(w, cx)
+        })
+        .unwrap();
+    assert!(
+        drawn,
+        "the keyboard went back into the KJV's pane, no longer drawn"
+    );
+    assert_ne!(keyboard(cx, &o), before);
+    press(cx, &o, "tab");
+    assert!(keyboard(cx, &o).is_some(), "Tab reaches no control");
+    close(cx, o);
+}
+
 /// #432 and egui's `layout_prompt`, whose box asks for the keyboard every frame: Save with no
 /// name keeps the prompt open and the keyboard goes back to its box, so the name can be typed
 /// at once and Enter saves it.
