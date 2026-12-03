@@ -1682,6 +1682,7 @@ fn painting_context() -> gpui_kit::HeadlessAppContext {
 }
 
 /// The scale GPUI's headless windows are drawn at.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const PAINT_SCALE: f32 = 2.0;
 
 /// What the window painted in its last frame.
@@ -1697,6 +1698,7 @@ fn painted(cx: &mut gpui_kit::HeadlessAppContext, a: &A) -> support::paint::Pain
 /// control's text) and of pictures of another theme (the Theme editor's preview, #224: a
 /// sample of colours the user is choosing, part of an image; the editor lists the pairs that
 /// do not read).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn exempt(elements: &[ElementSnapshot]) -> Vec<gpui_kit::Bounds<f32>> {
     (elements.iter())
         .filter(|e| e.visible())
