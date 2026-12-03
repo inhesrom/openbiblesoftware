@@ -844,7 +844,9 @@ fn every_pane_menu_and_window_names_its_interactive_nodes(cx: &mut TestAppContex
 // ---------------------------------------------------------------------------------------
 // The keyboard alone: open, use, close.
 
-/// The node that has the keyboard: the innermost focused node with a name, and its bounds.
+/// The node that has the keyboard, its name (empty: it has none) and its bounds: the innermost
+/// node whose focus scope holds the keyboard (the egui audit's AccessKit `tree.focus`; the
+/// focused control itself when it records its focus, as every control the audit reaches does).
 fn focused(cx: &mut impl Ctx, a: &A) -> Option<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
     focused_in(cx, a, a.handle)
 }
@@ -857,7 +859,7 @@ fn focused_in(
 ) -> Option<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
     frames(cx, a, 1);
     (cx.win(handle, |w, _| w.elements()).into_iter())
-        .filter(|e| e.focused() == Some(true) && !name_of(e).is_empty())
+        .filter(|e| e.focused() == Some(true))
         .max_by_key(|e| e.path().len())
         .map(|e| (name_of(&e), e.bounds()))
 }
