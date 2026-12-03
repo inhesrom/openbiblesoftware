@@ -2203,7 +2203,8 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   showing its Tab; the Notebook it goes into (the last used first), Save (Ctrl+Enter), Open in
   Notes and Discard; it saves on a press outside it, Esc or Ctrl+Enter, never saves only white
   space, keeps the text and the error when the save fails, and a new revision arriving under
-  it never changes its quote (#259).
+  it never changes its quote (#259; the new revision is checked through `Shell::resource_doc`,
+  the read its Tabs have just made).
 - **The Move Note box** (`Shell::reanchor`): from the card menu's Move to selected text…; Move
   re-anchors the Note (undoable), Cancel or Esc leaves it. It is drawn in the window showing the
   Bible.
@@ -2212,7 +2213,9 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   text, Rich text, Markdown; each line laid out by the layout workers, Hebrew right to left),
   Copy plain text, Copy rich text, Copy Markdown and Print…. It is the main window's, over the
   Workspace without blocking it, a `Dialog` with its ×; Esc in it closes it only (#182). What it
-  copies is made again only when its choices, the options or a chosen Bible change.
+  copies is made again only when its choices, the options or a chosen Bible change. Its Bibles
+  are the one shared read (`Shell::resource_doc`, egui's `doc`): one open in a Tab, or read for
+  a Tab since closed or a Text Comparison, is copied without reading it again.
 - **Notes export and printing** (`export.rs`, #154): the Notes Tool's Export… menu and the
   Search Tool's Notes-mode Export… (Markdown, HTML, Print / Save as PDF). The save dialog is
   GPUI's, answered on the executor; printing writes the print page to a folder kept for the

@@ -249,9 +249,9 @@ impl Shell {
         if ed.target["resource"].as_str() != Some(id) {
             return;
         }
-        let doc = crate::reading::open_doc(&self.session, id)
-            .ok()
-            .map(|(d, _)| d);
+        // The one shared read of the new revision (the egui Shell's `doc`), which its Tabs
+        // have just made again.
+        let doc = self.resource_doc(id).ok();
         let Some(ed) = self.note_editor.as_mut() else {
             return;
         };

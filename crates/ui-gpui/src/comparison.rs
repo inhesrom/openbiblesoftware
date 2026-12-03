@@ -1957,8 +1957,6 @@ impl Shell {
         if let Some(d) = self.comparisons.docs.get(id) {
             return Ok(Arc::clone(d));
         }
-        #[cfg(feature = "test-support")]
-        count_resource_read();
         let doc = crate::reading::open_doc(&self.session, id)?.0;
         self.comparisons
             .docs
@@ -2156,8 +2154,9 @@ thread_local! {
     static RESOURCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Tests: how many Resources [`Shell::resource_doc`] on this thread has read from disk (for
-/// Resource Tabs, Text Comparisons and Word Study Lexicon entries).
+/// Tests: how many Resources this thread has read from disk ([`crate::reading::open_doc`]:
+/// through [`Shell::resource_doc`] for Resource Tabs, Text Comparisons, Word Study Lexicon
+/// entries, Copy verses and the popup Note editor, or on its own).
 #[cfg(feature = "test-support")]
 pub fn resource_reads() -> usize {
     RESOURCE_READS.with(|c| c.get())

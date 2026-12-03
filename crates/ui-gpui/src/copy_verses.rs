@@ -9,7 +9,6 @@
 //! windows', #396). What it copies is made again only when its choices, the options or a
 //! chosen Bible change (an update or a removal while it is open copies the library as it is).
 
-use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -78,8 +77,6 @@ pub struct CopyUi {
     /// The preview's format.
     pub preview: CopyFormat,
     made: Option<(Made, Result<Arc<CopiedText>, String>)>,
-    /// The chosen Bibles no open Tab reads, read once each until removed or replaced.
-    docs: HashMap<String, Arc<ReadingDoc>>,
     pub(crate) window: Option<Entity<CopyWindow>>,
     pub(crate) rich_clipboard: Option<Arc<dyn RichClipboard>>,
 }
@@ -88,13 +85,11 @@ impl CopyUi {
     /// The Bible `id` is gone from the library: it is no longer chosen.
     pub(crate) fn removed(&mut self, id: &str) {
         self.bibles.retain(|b| b != id);
-        self.docs.remove(id);
         self.made = None;
     }
 
     /// The Bible `id` was updated: copy its new text.
     pub(crate) fn replaced(&mut self, id: &str) {
-        self.docs.remove(id);
         if self.bibles.iter().any(|b| b == id) {
             self.made = None;
         }
@@ -194,35 +189,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Bible `id`'s document: an open pane's (of this revision), else read once and kept.
-    fn copy_doc(&mut self, id: &str, cx: &gpui_kit::App) -> Result<Arc<ReadingDoc>, String> {
-        let hash = self
-            .session
-            .library
-            .get(id)
-            .map(|e| e.manifest.content_hash.clone());
-        let open = self.panes.values().find_map(|p| match p {
-            crate::workspace::ResourcePane::Reading(pane) => {
-                let doc = &pane.read(cx).view().doc;
-                (doc.manifest.resource_id == id
-                    && Some(&doc.manifest.content_hash) == hash.as_ref())
-                .then(|| Arc::clone(doc))
-            }
-            crate::workspace::ResourcePane::Failed { .. } => None,
-        });
-        if let Some(doc) = open {
-            return Ok(doc);
-        }
-        if let Some(doc) = self.copy_ui.docs.get(id) {
-            return Ok(Arc::clone(doc));
-        }
-        let (doc, _) = crate::reading::open_doc(&self.session, id)?;
-        self.copy_ui.docs.insert(id.to_string(), Arc::clone(&doc));
-        Ok(doc)
-    }
-
     /// The copy for the window's choices, made again only when they change.
-    fn copied(&mut self, cx: &gpui_kit::App) -> Result<Arc<CopiedText>, String> {
+    fn copied(&mut self) -> Result<Arc<CopiedText>, String> {
         let library = &self.session.library;
         let editions = (self.copy_ui.bibles.iter())
             .map(|id| {
@@ -243,12 +211,12 @@ impl Shell {
         {
             return result.clone();
         }
-        let result = self.make_copy(&made, cx);
+        let result = self.make_copy(&made);
         self.copy_ui.made = Some((made, result.clone()));
         result
     }
 
-    fn make_copy(&mut self, made: &Made, cx: &gpui_kit::App) -> Result<Arc<CopiedText>, String> {
+    fn make_copy(&mut self, made: &Made) -> Result<Arc<CopiedText>, String> {
         if made.passages.trim().is_empty() {
             return Err("Type the Passages to copy, such as Jn 3:16-18; Rom 5:8".into());
         }
@@ -256,9 +224,11 @@ impl Shell {
         if made.bibles.is_empty() {
             return Err("Choose at least one Bible".into());
         }
+        // The one shared read of each Bible (the egui Shell's `doc`), as its Tabs and Text
+        // Comparisons read it.
         let mut docs: Vec<Arc<ReadingDoc>> = Vec::new();
         for id in &made.bibles {
-            docs.push(self.copy_doc(id, cx)?);
+            docs.push(self.resource_doc(id)?);
         }
         let bibles: Vec<&dyn CopiedBible> = docs
             .iter()
@@ -287,12 +257,12 @@ impl Shell {
                 }
             }
             Act::Copy(format) => {
-                if let Ok(copied) = self.copied(cx) {
+                if let Ok(copied) = self.copied() {
                     self.copy_to_clipboard(&copied, format, cx);
                 }
             }
             Act::Print => {
-                if let Ok(copied) = self.copied(cx) {
+                if let Ok(copied) = self.copied() {
                     let title = self.copy_ui.passages.trim().to_string();
                     let page = html_document(&title, &copied.html(), true);
                     self.open_print_page(&title, &page, cx);
@@ -513,8 +483,8 @@ impl Render for CopyWindow {
                 .update(cx, |s, cx| s.set_value("", window, cx));
         }
         let (copied, options, current, presets, bibles, chosen, preview_format, settings, palette) =
-            shell.update(cx, |s, cx| {
-                let copied = s.copied(cx);
+            shell.update(cx, |s, _| {
+                let copied = s.copied();
                 let session = s.session();
                 let options = session.copy_verses.options;
                 let current = session.copy_verses.current_preset().map(|p| p.name.clone());

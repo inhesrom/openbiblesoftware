@@ -420,6 +420,41 @@ fn the_notes_tool_exports_its_notebook_to_markdown_and_prints_it(cx: &mut TestAp
     pane::close(cx, o);
 }
 
+/// The egui Shell's one `doc` read (#395 review N3): a Bible read for a Tab since closed is
+/// copied without reading it again (`Shell::resource_doc`).
+#[gpui_kit::test]
+fn a_bible_read_for_a_closed_tab_is_copied_without_reading_it(cx: &mut TestAppContext) {
+    let o = launch(cx, "copy-read-once");
+    let before = obs_ui_gpui::comparison::resource_reads();
+    let tab = o.shell.update(cx, |s, cx| {
+        let out = s.run("resource.open", &json!({ "id": "kjv" })).unwrap();
+        cx.notify();
+        out["tab"].as_u64().unwrap()
+    });
+    pane::frames(cx, o.handle, 2);
+    assert_eq!(
+        obs_ui_gpui::comparison::resource_reads() - before,
+        1,
+        "KJV read for its Tab"
+    );
+    pane::run(cx, &o, "tab.close", json!({ "tab": tab }));
+    pane::run(
+        cx,
+        &o,
+        "tool.copy_verses",
+        json!({ "passages": "Jn 3:16", "bibles": "kjv" }),
+    );
+    click_in_window(cx, &o, "Copy plain text");
+    let copied = pane::clipboard(cx).unwrap_or_default();
+    assert!(copied.contains("For God so loved the world"), "{copied}");
+    assert_eq!(
+        obs_ui_gpui::comparison::resource_reads() - before,
+        1,
+        "KJV copied without reading it again"
+    );
+    pane::close(cx, o);
+}
+
 const GEN_1_1_2: [&str; 2] = ["בְּרֵאשִׁ֖ית בָּרָ֣א אֱלֹהִ֑ים אֵ֥ת הַשָּׁמַ֖יִם וְאֵ֥ת הָאָֽרֶץ׃", "וְהָאָ֗רֶץ הָיְתָ֥ה תֹ֙הוּ֙ וָבֹ֔הוּ"];
 
 #[gpui_kit::test]

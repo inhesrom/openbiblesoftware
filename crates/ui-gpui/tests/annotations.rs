@@ -1315,6 +1315,36 @@ fn a_revision_arriving_under_an_open_note_never_changes_its_quote(cx: &mut TestA
     pane::close(cx, o);
 }
 
+/// A new revision arriving under the popup Note editor is read once (#395 review N3): the Note's
+/// check of its quote uses the read its Tab has just made (`Shell::resource_doc`, the egui
+/// Shell's `doc`).
+#[gpui_kit::test]
+fn a_revision_arriving_under_an_open_note_is_read_once(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-revision-read-once");
+    let top = pane_rect(cx, &o)[1];
+    let (a, _, _, r) = word_in_view(cx, &o, top + 8.0);
+    let unit = o.pane.read_with(cx, |p, _| {
+        p.view().doc.units[a.unit].id.as_str().to_string()
+    });
+    double_click(cx, &o, r);
+    pane::press(cx, &o, NOTE_KEY);
+    pane::type_text(cx, &o, "Started on the word");
+    let before = obs_ui_gpui::comparison::resource_reads();
+    replace_tb(cx, &o, &unit, |t| {
+        let c = t[..1].chars().next().unwrap();
+        let to = if c == 'Q' { "Z" } else { "Q" };
+        assert!(c.is_ascii(), "{t}");
+        t.replace_range(0..1, to);
+    });
+    assert_eq!(
+        obs_ui_gpui::comparison::resource_reads() - before,
+        1,
+        "the new revision read once, for its Tab and the open Note"
+    );
+    assert_eq!(popup_body(cx, &o).as_deref(), Some("Started on the word"));
+    pane::close(cx, o);
+}
+
 /// #65: an Orphaned annotation is listed under Needs attention with its quote and is not
 /// drawn; selecting text in TB and clicking Re-attach here moves it there (drawn at once) and
 /// clears its warning; Ctrl+Z makes it orphaned again.

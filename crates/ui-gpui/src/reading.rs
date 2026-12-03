@@ -233,6 +233,8 @@ pub fn open_doc(
         .library
         .get(resource)
         .ok_or_else(|| format!("{resource} is not in the library"))?;
+    #[cfg(feature = "test-support")]
+    crate::comparison::count_resource_read();
     let doc = ReadingDoc::open(&entry.path).map_err(|e| format!("{resource}: {e}"))?;
     Ok((Arc::new(doc), session.text_settings_of(resource)))
 }
