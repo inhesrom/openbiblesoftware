@@ -632,6 +632,20 @@ impl Shell {
         }
     }
 
+    /// After an action chosen from the keyboard: a Tab it showed (a Guide, a Tool) takes the
+    /// keyboard, to its tab, so the keys go on to the Tab that is focused, as egui's act on it
+    /// (Ctrl+W closes the Passage Guide just opened, not the Bible; #398). The Command box and
+    /// a Guide's controls do the same.
+    fn keyboard_to_shown_tab(&mut self, tab: TabId) {
+        if let Some(t) = self.session.workspace.focused()
+            && t != tab
+        {
+            self.session
+                .workspace
+                .push_effect(obs_engine::Effect::KeyboardToTab(t));
+        }
+    }
+
     /// Copy with reference from a Search hit (the egui `copy_verse`): its text as shown (else
     /// read from the Bible), then its reference in the Bible's numbering and the Bible.
     fn copied_hit(&self, c: &VerseCopy) -> Option<String> {
@@ -779,6 +793,7 @@ impl Shell {
         }
         let target_focus = menu.target_focus.clone();
         let m = menu.targets.clone();
+        let tab = menu.tab;
         let ch = look.chrome;
         let mut left = div()
             .flex()
@@ -847,6 +862,9 @@ impl Shell {
                     .on_click(cx.listener(move |s, ev: &gpui_kit::ClickEvent, _, cx| {
                         let m = ev.modifiers();
                         s.menu_action(action, crate::workspace::command_held(&m), cx);
+                        if matches!(ev, gpui_kit::ClickEvent::Keyboard(_)) {
+                            s.keyboard_to_shown_tab(tab);
+                        }
                     })),
             );
         }
