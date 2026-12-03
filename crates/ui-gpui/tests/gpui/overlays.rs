@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_base::test_support::ElementSnapshot;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, InputEvent as _, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, Role, TestAppContext,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Role, TestAppContext, px,
 };
 use obs_engine::{TabId, TabKind};
 use obs_ui_gpui::Shell;
@@ -670,6 +670,104 @@ fn a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes(cx: &mut TestAp
     assert_eq!(
         cx.update(|cx| o.shell.read(cx).toast().map(str::to_string)),
         None
+    );
+    close(cx, o);
+}
+
+/// #432 and the + of egui's tab bars (shell_tests
+/// `menu_items_are_dispatched_through_the_command_registry`: "The + on a tab bar runs the same
+/// commands"): the + menu opens under the + of the Panel it was opened from, not at the
+/// window's corner; Cross-references from the KJV Panel's + lands in that Panel; a Resource
+/// Ctrl/Cmd-clicked there opens in a new split beside it.
+#[gpui_kit::test]
+fn the_plus_menu_opens_under_its_panels_plus_and_runs_there(cx: &mut TestAppContext) {
+    let o = launch(cx, "overlays-plus");
+    let kjv_tab = kjv(cx, &o);
+    let panel_of = |cx: &mut TestAppContext, tab: TabId| {
+        cx.update(|cx| o.shell.read(cx).session().workspace.panel_of(tab))
+    };
+    let kjv_panel = panel_of(cx, kjv_tab).unwrap();
+    // A third column beside the KJV's, so its + is far from the window's right edge (where the
+    // menu used to be pinned).
+    cx.update(|cx| {
+        o.shell
+            .update(cx, |s, _| s.session_mut().workspace.user_focused(kjv_tab))
+    });
+    run(cx, &o, "tool.notes", json!({ "split": true }));
+    // The KJV's Panel is the left one: its + is the first.
+    let plus = (elements(cx, &o).into_iter())
+        .find(|e| e.visible() && e.label() == Some(PLUS))
+        .unwrap()
+        .bounds();
+    click_at(cx, &o, plus.center(), MouseButton::Left);
+    let first = (elements(cx, &o).into_iter())
+        .find(|e| e.visible() && e.role() == Some(Role::MenuItem))
+        .expect("the menu is open")
+        .bounds();
+    assert!(
+        first.origin.y >= plus.bottom() && first.origin.y < plus.bottom() + px(40.0),
+        "the menu opens under its +: {first:?}, the + at {plus:?}"
+    );
+    assert!(
+        first.origin.x >= plus.origin.x && first.origin.x < plus.origin.x + px(40.0),
+        "the menu opens at its +: {first:?}, the + at {plus:?}"
+    );
+    assert!(shows(cx, &o, "KJV — KJV (test)"), "{:#?}", labels(cx, &o));
+    click(cx, &o, "Cross-references");
+    let opened = cx.update(|cx| o.shell.read(cx).session().workspace.focused().unwrap());
+    assert_eq!(
+        cx.update(|cx| (o.shell.read(cx).session().workspace.tab(opened)).map(|t| t.kind.clone())),
+        Some(TabKind::Tool(obs_engine::Tool::CrossReferences))
+    );
+    assert_eq!(
+        panel_of(cx, opened),
+        Some(kjv_panel),
+        "in the + menu's Panel"
+    );
+    assert!(!a_menu(cx, &o), "running a row closes the menu");
+
+    // Ctrl/Cmd-click: a new split beside it.
+    let panels = cx.update(|cx| o.shell.read(cx).session().workspace.panels().count());
+    let plus = spot(cx, &o, PLUS, None);
+    click_at(cx, &o, plus, MouseButton::Left);
+    let bsb = spot(cx, &o, "BSB — Berean Standard Bible (test)", None);
+    cx.update_window(o.handle, |_, w, cx| {
+        w.pointer_move(bsb, cx);
+        let secondary = Modifiers::secondary_key(cx);
+        w.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: bsb,
+                modifiers: secondary,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: bsb,
+                modifiers: secondary,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.frame(cx);
+    })
+    .unwrap();
+    settle(cx, &o);
+    let opened = cx.update(|cx| o.shell.read(cx).session().workspace.focused().unwrap());
+    assert_eq!(
+        cx.update(|cx| (o.shell.read(cx).session().workspace.tab(opened)).map(|t| t.kind.clone())),
+        Some(TabKind::Resource("bsb".into()))
+    );
+    assert_ne!(panel_of(cx, opened), Some(kjv_panel), "a new split");
+    assert_eq!(
+        cx.update(|cx| o.shell.read(cx).session().workspace.panels().count()),
+        panels + 1
     );
     close(cx, o);
 }

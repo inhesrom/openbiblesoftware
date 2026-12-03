@@ -2679,7 +2679,11 @@ audited against egui; those already right were left alone.
     opens 35 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
     key, a command), checks each shows, closes it with Escape and checks the keyboard is back
     on its control (or where it was); `every_menu_closes_on_a_press_outside` closes each menu
-    and pop-up with a click in the text; `a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes`.
+    and pop-up with a click in the text; `a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes`;
+    `the_plus_menu_opens_under_its_panels_plus_and_runs_there` (the + part of the egui
+    `shell_tests::menu_items_are_dispatched_through_the_command_registry`: Cross-references
+    from the left Panel's + opens there, a Ctrl/Cmd-clicked Resource in a new split, and the
+    menu under that +, not at the window's corner).
     The overlays not in the list are opened by hover or by holding a key and are tested where
     they live: the Footnote popover and reference preview (`footnotes.rs`), the selection
     toolbar and the popup Note editor (`annotations.rs`, `notes_keyboard.rs`), the Tab switcher
