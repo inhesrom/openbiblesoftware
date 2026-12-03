@@ -128,12 +128,18 @@ GPUI release candidate is a dry run asked for by hand:
    there):
    1. **Install:** unpack `openbible-dev-<sha7>-gpui-<target>.<tar.gz|zip>` somewhere new.
       - macOS, unsigned: `xattr -dr com.apple.quarantine <folder>` or right-click → Open;
-        signed and notarized: it opens with a double click and no warning (check
-        `spctl -a -vv -t exec <folder>/openbible`: `accepted`, `source=Notarized Developer ID`).
+        signed and notarized: downloaded with a browser, it opens with a double click and no
+        warning. Check the signature with `codesign -dvvv <folder>/openbible`
+        (`Authority=Developer ID Application: …`, `flags=0x10000(runtime)`, a `Timestamp=`)
+        and the notarization with `xcrun notarytool info <submission id> --apple-id … --team-id
+        … --password …` (`status: Accepted`; the id is in the signing step's log, which fails
+        on anything else). Not `spctl -a -t exec`: it judges app bundles and
+        can reject a bare executable that is notarized.
       - Windows: SmartScreen warns (unsigned): More info → Run anyway.
    2. **First launch:** it opens within a few seconds, at the window's default size, with the
       menu bar, the toolbar and the Workspace the egui app left (the Last session); nothing is
-      written over it unless `OBS_GPUI_SAVE_SESSION=1`. Help → About names the version.
+      written over it unless `OBS_GPUI_SAVE_SESSION=1`. Help → About names the version. Change
+      the Workspace, quit and launch again: it opens as the egui app left it, not as changed.
    3. **Every surface once:** open each Tab kind, Guide and Tool from the Tools menu and the
       toolbar, the View windows (Theme editor, Fonts, Highlight styles, Visual filters,
       Customize toolbar…), Settings, Keyboard shortcuts, Copy verses, Back up & restore, the
@@ -143,18 +149,26 @@ GPUI release candidate is a dry run asked for by hand:
    4. **Reading:** scroll a Bible fast (wheel, Page Down, the thumb) and drag a selection;
       text is crisp at the display's scale (Retina, Windows 150 %), Hebrew runs right to left.
    5. **Windows:** float a Tab (Window → Float in new window), move it to a second display if
-      there is one, dock it back; quit with the floating window open and launch again.
+      there is one, dock it back. Then launch it with `OBS_GPUI_SAVE_SESSION=1` (macOS, Linux:
+      `OBS_GPUI_SAVE_SESSION=1 <folder>/openbible`; Windows PowerShell:
+      `$env:OBS_GPUI_SAVE_SESSION=1; <folder>\openbible.exe`), float a Tab, quit with the
+      floating window open and launch again the same way: the floating window opens where it
+      was. This writes the Last session, which the egui app opens next.
    6. **Keyboard and screen reader:** Tab moves through the controls; with VoiceOver (macOS),
       Narrator (Windows) or Orca (Linux) the focused control's name is read (#398 has the
       audit).
    7. **Crash reports and logs:** Help → Open log folder shows `openbible.log` with this
       launch's "started on" line; Help → Report a problem… shows the report and Save report as
       zip… saves a zip with the log; Help → Save diagnostics as zip… works.
-   8. **Update now:** with an older egui or GPUI archive installed, Help → Check for updates…
-      finds the newest published release and Update now installs it and restarts (the
-      `update-e2e` CI jobs check this for both UIs against a mock release source).
-   9. **Quit** with Cmd+Q / Alt+F4 / the window's close button; launch again: the app opens as
-      it was left.
+   8. **Update check:** Help → Check for updates… answers without an error. It cannot update
+      this release candidate: no older GPUI archive exists to update from, and the candidate
+      is no older than the latest published release, so it finds no update. Update now on
+      GPUI (download, swap, restart, data kept) is checked by CI's `update e2e (<os>, gpui)`
+      jobs on the three systems, from vN to vN+1 served by a mock release source: record
+      their run on the candidate's sha.
+   9. **Quit** with Cmd+Q / Alt+F4 / the window's close button, each launched with
+      `OBS_GPUI_SAVE_SESSION=1` as in step 5; launch again the same way: the app opens as it
+      was left.
 3. **Record** the run's link, the sha, each system's version, and any bug (filed as an issue
    with the `ui-review` label) in the cutover comment on #400; the cutover (#401) waits for
    all three systems to pass and the two weeks of everyday use (ADR 0025, rule 9).
