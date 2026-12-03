@@ -2643,7 +2643,7 @@ audited against egui; those already right were left alone.
   longer drawn (or the window).
 - **The Layout-name prompt** (Save layout as…, Rename…) is egui's `layout_prompt`: its box
   takes the keyboard when it opens, Enter saves, Escape or Cancel closes it, and an empty name
-  leaves it open. Titled "Save layout as" and "Rename layout", as egui's. Before, Escape and
+  leaves it open with the keyboard back in its box (egui's box asks for it every frame). Titled "Save layout as" and "Rename layout", as egui's. Before, Escape and
   Enter did nothing and Save ran with an empty name.
 - **Toasts** show at the bottom of the window in its middle, `size::TOAST_RISE` above its
   edge, at most three quarters of it wide, the message in lapis, as egui's (they were at the
@@ -2699,6 +2699,8 @@ audited against egui; those already right were left alone.
     a floating Bible's text, the Move Note box over it, Escape there, and the keyboard is back
     on the node it was on in that Bible's pane;
     `a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard`;
+    `overlays.rs` `an_empty_save_keeps_the_layout_prompt_open_with_the_keyboard_in_its_box`
+    and `a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there`;
     `a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel` (the menu under
     the floating Panel's +, kept inside that narrow window; Cross-references opens in that
     Panel there while the main window's Tab is the focused one).

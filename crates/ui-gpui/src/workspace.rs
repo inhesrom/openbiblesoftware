@@ -3909,9 +3909,9 @@ impl Shell {
             s.focus(window, cx);
         });
         // Enter in the box saves, as Save does.
-        cx.subscribe_in(&name, window, |s, _, ev: &InputEvent, _, cx| {
+        cx.subscribe_in(&name, window, |s, _, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
-                s.finish_layout_prompt(true, cx);
+                s.finish_layout_prompt(true, window, cx);
             }
         })
         .detach();
@@ -3924,13 +3924,15 @@ impl Shell {
     }
 
     /// Save (or rename) the Layout under the name typed (`save`), or cancel. An empty name
-    /// leaves the prompt open, as in egui.
-    fn finish_layout_prompt(&mut self, save: bool, cx: &mut Context<Self>) {
+    /// leaves the prompt open with the keyboard back in its box, as in egui (whose box asks
+    /// for it every frame).
+    fn finish_layout_prompt(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.layout_prompt.as_ref() else {
             return;
         };
         let name = p.name.read(cx).value().trim().to_string();
         if save && name.is_empty() {
+            p.name.clone().update(cx, |s, cx| s.focus(window, cx));
             return;
         }
         let Some(p) = self.layout_prompt.take() else {
@@ -3974,10 +3976,11 @@ impl Shell {
                 .justify_center()
                 .child(
                     components::dialog(title, look)
+                        .test_support()
                         .track_focus(&p.focus)
-                        .on_key_down(cx.listener(|s, ev: &KeyDownEvent, _, cx| {
+                        .on_key_down(cx.listener(|s, ev: &KeyDownEvent, window, cx| {
                             if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
-                                s.finish_layout_prompt(false, cx);
+                                s.finish_layout_prompt(false, window, cx);
                                 cx.stop_propagation();
                             }
                         }))
@@ -3989,19 +3992,18 @@ impl Shell {
                                 .gap(px(look.pt(space::S)))
                                 .child(
                                     components::primary_button("layout-save", "Save", look)
-                                        .on_click(cx.listener(|s, _, _, cx| {
-                                            s.finish_layout_prompt(true, cx);
+                                        .on_click(cx.listener(|s, _, window, cx| {
+                                            s.finish_layout_prompt(true, window, cx);
                                         })),
                                 )
                                 .child(
                                     components::button("layout-cancel", "Cancel", look).on_click(
-                                        cx.listener(|s, _, _, cx| {
-                                            s.finish_layout_prompt(false, cx);
+                                        cx.listener(|s, _, window, cx| {
+                                            s.finish_layout_prompt(false, window, cx);
                                         }),
                                     ),
                                 ),
-                        )
-                        .test_support(),
+                        ),
                 )
                 .into_any_element(),
         )

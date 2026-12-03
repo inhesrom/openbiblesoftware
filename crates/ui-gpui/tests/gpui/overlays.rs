@@ -769,6 +769,36 @@ fn a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there(cx: &mut TestA
     close(cx, o);
 }
 
+/// #432 and egui's `layout_prompt`, whose box asks for the keyboard every frame: Save with no
+/// name keeps the prompt open and the keyboard goes back to its box, so the name can be typed
+/// at once and Enter saves it.
+#[gpui_kit::test]
+fn an_empty_save_keeps_the_layout_prompt_open_with_the_keyboard_in_its_box(
+    cx: &mut TestAppContext,
+) {
+    let o = launch(cx, "overlays-layout-empty");
+    run(cx, &o, "layout.save", json!({}));
+    assert!(shows(cx, &o, "Layout name"));
+    click_role(cx, &o, "Save", Role::Button);
+    assert!(shows(cx, &o, "Layout name"), "an empty name keeps it open");
+    assert_eq!(
+        keyboard(cx, &o).map(|(_, name)| name),
+        Some("Layout name".to_string()),
+        "the keyboard is back in the box"
+    );
+    type_text(cx, &o, "Study");
+    press(cx, &o, "enter");
+    assert!(!shows(cx, &o, "Layout name"));
+    let names = cx.update(|cx| {
+        (o.shell.read(cx).session().user.as_ref())
+            .unwrap()
+            .layouts()
+            .unwrap()
+    });
+    assert!(names.contains(&"Study".to_string()), "{names:?}");
+    close(cx, o);
+}
+
 /// #432: a press outside a menu or pop-up closes it, as egui's popups close on a click
 /// elsewhere (here a click in the KJV's text).
 #[gpui_kit::test]
