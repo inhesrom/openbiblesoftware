@@ -158,11 +158,14 @@ impl Session {
     /// Saved first: a tour that could not be remembered as shown does not start.
     fn start_tour(&mut self, command: &'static str) -> Result<(), CommandError> {
         if let Some(user) = &self.user {
-            user.set_preference(TOUR_PREF, &json!({ "shown": true }).to_string())
-                .map_err(|e| CommandError::Failed {
-                    command,
-                    message: format!("saving that the tour was shown: {e}"),
-                })?;
+            user.set_preference(
+                TOUR_PREF,
+                &obs_model::canonical_json(&json!({ "shown": true })).to_string(),
+            )
+            .map_err(|e| CommandError::Failed {
+                command,
+                message: format!("saving that the tour was shown: {e}"),
+            })?;
         }
         self.tour.step = Some(0);
         self.tour.shown = true;

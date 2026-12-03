@@ -599,7 +599,10 @@ impl Session {
         let Some(user) = &self.user else {
             return Ok(());
         };
-        user.set_preference(KEY_BINDINGS_PREF, &self.keys.to_json().to_string())
+        user.set_preference(
+            KEY_BINDINGS_PREF,
+            &obs_model::canonical_json(&self.keys.to_json()).to_string(),
+        )
     }
 
     /// Read the user's own keys from the User database.

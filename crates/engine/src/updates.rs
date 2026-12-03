@@ -1209,7 +1209,8 @@ impl Session {
 
     fn save_update_settings(&mut self, command: &'static str) -> Result<(), CommandError> {
         if let Some(user) = &self.user {
-            user.set_preference(UPDATES_PREF, &self.updates.to_json().to_string())
+            let record = obs_model::canonical_json(&self.updates.to_json()).to_string();
+            user.set_preference(UPDATES_PREF, &record)
                 .map_err(|e| failed(command, format!("saving the Update settings: {e}")))?;
         }
         Ok(())

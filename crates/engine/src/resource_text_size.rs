@@ -147,7 +147,7 @@ impl Session {
         let Some(user) = &self.user else {
             return Ok(());
         };
-        let v = self.resource_text_sizes.to_json().to_string();
+        let v = obs_model::canonical_json(&self.resource_text_sizes.to_json()).to_string();
         user.set_preference(RESOURCE_TEXT_SIZES_PREF, &v)
             .map_err(|e| failed(command, format!("saving the Text size: {e}")))
     }
