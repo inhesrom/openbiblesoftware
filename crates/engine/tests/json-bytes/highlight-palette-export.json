@@ -1,0 +1,42 @@
+{
+  "format": "openbible-highlight-palette",
+  "version": 1,
+  "name": "Standard",
+  "styles": [
+    {
+      "name": "Yellow",
+      "look": "background",
+      "color": "#ffec8c",
+      "sepia": "#f8e080",
+      "dark": "#463c10"
+    },
+    {
+      "name": "Green",
+      "look": "background",
+      "color": "#c8eebe",
+      "sepia": "#cce2b0",
+      "dark": "#1a3824"
+    },
+    {
+      "name": "Blue",
+      "look": "background",
+      "color": "#c4defa",
+      "sepia": "#c4d6e8",
+      "dark": "#182e4c"
+    },
+    {
+      "name": "Pink",
+      "look": "background",
+      "color": "#facee0",
+      "sepia": "#f0c8d0",
+      "dark": "#482032"
+    },
+    {
+      "name": "Red underline",
+      "look": "underline",
+      "color": "#c82828",
+      "sepia": "#b82820",
+      "dark": "#f07878"
+    }
+  ]
+}
