@@ -487,7 +487,8 @@ impl Shell {
                 .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
             );
         }
-        // A Launcher hidden or overflowed opens its pane from the toolbar's end.
+        // A Launcher hidden or overflowed opens its pane from the toolbar's end. Its anchor is
+        // a point, not a control: a screen reader is not shown it (#398).
         if let Some(open) = self.toolbar.open
             && !shown[..fitting].contains(&open)
         {
@@ -495,6 +496,7 @@ impl Shell {
                 self.launcher_pane_from(
                     open,
                     Button::new("toolbar-hidden-anchor")
+                        .role(gpui_kit::base::RoleOverride::Presentational)
                         .focusable(false)
                         .size(px(1.0)),
                     anchor,
