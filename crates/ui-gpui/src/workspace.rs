@@ -2374,6 +2374,50 @@ impl TabGroupRenderer for TabStrip {
             .bg(rgba(ch.surface))
     }
 
+    /// Where a Tab dragged over this Panel would go, as egui_tiles' default drag preview
+    /// draws it: the Panel outlined, and the part it would take (its half beside the edge it
+    /// is dropped at, or all of it to join its Tabs) washed in the selection stroke's colour,
+    /// lapis at half strength, with a hairline lapis edge.
+    fn render_drop_indicator(
+        &self,
+        indicator: gpui_kit::base::dock::DropIndicator,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let look = theme::look(cx);
+        let lapis = look.chrome.lapis;
+        let to = indicator.to();
+        #[cfg(feature = "test-support")]
+        observed::drew_drop_preview(
+            Bounds::new(indicator.bounds().origin + to.origin(), to.size()),
+            indicator.placement(),
+        );
+        let radius = px(look.pt(DROP_PREVIEW_RADIUS));
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .border(px(stroke::HAIR))
+                .border_color(rgba(lapis))
+                .rounded(radius)
+                .child(
+                    div()
+                        .absolute()
+                        .left(to.origin().x)
+                        .top(to.origin().y)
+                        .w(to.size().width)
+                        .h(to.size().height)
+                        .bg(tokens::with_alpha(lapis, tokens::alpha::HALF))
+                        .border(px(stroke::HAIR))
+                        .border_color(rgba(lapis))
+                        .rounded(radius),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_tab_bar(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> AnyElement {
         let look = theme::look(cx);
         let ch = look.chrome;
@@ -2520,27 +2564,104 @@ impl TabGroupRenderer for TabStrip {
                     .child(close_btn),
             );
         }
-        let shell = self.shell.clone();
-        let window = self.window;
         bar.child(div().flex_1())
-            .child(
-                components::icon_button(
-                    ("plus", node.as_u64()),
-                    Icon::Add,
-                    "Open a Resource or Tool in this Panel",
-                    &look,
-                )
-                .on_click(move |_, _, cx| {
-                    if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |s, cx| {
-                            s.open_plus_menu(window, node);
-                            cx.notify();
-                        });
-                    }
-                }),
-            )
+            .child(plus_menu(&self.shell, self.window, node, &look))
             .into_any_element()
     }
+}
+
+/// The corner radius of the drop preview: egui_tiles' default `paint_drag_preview`'s.
+const DROP_PREVIEW_RADIUS: f32 = 1.0;
+
+/// What the Panel's + is called (the egui `top_bar_right_ui`'s name).
+pub const PLUS_NAME: &str = "Open a Tab in this Panel";
+
+/// The tools the + menu offers after the library's Resources, in the egui menu's order.
+const PLUS_COMMANDS: [&str; 13] = [
+    "library.open",
+    "guide.passage_guide",
+    "guide.exegetical_guide",
+    "guide.word_study",
+    "tool.search",
+    "tool.text_comparison",
+    "tool.notes",
+    "tool.word_info",
+    "tool.cross_references",
+    "tool.atlas",
+    "tool.timeline",
+    "tool.favorites",
+    "tool.history",
+];
+
+/// The Panel's + and its menu, opened under it (the egui `top_bar_right_ui`): each Resource in
+/// the library ("KJV — King James Version"), then the Library, the Guides and the Tools. One
+/// opens in this Panel, or with Ctrl/Cmd held in a new split beside it. A `gpui-base` popover:
+/// a click, Enter or Space on the + opens it with the keyboard in it, ↑ ↓ move, Escape or a
+/// press outside closes it and the keyboard goes back to the +.
+fn plus_menu(
+    shell: &WeakEntity<Shell>,
+    window: Option<WindowId>,
+    node: NodeId,
+    look: &Look,
+) -> AnyElement {
+    let trigger = components::icon_button(("plus", node.as_u64()), Icon::Add, PLUS_NAME, look);
+    let host = crate::menus::Host {
+        shell: shell.clone(),
+        open: Vec::new(),
+    };
+    let look2 = look.clone();
+    crate::menus::popover_with(
+        ("plus-menu", node.as_u64()),
+        trigger,
+        gpui_kit::Anchor::TopLeft,
+        host,
+        move |host, _, cx| {
+            let look = &look2;
+            let Some(shell) = host.shell.upgrade() else {
+                return div().into_any_element();
+            };
+            let (panel, rows) = shell.read(cx).plus_menu_rows(window, node);
+            let ch = look.chrome;
+            let mut menu = components::menu(PLUS_NAME, look)
+                .on_key_down(crate::menus::arrow_keys)
+                .max_h(px(look.pt(size::PROSE) * 1.4))
+                .overflow_y_scroll();
+            let resources = rows.iter().filter(|r| r.1 == "resource.open").count();
+            for (i, (label, command, params)) in rows.into_iter().enumerate() {
+                // After the Resources, even when there are none, as egui's `ui.separator()`.
+                if i == resources {
+                    menu = menu.child(
+                        div()
+                            .my(px(look.pt(space::XS)))
+                            .h(px(stroke::HAIR))
+                            .bg(rgba(ch.rule)),
+                    );
+                }
+                let host = host.clone();
+                menu = menu.child(
+                    crate::menus::row_button(
+                        SharedString::from(format!("plus-{i}")).into(),
+                        &label,
+                        None,
+                        None,
+                        false,
+                        look,
+                    )
+                    .on_click(move |ev, window, cx| {
+                        let mut params = params.clone();
+                        params["split"] = json!(ev.modifiers().secondary(cx));
+                        if let Some(p) = panel {
+                            params["panel"] = json!(p.0);
+                        }
+                        host.run(command, &params, window, cx);
+                    }),
+                );
+            }
+            menu.child(components::hint("Ctrl/Cmd-click opens a new split", look))
+                .into_any_element()
+        },
+    )
+    .into_any_element()
 }
 
 /// Panels settling into a new arrangement (#225), as the egui Shell's `panel_motion`: when the
@@ -2911,10 +3032,7 @@ impl Shell {
                         self.rebuild(window, cx);
                     }
                     Effect::PromptLayoutName { rename } => {
-                        let text = rename.clone().unwrap_or_default();
-                        let state = cx.new(|cx| InputState::new(window, cx));
-                        state.update(cx, |s, cx| s.set_value(text, window, cx));
-                        self.layout_prompt = Some((rename, state));
+                        self.open_layout_prompt(rename, window, cx);
                     }
                     Effect::Message(m) => self.show_toast(m, cx),
                     // Remove… asks first (#389).
@@ -3652,103 +3770,44 @@ impl Shell {
         }
     }
 
-    /// The Panel's + menu open in window `window_id` (none: the main window): Open each
-    /// Resource, or the Library, in that Panel.
-    pub(crate) fn plus_menu_overlay(
-        &mut self,
-        window_id: Option<obs_engine::WindowId>,
-        look: &Look,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (node, map) = match window_id {
-            None => (self.plus_menu?, &self.map),
-            Some(w) => {
-                let d = self.windows.docks.iter().find(|d| d.id == w)?;
-                (d.plus_menu?, &d.map)
-            }
+    /// The engine Panel of dock group `node` in window `window` (none: the main one), and the
+    /// rows of its + menu: each Resource in the library, then [`PLUS_COMMANDS`], with their
+    /// labels, commands and params.
+    pub(crate) fn plus_menu_rows(
+        &self,
+        window: Option<WindowId>,
+        node: NodeId,
+    ) -> (
+        Option<PanelId>,
+        Vec<(String, &'static str, serde_json::Value)>,
+    ) {
+        let map = match window {
+            None => Some(&self.map),
+            Some(w) => (self.windows.docks.iter())
+                .find(|d| d.id == w)
+                .map(|d| &d.map),
         };
-        let panel = map.groups.get(&node).map(|p| p.0);
-        // Under the menu bar in the main window; under the tab bar in a floating one.
-        let top = if window_id.is_none() {
-            look.pt(tokens::TITLE_BAR_HEIGHT)
-        } else {
-            0.0
-        };
-        let mut menu = components::menu("Open in this Panel", look)
-            .absolute()
-            .occlude()
-            .top(px(top + look.pt(size::ROW)))
-            .right(px(look.pt(space::L)));
-        let entries: Vec<(String, String)> = self
-            .session
-            .library
+        let panel = map.and_then(|m| m.groups.get(&node).copied());
+        let mut rows: Vec<(String, &'static str, serde_json::Value)> = (self.session.library)
             .entries()
             .iter()
-            .map(|e| (e.manifest.resource_id.clone(), e.manifest.title.clone()))
-            .collect();
-        for (id, title) in entries {
-            let id2 = id.clone();
-            menu = menu.child(
-                components::menu_item(
-                    SharedString::from(format!("open-{id}")),
-                    format!("Open {title}"),
-                    None,
-                    look,
+            .map(|e| {
+                (
+                    format!("{} — {}", e.manifest.abbreviation, e.manifest.title),
+                    "resource.open",
+                    json!({ "id": e.manifest.resource_id }),
                 )
-                .on_click(cx.listener(move |s, _, _, cx| {
-                    s.close_plus_menu(window_id);
-                    s.run_in(cx, "resource.open", &json!({ "id": id2, "panel": panel }));
-                })),
-            );
+            })
+            .collect();
+        let commands = self.session.commands();
+        for id in PLUS_COMMANDS {
+            let label = commands.get(id).map_or(id, |c| c.label);
+            rows.push((label.to_string(), id, json!({})));
         }
-        menu = menu
-            .child(
-                components::menu_item("open-library", "Open the Library", None, look).on_click(
-                    cx.listener(move |s, _, _, cx| {
-                        s.close_plus_menu(window_id);
-                        s.run_in(cx, "library.open", &json!({ "panel": panel }));
-                    }),
-                ),
-            )
-            .child(
-                components::menu_item("plus-cancel", "Cancel", None, look).on_click(cx.listener(
-                    move |s, _, _, cx| {
-                        s.close_plus_menu(window_id);
-                        cx.notify();
-                    },
-                )),
-            );
-        Some(menu.into_any_element())
+        (panel, rows)
     }
 
-    /// Open the + menu of dock group `node` in window `window_id` (none: the main window).
-    pub(crate) fn open_plus_menu(
-        &mut self,
-        window_id: Option<obs_engine::WindowId>,
-        node: gpui_kit::base::dock::NodeId,
-    ) {
-        match window_id {
-            None => self.plus_menu = Some(node),
-            Some(w) => {
-                if let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == w) {
-                    d.plus_menu = Some(node);
-                }
-            }
-        }
-    }
-
-    fn close_plus_menu(&mut self, window_id: Option<obs_engine::WindowId>) {
-        match window_id {
-            None => self.plus_menu = None,
-            Some(w) => {
-                if let Some(d) = self.windows.docks.iter_mut().find(|d| d.id == w) {
-                    d.plus_menu = None;
-                }
-            }
-        }
-    }
-
-    /// The + menu, the Layout-name prompt and the toast, over the Workspace.
+    /// The Layout-name prompt, the Tab switcher and the toast, over the Workspace.
     pub(crate) fn overlays(
         &mut self,
         look: &Look,
@@ -3768,65 +3827,7 @@ impl Shell {
         if !(self.context_menu.as_ref()).is_some_and(|m| floating(self, m.tab)) {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
-        out.extend(self.plus_menu_overlay(None, look, cx));
-        if let Some((rename, state)) = self.layout_prompt.clone() {
-            let title = if rename.is_some() {
-                "Rename Layout"
-            } else {
-                "Save Layout"
-            };
-            let field =
-                components::text_field("layout-name", &state, "Layout name", look, window, cx);
-            let rename2 = rename.clone();
-            out.push(
-                div()
-                    .id("layout-prompt")
-                    .absolute()
-                    .size_full()
-                    // A dialog: nothing under it takes the pointer (a reading pane would take
-                    // the keyboard from its box).
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        components::dialog(title, look).child(field).child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(look.pt(space::S)))
-                                .child(
-                                    components::primary_button("layout-save", "Save", look)
-                                        .on_click(cx.listener(move |s, _, _, cx| {
-                                            let name = state.read(cx).value().to_string();
-                                            s.layout_prompt = None;
-                                            match &rename2 {
-                                                Some(old) => s.run_in(
-                                                    cx,
-                                                    "layout.rename",
-                                                    &json!({ "name": old, "to": name }),
-                                                ),
-                                                None => s.run_in(
-                                                    cx,
-                                                    "layout.save",
-                                                    &json!({ "name": name }),
-                                                ),
-                                            };
-                                        })),
-                                )
-                                .child(
-                                    components::button("layout-cancel", "Cancel", look).on_click(
-                                        cx.listener(|s, _, _, cx| {
-                                            s.layout_prompt = None;
-                                            cx.notify();
-                                        }),
-                                    ),
-                                ),
-                        ),
-                    )
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.layout_prompt_dialog(look, window, cx));
         if let Some(sw) = &self.switcher {
             let ws = &self.session.workspace;
             let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
@@ -3855,17 +3856,174 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        // The toast: at the window's bottom, in the middle, `size::TOAST_RISE` above its edge,
+        // at most three quarters of the window wide (the egui Shell's `overlays`).
         if let Some(m) = &self.toast {
+            let widest = window.viewport_size().width * tokens::share::DIALOG;
             out.push(
                 div()
                     .absolute()
-                    .bottom(px(look.pt(space::XL)))
-                    .left(px(look.pt(space::XL)))
-                    .child(components::toast(m.clone(), look))
+                    .left_0()
+                    .right_0()
+                    .bottom(px(look.pt(size::TOAST_RISE)))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        components::toast(m.clone(), look)
+                            .max_w(widest)
+                            .test_support(),
+                    )
                     .into_any_element(),
             );
         }
         out
+    }
+}
+
+/// The Layout-name prompt (Save layout as…, Rename…; the egui Shell's `layout_prompt`): the
+/// Layout being renamed (none: saving a new one), the name box, and the dialog's focus.
+pub(crate) struct LayoutPrompt {
+    rename: Option<String>,
+    name: Entity<InputState>,
+    focus: FocusHandle,
+}
+
+impl Shell {
+    /// Open the Layout-name prompt, the keyboard in its box.
+    fn open_layout_prompt(
+        &mut self,
+        rename: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let focus = match self.layout_prompt.take() {
+            Some(p) => p.focus,
+            None => cx.focus_handle(),
+        };
+        // Closed, it gives the keyboard back (`crate::dialogs`).
+        (self.dialog_keyboard).opened("layout-prompt", None, &focus, window, cx);
+        let text = rename.clone().unwrap_or_default();
+        let name = cx.new(|cx| InputState::new(window, cx));
+        name.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            s.focus(window, cx);
+        });
+        // Enter in the box saves, as Save does.
+        cx.subscribe_in(&name, window, |s, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                s.finish_layout_prompt(true, window, cx);
+            }
+        })
+        .detach();
+        self.layout_prompt = Some(LayoutPrompt {
+            rename,
+            name,
+            focus,
+        });
+        cx.notify();
+    }
+
+    /// Save (or rename) the Layout under the name typed (`save`), or cancel. An empty name
+    /// leaves the prompt open with the keyboard back in its box, as in egui (whose box asks
+    /// for it every frame).
+    fn finish_layout_prompt(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.layout_prompt.as_ref() else {
+            return;
+        };
+        let name = p.name.read(cx).value().trim().to_string();
+        if save && name.is_empty() {
+            p.name.clone().update(cx, |s, cx| s.focus(window, cx));
+            return;
+        }
+        let Some(p) = self.layout_prompt.take() else {
+            return;
+        };
+        if save {
+            match p.rename {
+                Some(old) => self.run_in(cx, "layout.rename", &json!({ "name": old, "to": name })),
+                None => self.run_in(cx, "layout.save", &json!({ "name": name })),
+            };
+        }
+        cx.notify();
+    }
+
+    /// The Layout-name prompt, in the middle of the window: the box, Save and Cancel. Escape
+    /// cancels it.
+    fn layout_prompt_dialog(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = self.layout_prompt.as_ref()?;
+        self.dialog_keyboard.drawn("layout-prompt");
+        let title = if p.rename.is_some() {
+            "Rename layout"
+        } else {
+            "Save layout as"
+        };
+        let field = components::text_field("layout-name", &p.name, "Layout name", look, window, cx);
+        Some(
+            div()
+                .id("layout-prompt")
+                .absolute()
+                .size_full()
+                // A dialog: nothing under it takes the pointer (a reading pane would take
+                // the keyboard from its box).
+                .occlude()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    components::dialog(title, look)
+                        .test_support()
+                        .track_focus(&p.focus)
+                        .on_key_down(cx.listener(|s, ev: &KeyDownEvent, window, cx| {
+                            if ev.keystroke.key == "escape" && !ev.keystroke.modifiers.modified() {
+                                s.finish_layout_prompt(false, window, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(field)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .gap(px(look.pt(space::S)))
+                                .child(
+                                    components::primary_button("layout-save", "Save", look)
+                                        .on_click(cx.listener(|s, _, window, cx| {
+                                            s.finish_layout_prompt(true, window, cx);
+                                        })),
+                                )
+                                .child(
+                                    components::button("layout-cancel", "Cancel", look).on_click(
+                                        cx.listener(|s, _, window, cx| {
+                                            s.finish_layout_prompt(false, window, cx);
+                                        }),
+                                    ),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Give the keyboard back to `back`, where it was when a dialog opened, when that is still
+    /// drawn; else to the window (nothing has it). As Customize toolbar… does.
+    pub(crate) fn give_keyboard_back(
+        &self,
+        back: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let drawn = |b: &FocusHandle| {
+            (self.root_focus.as_ref()).is_some_and(|root| root.contains(b, window))
+        };
+        match back {
+            Some(b) if drawn(&b) => b.focus(window, cx),
+            _ => window.blur(cx),
+        }
     }
 }
 
@@ -4020,4 +4178,33 @@ fn follows_hover_chip(
         .child(div().child(follows).test_text(follows))
         .test_support()
         .into_any_element()
+}
+
+/// What the Workspace drew, for tests (`test-support`).
+#[cfg(feature = "test-support")]
+pub mod observed {
+    use std::cell::RefCell;
+
+    use gpui_kit::base::Placement;
+    use gpui_kit::{Bounds, Pixels};
+
+    thread_local! {
+        static DROP_PREVIEW: RefCell<Option<(Bounds<Pixels>, Option<Placement>)>> =
+            const { RefCell::new(None) };
+    }
+
+    /// A frame starts: no drop preview drawn yet.
+    pub fn begin_frame() {
+        DROP_PREVIEW.with(|d| d.borrow_mut().take());
+    }
+
+    pub(crate) fn drew_drop_preview(at: Bounds<Pixels>, placement: Option<Placement>) {
+        DROP_PREVIEW.with(|d| *d.borrow_mut() = Some((at, placement)));
+    }
+
+    /// The drop preview a Panel drew in the last frame, in window points, and the edge a Tab
+    /// dropped there splits it at (none: it joins the Panel's Tabs).
+    pub fn drop_preview() -> Option<(Bounds<Pixels>, Option<Placement>)> {
+        DROP_PREVIEW.with(|d| *d.borrow())
+    }
 }

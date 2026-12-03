@@ -271,3 +271,22 @@ fn an_icon_button_shows_its_name_in_a_tooltip(cx: &mut TestAppContext) {
 fn every_icon_has_a_path_under_icons() {
     assert!(Icon::ALL.iter().all(|i| i.path().starts_with("icons/")));
 }
+
+/// #432: the catalogue marks the Look it opens in as the chosen one, in every Look (it marked
+/// Light for Sepia and High contrast, and Dark for High contrast dark).
+#[gpui_kit::test]
+fn the_catalogue_marks_the_look_it_opens_in_in_every_look(cx: &mut TestAppContext) {
+    for (name, _, _) in obs_ui_gpui::catalogue::LOOKS {
+        cx.update(|cx| {
+            obs_ui_gpui::install(cx);
+            obs_ui_gpui::theme::set_look(look_named(name, 1.0).unwrap(), cx);
+        });
+        let (handle, view) = open(cx, |window, cx| cx.new(|cx| Catalogue::new(window, cx)));
+        cx.update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            assert_eq!(view.read(cx).look_name.as_ref(), name);
+            window.remove_window();
+        })
+        .unwrap();
+    }
+}

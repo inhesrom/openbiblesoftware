@@ -7,7 +7,8 @@ use crate::support;
 
 use gpui_kit::base::dock::{DockPlacement, InsertTarget, PanelId as DockPanelId};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, Role, TestAppContext, point, px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TestAppContext, point, px, size,
 };
 use obs_engine::persist::LayoutNode;
 use obs_engine::{TabId, TabKind};
@@ -290,6 +291,141 @@ fn a_tab_dropped_on_another_panel_moves_there(cx: &mut TestAppContext) {
     assert_eq!(dock_groups(cx, &shell), vec![vec![kjv, bsb]]);
     assert_eq!(engine_groups(cx, &shell), vec![vec![kjv, bsb]]);
     close(cx, handle, shell, lab);
+}
+
+/// #432: a Tab dragged with the pointer (press on its tab, move with the button held, let go)
+/// to the bottom edge of another Panel splits that Panel: the Tab gets a new Panel under it, as
+/// egui_tiles drops a tile at a tile's edge. While it is dragged over the edge, the drop
+/// preview shows the half of the Panel it would take, lapis-washed (egui_tiles' default).
+#[gpui_kit::test]
+fn a_tab_dragged_by_the_pointer_to_another_panels_edge_splits_it(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "ws-pointer-drag");
+    let tab = |v: serde_json::Value| TabId(v["tab"].as_u64().unwrap());
+    let kjv = tab(run(
+        cx,
+        &shell,
+        "resource.open",
+        json!({ "id": "kjv-strongs" }),
+    ));
+    let bsb = tab(run(
+        cx,
+        &shell,
+        "resource.open",
+        json!({ "id": "bsb", "split": true }),
+    ));
+    let beside = cx.update(|cx| shell.read(cx).session().workspace.panel_of(bsb).unwrap());
+    let grace = tab(run(
+        cx,
+        &shell,
+        "resource.open",
+        json!({ "id": "tagnt-grace", "panel": beside.0 }),
+    ));
+    settle(cx, handle);
+    assert_eq!(
+        sorted(dock_groups(cx, &shell)),
+        sorted(vec![vec![kjv], vec![bsb, grace]])
+    );
+    let title = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tab(grace).unwrap().title.clone()
+    });
+    let from = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            (window.find_all_by_role(Role::Tab).into_iter())
+                .find(|e| e.label() == Some(title.as_str()))
+                .unwrap()
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    // Low in the KJV's Panel: its bottom edge.
+    let kjv_pane = cx.update(|cx| shell.read(cx).pane(kjv).unwrap().read(cx).bounds());
+    let to = point(
+        kjv_pane.center().x,
+        kjv_pane.origin.y + kjv_pane.size.height * 0.9,
+    );
+    drag_to(cx, handle, from, to);
+    let (preview, placement) = obs_ui_gpui::workspace::observed::drop_preview()
+        .expect("the KJV's Panel shows where the Tab would go");
+    assert_eq!(placement, Some(gpui_kit::base::Placement::Bottom));
+    // The lower half of the Panel, its full width.
+    assert!(
+        preview.origin.y > kjv_pane.origin.y + kjv_pane.size.height * 0.3
+            && preview.bottom() >= kjv_pane.bottom() - px(1.0),
+        "{preview:?} in {kjv_pane:?}"
+    );
+    assert!(
+        preview.size.width >= kjv_pane.size.width - px(1.0),
+        "{preview:?}"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: to,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    settle(cx, handle);
+    assert!(
+        obs_ui_gpui::workspace::observed::drop_preview().is_none(),
+        "the preview goes with the drop"
+    );
+    // A Panel of its own, under the KJV's, in the dock and in the engine.
+    assert_eq!(
+        sorted(dock_groups(cx, &shell)),
+        sorted(vec![vec![kjv], vec![bsb], vec![grace]])
+    );
+    assert_eq!(sorted(dock_groups(cx, &shell)), engine_groups(cx, &shell));
+    let (k, g) = cx.update(|cx| {
+        let s = shell.read(cx);
+        (
+            s.pane(kjv).unwrap().read(cx).bounds(),
+            s.pane(grace).unwrap().read(cx).bounds(),
+        )
+    });
+    assert!(g.origin.y >= k.bottom(), "{g:?} is under {k:?}");
+    assert!(
+        (g.center().x - k.center().x).abs() < px(2.0),
+        "{g:?} in {k:?}'s column"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Press the primary button at `from` and move, held, to `to` in steps (a drag begins).
+fn drag_to(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(from, cx);
+        window.pointer_down(from, cx);
+        for i in 1..=20 {
+            let t = i as f32 / 20.0;
+            let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: at,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        }
+    })
+    .unwrap();
+    cx.run_until_parked();
 }
 
 /// Port of resource_tabs_tests `typing_a_reference_in_the_header_box_goes_there`: the header

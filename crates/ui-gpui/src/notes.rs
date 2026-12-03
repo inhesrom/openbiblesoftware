@@ -947,9 +947,8 @@ impl Shell {
             .reanchor_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        if !focus.contains_focused(window, cx) {
-            window.focus(&focus, cx);
-        }
+        self.dialog_keyboard
+            .take("move-note", in_window, &focus, window, cx);
         let question = format!("Move this Note from {} to {}?", r.from, r.to);
         let ch = look.chrome;
         let dialog = components::dialog("Move Note", look)

@@ -163,9 +163,10 @@ mod rendering {
     }
 
     fn context() -> HeadlessAppContext {
+        // The app's assets, so the icons draw as the app draws them (#432).
         let mut cx = HeadlessAppContext::with_platform(
             text_system(),
-            Arc::new(()),
+            Arc::new(obs_ui_gpui::icons::Assets),
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(obs_ui_gpui::install);
@@ -3048,6 +3049,31 @@ mod rendering {
         ("theme-editor-light-2x", theme_editor),
     ];
 
+    /// #432, beside the egui gallery's frames of the same name: the Panel's + menu open under
+    /// the left Panel's + (`add-tab-menu`), and the Layout-name prompt (`save-layout-as`).
+    const CHROME_GAPS: [(&str, Setup); 2] = [
+        ("add-tab-menu-light-2x", add_tab_menu),
+        ("save-layout-as-light-2x", save_layout_as),
+    ];
+
+    /// The gallery's Workspace, the left Panel's + menu open.
+    fn add_tab_menu(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        click_label(cx, handle, obs_ui_gpui::workspace::PLUS_NAME);
+        // The pointer away, so no tooltip shows.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
+    }
+
+    /// The gallery's Workspace, Save layout as…'s prompt.
+    fn save_layout_as(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("layout.save", json!({}))]);
+    }
+
     /// The Looks over #396's Settings and over the reading surfaces of #382 and #383 (a Look
     /// chosen from Settings applies to the marks, the interlinear lines and the jump flash),
     /// beside the egui gallery's frames of the same name where there is one (no High
@@ -5041,6 +5067,11 @@ mod rendering {
         }
         // The Library (#389).
         for (name, setup) in LIBRARY {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The + menu and the Layout-name prompt (#432).
+        for (name, setup) in CHROME_GAPS {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }

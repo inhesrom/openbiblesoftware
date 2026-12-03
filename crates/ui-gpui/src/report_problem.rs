@@ -124,6 +124,8 @@ pub struct ReportUi {
     /// The window's first button takes the keyboard when the window opens.
     first: Option<FocusHandle>,
     focus_first: bool,
+    /// The window's own focus: the keyboard is in it while one of its controls has it.
+    container: Option<FocusHandle>,
     /// The report under review, read-only (as egui's read-only `TextEdit`): screen readers
     /// read it and the user can select it. Made in the window that shows it, for the report
     /// shown.
@@ -141,6 +143,7 @@ impl Default for ReportUi {
             saving: false,
             first: None,
             focus_first: false,
+            container: None,
             text: None,
         }
     }
@@ -625,6 +628,9 @@ impl Shell {
             Shown::Offer(_) => Act::NotNow,
             _ => Act::Close,
         };
+        let container = (self.tool_views.report.container)
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone();
         let mut dialog = components::dialog(title, look)
             .occlude()
             .max_w(px(look.pt(size::DIALOG_WIDE)))
@@ -750,7 +756,9 @@ impl Shell {
                     );
             }
         }
+        self.dialog_keyboard.drawn("report-problem");
         if std::mem::take(&mut self.tool_views.report.focus_first) {
+            (self.dialog_keyboard).opened("report-problem", None, &container, window, cx);
             window.focus(&first, cx);
         }
         Some(
@@ -762,6 +770,9 @@ impl Shell {
                 .flex()
                 .items_center()
                 .justify_center()
+                // The window's focus: the keyboard is in it while one of its buttons has it
+                // (`crate::dialogs`).
+                .track_focus(&container)
                 .child(dialog.test_support())
                 .into_any_element(),
         )

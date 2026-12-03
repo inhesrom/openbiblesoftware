@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, NodeId, PanelView};
+use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, PanelView};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle,
@@ -387,8 +387,6 @@ pub struct FloatingDock {
     /// Its dock was built from the engine's arrangement.
     built: bool,
     ops: Vec<DockOp>,
-    /// The + menu is open, for this dock group.
-    pub(crate) plus_menu: Option<NodeId>,
     /// The user closed the window (its Panels are docked back; the window is gone).
     closed: bool,
     /// The title its window was last given.
@@ -832,7 +830,6 @@ impl Shell {
             placement: Some(open_at),
             built: false,
             ops: Vec::new(),
-            plus_menu: None,
             closed: false,
             title: String::new(),
         });
@@ -889,6 +886,7 @@ impl Shell {
             return;
         };
         let d = self.windows.docks.remove(i);
+        self.dialog_keyboard.window_closed(d.id);
         close_window(&d, cx);
         // Its Panels get views in the main window; the main window's Tabs keep theirs.
         self.build_main_dock(true, window, cx);
@@ -907,6 +905,7 @@ impl Shell {
     /// Close every floating window (a Workspace rebuilt or reset replaces them).
     pub(crate) fn close_floating_windows(&mut self, cx: &mut Context<Self>) {
         for d in std::mem::take(&mut self.windows.docks) {
+            self.dialog_keyboard.window_closed(d.id);
             close_window(&d, cx);
         }
     }
@@ -1082,7 +1081,10 @@ impl Shell {
                     });
                     kept.push(d);
                 }
-                None => close_window(&d, cx),
+                None => {
+                    self.dialog_keyboard.window_closed(d.id);
+                    close_window(&d, cx);
+                }
             }
         }
         self.windows.docks = kept;
@@ -1428,10 +1430,11 @@ impl Shell {
 
     /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
     /// menu, reference preview, Footnote popover, selection toolbar and Note preview of one of
-    /// its Tabs.
+    /// its Tabs. `root` is the window's own focus.
     fn floating_overlays(
         &mut self,
         id: WindowId,
+        root: &FocusHandle,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1459,7 +1462,15 @@ impl Shell {
         out.extend(self.annotation_overlays(Some(id), look, cx));
         // Its Tabs' popup Note editor and Move Note box (#395).
         out.extend(self.note_overlays(Some(id), look, window, cx));
-        out.extend(self.plus_menu_overlay(Some(id), look, cx));
+        // A dialog that closed here gives the keyboard back (#432), to where it was when that
+        // is still drawn in this window (else to the window), as the main window's
+        // `give_keyboard_back`.
+        for back in (self.dialog_keyboard).closed(Some(id), Some(root), window, cx) {
+            match back {
+                Some(b) if root.contains(&b, window) => b.focus(window, cx),
+                _ => window.blur(cx),
+            }
+        }
         out
     }
 }
@@ -1650,6 +1661,7 @@ impl Render for FloatingView {
         let ch = look.chrome;
         let id = self.id;
         let dock = self.dock.clone();
+        let root = self.focus.clone();
         let (separators, overlays) = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
             s.keys_frame(window);
@@ -1661,7 +1673,10 @@ impl Render for FloatingView {
             s.floating_jobs(window, cx);
             // The Panel separators from the keyboard (#398).
             let separators = s.separators.elements(Some(id), &dock, &look, cx);
-            (separators, s.floating_overlays(id, &look, window, cx))
+            (
+                separators,
+                s.floating_overlays(id, &root, &look, window, cx),
+            )
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));
         let (capture, keys, modifiers) =

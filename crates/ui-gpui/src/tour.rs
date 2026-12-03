@@ -249,7 +249,6 @@ impl Shell {
     pub(crate) fn escape_is_for_another(&self, window: &Window, cx: &Context<Self>) -> bool {
         gpui_kit::base::GlobalState::is_in_deferred_context(cx)
             || self.menu_bar_open.is_some()
-            || self.plus_menu.is_some()
             || self.context_menu.is_some()
             || self.toolbar.open.is_some()
             || (self.map.views.values()).any(|v| v.read(cx).open_menu().is_some())

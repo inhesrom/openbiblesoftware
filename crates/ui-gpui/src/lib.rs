@@ -11,7 +11,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::dock::DockArea;
-use gpui_kit::base::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyWindowHandle, App, Bounds, Context, Entity, EntityId, Render, TitlebarOptions, Window,
@@ -32,6 +31,7 @@ pub mod components;
 pub mod contents;
 pub mod context_menu;
 pub mod copy_verses;
+pub mod dialogs;
 pub mod drafts;
 pub mod exegetical_guide;
 pub mod export;
@@ -197,10 +197,8 @@ pub struct Shell {
     pub(crate) traffic_lights_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// The menu bar's menu that is open (an index into `obs_engine::MENUS`).
     pub(crate) menu_bar_open: Option<usize>,
-    /// The + menu is open, for this dock group.
-    pub(crate) plus_menu: Option<gpui_kit::base::dock::NodeId>,
-    /// The Layout-name prompt: the Layout being renamed (none: saving a new one) and the box.
-    layout_prompt: Option<(Option<String>, Entity<InputState>)>,
+    /// The Layout-name prompt, while it is open.
+    layout_prompt: Option<workspace::LayoutPrompt>,
     /// The Command box on the menu bar (#139) and its dropdown.
     pub(crate) command_box: command_box::CommandBox,
     /// The toolbar's open Launcher and the Customize toolbar window (#140, #141).
@@ -274,6 +272,8 @@ pub struct Shell {
     pub(crate) note_editor: Option<note_popup::PopupNote>,
     /// Edit → Copy verses… (#154, #395).
     pub(crate) copy_ui: copy_verses::CopyUi,
+    /// The dialogs that took the keyboard, to give it back when they close (#432).
+    pub(crate) dialog_keyboard: dialogs::DialogKeyboard,
     /// Notes export and print pages (#154, #395).
     pub(crate) export_ui: export::ExportUi,
     /// The Atlas's places and the Timeline, read on a worker (#392).
@@ -311,7 +311,6 @@ impl Shell {
             unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
             traffic_lights_at: None,
             menu_bar_open: None,
-            plus_menu: None,
             layout_prompt: None,
             command_box: command_box::CommandBox::default(),
             toolbar: toolbar::Toolbar::default(),
@@ -345,6 +344,7 @@ impl Shell {
             notes: notes::NotesUi::default(),
             note_editor: None,
             copy_ui: copy_verses::CopyUi::default(),
+            dialog_keyboard: dialogs::DialogKeyboard::default(),
             export_ui: export::ExportUi::default(),
             tool_queries: Default::default(),
             maps: std::collections::BTreeMap::new(),
@@ -422,6 +422,13 @@ impl Shell {
             self.forget_notes_drafts();
         }
         out
+    }
+
+    /// Tests: the window of each open dialog that took the keyboard (none: the main one), as
+    /// [`dialogs::DialogKeyboard`] keeps them.
+    #[cfg(feature = "test-support")]
+    pub fn dialogs_holding_keyboard(&self) -> Vec<Option<obs_engine::WindowId>> {
+        self.dialog_keyboard.windows()
     }
 
     /// Tests: whether the keyboard is in something the window drew in its last frame, or in
@@ -678,6 +685,7 @@ impl Render for Shell {
         {
             reading::observed::begin_frame();
             comparison::observed::clear();
+            workspace::observed::begin_frame();
         }
         if self.catalogue.is_none() {
             self.library_frame(None, &look, window, cx);
@@ -764,6 +772,11 @@ impl Render for Shell {
         overlays.extend(self.appearance_windows(&look));
         overlays.extend(self.notices_overlay(&look, window, cx));
         overlays.extend(self.report_problem_window(&look, window, cx));
+        // A dialog that closed gives the keyboard back (#432).
+        let closed = (self.dialog_keyboard).closed(None, Some(&root_focus), window, cx);
+        for back in closed {
+            self.give_keyboard_back(back, window, cx);
+        }
         // Last: laid out after every part of the window it can point at.
         if touring {
             overlays.extend(self.coach_mark(&look, window, cx));

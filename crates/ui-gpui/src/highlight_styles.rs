@@ -1229,7 +1229,9 @@ pub fn open(
         let weak = cx.weak_entity();
         cx.new(|cx| StylesWindow::new(weak, cx))
     });
-    let focus = w.read(cx).focus.clone();
+    let (w, focus) = (w.clone(), w.read(cx).focus.clone());
+    // Closed, it gives the keyboard back (#432).
+    (shell.dialog_keyboard).opened(crate::highlight_styles::TITLE, None, &focus, window, cx);
     window.focus(&focus, cx);
-    w.clone()
+    w
 }

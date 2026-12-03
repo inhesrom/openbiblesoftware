@@ -45,6 +45,19 @@ pub fn look_named(name: &str, zoom: f32) -> Option<Look> {
     Some(l)
 }
 
+/// The name of the one of [`LOOKS`] that `look` is drawn in (its chrome and page colours),
+/// else Light: the Look button the catalogue marks as chosen.
+pub fn look_name_of(look: &Look) -> &'static str {
+    LOOKS
+        .iter()
+        .map(|l| l.0)
+        .find(|name| {
+            look_named(name, look.zoom)
+                .is_some_and(|l| l.chrome == look.chrome && l.page == look.page)
+        })
+        .unwrap_or("Light")
+}
+
 /// The catalogue's view.
 pub struct Catalogue {
     pub name: Entity<InputState>,
@@ -65,11 +78,7 @@ impl Catalogue {
             choice: 0,
             clicks: 0,
             chips: vec!["KJV".into(), "WEB".into(), "BSB".into()],
-            look_name: if theme::look(cx).chrome.dark {
-                "Dark".into()
-            } else {
-                "Light".into()
-            },
+            look_name: look_name_of(&theme::look(cx)).into(),
         }
     }
 

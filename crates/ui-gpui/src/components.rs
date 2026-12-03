@@ -587,11 +587,13 @@ pub fn tooltip(text_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .child(t)
 }
 
-/// A toast: a short message floating near the window's bottom.
+/// A toast: a short message floating near the window's bottom, in lapis (the egui toast's
+/// label).
 pub fn toast(message: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
     let m = message.into();
     semantic(floating(look), Role::Status, &m)
         .px(px(look.pt(space::L)))
+        .text_color(hsla(look.chrome.lapis))
         .child(m)
 }
 
