@@ -1659,7 +1659,8 @@ const SEPARATOR: &str = "Resize Panels";
 
 /// The headless context the contrast audit draws in: the platform's text system (on Linux,
 /// the bundled fonts only, as `tests/rendering.rs` draws), read through
-/// [`support::paint::RecordingTextSystem`], and the recording renderer.
+/// [`support::paint::RecordingTextSystem`], the app's icons (#432, as the goldens draw them:
+/// SVG sprites with no glyph, which the recorder does not read) and the recording renderer.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn painting_context() -> gpui_kit::HeadlessAppContext {
     use std::sync::Arc;
@@ -1674,7 +1675,7 @@ fn painting_context() -> gpui_kit::HeadlessAppContext {
     let text = Arc::new(support::paint::RecordingTextSystem::new(platform));
     let mut cx = gpui_kit::HeadlessAppContext::with_platform(
         text.clone(),
-        Arc::new(()),
+        Arc::new(obs_ui_gpui::icons::Assets),
         support::paint::renderer(text, PAINT_SCALE),
     );
     cx.update(obs_ui_gpui::install);
