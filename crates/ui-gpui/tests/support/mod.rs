@@ -1,5 +1,5 @@
 //! The headless test driver for GPUI surfaces (#379): fixtures, a Session over them, and the
-//! golden comparison of ADR 0019 (amended by #374). Shared by `tests/interaction.rs` and
+//! golden comparison of ADR 0019 (amended by #374). Shared by `tests/gpui/interaction.rs` and
 //! `tests/rendering.rs`.
 //!
 //! The fixtures are the egui tests': the accessibility audit's Starter subset (the released

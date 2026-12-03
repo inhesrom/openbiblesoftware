@@ -91,7 +91,7 @@ transport and the OS language.
     `sync_panes`). `ReadingPane::follow` lays nothing out on the UI thread: a block not laid
     out yet shows as a placeholder and the follow lands when a worker delivers it, a block
     already laid out eases in unless motion is reduced. Followers settle within 3 frames
-    (#19 rule 3), which `tests/link_sets.rs` checks with paced frames.
+    (#19 rule 3), which `tests/gpui/link_sets.rs` checks with paced frames.
   - In a Lexicon or Dictionary Tab the user scrolled, the entry at the top goes to
     `Workspace::user_scrolled_entry`, and the other Lexicons and Dictionaries of its Link set
     go to the same entry (`Effect::NavigateEntry`).
@@ -141,7 +141,7 @@ transport and the OS language.
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
     `obs_reading` change, with its ticket;
   - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
-    #384. Until then the 3-frame target is checked by `tests/link_sets.rs` only.
+    #384. Until then the 3-frame target is checked by `tests/gpui/link_sets.rs` only.
 
 System motion and the rich clipboard are handed to the egui Shell only: their traits live in
 `obs-ui-egui` and move down when a GPUI surface needs them. The system fonts have their own
@@ -186,6 +186,20 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 `cargo test -p obs-ui-gpui` runs the GPUI UI's headless tests (#379; ADR 0019 as amended by
 #374). They need no display: run them with `DISPLAY` and `WAYLAND_DISPLAY` unset.
 
+- **Three test binaries:** on Linux every integration test binary links all of GPUI with debug
+  info (about 1.35 GB each), and one per file filled CI's disk. So:
+  - **`gpui`** (`tests/gpui/main.rs`): every TestPlatform test, one module per file in
+    `tests/gpui/`. A new test file goes there with a `mod` line in `main.rs`, not in `tests/`.
+    One file's tests: `cargo test -p obs-ui-gpui --test gpui guides::` (or
+    `cargo nextest run -p obs-ui-gpui -E 'binary(gpui) & test(/^guides::/)'`); test names are
+    `<file>::<test>`.
+  - **`rendering`** (`tests/rendering.rs`) and **`previews`** (`tests/previews.rs`): their own
+    binaries, below.
+  - **One process:** `cargo test` runs the `gpui` tests as threads of one process, nextest
+    each in its own. What a test counts is per thread (`obs_ui_gpui::job_polls`, the fixed
+    clock) and scratch folders are named by process and thread, so both give the same results.
+    A new global counter must be per thread too.
+
 - **The driver** (`crates/ui-gpui/tests/support`):
   - **A Session over the egui tests' fixtures:** the accessibility audit's Starter subset and
     the BSB's Genesis 1, in a scratch Library with a User database, with jobs run inline and
@@ -204,9 +218,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     together with `gpui-kit`.
   - **Not checkable yet:** the shape of the AccessKit tree. GPUI's test windows never turn
     accessibility on, so only single nodes can be checked (#374).
-- **Interaction tests** (`tests/interaction.rs`): `#[gpui_kit::test]` on GPUI's
+- **Interaction tests** (`tests/gpui/interaction.rs`): `#[gpui_kit::test]` on GPUI's
   TestPlatform, on Linux, macOS and Windows alike.
-- **Component tests** (`tests/components.rs`, #378): the shared components and the
+- **Component tests** (`tests/gpui/components.rs`, #378): the shared components and the
   catalogue, on the same driver and TestPlatform. The IME is driven through the field's own
   `ElementInputHandler`.
 - **Rendering** (`tests/rendering.rs`): its own harness on the main thread, drawn by GPUI's
@@ -301,32 +315,32 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
-- **Workspace tests** (`tests/workspace.rs`, #385): on the TestPlatform, ported from the egui
+- **Workspace tests** (`tests/gpui/workspace.rs`, #385): on the TestPlatform, ported from the egui
   tests' behaviour.
-- **Floating-window tests** (`tests/floating_windows.rs`, #388): the egui
+- **Floating-window tests** (`tests/gpui/floating_windows.rs`, #388): the egui
   `floating_windows_tests` by the same names, and the floating-window tests of the egui
   `keyboard_navigation_tests`, `tab_focus_tests` and `a11y_audit_tests`. The TestPlatform opens
   a second window as it opens the main one (a `TestWindow`), so each test draws a frame of
   every window in turn. Its windows are all at scale 2 and cannot be moved, so the mixed-scale
   test checks the place a window is opened at and read back at 2×.
-- **Resource Tab tests** (`tests/resource_tabs.rs`): the header box, Back, Forward and
+- **Resource Tab tests** (`tests/gpui/resource_tabs.rs`): the header box, Back, Forward and
   `tab.go` move the Tab's one pane; scrolling moves the Tab's location; a closed Tab's pane
   goes; and the egui `pane_states_tests` behaviours of a Resource Tab (nothing to read, and an
   unreadable Resource with Retry and Details). A Lexicon Tab (the egui tests' study Lexicon,
   `support::study_lexicon`) starts at its first entry, its Key box, Back and Forward move its
   pane, a restored Workspace reopens it at its Key, and scrolling moves its Key. A pane not
   shown lays nothing out between frames.
-- **Link-set tests** (`tests/link_sets.rs`, #386), ported from the egui `shell_tests`: a
+- **Link-set tests** (`tests/gpui/link_sets.rs`, #386), ported from the egui `shell_tests`: a
   scroll to Gen 31:55 moves a linked Hebrew-numbered Bible to 32:1 within 3 frames, a jump
   moves every member (Back too, with no history added to followers), the link chip and the
   tab's right click change the Link set, a relaunch restores Link sets that still follow, and
   a scrolled Lexicon moves the other Lexicon of its Link set.
-- **Parallel resources tests** (`tests/parallel_resources.rs`), ported from the egui
+- **Parallel resources tests** (`tests/gpui/parallel_resources.rs`), ported from the egui
   `parallel_resources_tests`: ▶ from the BSB at Ps 3:1 lands on TAHOT at its Ps 3:2 and Back
   returns, Ctrl+] and Ctrl+[ cycle in Preferred order, the dropdown, the disabled control for
   a type with one Resource, the reference box beside the controls in a narrow Panel, and Back
   across a switch returning to where a long Commentary section was scrolled (#436).
-- **Text-jump tests** (`tests/text_jumps.rs`, #436), each naming the egui or engine test it
+- **Text-jump tests** (`tests/gpui/text_jumps.rs`, #436), each naming the egui or engine test it
   ports: a Library hit opening scrolled to its paragraph (the reading side: the hit's
   `navigate_text`, without the Search Tool of #394), a Text-range anchor followed brought into
   view, Back and Forward returning to the unit each history entry showed (without the
@@ -334,13 +348,13 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   happens after (a restart and a Layout too), and a reopened Tab not yet drawn following its
   Link set. Also: a jump into a hidden pane's text waiting until it is shown, and the jump
   flash on a Library hit's paragraph and a revealed anchor's Verse (#383).
-- **Keyboard navigation tests** (`tests/keyboard_navigation.rs`), ported from the egui
+- **Keyboard navigation tests** (`tests/gpui/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
   `panel_motion` and `motion_tests`. Ctrl is pressed as `secondary-` (Cmd on macOS), so they
   run on every host. Also: a focused text field keeping its keys (#292), and Panel motion in
   the frame of the change, with only the frames it asks for.
-- **Reading pane tests** (`tests/reading.rs`, #380), on the TestPlatform. Each names the egui
+- **Reading pane tests** (`tests/gpui/reading.rs`, #380), on the TestPlatform. Each names the egui
   test it ports: Scroll speed for wheel lines and trackpad points, Ctrl+wheel, the arrow and page
   keys, motion against Reduce motion, the Text size and Resource text size keeping the Current
   location, and Hebrew right to left and never hyphenated. Also: Greek breaks between words, a
@@ -349,30 +363,30 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   pane ending.
   - GPUI's test windows never turn accessibility on, so each block records the node it writes
     (`reading::observed`, under `test-support`), and the tests read that.
-- **Selection, Find and context-menu tests** (`tests/selection.rs`, `tests/find.rs`,
-  `tests/context_menu.rs`, #381), on the TestPlatform through the pane's own pointer and
+- **Selection, Find and context-menu tests** (`tests/gpui/selection.rs`, `tests/gpui/find.rs`,
+  `tests/gpui/context_menu.rs`, #381), on the TestPlatform through the pane's own pointer and
   keyboard input (`tests/support/pane.rs`). Each names the egui test it ports: the egui
   `find_tests.rs`, `context_menu_tests.rs`, the pane's part of `copy_export_tests.rs`, and the
   selection and Word Info hover tests (`tests.rs`, `word_info_tests.rs`), in English, Greek and
   Hebrew. The pane records what it painted with its text (the selection, the matches, the
   underline: `reading::observed::overlays`). Word Info's dwell is driven by the TestPlatform's
   clock (`advance_clock`).
-- **Chrome tests** (`tests/chrome.rs`, #387): the menu bar, the toolbar, the Command box,
+- **Chrome tests** (`tests/gpui/chrome.rs`, #387): the menu bar, the toolbar, the Command box,
   Home and toasts on the TestPlatform. Each names the egui test it ports (`menu_audit_tests`,
   `toolbar_tests`, `toolbar_position_tests`, `command_box_tests`, `home_tests`), or the egui
   Shell code it follows (a Launcher's key toggling its pane, Customize toolbar… closing it).
-- **Footnote tests** (`tests/footnotes.rs`, #383): the egui `footnotes_tests.rs`, and the
+- **Footnote tests** (`tests/gpui/footnotes.rs`, #383): the egui `footnotes_tests.rs`, and the
   state machine's tests in the egui `shell/footnotes.rs`, by the same names, on the
   TestPlatform; Word Info's dwell passes on its clock (`advance_clock`).
-- **Contents pane tests** (`tests/contents_pane.rs`, #383): the egui `contents_pane_tests.rs`
+- **Contents pane tests** (`tests/gpui/contents_pane.rs`, #383): the egui `contents_pane_tests.rs`
   by the same names.
-- **Pane state tests** (`tests/pane_states.rs`, #383): the egui `pane_states_tests.rs`'s
+- **Pane state tests** (`tests/gpui/pane_states.rs`, #383): the egui `pane_states_tests.rs`'s
   Resource Tab and Contents states.
-- **The jump flash** (#383): `tests/link_sets.rs` (`a_jump_moves_every_member_and_flashes_the_target`,
+- **The jump flash** (#383): `tests/gpui/link_sets.rs` (`a_jump_moves_every_member_and_flashes_the_target`,
   `with_motion_a_link_set_jump_eases_into_place_and_flashes_the_target_verse`,
-  `reduce_motion_makes_every_change_instant`) and `tests/resource_tabs.rs`
+  `reduce_motion_makes_every_change_instant`) and `tests/gpui/resource_tabs.rs`
   (`commentary_tab_follows_bible_to_nearest_earlier_section_and_flashes_without_feedback`).
-- **In a floating window** (#383 on #388): `tests/floating_windows.rs`
+- **In a floating window** (#383 on #388): `tests/gpui/floating_windows.rs`
   (`a_floating_tabs_footnotes_and_contents_work_in_its_window`): a marker clicked in a floating
   window pins its popover, drawn there and not in the main window, Esc there closes it, and
   the Tab's Contents pane shows and highlights its chapter there;
@@ -381,10 +395,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   there and, docked back, in the main window opens the first match;
   `esc_in_the_main_window_leaves_a_floating_windows_footnote_popover_open`: Esc in the main
   window closes its Tab's Find bar and leaves a popover pinned in a floating window open.
-- **Update notice tests** (`tests/update_notice.rs`, #276): the egui `update_notice_tests`,
+- **Update notice tests** (`tests/gpui/update_notice.rs`, #276): the egui `update_notice_tests`,
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
-- **Search tests** (`tests/search.rs`, #394), on the TestPlatform with jobs run inline and
+- **Search tests** (`tests/gpui/search.rs`, #394), on the TestPlatform with jobs run inline and
   pumped by the test (`settle`). Each names the egui test it ports from `search_tests.rs` and
   `saved_searches_tests.rs`, plus the egui `a11y_audit_tests::keyboard_only_search_views`
   (extended: the query box, ↓ and Enter on the results, a drop-down opened with Enter and left
@@ -394,11 +408,11 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   field without a name, in each results view and mode).
   The Search half of the egui `context_menu_tests.rs` (`search_results_copy_the_hit_with_its_reference`,
   `a_right_click_with_nothing_to_act_on_never_shows_the_last_menu`,
-  `native_references_cover_bridges_and_several_verses`) is in `tests/context_menu.rs`.
+  `native_references_cover_bridges_and_several_verses`) is in `tests/gpui/context_menu.rs`.
   What the results list painted is read from `search_results::ResultsList` (`last`,
   `row_rects`) and `reading::observed::tints` (the search-hit bands); the Grid's cells and the
   Chart's bars from `search_views::observed`.
-- **Word Info and Word Study tests** (`tests/word_info_tab.rs`, `tests/word_study.rs`, #390): the
+- **Word Info and Word Study tests** (`tests/gpui/word_info_tab.rs`, `tests/gpui/word_study.rs`, #390): the
   egui `word_info_tests.rs` tests of the Tab, `word_study_tests.rs`, and the Word Study's tests of
   `missing_resource_tests.rs`, under the same names; the Guide arrangement of `guide_tests.rs` on
   two Word Studies; the keyboard on Word Info's buttons, on the chooser (Cancel, Esc) and on a long
@@ -406,23 +420,23 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   inline: the tests pump them (`jobs().pump`), as the egui harness's frames do. Each Tab
   floated into a window of its own (#388) draws there; the floated Word Study gets its
   sections with one poll a tick while both windows draw, and from the deferred poll while only
-  it draws. The Word Study case of the one poll a frame is in `tests/chrome.rs`, and the egui
-  `word_info_search_this_word_searches_its_bible` in `tests/search.rs`.
+  it draws. The Word Study case of the one poll a frame is in `tests/gpui/chrome.rs`, and the egui
+  `word_info_search_this_word_searches_its_bible` in `tests/gpui/search.rs`.
 - **Favorites, History, Reading plans, User guide, Back up & restore and Report a problem
-  tests** (`tests/favorites.rs`, `tests/reading_plans.rs`, `tests/user_guide.rs`,
-  `tests/backups.rs`, `tests/report_problem.rs`, #397), on the TestPlatform through
+  tests** (`tests/gpui/favorites.rs`, `tests/gpui/reading_plans.rs`, `tests/gpui/user_guide.rs`,
+  `tests/gpui/backups.rs`, `tests/gpui/report_problem.rs`, #397), on the TestPlatform through
   `tests/support/tool_tabs.rs` (a library and a User database in a scratch folder, launched,
   quit and launched again as the app does, without the First-run tour or Home). Each names
   the egui test it ports, from `favorites_tests.rs`, `reading_plans_tests.rs`,
   `user_guide_tests.rs`, `backups_tests.rs` and `report_problem_tests.rs`, all of them; plus a
-  keyboard-only test in each file and `tests/tool_tabs.rs`: the egui `a11y_audit_tests`
+  keyboard-only test in each file and `tests/gpui/tool_tabs.rs`: the egui `a11y_audit_tests`
   unnamed-node audit over every one of these Tabs and windows, Favorites and Reading plans
   used in a floating window (#388), and a Reading plans field typed in the main window, the
   Tab floated and the field typed into again there. On master's surfaces: the egui
   `a11y_audit_tests` `keyboard_only_favorites`, `keyboard_only_reading_plans` and
   `keyboard_only_toolbar_pane_and_history` by the same names (the last adapted: the GPUI
   Tools pane is a menu, so Down reaches History where egui types `history` into the pane's
-  filter); `tests/user_guide.rs`
+  filter); `tests/gpui/user_guide.rs`
   `the_guide_search_typed_in_then_floated_keeps_its_text_and_searches_in_its_window` (the
   one Filter-box mechanism, #389/#396, in a floating window and docked back);
   `favorites.rs` `the_tab_menu_has_add_to_favorites_folder_in_egui_order`; and
@@ -588,7 +602,7 @@ is reachable only after focus leaves the window and comes back.
 - `tokens.rs`: the design tokens (ADR 0015), copied from the egui app's `tokens.rs` and
   `Palette`: spacing, type scale, radii, strokes, insets, elevations, sizes, motion durations,
   the chrome colour roles (Light, Dark, High contrast light and dark) and the page colours of
-  each Page tone. `tests/tokens.rs` fails if any value differs from the egui one.
+  each Page tone. `tests/gpui/tokens.rs` fails if any value differs from the egui one.
 - `theme.rs`: the `Look`, a GPUI global that holds the chrome, page, Interface font, Interface
   size and the app's own Reduce motion setting. It is resolved from the Session's appearance
   and Custom theme (ADR 0018) as the egui app's `theme.rs` does. `set_look` replaces it and
@@ -843,8 +857,8 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   Starter library…, Import a file…: `missing.rs`'s missing-resource state) and Close, which
   keeps it closed on that Tab. A click on a
   line opens its Tagged word's right-click menu, acting on the whole word.
-- **Tests:** `tests/annotations.rs`, `tests/highlight_styles.rs`, `tests/annotations_across.rs`,
-  `tests/visual_filters.rs`, `tests/interlinear.rs`, each naming the egui test it ports. The pane
+- **Tests:** `tests/gpui/annotations.rs`, `tests/gpui/highlight_styles.rs`, `tests/gpui/annotations_across.rs`,
+  `tests/gpui/visual_filters.rs`, `tests/gpui/interlinear.rs`, each naming the egui test it ports. The pane
   records what it painted of its Marks (`reading::observed::overlays()[i].marks`, with the pane's
   bounds) and each glyph's colour (`observed::Paragraph::glyph_colors`).
 - **Intended differences:**
@@ -991,7 +1005,7 @@ data.
   This needs no change in `apps/openbible`. Elsewhere the window keeps the system's title bar.
   The traffic lights are moved to stay centred on the menu bar as the Interface size changes
   its height (`Window::set_traffic_light_position`). `Shell::set_unified_title_bar` draws
-  either layout on any platform, so `tests/chrome.rs` checks the macOS one on Linux too (the
+  either layout on any platform, so `tests/gpui/chrome.rs` checks the macOS one on Linux too (the
   title_bar_tests ports); the window's own title bar is still made as the platform's
   `UNIFIED_TITLE_BAR` says. Dragging and double-clicking are the system's and are checked by
   hand on a Mac.
@@ -1080,7 +1094,7 @@ data.
     field with the keyboard (the Command box's too), Customize toolbar…, the Layout-name prompt
     or the Tab switcher. The card does not block the window; it is a `Dialog` named by its
     title, and its buttons are in the window's Tab order.
-  - `tests/tour.rs` ports the six egui `tour_tests.rs` tests under their names; the Esc test
+  - `tests/gpui/tour.rs` ports the six egui `tour_tests.rs` tests under their names; the Esc test
     uses Customize toolbar… where egui's uses the Fonts window (not on GPUI yet). Scenes:
     `first-run-tour-light-2x` (the first launch, beside the gallery's `first-run-tour`) and
     `tour-link-sets-light-2x`. Also tested: the card inside small windows, and at its target
@@ -1128,7 +1142,7 @@ goes through the engine (`search.*`), as in egui.
   Searches started anywhere (the right-click menu, Search all Resources) now get results.
   Exactly once a frame, before the Tabs draw: the engine cancels a pending Guide or Word
   Study job no Tab has asked for since the last poll, so a second poll in the same frame would
-  cancel them all (`Shell::poll_session_jobs`; tested in `tests/chrome.rs`). The Command box
+  cancel them all (`Shell::poll_session_jobs`; tested in `tests/gpui/chrome.rs`). The Command box
   only asks for the next frame while its Search preview runs (the preview starts after
   `poll_jobs`); it polls itself only in the catalogue (`OBS_GPUI_CATALOGUE`), which skips
   `poll_jobs`, and on a click between frames (`row_still_shown`).
@@ -1381,7 +1395,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     keeps the placeholder;
   - the Topical Bible entries are all laid out when Show all shows a long topic (egui keeps an
     unseen subtopic row's height instead, #183).
-- **Tests** (`tests/guides.rs`, by the egui names):
+- **Tests** (`tests/gpui/guides.rs`, by the egui names):
   - **Ported** from `guide_tests.rs`: `sections_appear_as_they_finish_without_blocking_frames`,
     `with_no_commentaries_in_the_library_the_section_shows_its_hint`,
     `arrangement_changes_apply_to_every_passage_guide_and_persist_across_restarts`,
@@ -1403,7 +1417,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a11y_audit_tests.rs`: `keyboard_only_exegetical_guide`, `keyboard_only_topic_guide` (egui's
     steps as written), `keyboard_only_missing_resource_buttons`; the Guide half of
     `collections_tests.rs::a_rows_collections_submenu_adds_by_hand_and_the_guide_filters_commentaries`
-    (its Library half is in `tests/library.rs`).
+    (its Library half is in `tests/gpui/library.rs`).
   - **Partial:** `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (Abram's link
     opens the Factbook Tab at Abraham; the Factbook page and the John chooser are #392's);
     `every_tab_kind_names_its_interactive_nodes`
@@ -1435,10 +1449,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `references::tests::more_previews_than_kept_are_each_read_once`,
     `references::tests::previews_not_asked_for_are_dropped_past_the_kept_count`),
     `a_word_pressed_from_the_keyboard_takes_it_to_the_word_study_already_focused`; in
-    `tests/chrome.rs`, `a_command_box_command_that_shows_another_tab_takes_the_keyboard_there`;
-    in `tests/floating_windows.rs`,
+    `tests/gpui/chrome.rs`, `a_command_box_command_that_shows_another_tab_takes_the_keyboard_there`;
+    in `tests/gpui/floating_windows.rs`,
     `a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box`; in
-    `tests/favorites.rs` (with #397), `a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder`
+    `tests/gpui/favorites.rs` (with #397), `a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder`
     (the ⋯ menu's Guide items, then Add to Favorites folder, in egui's order, and the ☆).
 
 ## The Library (#389)
@@ -1479,13 +1493,13 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   Resource chosen before it left the library kept until unticked, Save, Cancel, Esc) and the
   Remove… confirmation (the engine's `ConfirmRemove` Effect; Remove, Cancel, Esc). Both are
   modal and keep the keyboard in them.
-- **Tests** (`tests/library.rs`): the egui `library_tab.rs` unit tests (drop slots, columns,
+- **Tests** (`tests/gpui/library.rs`): the egui `library_tab.rs` unit tests (drop slots, columns,
   filter matches), `shell_tests::library` (grouping, the big library, drags, the drop line,
   filters, Remove…, opening, Tab and Enter), `library_rows_tests`, `library_wording_tests`'
   `licence_names_read_in_words`, and the Library halves of `collections_tests`; also Shift+F10
   moving a row from the keyboard, Enter and Shift+F10 on a chip staying the chip's,
   Ctrl/Cmd+Enter on a focused row and the empty Library's button. In
-  `tests/floating_windows.rs`: a floated Library keeps its filter and opens its Collection
+  `tests/gpui/floating_windows.rs`: a floated Library keeps its filter and opens its Collection
   window in the main window, whose Name field takes the keyboard there; a floated Get Resources'
   search and a floated About Tab's Tags field take the keyboard in their window.
 - **Scenes** (`tests/rendering.rs`, beside the gallery's frames of the same name without
@@ -1502,10 +1516,10 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - a row dragged out of the Library onto a Panel (#216, with the other drags into the
     Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
-    search to a Collection) came with #395 (`tests/library.rs`); their Passage Guide half is
-    in `tests/guides.rs` (#391);
+    search to a Collection) came with #395 (`tests/gpui/library.rs`); their Passage Guide half is
+    in `tests/gpui/guides.rs` (#391);
   - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
-    title`): the rendering harness draws one window size; `tests/library.rs` checks both
+    title`): the rendering harness draws one window size; `tests/gpui/library.rs` checks both
     behaviours at a 690-point window.
 
 ### Get Resources and the Starter library (#389)
@@ -1535,9 +1549,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   list is loaded (`load_starter_manifest_for_open_tab`), and while Get Resources refreshes its
   catalog on the Session's worker threads (`get_bibles.is_refreshing`) the next frame is asked
   for, as `Shell::jobs_busy` asks for it while downloads, Imports and the Starter library's
-  jobs run. Tested in `tests/chrome.rs` with the Library, Get Resources and the Starter
+  jobs run. Tested in `tests/gpui/chrome.rs` with the Library, Get Resources and the Starter
   library open.
-- **Tests** (`tests/resources.rs`): `starter_library_tests` (the list and Add back, the
+- **Tests** (`tests/gpui/resources.rs`): `starter_library_tests` (the list and Add back, the
   one-click download, a failed verification and Retry, Retry after a failed Add back, a
   restored Tab loading the released list, a downloaded revision reloading the open Tab with
   its Highlight, #382), `library_wording_tests`' Starter library and Get
@@ -1577,7 +1591,7 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   Bible books (each a heading that opens on Enter or a click, `aria-expanded`), with Open,
   About and Remove import…. A failed Import says what went wrong in plain words, the error
   itself after Details, then Import another… (not after a download) and Close (LIBRARY-13).
-- **Tests** (`tests/import.rs`): `library_wording_tests`' Import tests (the report's counts, a
+- **Tests** (`tests/gpui/import.rs`): `library_wording_tests`' Import tests (the report's counts, a
   failed Import, the Library's rows after an Import with no language or licence) and every
   `shell_tests::import` test (the report filling in live while the worker is held, frames
   never waiting; a SWORD `.conf`; the finished report with Open and Remove import…; the
@@ -1615,7 +1629,7 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   it, Enter or Space on it opens the first; one `Link` for a screen reader), Edition, Used
   for, Changes we made, Change record (its address read when Credits opens), and its licence
   texts; then the third-party crates and their licence texts, each part opening on demand.
-- **Tests** (`tests/about.rs`): `shell_tests::library`'s About tests (a SWORD import's
+- **Tests** (`tests/gpui/about.rs`): `shell_tests::library`'s About tests (a SWORD import's
   licence, Attribution and Source; the fields and the Annotations' count; the live Text size
   and line spacing; none recorded; Remove… from About), `library_wording_tests`'
   `about_names_the_licence_in_words_and_links_the_source`, every `credits_tests` test, and
@@ -1639,13 +1653,13 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   difference, the keyboard-follow one of #391's section. A Resource Tab's own states (nothing to read; could not
   be opened, with Retry and Details) are `workspace.rs`'s (#380), drawn in #383's scenes
   (`resource-nothing-to-read-light-2x`, `resource-error-light-2x`).
-- **Tests** (`tests/missing.rs`): the state hosted in a window of its own over the Shell's
+- **Tests** (`tests/gpui/missing.rs`): the state hosted in a window of its own over the Shell's
   Session: its message and three offers, each doing what it says (the egui
   `missing_resource_tests`' `expect_get_resources`, `expect_starter_library` and
   `expect_import`), no Get Resources for a type the repositories do not offer, and the Starter
   button's tooltip. Of the egui `missing_resource_tests` themselves, the Word Study's are in
-  `tests/word_study.rs` (each section's Import a file… asks for a file, `expect_import`), the
-  Passage Guide's and the Word Study G26 ones in `tests/guides.rs` (#391); the
+  `tests/gpui/word_study.rs` (each section's Import a file… asks for a file, `expect_import`), the
+  Passage Guide's and the Word Study G26 ones in `tests/gpui/guides.rs` (#391); the
   Cross-references, Factbook and Atlas ones port with those Tools.
 
 ## Settings, Keyboard shortcuts and Text size (#396)
@@ -1692,7 +1706,7 @@ the View menu, the toolbar, Home or Search already run, through the engine.
 - **Help → Keyboard shortcuts** (`help.keyboard_shortcuts`, #177) is a Tab of its own on the
   same page type: its title, Reset all, and the rows, filtered by the header's box ("No
   shortcut matches “…”." when none does), which takes the keyboard only when clicked (egui
-  gives it to Settings' box alone). Tests: `tests/keyboard_shortcuts.rs`, the egui
+  gives it to Settings' box alone). Tests: `tests/gpui/keyboard_shortcuts.rs`, the egui
   `keyboard_shortcuts_tests.rs` by the same names, but
   `every_key_name_the_engine_accepts_is_an_egui_key`, which is
   `every_key_name_the_engine_accepts_is_a_gpui_key` here (every engine key name typed as GPUI
@@ -1710,19 +1724,19 @@ the View menu, the toolbar, Home or Search already run, through the engine.
 - **Notebooks** are read from the User database when the page is made, when its Tab is focused
   again and when `Session::annotations_revision` moves, as `StylesWindow` does (a toggle, its
   Reset, undo, the Notes Tool); not every frame, as egui reads them.
-- **Tests** (`tests/settings.rs`): the egui `settings_tests.rs` (9) and
+- **Tests** (`tests/gpui/settings.rs`): the egui `settings_tests.rs` (9) and
   `resource_text_size_tests.rs` (4: the ⋯ row, Aa and its keyboard, the Ctrl+Alt keys, Settings'
   own sizes), by the same names. `every_tab_of_the_resource_keeps_its_current_location` is in
-  `tests/reading.rs` (#380). `a_text_comparison_draws_each_row_…` came with the Text
-  Comparison (`tests/text_comparison.rs`, #393). Its two Search ones
+  `tests/gpui/reading.rs` (#380). `a_text_comparison_draws_each_row_…` came with the Text
+  Comparison (`tests/gpui/text_comparison.rs`, #393). Its two Search ones
   (`a_search_draws_each_bibles_hits_at_its_size_and_sizes_the_one_clicked_into`,
-  `a_library_search_sizes_the_resource_clicked_into`) are in `tests/search.rs`. From the
+  `a_library_search_sizes_the_resource_clicked_into`) are in `tests/gpui/search.rs`. From the
   #396 review: `notebooks_in_text_shows_its_reset_and_outside_changes_at_once`,
   `the_slider_still_works_after_the_dock_is_rebuilt` and
   `the_aa_menu_closes_when_the_tab_loses_its_text_size_resource`. From the rebase onto
   #382–#394: `floating_windows.rs::a_floated_settings_tab_keeps_its_search_and_its_page_is_made_with_its_window`
   and the egui keyboard_navigation_tests' `every_navigation_key_shows_in_help_keyboard_shortcuts`
-  (in `tests/keyboard_shortcuts.rs`). From the rebase's review:
+  (in `tests/gpui/keyboard_shortcuts.rs`). From the rebase's review:
   `floating_windows.rs::recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_frames`,
   `the_settings_and_user_guide_search_boxes_are_named_as_egui_names_them`,
   `keyboard_shortcuts.rs::the_keyboard_shortcuts_box_takes_the_keyboard_only_when_clicked` and
@@ -1779,20 +1793,20 @@ filters (`ShowHighlightStyles`, `ShowVisualFilters`), Settings' rows and the rig
 - **Fields** (`drafts.rs`): a field over a stored value shows it while the keyboard is not in it
   (so it follows undo and redo) and applies what was typed on Enter or on leaving it changed,
   as egui's `draft_field`. **Drop-downs** (`popups.rs`): the Search Tool's pattern, shared.
-- **Tests:** `tests/highlight_styles_window.rs` (the egui `highlight_styles_tests` window parts:
+- **Tests:** `tests/gpui/highlight_styles_window.rs` (the egui `highlight_styles_tests` window parts:
   `deleting_a_used_style_in_the_window_moves_its_highlight_and_ctrl_z_restores_both`,
   `a_tone_adjustment_that_fails_aa_is_refused_and_never_drawn`,
   `undoing_a_rename_typed_in_the_window_refreshes_the_field_and_keeps_redo`,
   `a_new_colour_empties_the_adjusted_tone_field_for_good`,
   `a_palette_exported_from_the_window_imports_as_a_new_active_palette`,
   `the_styles_window_symbols_are_in_the_chrome_fonts`; plus Esc and Close, and the keyboard
-  alone) and `tests/visual_filters_window.rs`
+  alone) and `tests/gpui/visual_filters_window.rs`
   (`the_visual_filters_window_makes_a_filter_and_says_why_it_refuses_one`). What the reading
   pane paints with them (the egui tests' other halves, `promises_as_a_gold_box_…`,
   `the_keys_and_the_right_click_menu_follow_the_active_palette`,
   `text_coloured_over_a_background_…`, `derived_colours_meet_wcag_aa_…`,
-  `imperatives_in_romans_12_…`) is #382's (`tests/highlight_styles.rs`,
-  `tests/visual_filters.rs`). Those files now check that the selection toolbar's …, the
+  `imperatives_in_romans_12_…`) is #382's (`tests/gpui/highlight_styles.rs`,
+  `tests/gpui/visual_filters.rs`). Those files now check that the selection toolbar's …, the
   right-click menu's Highlight styles and the Filters menu's Visual filters are enabled and
   open the windows (`the_toolbar_and_the_right_click_menu_open_the_highlight_styles_window`,
   `the_filters_menus_visual_filters_opens_its_window`).
@@ -1840,7 +1854,7 @@ Settings' Choose… buttons.
   bundled one first, "<slot> style" when a family is chosen), why a chosen font is not used,
   the coverage note ("This font has no Hebrew letters; Ezra SIL will be used."), and a
   preview: Jn 1:1 in English and Greek, Gen 1:1 in Hebrew.
-- **Tests** (`tests/fonts.rs`): the egui `fonts_tests.rs` by the same names, on the egui
+- **Tests** (`tests/gpui/fonts.rs`): the egui `fonts_tests.rs` by the same names, on the egui
   tests' TestFonts (the pointed Gen 1 stands for its Hebrew Bible); plus Settings' Choose…
   opening the window and the keyboard choosing a family, and (#396 review B3) the choices
   unknown, not missing, without a source. The interface-font test checks the
@@ -1863,11 +1877,11 @@ editor (`ShowThemeEditor`) and Settings' row.
   colour role (its colour, "<role> hex colour", "Reset <role>"), Export… and Import… (GPUI's
   file dialogs). Every change runs `theme.set_color` or `theme.start_from`, which makes the
   Custom theme the Theme, so the whole window is the live preview.
-- **Tests** (`tests/theme_editor.rs`): the egui `theme_editor_tests.rs` (3) by the same names,
+- **Tests** (`tests/gpui/theme_editor.rs`): the egui `theme_editor_tests.rs` (3) by the same names,
   from the keyboard alone as they are; `page_tone_tests::settings_shows_the_page_tone_in_effect`
-  is in `tests/settings.rs`. The other `page_tone_tests` are the reading surfaces' (#380,
+  is in `tests/gpui/settings.rs`. The other `page_tone_tests` are the reading surfaces' (#380,
   #383, Guides); the Text Comparison surface of `every_reading_surface_follows_the_theme_…` is
-  in `tests/text_comparison.rs` (#393).
+  in `tests/gpui/text_comparison.rs` (#393).
 - **Scene:** `theme-editor-light-2x`.
 - **Not yet:** egui's colour picker beside each hex field (here the colour is a swatch, and the
   hex field changes it).
@@ -2117,7 +2131,7 @@ the main window and in a floating one.
   Mark 1:9-11, "Matt 3:13-17" clicked under Parallel passages) beside the egui gallery's; and
   `text-comparison-empty`, `text-comparison-find`, `tab-text-comparison-dark-2x` and
   `tab-text-comparison-high-contrast-2x`.
-- **Tests** (`tests/text_comparison.rs`, by the egui names): the `text_comparison` module of
+- **Tests** (`tests/gpui/text_comparison.rs`, by the egui names): the `text_comparison` module of
   `shell_tests.rs` (`gen_31_32_…`, `scrolling_the_comparison_drives_linked_bibles`,
   `chips_choose_the_base_…`, `a_typed_range_shows_as_a_removable_chip`, `diff_marks_known_…`,
   `unavailable_selected_bibles_…`, `comparison_publishes_visible_bible_text_…`,
@@ -2136,7 +2150,7 @@ the main window and in a floating one.
   Passage Guide's Parallel passage opens in a side Panel, each chip whole in it and the range
   chip under the first, nothing drawn past its edge, no text cut short);
   `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
-  under its range chip (in `tests/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
+  under its range chip (in `tests/gpui/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and
   `no_tab_is_blank_in_an_empty_library` and `a11y_audit_tests.rs`'
   `every_tab_kind_names_its_interactive_nodes`. New: `keyboard_only_text_comparison`,
@@ -2150,12 +2164,12 @@ the main window and in a floating one.
   `a_text_comparison_dropped_in_a_floating_window_compares_as_it_shows`,
   `a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrolling`,
   `a_thumb_drag_beside_a_row_does_not_click_into_its_bible` and
-  `details_stay_open_for_the_same_message_after_a_retry`; in `tests/guides.rs`,
+  `details_stay_open_for_the_same_message_after_a_retry`; in `tests/gpui/guides.rs`,
   `a_parallel_passage_pressed_from_the_keyboard_takes_it_to_its_text_comparison`. Not ported:
   the `previews` screenshot test (the scenes replace it). Narrower than egui:
   `comparison_body_labels_use_page_colours_…` checks every Theme and Page tone in the test
   window's own (light) appearance; egui's OS Light/Dark loop is not driven, as GPUI's test
-  windows cannot change their appearance from outside GPUI (`tests/interaction.rs`), so Follow
+  windows cannot change their appearance from outside GPUI (`tests/gpui/interaction.rs`), so Follow
   system with a dark OS is not checked there (it draws Dark's palette, checked under Dark);
   `tiny_and_nonpositive_viewports_…` shrinks the window until the pane is under a row tall and
   then empty, but no lower: GPUI's layout gives no negative height (egui's -5).
@@ -2256,28 +2270,28 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
     `apps/openbible` hands `Shell::set_rich_clipboard` its system clipboard (it hands it to the
     egui build only; outside this crate);
   - the Copy verses window and the export menus show in the main window only, as egui's.
-- **Tests:** `tests/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
+- **Tests:** `tests/gpui/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
   part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,
-  as `tests/library.rs`; the Notes cards' part of
+  as `tests/gpui/library.rs`; the Notes cards' part of
   `page_tone_tests::every_reading_surface_follows_the_theme_with_page_tone_auto`; empty states,
-  Move to selected text… and no frames once idle); `tests/annotations.rs` (the popup Note's
+  Move to selected text… and no frames once idle); `tests/gpui/annotations.rs` (the popup Note's
   `annotation_tests`: `a_note_saves_on_blur_and_survives_restart`,
   `an_empty_note_is_not_saved_and_esc_saves_a_written_one`,
   `the_note_editor_saves_white_space_as_typed`, `a_note_that_fails_to_save_keeps_its_text`,
   `a_revision_arriving_under_an_open_note_never_changes_its_quote`,
   `reattach_moves_an_orphaned_annotation_to_the_selection_and_clears_its_warning`);
-  `tests/copy_export.rs` (all five `copy_export_tests`); `tests/notes_keyboard.rs`
+  `tests/gpui/copy_export.rs` (all five `copy_export_tests`); `tests/gpui/notes_keyboard.rs`
   (`keyboard_only_copy_verses`, `escape_closes_the_window_with_the_keyboard_not_the_one_behind`,
   `escape_in_the_note_editor_leaves_the_window_behind_open`, the Notes Tool from the keyboard,
   and the Notes and Copy verses parts of `every_tab_kind_names_its_interactive_nodes` as
-  `every_notes_surface_names_its_controls`); `tests/floating_windows.rs`
+  `every_notes_surface_names_its_controls`); `tests/gpui/floating_windows.rs`
   (`a_note_on_a_floating_bible_is_written_in_its_window`,
   `the_move_note_box_for_a_floating_bible_is_shown_in_its_window`, and a card's and the popup's
   editor moving with their Tab to a floating window and back with their text);
-  `tests/context_menu.rs` (`the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse`);
-  `tests/library.rs` (the Search-scope half of
+  `tests/gpui/context_menu.rs` (`the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse`);
+  `tests/gpui/library.rs` (the Search-scope half of
   `a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search`);
-  `tests/pane_states.rs` ("Notes: empty"); `tests/tour.rs` (Esc leaves a Note being edited or
+  `tests/gpui/pane_states.rs` ("Notes: empty"); `tests/gpui/tour.rs` (Esc leaves a Note being edited or
   Copy verses before it skips the tour); the egui editor's and export's unit tests in
   `note_format.rs` and `export.rs`. The highlight-card swatch test checks the swatch's
   accessible name, where egui reads its painted colour.
