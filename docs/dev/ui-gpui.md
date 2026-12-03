@@ -2696,7 +2696,10 @@ audited against egui; those already right were left alone.
     `the_move_note_box_in_a_floating_window_gives_the_keyboard_back_to_its_bible`: a click in
     a floating Bible's text, the Move Note box over it, Escape there, and the keyboard is back
     on the node it was on in that Bible's pane;
-    `a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard`.
+    `a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard`;
+    `a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel` (the menu under
+    the floating Panel's +, kept inside that narrow window; Cross-references opens in that
+    Panel there while the main window's Tab is the focused one).
     The list includes the Library's row menu (by right-click and by Shift+F10; Escape gives
     the keyboard back to the row) and its Collections submenu (Escape closes the submenu and
     gives the keyboard back to "Collections"). The overlays not in the list, each tested where

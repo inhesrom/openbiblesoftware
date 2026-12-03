@@ -3106,6 +3106,110 @@ fn a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard(cx: &mu
     close(cx, handle, shell, lab);
 }
 
+/// #432: the + of a floating window's Panel opens its menu under that +, in that window and
+/// kept inside it, and Cross-references from it opens in that Panel, in that window.
+#[gpui_kit::test]
+fn a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-plus-menu");
+    let w = window_id(cx, &shell, 0);
+    let panel_of = |cx: &mut TestAppContext, tab| {
+        cx.update(|cx| shell.read(cx).session().workspace.panel_of(tab))
+    };
+    let heb_panel = panel_of(cx, heb).unwrap();
+    // The main window's TB is the focused Tab: the + runs in its own Panel, not the focused one.
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(tb)));
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    frames(cx, fh, &shell, 2);
+    let plus_name = obs_ui_gpui::workspace::PLUS_NAME;
+    let plus = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .find(|e| e.visible() && e.label() == Some(plus_name))
+                .expect("the floating Panel's +")
+                .bounds()
+        })
+        .unwrap();
+    cx.update_window(fh, |_, window, cx| {
+        let at = plus.center();
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    let item = |cx: &mut TestAppContext, h: AnyWindowHandle, label: &str| {
+        cx.update_window(h, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .find(|e| {
+                    e.visible()
+                        && e.role() == Some(gpui_kit::Role::MenuItem)
+                        && e.label() == Some(label)
+                })
+                .map(|e| e.bounds())
+        })
+        .unwrap()
+    };
+    let first = item(cx, fh, "HEB — Hebrew (test)")
+        .or_else(|| {
+            cx.update_window(fh, |_, window, _| {
+                (window.elements().into_iter())
+                    .find(|e| e.visible() && e.role() == Some(gpui_kit::Role::MenuItem))
+                    .map(|e| e.bounds())
+            })
+            .unwrap()
+        })
+        .expect("the menu is open in the floating window");
+    assert!(
+        first.origin.y >= plus.bottom() && first.origin.y < plus.bottom() + px(40.0),
+        "the menu opens under its +: {first:?}, the + at {plus:?}"
+    );
+    // At the +, kept inside the window (a narrow floating window moves it left of the +).
+    let width = cx
+        .update_window(fh, |_, window, _| window.viewport_size().width)
+        .unwrap();
+    assert!(
+        first.origin.x <= plus.center().x
+            && first.right() >= plus.origin.x
+            && first.right() <= width,
+        "the menu opens at its +, inside the window ({width:?} wide): {first:?}, the + at \
+         {plus:?}"
+    );
+    assert!(
+        item(cx, handle, "Cross-references").is_none(),
+        "not in the main window"
+    );
+    let xrefs = item(cx, fh, "Cross-references").expect("Cross-references in the menu");
+    cx.update_window(fh, |_, window, cx| {
+        let at = xrefs.center();
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    frames(cx, fh, &shell, 2);
+    let opened = cx.update(|cx| shell.read(cx).session().workspace.focused().unwrap());
+    assert_eq!(
+        cx.update(|cx| (shell.read(cx).session().workspace.tab(opened)).map(|t| t.kind.clone())),
+        Some(obs_engine::TabKind::Tool(obs_engine::Tool::CrossReferences))
+    );
+    assert_eq!(
+        panel_of(cx, opened),
+        Some(heb_panel),
+        "in the + menu's Panel"
+    );
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).window_showing(opened)),
+        Some(w),
+        "in the floating window"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// Text fields made with the window showing their Tab (#388, #395): a Note card's editor, half
 /// typed in the main window, is made again in the floating window its Tab moves to with the
 /// text kept (still editing), typed into there, and made again in the main window when docked
