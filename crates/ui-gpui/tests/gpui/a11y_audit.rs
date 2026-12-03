@@ -16,8 +16,8 @@
 //!
 //! Some of the audit's keyboard-only tests live beside the surface they drive (they name the
 //! egui test they port): `tests/resources.rs`, `tests/guides.rs`, `tests/favorites.rs`,
-//! `tests/interlinear.rs`, `tests/search.rs`, `tests/reading_plans.rs`,
-//! `tests/notes_keyboard.rs`, `tests/floating_windows.rs` and `tests/text_comparison.rs`.
+//! `tests/interlinear.rs`, `tests/search.rs`, `tests/reading_plans.rs` and
+//! `tests/notes_keyboard.rs`.
 //! Findings and the gaps left are in `docs/dev/accessibility.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
