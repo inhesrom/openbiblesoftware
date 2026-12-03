@@ -1,0 +1,8 @@
+{
+  "format": "openbible-theme",
+  "version": 1,
+  "base": "light",
+  "colors": {
+    "lapis": "#ffd000"
+  }
+}

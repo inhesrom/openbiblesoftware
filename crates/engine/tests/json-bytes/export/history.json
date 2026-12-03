@@ -1,0 +1,40 @@
+[
+  {
+    "day": "2023-11-14",
+    "label": "Matthew 5:43 · KJV",
+    "location": {
+      "kind": {
+        "Resource": "kjv"
+      },
+      "verse": {
+        "book": "MAT",
+        "chapter": 5,
+        "verse": 43
+      }
+    },
+    "time": "22:13",
+    "visited_at": 1700000000
+  },
+  {
+    "day": "2023-11-14",
+    "label": "“grace” · Notes Search",
+    "location": {
+      "kind": {
+        "Tool": "Search"
+      },
+      "search": {
+        "mode": "notes",
+        "query": "grace",
+        "resources": [],
+        "scope": "",
+        "types": [
+          "commentary",
+          "lexicon",
+          "dictionary"
+        ]
+      }
+    },
+    "time": "22:13",
+    "visited_at": 1700000000
+  }
+]

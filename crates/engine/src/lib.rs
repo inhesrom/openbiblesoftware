@@ -84,6 +84,8 @@ pub mod interlinear;
 #[cfg(test)]
 mod interlinear_tests;
 pub mod jobs;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod json_bytes_tests;
 pub mod key_bindings;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod key_bindings_tests;
