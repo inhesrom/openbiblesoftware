@@ -1327,14 +1327,23 @@ fn the_factbook_keeps_show_all_from_one_person_to_the_next(cx: &mut TestAppConte
 /// Ports `guide_tests.rs::a_cold_factbook_chooser_loads_the_directory_by_itself` (#149): a
 /// Factbook chooser opened first thing (no Guide open, so no Guide job to step) loads the
 /// People & places directory by itself: the tick's one poll applies its job, and frames keep
-/// coming while it loads, and stop once it has.
+/// coming while it loads, and stop once it has. The one worker is held until the test has seen
+/// the loading frames: a tiny directory loads within a frame, and GPUI's test flush draws a
+/// dirtied window again, so the poll of the next draw could otherwise apply it first.
 #[gpui_kit::test]
 fn a_cold_factbook_chooser_loads_the_directory_by_itself(cx: &mut TestAppContext) {
     use obs_engine::testing::johns;
     let o = setup_with(cx, "cold-chooser", &[johns()], JobMode::Threads(1));
     run(cx, &o, "layout.reset", json!({}));
-    let tab = o.shell.update(cx, |s, cx| {
-        cx.notify();
+    let (release, held) = mpsc::channel::<()>();
+    o.shell.read_with(cx, |s, _| {
+        s.session().jobs().submit_fn("held worker", move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(20));
+            Ok(())
+        })
+    });
+    // Not notified: no frame draws the chooser yet.
+    let tab = o.shell.update(cx, |s, _| {
         TabId(
             s.run("guide.factbook", &json!({ "name": "John" })).unwrap()["tab"]
                 .as_u64()
@@ -1351,22 +1360,38 @@ fn a_cold_factbook_chooser_loads_the_directory_by_itself(cx: &mut TestAppContext
             )
         })
     };
-    let (guides, words, _) = busy(cx);
+    let (guides, words, factbooks) = busy(cx);
     assert!(!guides, "no Guide job to piggyback on");
     assert!(!words);
-    // The chooser's first frame asks for the directory; while it loads, frames keep coming.
-    let before = obs_ui_gpui::job_polls();
-    cx.update_window(o.handle, |_, window, cx| window.frame(cx))
-        .unwrap();
-    assert_eq!(obs_ui_gpui::job_polls() - before, 1, "one poll a frame");
     assert!(
-        busy(cx).2,
-        "the chooser's frame did not ask for the directory"
+        !factbooks,
+        "the directory was asked for before the chooser drew"
     );
-    let asked = cx
-        .update_window(o.handle, |_, window, cx| window.simulate_next_frame(cx))
+    // The chooser's first frame asks for the directory (after its one poll, so that poll cannot
+    // apply it); while it loads, frames keep coming. The frame is read before the update ends,
+    // where GPUI's test flush draws the window again if the frame dirtied it (the Tab's first
+    // does).
+    let (polls, asked, next) = cx
+        .update_window(o.handle, |_, window, cx| {
+            let before = obs_ui_gpui::job_polls();
+            window.frame(cx);
+            let polls = obs_ui_gpui::job_polls() - before;
+            let asked = o.shell.read(cx).session().factbooks.is_busy();
+            (polls, asked, window.simulate_next_frame(cx))
+        })
         .unwrap();
-    assert!(asked > 0, "a loading directory asks for no frame");
+    assert_eq!(polls, 1, "one poll a frame");
+    assert!(asked, "the chooser's frame did not ask for the directory");
+    assert!(next > 0, "a loading directory asks for no frame");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        let next = cx
+            .update_window(o.handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        assert!(next > 0, "a loading directory stopped asking for frames");
+        assert!(busy(cx).2);
+    }
+    drop(release);
     until(cx, &o, "the cold John chooser", |s| {
         find(s, "John (son of Zebedee)").is_some()
     });
