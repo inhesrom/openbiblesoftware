@@ -1549,6 +1549,9 @@ pub struct FloatingView {
     /// The window's own keyboard focus, held when no control has it, so shortcuts typed in it
     /// still run.
     focus: FocusHandle,
+    /// What had the keyboard and was drawn in the frame before the last (the Shell's
+    /// `drop_stale_focus`, #398).
+    focus_drawn: Option<FocusHandle>,
 }
 
 impl FloatingView {
@@ -1619,6 +1622,7 @@ impl FloatingView {
             id,
             dock,
             focus: cx.focus_handle(),
+            focus_drawn: None,
         }
     }
 }
@@ -1628,9 +1632,20 @@ impl Render for FloatingView {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
+        // The keyboard in a control the last frame no longer drew goes to the window, as in
+        // the main window (`Shell::drop_stale_focus`, #398).
+        if let Some(f) = window.focused(cx)
+            && self.focus_drawn.as_ref() == Some(&f)
+            && !self.focus.contains_focused(window, cx)
+        {
+            window.blur(cx);
+        }
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.focus_drawn = window
+            .focused(cx)
+            .filter(|_| self.focus.contains_focused(window, cx));
         let look = theme::look(cx);
         let ch = look.chrome;
         let id = self.id;
