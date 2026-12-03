@@ -178,6 +178,8 @@ pub fn start(
         .update(cx, |_, window, cx| {
             shell.update(cx, |s, cx| {
                 s.set_save_session(false);
+                // No first-run tour over the Panels, as in the egui run.
+                s.run("tour.skip", &json!({}));
                 let mut tabs = Vec::new();
                 for (k, id) in bibles.iter().enumerate() {
                     let opened = s.run("resource.open", &json!({ "id": id, "split": k > 0 }));

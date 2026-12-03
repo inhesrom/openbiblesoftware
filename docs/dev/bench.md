@@ -1,9 +1,15 @@
 # `cargo xtask bench`: the performance gate
 
-`cargo xtask bench` runs `openbible --bench` in release mode and fails if any number is past
-its threshold in `xtask/bench.toml`. CI runs it on every pull request (the `xtask bench` job),
-then again with seeded slowdowns that must fail it (below). The budgets are the #19
-performance targets.
+`cargo xtask bench` runs the headless bench of both UIs in release mode, the egui app's
+(`openbible --bench`) and then GPUI's (`crates/ui-gpui/benches/headless.rs`, [below](#gpui-384)),
+and fails if any number of either is past its threshold in `xtask/bench.toml`. Both are held to
+the same thresholds until the cutover (ADR 0025, #401). `--ui egui` or `--ui gpui` runs one.
+CI runs it on every pull request (the `xtask bench` job), then again with seeded slowdowns that
+must fail it (below). The budgets are the #19 performance targets.
+
+Two more benches are manual gates: the scale scenario (`--scale`, [below](#the-scale-scenario-227))
+and the windowed bench (`--windowed`, [below](#the-windowed-bench-384)), the #19 targets at the
+display's refresh rate in a real window, GPUI against egui.
 
 ## Scenarios
 
@@ -77,19 +83,66 @@ missed at 60 Hz.
   the dropdown's; the dropdown itself is held to the missed-frame budget with the whole
   Shell. About 120 ms on a 16-thread Ryzen (#295).
 
-CI runs the gate three more times, each with a seeded slowdown that must fail it:
+## GPUI (#384)
 
-- `OBS_BENCH_SLOWDOWN_MS=3` adds 3 ms to every reading layout.
+`cargo bench -p obs-ui-gpui --bench headless` (`cargo xtask bench --ui gpui` runs it) is the
+same reading scenarios drawn through GPUI: four bare `ReadingPane`s, 480 × 900 points each, side
+by side in one window over the same synthetic Torah, frame by frame at 60 Hz, paced in real
+time. A frame is GPUI's whole `Window::draw` of them (layout, prepaint and paint, our glyphs
+through `Window::paint_glyph` with the platform's own text system rasterizing them: Core Text on
+macOS, cosmic-text over the bundled fonts on Linux), the counterpart of the egui bench's views
+and atlas quads. It runs on GPUI's `HeadlessAppContext` (its test platform with a real text
+system and no renderer), so, as egui's, it stops before the GPU. It is a bench target, not part
+of the app: it needs GPUI's test support and the egui bench's synthetic Bible, both
+dev-dependencies of `obs-ui-gpui`.
+
+- The scenarios: `steady`, `fling`, `jumps` (Link-set routing through the engine's
+  `Workspace`, the origin jumping at once and the followers following off the UI thread, as
+  egui's), `interlinear`, `reading-layout`, `find`, `filters` and `resize`, with egui's
+  budgets.
+- The panes share one 2 ms layout budget a frame, as the egui bench's do
+  (`reading::bench_budget`, only built with `obs-ui-gpui`'s `bench` feature). In both apps each
+  pane has a budget of its own.
+- Not measured on GPUI yet, so reported and not held: the Shell-driven feature scenarios
+  (`[gpui] not_yet` in `xtask/bench.toml`: `atlas`, `search-grid`, `search-chart`,
+  `exegetical-guide`, `topic-guide`, `get-resources`, `text-size`, `text-size-tools`,
+  `resource-text-size`, `search-preview`; #459), and the text GPU memory (GPUI's sprite
+  atlas is its own; the headless test platform does not tell its size). A scenario in
+  `not_yet` that the GPUI bench measures fails the gate, so the list shrinks as they land.
+
+## The seeded slowdowns
+
+CI runs the gate four more times, each with a seeded slowdown that must fail it:
+
+- `OBS_BENCH_SLOWDOWN_MS=3` adds 3 ms to every reading layout (`obs_reading::set_layout_slowdown`,
+  the layout both UIs share), once with `--ui egui` and once with `--ui gpui`.
 - `OBS_BENCH_FEATURE_SLOWDOWN_MS=3` adds 3 ms to every frame of each feature Tab, which still
-  fits in a 60 Hz frame.
+  fits in a 60 Hz frame (`--ui egui`: the GPUI bench drives no feature Tab yet).
 - `OBS_BENCH_ACTION_SLOWDOWN_MS=3` adds 3 ms to each feature Tab only in an action's own
-  frame: in Get Resources, each frame its catalog query or type filter changes.
+  frame: in Get Resources, each frame its catalog query or type filter changes (`--ui egui`).
+
+The GPUI one, by hand (a Mac mini, Apple M-series, while other builds ran):
+
+```
+$ OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui
+bench (gpui): REGRESSION jumps: 63.79% missed frames (max 5%)
+bench (gpui): REGRESSION jumps: origin settled in 3 frames (max 1)
+bench (gpui): REGRESSION jumps: all panes settled in 13 frames (max 3)
+bench (gpui): REGRESSION UI-thread layout p99 26.81 ms (max 2)
+bench (gpui): REGRESSION find: 80.65% missed frames (max 1%)
+…
+xtask: 9 performance threshold(s) exceeded
+```
 
 ## Running it
 
-- `cargo xtask bench`: the gate, as CI runs it.
-- `cargo run --release -p openbible -- --bench --quick`: shorter, for a quick look;
+- `cargo xtask bench`: the gate, as CI runs it, both UIs; `--ui egui` or `--ui gpui` runs one,
+  `--quick` shorter scenarios. The reports go to `bench-report-egui.json` and
+  `bench-report-gpui.json` in the target folder (`CARGO_TARGET_DIR`, else `target/`).
+- `cargo run --release -p openbible -- --bench --quick`: egui's, shorter, for a quick look;
   `--no-shell-scenarios` leaves out the feature scenarios, `--json OUT` writes the report.
+- `cargo bench -p obs-ui-gpui --bench headless -- --quick [--json OUT] [--reduce-motion]`:
+  GPUI's, the same way.
 - `cargo test -p obs-ui-egui -- every_shell_scenario`: every feature scenario sets up and
   shows its feature (unpaced, a few frames each).
 - `cargo test -p obs-ui-egui -- get_resources_holds`: catalog filtering frames count toward
@@ -98,7 +151,9 @@ CI runs the gate three more times, each with a seeded slowdown that must fail it
 ## The scale scenario (#227)
 
 `cargo xtask bench --scale` runs the app over a library of 2,000 Resources, as Get Resources
-makes possible, and holds it to `[scale]` in `xtask/bench.toml`. It is a manual gate, not run
+makes possible, and holds it to `[scale]` in `xtask/bench.toml`. It runs the egui app; the
+GPUI app's run is not built yet (#459). Until then the windowed bench measures the GPUI
+app's startup and memory, over its four Bibles. It is a manual gate, not run
 in CI: its library is about 22 GB of `.obr` files and Search index caches, more than a CI
 runner's disk. Run it before a release, and after any change to the launch, the Library Tab,
 Library search or the Passage Guide.
@@ -174,3 +229,85 @@ The fixes:
 - **Library search** moves each Resource's hits into the result rows instead of copying them,
   and closes each Search index once searched: a search finding 190,000 paragraphs no longer
   holds them twice or every index's page cache at once.
+
+## The windowed bench (#384)
+
+`cargo xtask bench --windowed` runs the GPUI prototype's windowed scenario
+(`prototype/gpui-shell/scenario.json` on the `prototype-gpui-instead-of-egui` branch, less its
+screenshots) in a real window, in the GPUI app and in the egui app, alternating, and writes
+each run's JSON report and a summary, GPUI against egui. It is a manual gate (ADR 0025 rule 9,
+the cutover bar): it needs a real display, and only a real display's numbers count (frame
+pacing differs on Xvfb; a window that is hidden, covered or on a sleeping display gets no
+frames, and the run stops after 30 s without one).
+
+It builds the app with both UIs (`cargo build --release -p openbible --features
+bench-windowed`), writes four synthetic Bibles to `bench-windowed/library` in the target folder
+the first time (two whole English Bibles, the first with Strong's numbers, a Hebrew Torah of
+TAHOT's size and a third English Bible: `openbible --bench-windowed-prepare DIR`), then runs
+`openbible --bench-windowed --ui gpui|egui` over them.
+
+The scenario, the same script in both UIs: the four Bibles side by side, each in a Panel of its
+own, all in Link set A, in a 1400 × 900 window, Light, motion reduced (jumps land at once),
+no User database. Once every Panel shows its text: still 60 frames; the leader scrolled 600
+frames at 12 points a frame; flung three times (150 points a frame, slowing by 6 % a frame,
+then 20 still frames); jumped (`tab.go`) to Psalm 119:1, John 3:16, Isaiah 53:1, Romans 8:28,
+Genesis 50:1, Revelation 22:1, Exodus 20:1 and Matthew 5:1, 30 frames each; scrolled back 300
+frames; still 30 frames. The scroll is trackpad scroll events over the leader, applied in full
+the frame they arrive; the followers follow as they do for a user. Every frame is drawn.
+
+Measured, by phase (`idle`, `scroll`, `fling`, `jump`, and `all`):
+
+| Measure | What it is |
+|---|---|
+| frame interval | from a frame's start to the next's: what the user sees. A frame is **missed** when its interval is over 1.5 refresh intervals; intervals over 1 s are stalls, counted apart. |
+| frame work | from a frame's start to the end of the UI's paint: GPUI's Shell painted (`obs-ui-gpui`'s `bench` feature), egui's UI pass. egui's report has eframe's own CPU time of each frame beside it (the UI pass, tessellation and the GL calls, not the swap); GPUI has no such hook. |
+| Link-set follow | after each jump, the frames until every follower shows its place (no placeholder, not waiting for a layout); 0 is the jump's own frame. A jump not settled in 30 frames is counted apart. An entry-keyed Lexicon follower is not measured: it settles off the UI thread only once #433 lands (the report says so). |
+| CPU | the process's CPU time, every thread, over the scripted frames, and per frame (Linux `/proc`, `ps` on macOS; none on Windows) |
+| RSS | the process's peak resident set (Linux's peak; sampled every 250 ms elsewhere) |
+| startup | from `main` to the first frame begun, the first frame painted, and every Panel showing its text |
+
+The display's refresh rate is read from Hyprland (`hyprctl monitors -j`, the focused
+monitor), wlroots compositors (`wlr-randr`), X11 (`xrandr`), macOS (`system_profiler
+SPDisplaysDataType`) or Windows (`Win32_VideoController`), else `--hz` gives it (else 60, with
+a warning). GPUI's own reading of it is in its reports (`ui_refresh_hz`).
+
+The run fails unless the GPUI runs meet #19, each run counting: at most 1 % of frames missed
+while scrolling and while flinging (#372's 120 Hz check) and every Link-set follower settled
+within 3 frames of each jump (#386). The egui runs are measured beside it, not held.
+
+- `cargo xtask bench --windowed [--ui gpui|egui|both] [--runs N] [--hz N] [--quick]
+  [--out DIR] [--no-build]`: both UIs once by default. `--runs 3` alternates GPUI, egui three
+  times; the summary takes each measure's median over runs, the checks each one's worst.
+- `--library DIR --bibles a,b,c,d`: four Bibles of a library of your own instead (read only;
+  nothing is written to it), the leader first, such as
+  `--library ~/.local/share/OpenBible/library --bibles kjv-strongs,web,tahot,tagnt`.
+- Out: `bench-windowed/run-<time>-<host>/` in the target folder (or `--out`):
+  `system.txt` (what it ran on), `gpui-N.json`, `egui-N.json` (every frame's interval and work
+  under `raw`), each run's log, and `summary.md`, which is also printed.
+
+### The owner's 120 Hz check (#372, #386)
+
+On the owner's 120 Hz desktop (Linux), before the cutover:
+
+1. Log in to the desktop session itself (not over SSH, not Xvfb). Set the monitor the window
+   opens on to 120 Hz, and leave nothing else running that draws (a video, a game, a build).
+2. In the repository, at the commit to check:
+   `cargo xtask bench --windowed --runs 3`
+   It builds the app, then opens its window six times (GPUI, egui, three times over), about
+   20 s each. Keep each window in front and uncovered until it closes by itself; do not move
+   the pointer over it or touch the keyboard.
+3. Check the header it prints: `display_hz: 120 (…)` read from the right source (Hyprland,
+   wlr-randr or xrandr). If it says `assumed`, run again with `--hz 120`. The summary's line
+   "GPUI reads the display as 120.0 Hz" should agree.
+4. Read the end of `summary.md` (printed, and in the folder it names), `## #19 checks`:
+   - **Pass:** `PASS GPUI scroll: …% of frames missed (at most 1%…)`,
+     `PASS GPUI fling: …`, `PASS GPUI Link-set follow: followers settled in at most N frames,
+     0 jumps never (at most 3…)`, and the command exits 0
+     (`bench --windowed: reports and summary in …` with no `FAIL` line).
+   - `SKIP … entry-keyed Lexicon` is expected until #433.
+5. Look at the frame interval table, `scroll` and `fling` rows: GPUI's `p50_ms` near 8.33 and
+   its `missed_pct` beside egui's in the same run, which #372 compares against.
+6. Optionally again over the real Bibles:
+   `cargo xtask bench --windowed --runs 3 --library ~/.local/share/OpenBible/library --bibles kjv-strongs,web,tahot,tagnt`.
+7. Attach the folder's `summary.md` and `system.txt` to #384 (and the JSON files if a check
+   failed).
