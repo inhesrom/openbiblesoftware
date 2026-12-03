@@ -68,11 +68,13 @@ impl Ctx for gpui_kit::HeadlessAppContext {
     }
 }
 
-/// The main window over a Session, and the Session's scratch folder.
+/// The main window over a Session, the Session's scratch folder, and whether its Library is
+/// empty ([`launch`]).
 struct A {
     handle: AnyWindowHandle,
     shell: Entity<Shell>,
     lab: support::Lab,
+    empty: bool,
 }
 
 /// The audit's launch (the egui `audit_harness`): the Starter subset and the BSB's Genesis 1,
@@ -104,10 +106,10 @@ fn launch(cx: &mut impl Ctx, name: &str, empty: bool) -> A {
         }
     }
     session.appearance.reduce_motion = true;
-    open(cx, session, lab)
+    open(cx, session, lab, empty)
 }
 
-fn open(cx: &mut impl Ctx, session: Session, lab: support::Lab) -> A {
+fn open(cx: &mut impl Ctx, session: Session, lab: support::Lab, empty: bool) -> A {
     let (handle, shell) = cx.app(|cx| {
         obs_ui_gpui::install(cx);
         let bounds = gpui_kit::Bounds {
@@ -121,7 +123,12 @@ fn open(cx: &mut impl Ctx, session: Session, lab: support::Lab) -> A {
         options.show = false;
         obs_ui_gpui::open_main_window(session, options, cx).unwrap()
     });
-    let a = A { handle, shell, lab };
+    let a = A {
+        handle,
+        shell,
+        lab,
+        empty,
+    };
     // As the egui harness launches: no First-run tour, and no Home over the Tabs.
     cx.app(|cx| {
         a.shell.update(cx, |s, _| {
@@ -144,7 +151,9 @@ fn open(cx: &mut impl Ctx, session: Session, lab: support::Lab) -> A {
 }
 
 fn close(cx: &mut impl Ctx, a: A) {
-    let A { handle, shell, lab } = a;
+    let A {
+        handle, shell, lab, ..
+    } = a;
     drop(shell);
     cx.win(handle, |w, _| w.remove_window());
     cx.park();
@@ -483,8 +492,15 @@ fn each_tab_state<C: Ctx>(
             assert!(contents, "the Contents pane did not open");
             visit(cx, a, format!("{kind:?} with its Contents pane"));
         }
-        if *kind == TabKind::Tool(Tool::TextComparison) && shows_label(cx, a, "+ Bible") {
+        // Text Comparison's + Bible menu, which the Starter subset's Bibles fill (an empty
+        // Library has none to add).
+        if *kind == TabKind::Tool(Tool::TextComparison) && !a.empty {
+            assert!(
+                shows_label(cx, a, "+ Bible"),
+                "Text Comparison shows no + Bible"
+            );
             click(cx, a, "+ Bible");
+            assert!(shows_label(cx, a, "Add a Bible"), "+ Bible opened no menu");
             visit(cx, a, format!("{kind:?} with its + Bible menu"));
             press(cx, a, "escape");
         }
@@ -779,26 +795,34 @@ fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
     let (mut failures, mut checked) = audit_tabs(cx, &a, &every_tab_kind());
     close(cx, a);
     let a = launch(cx, "a11y-tabs-empty", true);
-    let without_resources: Vec<TabKind> = (every_tab_kind().into_iter())
-        .filter(|k| !matches!(k, TabKind::Resource(_) | TabKind::About(_)))
-        .collect();
-    let (empty, n) = audit_tabs(cx, &a, &without_resources);
-    failures.extend(empty);
-    checked += n;
-    // And the Guides a Key is typed into, opened with none (their hint pages).
-    let mut offered = false;
+    // The Guides a Key is typed into, opened with none (their hint pages): first, before any
+    // Guide has had a Key in this Session.
     for id in [
         "guide.passage_guide",
         "guide.exegetical_guide",
         "guide.topic_guide",
     ] {
         run(cx, &a, "layout.reset", json!({}));
-        run(cx, &a, id, json!({ "split": true }));
+        let out = run(cx, &a, id, json!({ "split": true })).expect(id);
+        let tab = TabId(out["tab"].as_u64().unwrap());
+        let keyless = cx.app(|cx| {
+            let t = a.shell.read(cx).session().workspace.tab(tab).unwrap();
+            t.history.current().is_none() && t.entry_history.current().is_none()
+        });
+        assert!(keyless, "{id} opened at a Key");
+        checked += interactive(&elements(cx, &a));
         let bad = unnamed(cx, &a);
         if !bad.is_empty() {
             failures.push(format!("{id} with no Key: {bad:#?}"));
         }
     }
+    let without_resources: Vec<TabKind> = (every_tab_kind().into_iter())
+        .filter(|k| !matches!(k, TabKind::Resource(_) | TabKind::About(_)))
+        .collect();
+    let (empty, n) = audit_tabs(cx, &a, &without_resources);
+    failures.extend(empty);
+    checked += n;
+    let mut offered = false;
     // The empty pass reached the get-the-Resource buttons.
     for kind in [
         TabKind::Guide(Guide::PassageGuide),
