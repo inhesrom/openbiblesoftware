@@ -72,6 +72,7 @@ pub mod resources;
 pub mod search;
 pub mod search_results;
 pub mod search_views;
+pub mod separators;
 pub mod settings;
 pub mod text_jumps;
 pub mod text_size;
@@ -184,6 +185,8 @@ pub struct Shell {
     /// What had the keyboard and was drawn in the frame before the last (see
     /// [`Self::drop_stale_focus`]).
     focus_drawn: Option<gpui_kit::FocusHandle>,
+    /// The Panel separators from the keyboard (#398).
+    pub(crate) separators: separators::Separators,
     /// The Tab switcher, while Ctrl+Tab's Ctrl is held (#215).
     switcher: Option<keyboard::TabSwitcher>,
     /// Panels settling into a new arrangement (#225).
@@ -302,6 +305,7 @@ impl Shell {
             toast: None,
             root_focus: None,
             focus_drawn: None,
+            separators: separators::Separators::default(),
             switcher: None,
             panel_motion: workspace::PanelMotion::default(),
             unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
@@ -737,6 +741,11 @@ impl Render for Shell {
             .catalogue
             .is_none()
             .then(|| self.panel_motion_layer(&look));
+        // The Panel separators from the keyboard (#398), in the Tab order after the Panels.
+        let separators = match (&self.catalogue, self.dock.clone()) {
+            (None, Some(dock)) => self.separators.elements(None, &dock, &look, cx),
+            _ => Vec::new(),
+        };
         let mut overlays: Vec<gpui_kit::AnyElement> = Vec::new();
         if self.catalogue.is_none() {
             overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
@@ -806,6 +815,7 @@ impl Render for Shell {
             })
             .children(bottom)
             .children(motion)
+            .children(separators)
             .children(overlays)
             // A Tab dragged out of the window floats (#388).
             .child(Self::drag_out_watcher(cx.weak_entity(), None))

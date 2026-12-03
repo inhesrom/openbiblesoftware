@@ -1650,7 +1650,7 @@ impl Render for FloatingView {
         let ch = look.chrome;
         let id = self.id;
         let dock = self.dock.clone();
-        let overlays = shell.update(cx, |s, cx| {
+        let (separators, overlays) = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
             s.keys_frame(window);
             s.footnotes_frame(Some(id), window, cx);
@@ -1659,7 +1659,9 @@ impl Render for FloatingView {
             s.release_hidden_card_editor(window, cx);
             s.library_frame(Some(id), &look, window, cx);
             s.floating_jobs(window, cx);
-            s.floating_overlays(id, &look, window, cx)
+            // The Panel separators from the keyboard (#398).
+            let separators = s.separators.elements(Some(id), &dock, &look, cx);
+            (separators, s.floating_overlays(id, &look, window, cx))
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));
         let (capture, keys, modifiers) =
@@ -1692,6 +1694,7 @@ impl Render for FloatingView {
                     .p(px(look.pt(space::XS)))
                     .child(dock),
             )
+            .children(separators)
             .children(overlays)
             .child(watcher)
             .into_any_element()
