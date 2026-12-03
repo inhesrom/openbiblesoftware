@@ -3,8 +3,8 @@
 //! jobs finish, the Guide arrangement is shared and persisted, empty-state hints, the navigation
 //! rules of their links), the Guide ones of `missing_resource_tests.rs`, the Guides'
 //! keyboard-only tests of `a11y_audit_tests.rs` (their unnamed-node audit, keyed, unkeyed
-//! and in an empty Library, is in `tests/a11y_audit.rs`), and a Passage Guide floated into a
-//! window of its own (#388).
+//! and in an empty Library, and `keyboard_only_factbook` are in `a11y_audit.rs`), and a Passage
+//! Guide floated into a window of its own (#388).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -2774,66 +2774,6 @@ fn keyboard_only_exegetical_guide(cx: &mut TestAppContext) {
     close_tab(cx, &o, &TabKind::Guide(Guide::WordStudy));
     command(cx, &o, "exegetical guide");
     close_tab(cx, &o, &TabKind::Guide(Guide::ExegeticalGuide));
-    close(cx, o);
-}
-
-/// Ports `a11y_audit_tests.rs::keyboard_only_factbook` (#149): from the Guides pane, a name,
-/// Enter; then the Summary's link to his father opens the father's Factbook in the same Tab,
-/// which Ctrl+W closes. Adapted: the GPUI Guides pane is a menu of its items (docs "The chrome"
-/// Not yet: no name field), so Down to Factbook and Enter open it, and the name goes into the
-/// Factbook's own box, which egui's pane field fills in.
-#[gpui_kit::test]
-fn keyboard_only_factbook(cx: &mut TestAppContext) {
-    let o = keyboard_window(cx, "kb-factbook");
-    press(cx, &o, "alt-g");
-    assert_eq!(
-        o.shell.read_with(cx, |s, _| s.toolbar().open),
-        Some(obs_engine::Launcher::Guides)
-    );
-    let focused_label = |cx: &mut TestAppContext| {
-        cx.update_window(o.handle, |_, window, cx| {
-            window.frame(cx);
-            window
-                .elements()
-                .into_iter()
-                .filter(|e| e.focused() == Some(true))
-                .find_map(|e| e.label().map(str::to_string))
-        })
-        .unwrap()
-    };
-    for _ in 0..30 {
-        if focused_label(cx).as_deref() == Some("Factbook") {
-            break;
-        }
-        press(cx, &o, "down");
-    }
-    assert_eq!(focused_label(cx).as_deref(), Some("Factbook"));
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    tab_to(cx, &o, "Look up a name in Factbook");
-    cx.update_window(o.handle, |_, window, cx| {
-        window.type_text("Abraham", cx);
-        window.press("enter", cx);
-    })
-    .unwrap();
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    let factbook = focused(cx, &o).unwrap();
-    assert_eq!(
-        key_of(cx, &o, factbook),
-        Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()))
-    );
-    tab_to(cx, &o, "Terah");
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    assert_eq!(
-        key_of(cx, &o, factbook),
-        Some(Key::Headword("Terah@Gen.11.24-Luk".into())),
-        "the link went nowhere"
-    );
-    close_tab(cx, &o, &TabKind::Guide(Guide::Factbook));
     close(cx, o);
 }
 

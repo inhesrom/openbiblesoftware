@@ -2,9 +2,10 @@
 //! the same names (1 Kings 6 emphasises the temple, and clicks open Factbooks and Passages; the
 //! Eras show where their Passages are; the whole Timeline with no Passage, and the empty state;
 //! Fit; the wheel zooms the same at every Scroll speed; crowded entries counted in "+N" chips,
-//! and a chip's menu), the Timeline tests of the egui `narrow_panels_tests.rs` and
-//! `a11y_audit_tests.rs` (`keyboard_only_timeline`), and the GPUI checks: no frame asked for once
-//! idle (zoomed and panned too), the Timeline in a floating window (#388).
+//! and a chip's menu), the Timeline tests of the egui `narrow_panels_tests.rs`, and the GPUI
+//! checks: no frame asked for once idle (zoomed and panned too), the Timeline in a floating
+//! window (#388). `a11y_audit_tests.rs`' `keyboard_only_timeline` is in `a11y_audit.rs`, with
+//! the audit's focus ring checks (#398).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -14,7 +15,7 @@ use gpui_kit::{
     AppContext as _, Bounds, Modifiers, Pixels, ScrollDelta, TestAppContext, point, px,
 };
 use obs_engine::testing::{bibles, theographic, tipnr_timeline};
-use obs_engine::{Guide, JobMode, TabId, TabKind, Tool};
+use obs_engine::{Guide, JobMode, TabId, TabKind};
 use obs_model::{EventKind, Key};
 use obs_scripture::{Book, Passage, Verse};
 use serde_json::json;
@@ -584,83 +585,6 @@ fn a_timeline_in_a_wide_panel_keeps_its_summary_beside_the_controls(cx: &mut Tes
         "{:?} beside {fit:?}",
         summary.bounds
     );
-    close(cx, o);
-}
-
-/// The audit's window (the egui `keyboard_harness`): the fixtures' Starter subset, Nave's and
-/// Theographic's events matched to the TIPNR, the default layout.
-fn keyboard_window(cx: &mut TestAppContext, name: &str) -> Open {
-    let (mut session, lab) = support::session(name);
-    let tipnr = obs_engine::testing::tipnr();
-    for r in [
-        obs_engine::testing::topical_index("nave"),
-        theographic(Some(&tipnr)),
-    ] {
-        support::add_resource(&mut session, &lab, &r);
-    }
-    let o = open_session(cx, session, lab);
-    run(cx, &o, "layout.reset", json!({}));
-    o
-}
-
-/// Ports `a11y_audit_tests.rs::keyboard_only_timeline` (#185): Tab reaches every entry on the
-/// axis. Enter on Fit shows the whole Timeline, on an Era fits the view to it (the keyboard
-/// stays on it), on an Event moves the Link set's Bible to its Passage, on a Lifespan opens the
-/// person's Factbook, which Ctrl+W then closes.
-#[gpui_kit::test]
-fn keyboard_only_timeline(cx: &mut TestAppContext) {
-    let o = keyboard_window(cx, "kb-timeline");
-    let kjv = (o.shell.read_with(cx, |s, _| {
-        (s.session().workspace.tabs())
-            .find(|t| matches!(&t.kind, TabKind::Resource(_)))
-            .map(|t| t.id)
-    }))
-    .unwrap();
-    command(cx, &o, "timeline");
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Tool(Tool::Timeline)));
-    settle(cx, &o);
-    assert_eq!(verse_of(cx, &o, kjv), Some(Verse::new(Book::Genesis, 1, 1)));
-    let timeline = focused(cx, &o).unwrap();
-    // The Bible is at Genesis 1:1, so the axis shows the Creation; Fit shows it all.
-    tab_to(cx, &o, "Fit");
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    let patriarchs = "Era: Patriarchs, 1996–1635 BC";
-    tab_to(cx, &o, patriarchs);
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    let (name, band) = focused_label(cx, &o).unwrap();
-    assert_eq!(name, patriarchs, "Enter moved the keyboard off the Era");
-    let width = axis(cx, &o, timeline).size.width;
-    assert!(
-        band.size.width >= width - px(60.0),
-        "the view did not fit the Era: {band:?} on an axis {width:?} wide"
-    );
-    tab_to(cx, &o, "Event: Birth of Abraham, 1996 BC");
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    // The Link set moved there: the Timeline with it, and the Bible to the nearest Verse it
-    // has (the test KJV ends at Genesis 1:3).
-    assert_eq!(
-        verse_of(cx, &o, timeline),
-        Some(Verse::new(Book::Genesis, 11, 26)),
-        "the Event's Passage did not open"
-    );
-    assert_eq!(
-        verse_of(cx, &o, kjv),
-        Some(Verse::new(Book::Genesis, 1, 3)),
-        "the Bible did not follow from Genesis 1:1"
-    );
-    tab_to(cx, &o, "Lifespan: Abraham, 1996–1821 BC");
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    let factbook = focused(cx, &o).unwrap();
-    assert_eq!(
-        key_of(cx, &o, factbook),
-        Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()))
-    );
-    close_tab(cx, &o, &TabKind::Guide(Guide::Factbook));
     close(cx, o);
 }
 

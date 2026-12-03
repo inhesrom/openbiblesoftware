@@ -15,9 +15,8 @@
 //! painted (`support::paint`).
 //!
 //! Some of the audit's keyboard-only tests live beside the surface they drive (they name the
-//! egui test they port): `tests/resources.rs`, `tests/guides.rs`, `tests/favorites.rs`,
-//! `tests/interlinear.rs`, `tests/search.rs`, `tests/reading_plans.rs` and
-//! `tests/notes_keyboard.rs`.
+//! egui test they port), in this folder: `resources.rs`, `guides.rs`, `favorites.rs`,
+//! `interlinear.rs`, `search.rs`, `reading_plans.rs` and `notes_keyboard.rs`.
 //! Findings and the gaps left are in `docs/dev/accessibility.md`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -461,6 +460,32 @@ fn open_tab(cx: &mut impl Ctx, a: &A, kind: &TabKind) {
     settle(cx, a);
 }
 
+/// The Guides and Tools that open with no Key when none is given: the Passage, Exegetical and
+/// Topic Guides, the Factbook (its hint page), the Atlas and the Timeline (the whole map and
+/// the whole Timeline).
+const UNKEYED: [&str; 6] = [
+    "guide.passage_guide",
+    "guide.exegetical_guide",
+    "guide.topic_guide",
+    "guide.factbook",
+    "tool.atlas",
+    "tool.timeline",
+];
+
+/// Open command `id`'s Tab with no Key in its own Panel over the default layout, and check it
+/// has none.
+fn open_unkeyed(cx: &mut impl Ctx, a: &A, id: &str) {
+    run(cx, a, "layout.reset", json!({}));
+    let out = run(cx, a, id, json!({ "split": true })).expect(id);
+    let tab = TabId(out["tab"].as_u64().unwrap());
+    let keyless = cx.app(|cx| {
+        let t = a.shell.read(cx).session().workspace.tab(tab).unwrap();
+        t.history.current().is_none() && t.entry_history.current().is_none()
+    });
+    assert!(keyless, "{id} opened at a Key");
+    frames(cx, a, 2);
+}
+
 /// Open each of `kinds` over the default layout and hand each state of it to `visit`, named:
 /// the Tab as it opens, a Resource Tab also with its Contents pane open (#176), and the Search
 /// Tab also in its Grid, Chart and Analysis views and in Library mode (the Resource and
@@ -795,21 +820,10 @@ fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
     let (mut failures, mut checked) = audit_tabs(cx, &a, &every_tab_kind());
     close(cx, a);
     let a = launch(cx, "a11y-tabs-empty", true);
-    // The Guides a Key is typed into, opened with none (their hint pages): first, before any
-    // Guide has had a Key in this Session.
-    for id in [
-        "guide.passage_guide",
-        "guide.exegetical_guide",
-        "guide.topic_guide",
-    ] {
-        run(cx, &a, "layout.reset", json!({}));
-        let out = run(cx, &a, id, json!({ "split": true })).expect(id);
-        let tab = TabId(out["tab"].as_u64().unwrap());
-        let keyless = cx.app(|cx| {
-            let t = a.shell.read(cx).session().workspace.tab(tab).unwrap();
-            t.history.current().is_none() && t.entry_history.current().is_none()
-        });
-        assert!(keyless, "{id} opened at a Key");
+    // The Guides and Tools a Key is typed into, opened with none (their hint pages): first,
+    // before any has had a Key in this Session.
+    for id in UNKEYED {
+        open_unkeyed(cx, &a, id);
         checked += interactive(&elements(cx, &a));
         let bad = unnamed(cx, &a);
         if !bad.is_empty() {
@@ -1160,6 +1174,55 @@ fn keyboard_only_home(cx: &mut TestAppContext) {
     close(cx, a);
 }
 
+/// The Factbook (#149): from the Guides pane, a name, Enter; then the Summary's link to his
+/// father opens the father's Factbook in the same Tab. Adapted (as #392 first ported it): the
+/// GPUI Guides pane is a menu of its items with no name field (`ui-gpui.md`, The chrome), so
+/// Down to Factbook and Enter open it, and the name goes into the Factbook's own box, which
+/// egui's pane field fills in.
+#[gpui_kit::test]
+fn keyboard_only_factbook(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-factbook");
+    press(cx, &a, "alt-g");
+    assert!(
+        pane_open(cx, &a, Launcher::Guides),
+        "Alt+G opened no Guides pane"
+    );
+    let on = |cx: &mut TestAppContext, a: &A| focused(cx, a).map(|f| f.0);
+    for _ in 0..30 {
+        if on(cx, &a).as_deref() == Some("Factbook") {
+            break;
+        }
+        press(cx, &a, "down");
+    }
+    assert_eq!(on(cx, &a).as_deref(), Some("Factbook"));
+    press(cx, &a, "enter");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    tab_to(cx, &a, "Look up a name in Factbook");
+    type_text(cx, &a, "Abraham");
+    press(cx, &a, "enter");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    let entry = |cx: &mut TestAppContext, a: &A| {
+        let tab = focused_tab(cx, a);
+        cx.app(|cx| {
+            (a.shell.read(cx).session().workspace.tab(tab)).and_then(|t| t.entry_history.current())
+        })
+    };
+    assert_eq!(
+        entry(cx, &a),
+        Some(obs_model::Key::Headword("Abraham@Gen.11.26-1Pe".into()))
+    );
+    tab_to(cx, &a, "Terah");
+    press(cx, &a, "enter");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    assert_eq!(
+        entry(cx, &a),
+        Some(obs_model::Key::Headword("Terah@Gen.11.24-Luk".into())),
+        "the link went nowhere"
+    );
+    close_tab(cx, &a, &TabKind::Guide(Guide::Factbook));
+    close(cx, a);
+}
+
 /// Parallel resources (#151): Ctrl+] shows the next Bible in the same Tab; its Previous
 /// button goes back.
 #[gpui_kit::test]
@@ -1402,6 +1465,73 @@ fn a_separator_moves_on_from_the_last_arrow_key_without_a_frame_between(cx: &mut
     close(cx, a);
 }
 
+/// The Timeline (#185): Tab reaches every entry on the axis. Enter on Fit shows the whole
+/// Timeline, on an Era fits the view to it (the keyboard stays on it), on an Event moves the
+/// Link set's Bible to its Passage, on a Lifespan opens the person's Factbook.
+#[gpui_kit::test]
+fn keyboard_only_timeline(cx: &mut TestAppContext) {
+    use obs_scripture::{Book, Verse};
+    let a = keyboard_harness(cx, "kb-timeline");
+    let kjv = tab_of(cx, &a, "kjv-strongs");
+    command(cx, &a, "timeline");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Tool(Tool::Timeline)));
+    assert_eq!(location(cx, &a, kjv), Some(Verse::new(Book::Genesis, 1, 1)));
+    let timeline = focused_tab(cx, &a);
+    // The axis's width (its node is named "Timeline from …").
+    let axis = |cx: &mut TestAppContext, a: &A| {
+        (elements(cx, a).into_iter())
+            .find(|e| {
+                e.visible()
+                    && e.role() == Some(Role::Image)
+                    && e.label().is_some_and(|l| l.starts_with("Timeline from"))
+            })
+            .expect("the Timeline's axis")
+            .bounds()
+            .size
+            .width
+    };
+    // The Bible is at Genesis 1:1, so the axis shows the Creation; Fit shows it all.
+    tab_to(cx, &a, "Fit");
+    press(cx, &a, "enter");
+    let patriarchs = "Era: Patriarchs, 1996–1635 BC";
+    tab_to(cx, &a, patriarchs);
+    press(cx, &a, "enter");
+    let (name, band) = focused(cx, &a).unwrap();
+    assert_eq!(name, patriarchs, "Enter moved the keyboard off the Era");
+    let width = axis(cx, &a);
+    assert!(
+        band.size.width >= width - gpui_kit::px(60.0),
+        "the view did not fit the Era: {band:?} on an axis {width:?} wide"
+    );
+    tab_to(cx, &a, "Event: Birth of Abraham, 1996 BC");
+    press(cx, &a, "enter");
+    // The Link set moved there: the Timeline with it, and the Bible to the nearest Verse it
+    // has (the test KJV ends at Genesis 1:3).
+    assert_eq!(
+        location(cx, &a, timeline),
+        Some(Verse::new(Book::Genesis, 11, 26)),
+        "the Event's Passage did not open"
+    );
+    assert_eq!(
+        location(cx, &a, kjv),
+        Some(Verse::new(Book::Genesis, 1, 3)),
+        "the Bible did not follow from Genesis 1:1"
+    );
+    tab_to(cx, &a, "Lifespan: Abraham, 1996–1821 BC");
+    press(cx, &a, "enter");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
+    let factbook = focused_tab(cx, &a);
+    let entry = cx.app(|cx| {
+        (a.shell.read(cx).session().workspace.tab(factbook)).and_then(|t| t.entry_history.current())
+    });
+    assert_eq!(
+        entry,
+        Some(obs_model::Key::Headword("Abraham@Gen.11.26-1Pe".into()))
+    );
+    close_tab(cx, &a, &TabKind::Guide(Guide::Factbook));
+    close(cx, a);
+}
+
 /// A floating window that is an OS window of its own (#152, #388) is as usable by keyboard
 /// and screen reader as the main window (#182): no unnamed control, the focus ring on the
 /// control Tab reaches (the Search Tab's own view buttons), and a named separator between its
@@ -1619,8 +1749,8 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
     let mut checked = 0;
     let mut silent = Vec::new();
     let mut record =
-        |cx: &mut gpui_kit::HeadlessAppContext, surface: &str, theme: &str, tone: &str| {
-            let (n, bad) = contrast_failures(cx, &a);
+        |cx: &mut gpui_kit::HeadlessAppContext, a: &A, surface: &str, theme: &str, tone: &str| {
+            let (n, bad) = contrast_failures(cx, a);
             checked += n;
             if n == 0 {
                 silent.push(format!("{surface} ({theme}, {tone})"));
@@ -1633,7 +1763,7 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
             }
         };
     each_tab_state(&mut cx, &a, &every_tab_kind(), |cx, a, what| {
-        each_theme_and_tone(cx, a, |cx, theme, tone| record(cx, &what, theme, tone));
+        each_theme_and_tone(cx, a, |cx, theme, tone| record(cx, a, &what, theme, tone));
         run(cx, a, "view.theme", json!({ "value": "light" }));
         run(cx, a, "view.page_tone", json!({ "value": "auto" }));
     });
@@ -1642,12 +1772,28 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
         open(&mut cx, &a);
         frames(&mut cx, &a, 3);
         assert!(is_open(&mut cx, &a), "{name} did not open");
-        each_theme_and_tone(&mut cx, &a, |cx, theme, tone| record(cx, name, theme, tone));
+        each_theme_and_tone(&mut cx, &a, |cx, theme, tone| {
+            record(cx, &a, name, theme, tone);
+        });
         press(&mut cx, &a, "escape");
         if is_open(&mut cx, &a) {
             press(&mut cx, &a, "escape");
         }
     }
+    close(&mut cx, a);
+    // The hint pages of the Guides and Tools opened with no Key, which only an empty Library
+    // leaves keyless (a Bible's place gives the Passage Guide its Key); egui's audit opens none.
+    let a = launch(&mut cx, "a11y-contrast-unkeyed", true);
+    for id in UNKEYED {
+        open_unkeyed(&mut cx, &a, id);
+        let what = format!("{id} with no Key");
+        each_theme_and_tone(&mut cx, &a, |cx, theme, tone| {
+            record(cx, &a, &what, theme, tone);
+        });
+        run(&mut cx, &a, "view.theme", json!({ "value": "light" }));
+        run(&mut cx, &a, "view.page_tone", json!({ "value": "auto" }));
+    }
+    close(&mut cx, a);
     eprintln!("contrast: {checked} text runs checked");
     // Every surface in every Look drew text the recorder read, and the pass read about as much
     // as it does (the egui audit asks only more than 10,000 in all).
@@ -1662,7 +1808,6 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
         report.len(),
         report.join("\n")
     );
-    close(&mut cx, a);
 }
 
 /// The chrome's colours themselves, for states the rendered check does not catch (hover, a
