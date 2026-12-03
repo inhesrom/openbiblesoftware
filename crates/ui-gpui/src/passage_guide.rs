@@ -45,8 +45,8 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, new_tab,
-    placeholder_line, small_button, wrapped,
+    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, link_inset,
+    new_tab, placeholder_line, small_button, wrapped,
 };
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, stroke, text};
@@ -597,7 +597,9 @@ impl Shell {
                     window,
                     cx,
                 );
-                out = out.child(div().flex().child(link)).child(preview);
+                // Flush with the heading, as egui's link is.
+                let link = div().flex().ml(px(-link_inset(look))).child(link);
+                out = out.child(link).child(preview);
             }
             if group.rows.len() > TOP_REFERENCES {
                 let id = SharedString::from(format!("xref-all-{}-{v}", tab.0));

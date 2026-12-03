@@ -668,6 +668,12 @@ pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &
         .child(div().child(t.clone()).test_text(t))
 }
 
+/// How far a [`link`]'s text is inside its box: its padding and its focus ring's room. egui's
+/// link has neither, so a link meant to be flush with the text above it is drawn this far left.
+pub(crate) fn link_inset(look: &Look) -> f32 {
+    look.pt(space::XXS) + look.focus_width()
+}
+
 /// A small button (the egui `small_button`): a button a little lower and tighter.
 pub(crate) fn small_button(
     id: impl Into<ElementId>,

@@ -1730,8 +1730,10 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   and Import a file…, or "None in your library: …" when the Library has a set). Each on the
   Panel's ground with no inset, as egui's Tool body (and the Atlas's).
 - **The groups:** by source Verse (its reference in lapis), the top eight targets of each with
-  Show all / Show less, each a Link named for its Passage with the ★ Bible's first line under
-  it (on the Page tone, as egui's snippet); scrolled by the wheel and the page keys, the
+  Show all / Show less, each a Link named for its Passage, its text flush with the heading as
+  egui's link is (`guide::link_inset`: the link's padding and focus ring's room drawn left of
+  it, since the #468 review's N5; the Passage Guide's Cross-references too), with the ★
+  Bible's first line under it (on the Page tone, as egui's snippet); scrolled by the wheel and the page keys, the
   focused control kept in view (#390's `PageScroll`).
 - **The Link set:** the Tool follows its Link set as every Tab does (the box above, a Bible
   moved, a Guide's link); a click on a target moves the Tool's Link set there (the Bible
@@ -1832,7 +1834,8 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `the_tools_hint_asks_for_no_frames_once_idle`,
     `the_tools_missing_resource_state_asks_for_no_frames_once_idle`,
     `the_tools_error_state_asks_for_no_frames_once_idle` (N6),
-    `the_tools_hint_is_at_its_top_left` (N4),
+    `the_tools_hint_is_at_its_top_left` (N4), `the_targets_are_flush_with_their_groups_heading`
+    (N5),
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
     poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,
     `a_restored_layouts_cross_references_start_afresh` and

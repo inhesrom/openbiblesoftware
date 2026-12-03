@@ -1048,3 +1048,23 @@ fn the_tools_hint_is_at_its_top_left(cx: &mut TestAppContext) {
     );
     close(cx, o);
 }
+
+/// Each target's text is flush with its group's heading, as egui's links are (`ui.link`: no
+/// inset; the #468 review's N5).
+#[gpui_kit::test]
+fn the_targets_are_flush_with_their_groups_heading(cx: &mut TestAppContext) {
+    let (o, _bible, tool) = setup(cx, "xrefs-flush", true, JobMode::Inline);
+    still(cx, &o);
+    // The lowest "John 3:16" is the group's heading (the box above says it too).
+    let heading = all_in(cx, &o, tool, "John 3:16")
+        .pop()
+        .expect("the heading");
+    let target = find_in(cx, &o, tool, "John 11:25-26").unwrap();
+    assert!(target.top() > heading.top());
+    assert!(
+        (target.left() - heading.left()).abs() < px(0.5),
+        "the target is {:?} right of its heading",
+        target.left() - heading.left()
+    );
+    close(cx, o);
+}
