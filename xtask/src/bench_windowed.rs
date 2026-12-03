@@ -29,6 +29,11 @@ const MAX_UI_LAYOUT_MS: f64 = 2.0;
 /// How far GPUI's own reading of the window's display rate may be from the rate the run timed
 /// frames against before the run's missed frames are counted against the wrong interval.
 const MAX_REFRESH_DIFF: f64 = 0.05;
+/// Below this many glyphs a frame while scrolling, the run is lighter than #372's load (about
+/// 2,800 in four Panels): a window a tiling desktop shrank, say. Warned of, not held.
+const MIN_GLYPHS: f64 = 2500.0;
+/// The window the app asks for, in points (`openbible --bench-windowed`'s).
+const WINDOW: [f64; 2] = [1400.0, 900.0];
 
 /// A check's outcome: a `Fail` fails the run, a `Warn` is reported only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -511,11 +516,14 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
             &format!("phases.{phase}.interval.stalls_over_1s"),
         )
         .unwrap_or(0.0);
+        // The load the share was measured under (the `GPUI load` check warns when light).
+        let load = least(reports, "gpui", &format!("phases.{phase}.glyphs.p50"))
+            .map_or(String::new(), |n| format!(", {n:.0} glyphs a frame"));
         out.push(match missed {
             Some(pct) => (
                 Status::held(pct <= MAX_MISSED_PCT && stalls == 0.0),
                 format!(
-                    "GPUI {phase}: {pct:.2}% of frames missed, {stalls:.0} stalls over 1 s (at most {MAX_MISSED_PCT}% and no stall, #19, #372)"
+                    "GPUI {phase}: {pct:.2}% of frames missed, {stalls:.0} stalls over 1 s (at most {MAX_MISSED_PCT}% and no stall, #19, #372){load}"
                 ),
             ),
             None => (
@@ -554,6 +562,7 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
             format!("GPUI Link-set follow: not measured{failed}"),
         ),
     });
+    out.push(load_check(reports));
     let layout = worst(reports, "gpui", "phases.all.ui_layout.p99_ms");
     let held_back = "reported, not held: each pane has 2 ms of its own in the app, #461";
     out.push(match layout {
@@ -609,6 +618,65 @@ fn refresh_check(reports: &[(String, Value)]) -> (Status, String) {
     }
 }
 
+/// The least of `ui`'s runs' `path`.
+fn least(reports: &[(String, Value)], ui: &str, path: &str) -> Option<f64> {
+    reports
+        .iter()
+        .filter(|(u, _)| u == ui)
+        .filter_map(|(_, r)| at(r, path).as_f64())
+        .reduce(f64::min)
+}
+
+/// Each `ui` run's drawn window size where it is not the one asked.
+fn odd_windows(reports: &[(String, Value)], ui: &str) -> Vec<String> {
+    (reports.iter())
+        .filter(|(u, _)| u == ui)
+        .filter_map(|(_, r)| {
+            let w = r["window_drawn"][0].as_f64()?;
+            let h = r["window_drawn"][1].as_f64()?;
+            ((w - WINDOW[0]).abs() > 1.0 || (h - WINDOW[1]).abs() > 1.0)
+                .then(|| format!("{w:.0} × {h:.0}"))
+        })
+        .collect()
+}
+
+/// The GPUI runs' text load: the glyphs painted a frame while scrolling (the lightest run's
+/// median) and the window drawn, against #372's ~2,800 glyphs in a 1400 × 900 window. Warned
+/// of, not held: a lighter load passes #372's check too easily, which the owner should see.
+fn load_check(reports: &[(String, Value)]) -> (Status, String) {
+    let glyphs = least(reports, "gpui", "phases.scroll.glyphs.p50");
+    let odd = odd_windows(reports, "gpui");
+    let window = if odd.is_empty() {
+        format!(
+            "the window drawn {:.0} × {:.0} as asked",
+            WINDOW[0], WINDOW[1]
+        )
+    } else {
+        format!(
+            "the window drawn {} where {:.0} × {:.0} was asked (float it on a tiling desktop)",
+            odd.join(", "),
+            WINDOW[0],
+            WINDOW[1]
+        )
+    };
+    match glyphs {
+        Some(n) => (
+            if n >= MIN_GLYPHS && odd.is_empty() {
+                Status::Pass
+            } else {
+                Status::Warn
+            },
+            format!(
+                "GPUI load: {n:.0} glyphs a frame while scrolling (#372: about 2,800; under {MIN_GLYPHS:.0} the check is too easy), {window}"
+            ),
+        ),
+        None => (
+            Status::Warn,
+            format!("GPUI load: glyphs a frame not measured, {window}"),
+        ),
+    }
+}
+
 fn cell(v: Option<f64>) -> String {
     match v {
         Some(x) if x.abs() >= 100.0 => format!("{x:.0}"),
@@ -628,6 +696,25 @@ fn summary(reports: &[(String, Value)], hz: f64, source: &str) -> String {
     if let Some(ui_hz) = median(reports, "gpui", "ui_refresh_hz") {
         s.push_str(&format!("GPUI reads the display as {ui_hz:.1} Hz.\n"));
     }
+    for (name, ui) in [("GPUI", "gpui"), ("egui", "egui")] {
+        if runs(ui) == 0 {
+            continue;
+        }
+        let odd = odd_windows(reports, ui);
+        if odd.is_empty() {
+            s.push_str(&format!(
+                "{name}'s window drawn {:.0} × {:.0}, as asked.\n",
+                WINDOW[0], WINDOW[1]
+            ));
+        } else {
+            s.push_str(&format!(
+                "{name}'s window drawn {} where {:.0} × {:.0} was asked: float it on a tiling desktop.\n",
+                odd.join(", "),
+                WINDOW[0],
+                WINDOW[1]
+            ));
+        }
+    }
     s.push_str("\n| Measure | GPUI | egui |\n|---|---:|---:|\n");
     for (label, path) in [
         ("Startup: first frame begun (ms)", "startup.first_frame_ms"),
@@ -646,6 +733,10 @@ fn summary(reports: &[(String, Value)], hz: f64, source: &str) -> String {
         (
             "Link-set follow, jumps never settled",
             "follow.unsettled_jumps",
+        ),
+        (
+            "Glyphs painted a frame while scrolling, median (GPUI only)",
+            "phases.scroll.glyphs.p50",
         ),
     ] {
         s.push_str(&format!(
@@ -781,8 +872,12 @@ mod tests {
                 "ui": ui,
                 "display_hz": 120.0,
                 "ui_refresh_hz": 119.9,
+                "window_drawn": [1400.0, 900.0],
                 "phases": {
-                    "scroll": { "interval": { "missed_pct": scroll_missed, "p50_ms": 8.3 } },
+                    "scroll": {
+                        "interval": { "missed_pct": scroll_missed, "p50_ms": 8.3 },
+                        "glyphs": { "p50": 2810.0 },
+                    },
                     "fling": { "interval": { "missed_pct": fling_missed } },
                     "all": { "frame_cpu": null, "ui_layout": { "p99_ms": 1.5 } },
                 },
@@ -811,10 +906,45 @@ mod tests {
         assert!(failed[1].contains("at most 4 frames"));
         assert!(verdicts(&[report("egui", 50.0, 50.0, 9)]).is_empty());
         let s = summary(&good, 120.0, "Hyprland hyprctl");
+        assert!(
+            s.contains("(at most 1% and no stall, #19, #372), 2810 glyphs a frame"),
+            "{s}"
+        );
         assert!(s.contains("| scroll | p50_ms | 8.30 | 8.30 |"), "{s}");
         assert!(s.contains("- PASS GPUI fling"), "{s}");
         assert!(s.contains("#433"), "{s}");
         assert!(s.contains("| all | p99_ms | 1.50 | 1.50 |"), "{s}");
+    }
+
+    /// A lighter text load than #372's (a window a tiling desktop shrank) warns, naming the
+    /// window drawn, and the summary says to float it.
+    #[test]
+    fn a_light_load_or_a_resized_window_warns() {
+        let good = [report("gpui", 0.0, 0.0, 1), report("egui", 0.0, 0.0, 1)];
+        let (status, what) = load_check(&good);
+        assert_eq!(status, Status::Pass, "{what}");
+        assert!(what.starts_with("GPUI load: 2810 glyphs a frame"), "{what}");
+        let (ui, mut r) = report("gpui", 0.0, 0.0, 1);
+        r["window_drawn"] = json!([1400.0, 700.0]);
+        r["phases"]["scroll"]["glyphs"]["p50"] = json!(2100.0);
+        let reports = [(ui, r)];
+        let (status, what) = load_check(&reports);
+        assert_eq!(status, Status::Warn, "{what}");
+        assert!(
+            what.contains("2100 glyphs") && what.contains("1400 × 700"),
+            "{what}"
+        );
+        let checks = verdicts(&reports);
+        assert!(
+            checks.iter().all(|(st, _)| *st != Status::Fail),
+            "{checks:?}"
+        );
+        let s = summary(&reports, 120.0, "--hz");
+        assert!(
+            s.contains("GPUI's window drawn 1400 × 700 where 1400 × 900 was asked: float it"),
+            "{s}"
+        );
+        assert!(s.contains("- WARN GPUI load"), "{s}");
     }
 
     /// A jump that went nowhere fails the follow check, however fast the others settled.

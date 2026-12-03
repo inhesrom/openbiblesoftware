@@ -107,6 +107,10 @@ trait Frame {
     fn ui_refresh_hz(&self) -> Option<f64>;
     /// What the reading panes laid out on the UI thread in the last frame, all together.
     fn last_ui_layout(&self) -> Option<Duration>;
+    /// The glyphs the reading panes painted in the last frame, all together (GPUI).
+    fn last_glyphs(&self) -> Option<usize>;
+    /// The window's drawn size, in points.
+    fn window_size(&self) -> Option<(f32, f32)>;
     fn ready(&mut self) -> bool;
     fn followers_settled(&mut self) -> bool;
     fn scroll(&mut self, dy: f32);
@@ -133,6 +137,12 @@ impl Frame for obs_ui_gpui::windowed_bench::BenchFrame<'_> {
     }
     fn last_ui_layout(&self) -> Option<Duration> {
         Some(self.last_ui_layout)
+    }
+    fn last_glyphs(&self) -> Option<usize> {
+        Some(self.last_glyphs)
+    }
+    fn window_size(&self) -> Option<(f32, f32)> {
+        Some(self.window_size)
     }
     fn ready(&mut self) -> bool {
         obs_ui_gpui::windowed_bench::BenchFrame::ready(self)
@@ -166,6 +176,14 @@ impl Frame for obs_ui_egui::bench::windowed::BenchFrame<'_> {
     }
     fn last_ui_layout(&self) -> Option<Duration> {
         self.last_ui_layout
+    }
+    /// Not counted: egui's pane draws its glyphs as atlas quads with no bench hook, and the
+    /// two UIs draw the same text in the same window.
+    fn last_glyphs(&self) -> Option<usize> {
+        None
+    }
+    fn window_size(&self) -> Option<(f32, f32)> {
+        self.window_size
     }
     fn ready(&mut self) -> bool {
         obs_ui_egui::bench::windowed::BenchFrame::ready(self)
@@ -205,6 +223,10 @@ struct Driver {
     frame_cpu: Vec<Option<f64>>,
     /// Each frame's UI-thread layout, every reading pane's together, ms.
     ui_layout: Vec<Option<f64>>,
+    /// Each frame's glyphs, every reading pane's together.
+    glyphs: Vec<Option<f64>>,
+    /// The window's drawn size, as of the last scripted frame.
+    window_drawn: Option<(f32, f32)>,
     /// The jump being watched: its frame's index, and the frames watched so far.
     following: Option<(usize, usize)>,
     follow_frames: Vec<usize>,
@@ -234,6 +256,8 @@ impl Driver {
             paint_ends: Vec::new(),
             frame_cpu: Vec::new(),
             ui_layout: Vec::new(),
+            glyphs: Vec::new(),
+            window_drawn: None,
             following: None,
             follow_frames: Vec::new(),
             unsettled_jumps: 0,
@@ -274,6 +298,8 @@ impl Driver {
             self.paint_ends[k] = f.last_painted().filter(|p| *p >= last);
             self.frame_cpu[k] = f.last_frame_cpu().map(|d| d.as_secs_f64() * 1000.0);
             self.ui_layout[k] = f.last_ui_layout().map(|d| d.as_secs_f64() * 1000.0);
+            self.glyphs[k] = f.last_glyphs().map(|n| n as f64);
+            self.window_drawn = f.window_size().or(self.window_drawn);
         }
         let Some(next) = self.next else {
             self.setup_frames += 1;
@@ -314,6 +340,7 @@ impl Driver {
         self.paint_ends.push(None);
         self.frame_cpu.push(None);
         self.ui_layout.push(None);
+        self.glyphs.push(None);
         match action {
             Action::None => {}
             Action::Scroll(dy) => f.scroll(dy),
@@ -369,10 +396,11 @@ impl Driver {
                 e.1.extend(work);
                 e.2.extend(self.frame_cpu[k]);
                 e.3.extend(self.ui_layout[k]);
+                e.4.extend(self.glyphs[k]);
             }
         }
         let mut phases = serde_json::Map::new();
-        for (name, (mut i, mut w, mut c, mut l)) in by {
+        for (name, (mut i, mut w, mut c, mut l, mut g)) in by {
             phases.insert(
                 name.into(),
                 json!({
@@ -380,6 +408,7 @@ impl Driver {
                     "work": stats(&mut w, hz),
                     "frame_cpu": if c.is_empty() { Value::Null } else { stats(&mut c, hz) },
                     "ui_layout": layout_stats(&mut l),
+                    "glyphs": glyph_stats(&mut g),
                 }),
             );
         }
@@ -389,6 +418,7 @@ impl Driver {
             "display_hz": hz,
             "ui_refresh_hz": self.ui_refresh_hz,
             "window": [WINDOW.0, WINDOW.1],
+            "window_drawn": self.window_drawn.map(|(w, h)| [w, h]),
             "bibles": self.cfg.bibles,
             "library": self.cfg.library,
             "frames": self.starts.len(),
@@ -414,8 +444,24 @@ impl Driver {
     }
 }
 
-/// One phase's frame intervals, frame work, (egui) eframe frame CPU and UI-thread layout, ms.
-type PhaseSamples = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+/// One phase's frame intervals, frame work, (egui) eframe frame CPU and UI-thread layout, ms,
+/// and (GPUI) glyphs painted.
+type PhaseSamples = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// The frames' glyphs painted, every reading pane's together: the text load (#372 asks for
+/// about 2,800 a frame).
+fn glyph_stats(v: &mut [f64]) -> Value {
+    if v.is_empty() {
+        return Value::Null;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    json!({
+        "count": v.len(),
+        "min": v[0],
+        "p50": v[(v.len() - 1) / 2],
+        "max": v[v.len() - 1],
+    })
+}
 
 /// The frames' UI-thread layout, every reading pane's together (ms): count, mean, percentiles
 /// and the frames over #19's 2 ms (`SYNC_BUDGET`, which each pane has to itself).

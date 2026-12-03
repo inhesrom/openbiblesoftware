@@ -46,6 +46,9 @@ pub struct BenchFrame<'a> {
     /// What the reading panes laid out on the UI thread in the last frame, all together (each
     /// pane within its own budget, as in the app).
     pub last_ui_layout: Option<Duration>,
+    /// The window's drawn size, in points, as of the last frame (a tiling desktop may not give
+    /// the size asked).
+    pub window_size: Option<(f32, f32)>,
     shell: &'a mut Shell,
     tabs: &'a [TabId],
     input: &'a mut egui::RawInput,
@@ -132,6 +135,7 @@ struct BenchApp {
     first_painted: Option<Instant>,
     last_frame_cpu: Option<Duration>,
     last_ui_layout: Option<Duration>,
+    window_size: Option<(f32, f32)>,
     done: bool,
 }
 
@@ -146,6 +150,7 @@ impl eframe::App for BenchApp {
                 first_painted: self.first_painted,
                 last_frame_cpu,
                 last_ui_layout: self.last_ui_layout,
+                window_size: self.window_size,
                 shell: &mut self.app.shell,
                 tabs: &self.tabs,
                 input,
@@ -183,6 +188,8 @@ impl eframe::App for BenchApp {
                 .map(|s| s.sync_layout)
                 .sum(),
         );
+        let drawn = ui.ctx().viewport_rect().size();
+        self.window_size = Some((drawn.x, drawn.y));
         self.first_painted.get_or_insert(end);
         self.last_painted = Some(end);
         if !self.done {
@@ -235,6 +242,7 @@ pub fn run(bench: WindowedBench, script: Script) -> Result<(), String> {
         first_painted: None,
         last_frame_cpu: None,
         last_ui_layout: None,
+        window_size: None,
         done: false,
     });
     eframe::run_native(

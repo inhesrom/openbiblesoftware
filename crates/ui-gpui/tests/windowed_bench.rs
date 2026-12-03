@@ -23,6 +23,9 @@ struct Seen {
     painted_after_start: usize,
     /// The most the panes laid out on the UI thread in one frame, all together.
     most_ui_layout: Duration,
+    /// The most glyphs the panes painted in one frame, all together.
+    most_glyphs: usize,
+    window_size: Option<(f32, f32)>,
     scrolled_from: Option<Option<Verse>>,
     scrolled_to: Option<Option<Verse>>,
     jumped_at: Option<usize>,
@@ -54,6 +57,8 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
                 s.painted_after_start += 1;
             }
             s.most_ui_layout = s.most_ui_layout.max(f.last_ui_layout);
+            s.most_glyphs = s.most_glyphs.max(f.last_glyphs);
+            s.window_size = Some(f.window_size);
             let Some(ready) = s.ready_at else {
                 if f.ready() {
                     s.ready_at = Some(k);
@@ -116,6 +121,12 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
         s.most_ui_layout > Duration::ZERO,
         "no frame's UI-thread layout was told"
     );
+    assert!(
+        s.most_glyphs > 100,
+        "{} glyphs a frame at most",
+        s.most_glyphs
+    );
+    assert_eq!(s.window_size, Some((1400.0, 900.0)));
     assert_ne!(s.scrolled_from, s.scrolled_to, "the leader did not scroll");
     let follow = s.follow_frames.expect("the followers never settled");
     assert!(follow <= 3, "the followers took {follow} frames (#19: 3)");
