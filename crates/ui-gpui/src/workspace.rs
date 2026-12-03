@@ -1699,7 +1699,7 @@ impl TabView {
             .border_color(rgba(ch.rule))
             .when(has_chip, |row| {
                 row.child(
-                    components::button(("link-chip", tab.0), chip_text, look)
+                    components::link_chip(("link-chip", tab.0), chip_text, link, look)
                         .accessibility_label(chip_label)
                         .track_focus(&self.chip)
                         .capture_any_mouse_down(cx.listener(|this, _, _, _| {
@@ -3692,8 +3692,8 @@ impl Shell {
     }
 
     /// The default arrangement (the egui Shell's `reset_layout`), in the engine: the ★ Bible
-    /// in one Panel, in Link set A; the Library and Word Info in a Panel to its right; the
-    /// Bible focused. The dock is rebuilt from it ([`obs_engine::Effect::Rebuild`]).
+    /// in one Panel, in Link set A; the Library and Word Info in a Panel to its right, the
+    /// Library showing; the Bible focused. The dock is rebuilt from it ([`obs_engine::Effect::Rebuild`]).
     fn reset_engine_layout(&mut self) {
         self.session.workspace.clear();
         let _ = self.session.workspace.take_effects();
@@ -3711,8 +3711,15 @@ impl Shell {
             self.run("tab.link", &json!({ "tab": t, "set": "A" }));
             bible = Some(TabId(t));
         }
-        self.run("library.open", &json!({}));
+        let library = self
+            .run("library.open", &json!({}))
+            .and_then(|v| v["tab"].as_u64())
+            .map(TabId);
         self.run("tool.word_info", &json!({}));
+        // The Library is the Tab its Panel shows until Word Info has content (egui's #50).
+        if let Some(t) = library {
+            self.session.workspace.focus(t);
+        }
         if let Some(t) = bible {
             self.session.workspace.focus(t);
         }

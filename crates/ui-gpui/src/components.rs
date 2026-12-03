@@ -114,6 +114,57 @@ pub fn primary_button(
         })
 }
 
+/// A Link set's colour (the egui `theme::link_color`): A lapis, B verdigris, C violet, D gilt;
+/// a Tab in no Link set the unlinked grey.
+pub fn link_colour(link: Option<char>, look: &Look) -> obs_engine::Rgb {
+    let ch = look.chrome;
+    match link {
+        Some('A') => ch.lapis,
+        Some('B') => ch.verdigris,
+        Some('C') => ch.violet,
+        Some(_) => ch.gilt,
+        None => ch.unlinked,
+    }
+}
+
+/// A Tab header's link chip (the egui `link_chip`, #399): the Link set's letter ("–" when not
+/// linked), small and strong, on a pill of the Link set's colour. Its keyboard focus ring is two
+/// rings, as a primary button's: the label's colour inside the edge and lapis around it.
+pub fn link_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    link: Option<char>,
+    look: &Look,
+) -> Button {
+    let fill = hsla(link_colour(link, look));
+    let inner = hsla(crate::search_views::text_on(link_colour(link, look), look));
+    let outer = hsla(look.chrome.lapis);
+    let ring_width = look.focus_width();
+    button(id, label, look)
+        .h(px(look.pt(size::CONTROL_COMPACT)))
+        .min_w(px(look.pt(size::ROW_COMPACT)))
+        .px(px(look.pt(space::XS)))
+        .justify_center()
+        .rounded(px(look.pt(radius::PILL)))
+        .bg(fill)
+        .border_color(fill)
+        .text_color(inner)
+        .text_size(px(look.pt(text::SMALL)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(move |s| s.bg(fill).border_color(fill))
+        .focus_visible(move |s| {
+            s.border(px(ring_width))
+                .border_color(inner)
+                .shadow(vec![BoxShadow {
+                    color: outer,
+                    offset: point(px(0.0), px(0.0)),
+                    blur_radius: px(0.0),
+                    spread_radius: px(ring_width),
+                    inset: false,
+                }])
+        })
+}
+
 /// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look.
 struct Tip(SharedString);
 
