@@ -130,7 +130,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # A cache per UI: the two builds share no feature set, so one shared cache would leave
+      # one of them building cold.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.ui }}
       - name: A display for the app (Linux)
         if: runner.os == 'Linux'
         run: |

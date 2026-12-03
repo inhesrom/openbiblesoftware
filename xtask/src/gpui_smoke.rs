@@ -17,6 +17,12 @@
 //! Screenshots are written as PNG to `target/gpui-smoke/shots/` (under `CARGO_TARGET_DIR` when
 //! it is set). Needs a display (Linux CI: `xvfb-run`); the run's data is under
 //! `target/gpui-smoke/data/`.
+//!
+//! The run touches no network: the Get Resources catalog cache is seeded fresh from the
+//! engine's mock `file://` SWORD repositories ([`write_catalog`]), so Get Resources and Get
+//! Bibles never refresh it; the Starter library's release source is a `file://` folder that
+//! does not exist and the Update checks ask a loopback port nothing listens on
+//! (`update_e2e::command`, [`launch`]).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,6 +70,9 @@ struct Surface {
     /// Text on screen once the surface is open: part of an element's name or value, or of
     /// drawn text.
     when: &'static str,
+    /// Text the main window must not show once `when` has: the screenshot's step waits for
+    /// `when` to hold first, then skips (no screenshot: the surface fails) if this shows.
+    never: Option<&'static str>,
 }
 
 fn at(script: &str) -> String {
@@ -81,6 +90,7 @@ fn opened_by(name: &'static str, script: &str, when: &'static str) -> Surface {
         clicks: Vec::new(),
         input: None,
         when,
+        never: None,
     }
 }
 
@@ -91,14 +101,16 @@ fn menu(name: &'static str, title: &'static str, when: &'static str) -> Surface 
         clicks: vec![title],
         input: None,
         when,
+        never: None,
     }
 }
 
-/// `OBS_INPUT`: a click of `button` at (`x`, `y`), from frame `frame`.
-fn click(x: f64, y: f64, frame: u32, button: &str) -> Value {
+/// `OBS_INPUT`: a right-click at (`x`, `y`), from frame `frame`. A step's `click` is a
+/// left-click (egui's step language), so a right-click is input at a point.
+fn right_click(x: f64, y: f64, frame: u32) -> Value {
     let press = |pressed: bool, frame: u32| {
         json!([frame, { "PointerButton": {
-            "pos": { "x": x, "y": y }, "button": button, "pressed": pressed,
+            "pos": { "x": x, "y": y }, "button": "Secondary", "pressed": pressed,
             "modifiers": {} } }])
     };
     json!([
@@ -112,8 +124,6 @@ fn click(x: f64, y: f64, frame: u32, button: &str) -> Value {
 /// windows and dialogs and the menus.
 fn surfaces(import_file: &Path) -> Vec<Surface> {
     let import = json!({ "path": import_file }).to_string();
-    let right_click = |x: f64, y: f64, frame: u32| click(x, y, frame, "Secondary");
-    let left_click = |x: f64, y: f64, frame: u32| click(x, y, frame, "Primary");
     let mut list = vec![
         // The app with nothing opened: what the others are compared with.
         opened_by("home", "", "Close Home"),
@@ -250,23 +260,28 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             clicks: Vec::new(),
             input: None,
             when: "Find in",
+            never: None,
         },
+        // The Library Tab (the default Workspace's, in the right Panel) floated from its ⋯ menu.
+        // The main window's right Panel shows Word Info again, and never the Library, only when
+        // the Library left it: a float that fails fails the surface.
         Surface {
             name: "floating-window",
-            script: format!(
-                r#"{OPEN_FRAME} library.open; {} tab.float {{"tab":"focused"}}"#,
-                OPEN_FRAME + 20
-            ),
-            clicks: Vec::new(),
+            script: at("library.open"),
+            clicks: vec!["More for Library", "Float in new window"],
             input: None,
-            when: "Close Home",
+            when: "Follows hover",
+            never: Some("Close Library"),
         },
+        // Right-clicked at (640, 300) of the default 1280 × 800 window: the KJV's text, which
+        // fills the reading pane there.
         Surface {
             name: "context-menu",
             script: at(r#"resource.open {"id":"kjv-strongs"}"#),
             clicks: Vec::new(),
             input: Some(right_click(640.0, 300.0, OPEN_FRAME + 60)),
             when: "Copy with reference",
+            never: None,
         },
         Surface {
             name: "plus-menu",
@@ -274,6 +289,7 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             clicks: vec!["Open a Resource or Tool in this Panel"],
             input: None,
             when: "Open Easton's Bible Dictionary",
+            never: None,
         },
         Surface {
             name: "tab-menu",
@@ -281,6 +297,7 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             clicks: vec!["More for Home"],
             input: None,
             when: "Close Tab",
+            never: None,
         },
         Surface {
             name: "command-box",
@@ -288,19 +305,14 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             clicks: Vec::new(),
             input: Some(json!([[OPEN_FRAME + 20, { "Text": "john" }]])),
             when: "john",
+            never: None,
         },
     ];
-    // The toolbar's Launchers (the Tools Launcher by where it is: the menu bar's Tools is the
-    // first button of that name).
+    // The toolbar's Launchers. A step clicks the first button of a name, and the menu bar's
+    // Tools comes before the toolbar's: the Tools Launcher is opened by its command (Alt+T).
     list.push(menu("toolbar-library", "Library", "Import…"));
     list.push(menu("toolbar-guides", "Guides", "Exegetical Guide"));
-    list.push(Surface {
-        name: "toolbar-tools",
-        script: String::new(),
-        clicks: Vec::new(),
-        input: Some(left_click(764.0, 19.0, OPEN_FRAME + 30)),
-        when: "Reading plans",
-    });
+    list.push(opened_by("toolbar-tools", "toolbar.tools", "Reading plans"));
     // The menu bar's menus.
     for (name, title, when) in [
         ("menu-file", "File", "Get Bibles…"),
@@ -359,6 +371,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     let data = work.join("data");
     let import_file = work.join("import").join("JHN.usfm");
     write_library(root, &data.join("library"), &import_file)?;
+    write_catalog(&work.join("sword-repos"), &data.join("sword-catalog.json"))?;
 
     let mut list = surfaces(&import_file);
     if let Some(only) = &only {
@@ -450,7 +463,13 @@ fn launch(app: &Path, data: &Path, work: &Path, surface: &Surface, shot: &Path) 
         .iter()
         .map(|c| json!({ "click": c }))
         .collect();
-    steps.push(json!({ "when": surface.when, "after_secs": 1.0, "shot": shot }));
+    let mut shot_step = json!({ "when": surface.when, "after_secs": 1.0, "shot": shot });
+    if let Some(never) = surface.never {
+        // A `skip_if` is read from the step's first frame on: only once `when` holds.
+        steps.push(json!({ "when": surface.when }));
+        shot_step["skip_if"] = json!(never);
+    }
+    steps.push(shot_step);
     let closing = work.join("closing.ppm");
     let mut cmd = update_e2e::command(app, data, None);
     cmd.env("OBS_STEPS", Value::from(steps).to_string())
@@ -573,6 +592,28 @@ fn write_library(root: &Path, library: &Path, import_file: &Path) -> Result<()> 
     Ok(())
 }
 
+/// Seed the Get Resources catalog cache at `cache` (the app's `OBS_SWORD_CATALOG`, see
+/// `update_e2e::command`) with a catalog read now from the engine's mock SWORD repositories,
+/// written as `file://` folders under `repos`: fresh and of the current `CATALOG_VERSION`, so
+/// opening Get Resources or Get Bibles shows it and never refreshes it from the network.
+fn write_catalog(repos: &Path, cache: &Path) -> Result<()> {
+    use obs_engine::{JobMode, Session, testing::MockRepos};
+    let mut session = Session::new(JobMode::Inline);
+    session.set_fetch(std::sync::Arc::new(MockRepos::new(repos)));
+    session.get_bibles.set_cache_path(cache.to_path_buf());
+    session
+        .run("getbibles.refresh", &json!({}))
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    session.jobs().pump(1);
+    let _ = session.poll_imports();
+    ensure!(
+        session.get_bibles.offline().is_none() && cache.is_file(),
+        "could not seed the Resource catalog: {}",
+        session.get_bibles.offline().unwrap_or("no cache written")
+    );
+    Ok(())
+}
+
 /// A screenshot's pixels.
 struct Rgb {
     width: usize,
@@ -647,6 +688,30 @@ mod tests {
         assert_eq!(names.len(), list.len());
         assert_eq!(list[0].name, "home", "the baseline comes first");
         assert!(list.iter().all(|s| !s.when.is_empty()));
+    }
+
+    #[test]
+    fn the_seeded_catalog_is_fresh_so_get_resources_never_refreshes_it() {
+        let dir =
+            std::env::temp_dir().join(format!("obs-gpui-smoke-catalog-{}", std::process::id()));
+        let cache = dir.join("sword-catalog.json");
+        write_catalog(&dir.join("repos"), &cache).unwrap();
+        let mut session = obs_engine::Session::new(obs_engine::JobMode::Inline);
+        session.get_bibles.set_cache_path(cache);
+        let catalog = session.get_bibles.catalog().expect("the cache loads");
+        assert_eq!(catalog.version, obs_engine::get_bibles::CATALOG_VERSION);
+        assert!(!catalog.listings.is_empty());
+        assert!(
+            (catalog.repos.iter().flat_map(|r| &r.urls)).all(|u| u.starts_with("file://")),
+            "{:?}",
+            catalog.repos
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert!(!session.get_bibles.needs_refresh(now));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
