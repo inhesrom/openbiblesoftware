@@ -190,11 +190,9 @@ impl Shell {
             let mine = page.hover.as_ref().is_some_and(|(h, _)| *h == id);
             if *on && !mine {
                 page.hover = Some((id.clone(), window.mouse_position()));
-                page.hover_preview = None;
                 cx.notify();
             } else if !*on && mine {
                 page.hover = None;
-                page.hover_preview = None;
                 cx.notify();
             }
         }))
@@ -232,14 +230,10 @@ impl Shell {
             }));
         let button = self.hoverable(tab, id.clone(), button, cx);
         let popup = self.hovered_at(tab, &id).map(|at| {
-            let page = self.tab_page(tab);
-            // Kept from the frame before once read; asked again while it is read.
-            let mut preview = match page.hover_preview.take() {
-                Some((h, p)) if h == id && !p.pending => p,
-                _ => self.passage_link_preview(tab, passage, at),
-            };
+            // Asked each frame: the read is kept (`PassagePreviews`) until the library
+            // changes, then read again, as egui's `refresh` clears its previews.
+            let mut preview = self.passage_link_preview(tab, passage, at);
             let body = self.preview_popover(&mut preview, lead.as_deref(), look, window, cx);
-            self.tab_page(tab).hover_preview = Some((id.clone(), preview));
             popup_at(at, look, body)
         });
         scroll.keep(id, button, cx).children(popup)

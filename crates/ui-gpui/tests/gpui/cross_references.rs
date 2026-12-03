@@ -866,3 +866,32 @@ fn a_shortened_targets_popover_says_click_the_reference_to_read(cx: &mut TestApp
     assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     close(cx, o);
 }
+
+/// A target's popover already read is read again when the library changes, as egui's
+/// previews are forgotten then (`References::refresh`): the ★ Bible updated to a file that is
+/// then gone, the popover the pointer still rests on says its preview could not be read.
+#[gpui_kit::test]
+fn a_targets_popover_is_read_again_when_the_library_changes(cx: &mut TestAppContext) {
+    use obs_ui_gpui::passage_guide::PREVIEW_FAILED;
+    let (o, _bible, tool) = setup(cx, "xrefs-popover-library", true, JobMode::Inline);
+    still(cx, &o);
+    hover_target(cx, &o, tool, "John 11:25-26");
+    let failed = |cx: &mut TestAppContext| {
+        described(cx, &o)
+            .into_iter()
+            .any(|(l, d)| l == PREVIEW_FAILED && d.is_some())
+    };
+    assert!(!failed(cx), "the ★ Bible's preview did not read");
+    // An update of the ★ Bible joins the library; its file then goes.
+    let mut update = obs_store::sample_resource();
+    update.manifest.revision += 1;
+    let path = o.lab.root.join("kjv-sample-update.obr");
+    obs_store::write_obr(&update, &path).unwrap();
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().library.add_file(&path).unwrap();
+        cx.notify();
+    });
+    std::fs::remove_file(&path).unwrap();
+    until(cx, &o, "the popover read again", |cx, _| failed(cx));
+    close(cx, o);
+}

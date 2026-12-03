@@ -110,8 +110,6 @@ pub struct TabPage {
     /// The control the pointer is on whose hover popup shows (a Commentary row, a Passage
     /// link), and where the pointer came onto it.
     pub(crate) hover: Option<(SharedString, Point<Pixels>)>,
-    /// The Passage preview read for that popup, by the control's id.
-    pub(crate) hover_preview: Option<(SharedString, crate::references::ReferencePreview)>,
     /// The filterable section whose Collection chooser is open (#153).
     pub(crate) collection_menu: Option<GuideSection>,
     /// The open chooser's items' focus handles.
@@ -186,7 +184,6 @@ impl TabPage {
             self.expanded_references.clear();
             self.topic_previews.clear();
             self.hover = None;
-            self.hover_preview = None;
             self.collection_menu = None;
             self.word_rows.borrow_mut().clear();
             self.preview_tops.borrow_mut().clear();

@@ -1750,7 +1750,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   Since #468 that popover's Passage is
   read on a worker too (`PassagePreviews`, as egui's `reference_popup` reads through its
   `previews` queue), a faint bar where the text goes until it is in, so no frame reads a
-  Resource: this changes every Guide link's popover (the Passage Guide's Cross-references and
+  Resource; asked each frame while the pointer rests there, it is read again when the library
+  changes, as egui's `refresh` clears its previews (#468 review N3). This changes every Guide
+  link's popover (the Passage Guide's Cross-references and
   Parallel passages, the Topic Guide's Passages), which #391 read on the UI thread once per
   link hovered. A reference in a Resource's text still reads its preview on the UI thread
   (#381's Not yet).
@@ -1816,6 +1818,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `a_targets_popover_says_plainly_that_its_preview_could_not_be_read`,
     `a_targets_popover_with_no_bible_says_to_add_one`,
     `a_shortened_targets_popover_says_click_the_reference_to_read` (the #468 review's B1),
+    `a_targets_popover_is_read_again_when_the_library_changes` (N3),
     `another_passages_cross_references_start_at_their_top`,
     `going_back_to_a_passage_scrolls_its_cross_references_back` (the #468 review's N2),
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
