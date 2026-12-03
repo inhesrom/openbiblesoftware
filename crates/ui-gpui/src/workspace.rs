@@ -2303,6 +2303,22 @@ impl DockAreaRenderer for WorkspaceSkin {
             window: self.window,
         })
     }
+
+    /// A split's frame notes where it is laid out, for its separators (#398).
+    fn split_frame(
+        &self,
+        node: gpui_kit::base::dock::NodeId,
+        _: gpui_kit::Axis,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        let recorder =
+            (self.shell.upgrade()).map(|s| s.read(cx).separators.recorder(self.window, node, 0.0));
+        div()
+            .id(("dock-split-frame", node.as_u64()))
+            .relative()
+            .children(recorder)
+    }
 }
 
 /// A Panel's Tab strip: one tab per Tab (its title; drag it to another Panel, or to a Panel's
@@ -2329,9 +2345,17 @@ impl TabGroupRenderer for TabStrip {
             let panel = *s.map.groups.get(&group.node())?;
             Some((panel, Rc::clone(&s.panel_motion.drawn)))
         });
+        // Where the Panel's slot is laid out, for its separators (#398): the recorder fills the
+        // frame inside its 1-px border, and the slot is that with the border and the margin.
+        let separators = self.shell.upgrade().map(|s| {
+            s.read(cx)
+                .separators
+                .recorder(self.window, group.node(), look.pt(space::XXS) + 1.0)
+        });
         div()
             .id(("panel", group.node().as_u64()))
             .relative()
+            .children(separators)
             .children(record.map(|(panel, drawn)| {
                 gpui_kit::canvas(
                     move |bounds, _, _| {

@@ -2,8 +2,9 @@
 //! TestPlatform: the egui `guide_tests.rs` tests under the same names (sections fill in as their
 //! jobs finish, the Guide arrangement is shared and persisted, empty-state hints, the navigation
 //! rules of their links), the Guide ones of `missing_resource_tests.rs`, the Guides'
-//! keyboard-only tests of `a11y_audit_tests.rs`, and a Passage Guide floated into a window of
-//! its own (#388).
+//! keyboard-only tests of `a11y_audit_tests.rs` (their unnamed-node audit, keyed, unkeyed
+//! and in an empty Library, and `keyboard_only_factbook` are in `a11y_audit.rs`), and a Passage
+//! Guide floated into a window of its own (#388).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -2776,66 +2777,6 @@ fn keyboard_only_exegetical_guide(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
-/// Ports `a11y_audit_tests.rs::keyboard_only_factbook` (#149): from the Guides pane, a name,
-/// Enter; then the Summary's link to his father opens the father's Factbook in the same Tab,
-/// which Ctrl+W closes. Adapted: the GPUI Guides pane is a menu of its items (docs "The chrome"
-/// Not yet: no name field), so Down to Factbook and Enter open it, and the name goes into the
-/// Factbook's own box, which egui's pane field fills in.
-#[gpui_kit::test]
-fn keyboard_only_factbook(cx: &mut TestAppContext) {
-    let o = keyboard_window(cx, "kb-factbook");
-    press(cx, &o, "alt-g");
-    assert_eq!(
-        o.shell.read_with(cx, |s, _| s.toolbar().open),
-        Some(obs_engine::Launcher::Guides)
-    );
-    let focused_label = |cx: &mut TestAppContext| {
-        cx.update_window(o.handle, |_, window, cx| {
-            window.frame(cx);
-            window
-                .elements()
-                .into_iter()
-                .filter(|e| e.focused() == Some(true))
-                .find_map(|e| e.label().map(str::to_string))
-        })
-        .unwrap()
-    };
-    for _ in 0..30 {
-        if focused_label(cx).as_deref() == Some("Factbook") {
-            break;
-        }
-        press(cx, &o, "down");
-    }
-    assert_eq!(focused_label(cx).as_deref(), Some("Factbook"));
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    tab_to(cx, &o, "Look up a name in Factbook");
-    cx.update_window(o.handle, |_, window, cx| {
-        window.type_text("Abraham", cx);
-        window.press("enter", cx);
-    })
-    .unwrap();
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    let factbook = focused(cx, &o).unwrap();
-    assert_eq!(
-        key_of(cx, &o, factbook),
-        Some(Key::Headword("Abraham@Gen.11.26-1Pe".into()))
-    );
-    tab_to(cx, &o, "Terah");
-    press(cx, &o, "enter");
-    settle(cx, &o);
-    assert_eq!(focused_kind(cx, &o), Some(TabKind::Guide(Guide::Factbook)));
-    assert_eq!(
-        key_of(cx, &o, factbook),
-        Some(Key::Headword("Terah@Gen.11.24-Luk".into())),
-        "the link went nowhere"
-    );
-    close_tab(cx, &o, &TabKind::Guide(Guide::Factbook));
-    close(cx, o);
-}
-
 /// A word pressed from the keyboard takes the keyboard to its Word Study even when that Word
 /// Study was already the focused Tab (Tab moved the keyboard into the Exegetical Guide without
 /// focusing it), so Ctrl+W closes the Word Study, as egui's acts on the focused Tab. The #391
@@ -3131,122 +3072,6 @@ fn a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window(
     assert!(s.iter().any(|t| t == "Alpha Commentary"), "{s:?}");
     assert!(s.iter().any(|t| t == "Beta Notes"), "{s:?}");
     let _ = cx.update_window(f, |_, window, _| window.remove_window());
-    close(cx, o);
-}
-
-/// The controls a screen reader reaches (a button, a link, a chooser) that have no name, in the
-/// last frame.
-fn unnamed(cx: &mut TestAppContext, o: &Open) -> Vec<String> {
-    use gpui_kit::Role;
-    cx.update_window(o.handle, |_, window, cx| {
-        window.frame(cx);
-        window
-            .elements()
-            .into_iter()
-            .filter(|e| {
-                matches!(
-                    e.role(),
-                    Some(
-                        Role::Button
-                            | Role::Link
-                            | Role::ComboBox
-                            | Role::MenuItem
-                            | Role::CheckBox
-                    )
-                ) && e.label().is_none_or(str::is_empty)
-            })
-            .map(|e| format!("{:?}", e.path().last()))
-            .collect()
-    })
-    .unwrap()
-}
-
-/// Each Guide opened over the default layout as `opens` says, and what [`unnamed`] finds in it.
-fn audit_guides(
-    cx: &mut TestAppContext,
-    o: &Open,
-    opens: &[(&str, serde_json::Value)],
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for (id, params) in opens {
-        run(cx, o, "layout.reset", json!({}));
-        run(cx, o, id, params.clone());
-        settle(cx, o);
-        let bad = unnamed(cx, o);
-        if !bad.is_empty() {
-            failures.push(format!("{id} {params}: unnamed {bad:?}"));
-        }
-    }
-    failures
-}
-
-/// The Guide, Factbook, Atlas and Timeline part of
-/// `a11y_audit_tests.rs::every_tab_kind_names_its_interactive_nodes`: a Passage Guide, an
-/// Exegetical Guide, a Topic Guide and a Factbook (at egui's Jn 3:16, Forgiveness and John), an
-/// Atlas at Acts 13 and a Timeline at 1 Kings 6 (Theographic's events in the Library, as egui's
-/// audit has them), with everything filled in and with an empty Library (the get-the-Resource
-/// buttons), each control a screen reader reaches has a name. The empty pass also opens each
-/// with no Key (its hint page), which egui's does not.
-#[gpui_kit::test]
-fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
-    let (mut session, lab) = support::session("a11y-guides");
-    let tipnr = obs_engine::testing::tipnr();
-    for r in [
-        obs_engine::testing::topical_index("nave"),
-        obs_engine::testing::easton_topics(),
-        obs_engine::testing::theographic(Some(&tipnr)),
-    ] {
-        support::add_resource(&mut session, &lab, &r);
-    }
-    let o = open_session(cx, session, lab);
-    let keyed = [
-        (
-            "guide.passage_guide",
-            json!({ "passage": "Jn 3:16", "split": true }),
-        ),
-        (
-            "guide.exegetical_guide",
-            json!({ "passage": "Jn 3:16", "split": true }),
-        ),
-        (
-            "guide.topic_guide",
-            json!({ "topic": "Forgiveness", "split": true }),
-        ),
-        ("guide.factbook", json!({ "name": "John", "split": true })),
-        ("tool.atlas", json!({ "passage": "Acts 13", "split": true })),
-        (
-            "tool.timeline",
-            json!({ "passage": "1 Kings 6", "split": true }),
-        ),
-    ];
-    let mut failures = audit_guides(cx, &o, &keyed);
-    close(cx, o);
-    let o = setup_missing(cx, "a11y-guides-empty", &[]);
-    let unkeyed = [
-        ("guide.passage_guide", json!({ "split": true })),
-        ("guide.exegetical_guide", json!({ "split": true })),
-        ("guide.topic_guide", json!({ "split": true })),
-        ("guide.factbook", json!({ "split": true })),
-        ("tool.atlas", json!({ "split": true })),
-        ("tool.timeline", json!({ "split": true })),
-    ];
-    for (id, params) in &unkeyed {
-        run(cx, &o, "layout.reset", json!({}));
-        let out = run(cx, &o, id, params.clone());
-        let tab = TabId(out["tab"].as_u64().unwrap());
-        let keyless = o.shell.read_with(cx, |s, _| {
-            let t = s.session().workspace.tab(tab).unwrap();
-            t.history.current().is_none() && t.entry_history.current().is_none()
-        });
-        assert!(keyless, "{id} opened at a Key");
-    }
-    failures.extend(audit_guides(cx, &o, &keyed));
-    assert!(
-        has_label(cx, &o, ADD_STARTER),
-        "the empty pass reached no get-the-Resource button"
-    );
-    failures.extend(audit_guides(cx, &o, &unkeyed));
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
     close(cx, o);
 }
 

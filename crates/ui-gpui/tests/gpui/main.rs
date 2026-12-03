@@ -16,6 +16,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod a11y_audit;
 mod about;
 mod annotations;
 mod annotations_across;

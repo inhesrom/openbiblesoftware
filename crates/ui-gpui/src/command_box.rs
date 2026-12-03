@@ -26,7 +26,7 @@ use crate::Shell;
 use crate::components;
 use crate::menus::{key_style, with_key};
 use crate::theme::Look;
-use crate::tokens::{rgba, size, space, text, with_alpha};
+use crate::tokens::{rgba, size, space, text};
 
 /// The box's accessible name.
 pub const BOX_LABEL: &str = "Command box";
@@ -655,8 +655,22 @@ impl Shell {
             .py(px(look.pt(space::XXS)))
             .rounded(px(look.pt(crate::tokens::radius::S)))
             .text_color(rgba(ch.ink))
+            // The highlighted row is the selection, framed in High contrast, as egui's
+            // `components::selected_row`: on the lapis tint it was, Dark's muted detail read
+            // at 4.497:1 (#398). The frame is drawn inside the row, as egui strokes it, so the
+            // rows lie the same in every Theme.
+            .relative()
             .when(here, |d| {
-                d.bg(with_alpha(ch.lapis, crate::tokens::alpha::TINT))
+                d.bg(rgba(ch.selection)).when(ch.high_contrast, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(look.pt(crate::tokens::radius::S)))
+                            .border(px(crate::tokens::stroke::MEDIUM))
+                            .border_color(rgba(ch.rule)),
+                    )
+                })
             })
             .hover(move |s| s.bg(rgba(ch.hover)))
             .child(

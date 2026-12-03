@@ -487,7 +487,8 @@ impl Shell {
                 .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
             );
         }
-        // A Launcher hidden or overflowed opens its pane from the toolbar's end.
+        // A Launcher hidden or overflowed opens its pane from the toolbar's end. Its anchor is
+        // a point, not a control: a screen reader is not shown it (#398).
         if let Some(open) = self.toolbar.open
             && !shown[..fitting].contains(&open)
         {
@@ -495,6 +496,7 @@ impl Shell {
                 self.launcher_pane_from(
                     open,
                     Button::new("toolbar-hidden-anchor")
+                        .role(gpui_kit::base::RoleOverride::Presentational)
                         .focusable(false)
                         .size(px(1.0)),
                     anchor,
@@ -826,8 +828,9 @@ impl Shell {
                 move |_, _, _, cx| run_weak(&shell, "toolbar.labels", json!({ "value": id }), cx),
             ));
         }
+        let focus = self.customize_focus(cx);
         let dialog = components::dialog(CUSTOMIZE_TITLE, look)
-            .track_focus(&self.customize_focus(cx))
+            .track_focus(&focus)
             .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
                     s.close_customize(window, cx);
@@ -870,7 +873,14 @@ impl Shell {
                     ch.ink,
                     crate::tokens::alpha::WASH,
                 ))
-                .child(dialog.rounded(px(look.pt(radius::XL))).test_support())
+                // Its focus observed too, so headless tests read which control has the
+                // keyboard (#398).
+                .child(
+                    dialog
+                        .rounded(px(look.pt(radius::XL)))
+                        .test_support()
+                        .track_focus(&focus),
+                )
                 .into_any_element(),
         )
     }

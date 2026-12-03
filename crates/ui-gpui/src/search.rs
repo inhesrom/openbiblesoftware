@@ -207,6 +207,10 @@ pub struct SearchTool {
     /// ("Edit the search"), in the next frame.
     focus_results: bool,
     focus_query: bool,
+    /// The results list is drawn in this frame.
+    list_drawn: bool,
+    /// The Tool holds the keyboard for the list until the list is drawn.
+    list_waiting: bool,
     /// The Tab's width last frame (the sidebar shows by itself in a wide one).
     width: f32,
     /// A failed search's Details are shown.
@@ -284,6 +288,8 @@ impl SearchTool {
             results_focus: cx.focus_handle().tab_stop(true),
             focus_results: false,
             focus_query: false,
+            list_drawn: false,
+            list_waiting: false,
             width: 0.0,
             error_details: false,
             analysis_view: None,
@@ -1916,6 +1922,7 @@ impl SearchTool {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> Observed {
+        self.list_drawn = true;
         let speed = seen.scroll_speed;
         let tool = cx.entity();
         div()
@@ -2498,9 +2505,9 @@ impl Render for SearchTool {
         self.text = seen.text;
         self.list.set_settings(seen.text);
         self.list.set_own_sizes(&seen.own_sizes);
-        if std::mem::take(&mut self.focus_results) {
-            window.focus(&self.results_focus, cx);
-        }
+        let focus_results = std::mem::take(&mut self.focus_results)
+            || (std::mem::take(&mut self.list_waiting) && self.focus.is_focused(window));
+        self.list_drawn = false;
         if std::mem::take(&mut self.focus_query) {
             self.query.update(cx, |s, cx| s.focus(window, cx));
         }
@@ -2567,6 +2574,18 @@ impl Render for SearchTool {
         } else {
             self.search_results(&seen, &look, window, cx)
         };
+        // The list takes the keyboard when it is drawn. Until it is (the search still running,
+        // a Bible still being indexed, nothing matched, the Grid), the Tool holds it for the
+        // list, so Tab and its keys work there: a control not drawn would hold the keyboard
+        // where no key reaches (#398).
+        if focus_results {
+            if self.list_drawn {
+                window.focus(&self.results_focus, cx);
+            } else {
+                window.focus(&self.focus, cx);
+                self.list_waiting = true;
+            }
+        }
         let sidebar = self
             .sidebar_shown()
             .then(|| self.sidebar_panel(&seen, &look, window, cx));

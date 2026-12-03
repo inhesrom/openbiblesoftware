@@ -72,6 +72,7 @@ pub mod resources;
 pub mod search;
 pub mod search_results;
 pub mod search_views;
+pub mod separators;
 pub mod settings;
 pub mod text_jumps;
 pub mod text_size;
@@ -181,6 +182,11 @@ pub struct Shell {
     /// run and Tab and Shift+Tab (bound in `gpui-base`'s root) always reach the first and last
     /// controls.
     root_focus: Option<gpui_kit::FocusHandle>,
+    /// What had the keyboard and was drawn in the frame before the last (see
+    /// [`Self::drop_stale_focus`]).
+    focus_drawn: Option<gpui_kit::FocusHandle>,
+    /// The Panel separators from the keyboard (#398).
+    pub(crate) separators: separators::Separators,
     /// The Tab switcher, while Ctrl+Tab's Ctrl is held (#215).
     switcher: Option<keyboard::TabSwitcher>,
     /// Panels settling into a new arrangement (#225).
@@ -298,6 +304,8 @@ impl Shell {
             shown: Vec::new(),
             toast: None,
             root_focus: None,
+            focus_drawn: None,
+            separators: separators::Separators::default(),
             switcher: None,
             panel_motion: workspace::PanelMotion::default(),
             unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
@@ -423,6 +431,20 @@ impl Shell {
         self.root_focus
             .as_ref()
             .is_some_and(|root| root.contains_focused(window, cx))
+    }
+
+    /// The keyboard in a control the last frame no longer drew, though the frame before drew
+    /// it (the pane of a Tab another Tab replaced in its Panel: Alt+H's Home over the Bible),
+    /// goes to the window: there no key reached the app's shortcuts and Tab moved nowhere. egui
+    /// takes the keyboard from a widget it no longer shows (#398). A control given the
+    /// keyboard before it is first drawn (a Search's results, waiting for the search) keeps it.
+    fn drop_stale_focus(&self, root: &gpui_kit::FocusHandle, window: &mut Window, cx: &mut App) {
+        if let Some(f) = window.focused(cx)
+            && self.focus_drawn.as_ref() == Some(&f)
+            && !root.contains_focused(window, cx)
+        {
+            window.blur(cx);
+        }
     }
 
     /// Apply the engine's job events, once a frame, never waiting (the egui Shell's
@@ -625,9 +647,13 @@ impl Render for Shell {
             .root_focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
+        self.drop_stale_focus(&root_focus, window, cx);
         if window.focused(cx).is_none() {
             root_focus.focus(window, cx);
         }
+        self.focus_drawn = window
+            .focused(cx)
+            .filter(|_| root_focus.contains_focused(window, cx));
         let look = self.look(window, cx);
         let ch = look.chrome;
         if let Some(focus) = self.focus_after.take() {
@@ -715,6 +741,14 @@ impl Render for Shell {
             .catalogue
             .is_none()
             .then(|| self.panel_motion_layer(&look));
+        // The Panel separators from the keyboard (#398), in the Tab order after the Panels; a
+        // floating window gone takes what they kept for it.
+        let open: Vec<obs_engine::WindowId> = self.windows.docks.iter().map(|d| d.id).collect();
+        self.separators.keep_windows(&open);
+        let separators = match (&self.catalogue, self.dock.clone()) {
+            (None, Some(dock)) => self.separators.elements(None, &dock, &look, cx),
+            _ => Vec::new(),
+        };
         let mut overlays: Vec<gpui_kit::AnyElement> = Vec::new();
         if self.catalogue.is_none() {
             overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
@@ -784,6 +818,7 @@ impl Render for Shell {
             })
             .children(bottom)
             .children(motion)
+            .children(separators)
             .children(overlays)
             // A Tab dragged out of the window floats (#388).
             .child(Self::drag_out_watcher(cx.weak_entity(), None))

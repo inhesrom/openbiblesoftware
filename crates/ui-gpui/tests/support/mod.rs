@@ -9,6 +9,7 @@
 #![allow(dead_code)] // Each test binary uses part of it.
 
 pub mod marks;
+pub mod paint;
 pub mod pane;
 pub mod people;
 pub mod tool_tabs;

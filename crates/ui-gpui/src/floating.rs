@@ -1549,6 +1549,9 @@ pub struct FloatingView {
     /// The window's own keyboard focus, held when no control has it, so shortcuts typed in it
     /// still run.
     focus: FocusHandle,
+    /// What had the keyboard and was drawn in the frame before the last (the Shell's
+    /// `drop_stale_focus`, #398).
+    focus_drawn: Option<FocusHandle>,
 }
 
 impl FloatingView {
@@ -1619,6 +1622,7 @@ impl FloatingView {
             id,
             dock,
             focus: cx.focus_handle(),
+            focus_drawn: None,
         }
     }
 }
@@ -1628,14 +1632,25 @@ impl Render for FloatingView {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
+        // The keyboard in a control the last frame no longer drew goes to the window, as in
+        // the main window (`Shell::drop_stale_focus`, #398).
+        if let Some(f) = window.focused(cx)
+            && self.focus_drawn.as_ref() == Some(&f)
+            && !self.focus.contains_focused(window, cx)
+        {
+            window.blur(cx);
+        }
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.focus_drawn = window
+            .focused(cx)
+            .filter(|_| self.focus.contains_focused(window, cx));
         let look = theme::look(cx);
         let ch = look.chrome;
         let id = self.id;
         let dock = self.dock.clone();
-        let overlays = shell.update(cx, |s, cx| {
+        let (separators, overlays) = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
             s.keys_frame(window);
             s.footnotes_frame(Some(id), window, cx);
@@ -1644,7 +1659,9 @@ impl Render for FloatingView {
             s.release_hidden_card_editor(window, cx);
             s.library_frame(Some(id), &look, window, cx);
             s.floating_jobs(window, cx);
-            s.floating_overlays(id, &look, window, cx)
+            // The Panel separators from the keyboard (#398).
+            let separators = s.separators.elements(Some(id), &dock, &look, cx);
+            (separators, s.floating_overlays(id, &look, window, cx))
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));
         let (capture, keys, modifiers) =
@@ -1677,6 +1694,7 @@ impl Render for FloatingView {
                     .p(px(look.pt(space::XS)))
                     .child(dock),
             )
+            .children(separators)
             .children(overlays)
             .child(watcher)
             .into_any_element()
