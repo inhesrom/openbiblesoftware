@@ -678,7 +678,8 @@ fn loading_text(section: GuideSection) -> String {
 impl Shell {
     /// The page of a Tab whose content the Shell draws with its Session at hand: Word Info and
     /// the Word Study (#390), the Passage, Exegetical and Topic Guides (#391), the Factbook,
-    /// the Atlas and the Timeline (#392). `None` for every other kind of Tab. The jobs they ask for are
+    /// the Atlas and the Timeline (#392), the Cross-references Tool (#468). `None` for every
+    /// other kind of Tab. The jobs they ask for are
     /// applied, and their frames asked for, by the one poll a tick ([`Shell::poll_jobs`] in a
     /// main window frame, else a floating window's deferred poll): a second poll before the
     /// Tabs ask again would cancel them.
@@ -708,6 +709,9 @@ impl Shell {
             TabKind::Guide(Guide::Factbook) => Some(self.factbook_content(tab, look, window, cx)),
             TabKind::Tool(Tool::Atlas) => Some(self.atlas_content(tab, look, window, cx)),
             TabKind::Tool(Tool::Timeline) => Some(self.timeline_content(tab, look, window, cx)),
+            TabKind::Tool(Tool::CrossReferences) => {
+                Some(self.cross_references_content(tab, look, window, cx))
+            }
             _ => None,
         }
     }

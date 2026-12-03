@@ -101,6 +101,9 @@ pub struct ReferencePreview {
     pub shortened: bool,
     /// The reference has no Standard equivalent.
     pub unmapped: bool,
+    /// The ★ Bible's text is still being read on a worker (a Guide's or Tool's Passage link,
+    /// [`crate::Shell::passage_link_preview`]): a faint bar shows where it goes.
+    pub pending: bool,
 }
 
 impl ReferencePreview {
@@ -148,6 +151,7 @@ impl ReferencePreview {
             parts,
             shortened,
             unmapped,
+            pending: false,
         }
     }
 }
@@ -199,7 +203,7 @@ impl crate::Shell {
         window: &mut gpui_kit::Window,
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
-        use gpui_kit::base::TestSupportExt;
+        use gpui_kit::base::{TestSupportExt, TestTextExt};
         use gpui_kit::prelude::*;
         use gpui_kit::{div, px};
         use obs_layout::ColorRole;
@@ -217,15 +221,29 @@ impl crate::Shell {
             .bg(tokens::rgba(palette.page))
             .test_support();
         if let Some(lead) = lead {
-            body = body.child(crate::components::hint(lead.to_string(), look));
+            body = body
+                .child(crate::components::hint(lead.to_string(), look).test_text(lead.to_string()));
         }
         let mut pending = false;
+        // Where the text goes until it is read and laid out.
+        let bar = || {
+            div()
+                .w(px(width))
+                .h(px(settings.size * settings.line_spacing))
+                .bg(crate::reading::role_color(&palette, ColorRole::Ink).opacity(0.06))
+        };
         for part in &p.parts {
             body = body.child(
                 div()
                     .font_weight(gpui_kit::FontWeight::BOLD)
-                    .child(part.label.clone()),
+                    .child(part.label.clone())
+                    .test_text(part.label.clone()),
             );
+            if p.pending {
+                pending = true;
+                body = body.child(bar());
+                continue;
+            }
             body = match &part.preview {
                 Ok(preview) => {
                     let text = format!("{} ({})", preview.text, preview.abbreviation);
@@ -243,13 +261,7 @@ impl crate::Shell {
                         }
                         None => {
                             pending = true;
-                            body.child(
-                                div()
-                                    .w(px(width))
-                                    .h(px(settings.size * settings.line_spacing))
-                                    .bg(crate::reading::role_color(&palette, ColorRole::Ink)
-                                        .opacity(0.06)),
-                            )
+                            body.child(bar())
                         }
                     }
                 }
@@ -277,22 +289,32 @@ impl crate::Shell {
         body.into_any_element()
     }
 
-    /// A Passage's preview for a Guide's link (a Cross-reference, a Parallel passage, a
-    /// topic's Passage), read from the ★ Bible as a reference in the text is.
+    /// A Passage's preview for a Guide's or the Cross-references Tool's link (a
+    /// Cross-reference, a Parallel passage, a topic's Passage): the ★ Bible's text of it, read
+    /// on a worker as the rows' one-line previews are ([`PassagePreviews`], the egui
+    /// `reference_popup`'s `preview_body`), so no frame reads a Resource; `pending` until it is.
     pub(crate) fn passage_link_preview(
         &mut self,
         tab: TabId,
         passage: Passage,
         at: Point<Pixels>,
     ) -> ReferencePreview {
-        ReferencePreview::of_targets(
+        let threaded = self.session.jobs().is_threaded();
+        let got = (self.passage_previews).get(&self.session.library, passage, threaded);
+        let pending = got.is_none();
+        let preview = got.map_or_else(|| Err(String::new()), |r| r.map(|p| (*p).clone()));
+        ReferencePreview {
             tab,
-            (usize::MAX, usize::MAX),
+            span: (usize::MAX, usize::MAX),
             at,
-            &[vec![passage].into()],
-            &self.session.library,
-            &mut self.preview_cache,
-        )
+            shortened: preview.as_ref().is_ok_and(|p| p.truncated),
+            parts: vec![PreviewPart {
+                label: format_passage(passage, &Standard, RefStyle::Short),
+                preview,
+            }],
+            unmapped: false,
+            pending,
+        }
     }
 }
 

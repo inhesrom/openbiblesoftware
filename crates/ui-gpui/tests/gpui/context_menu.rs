@@ -893,6 +893,39 @@ fn search_results_copy_the_hit_with_its_reference(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
+/// Ports the Search half of `context_menu_tests.rs::text_comparison_and_search_rows_offer_their_verse`
+/// (#468; the Text Comparison half is `tests/gpui/text_comparison.rs`'s): a right-click on a
+/// Search result row offers its Verse, and Cross-references opens the Cross-references Tool
+/// there.
+#[gpui_kit::test]
+fn text_comparison_and_search_rows_offer_their_verse(cx: &mut TestAppContext) {
+    let o = open_at_john_3_16(cx, "menu-rows-search", "kjv");
+    o.shell
+        .update(cx, |s, _| s.session_mut().refresh_search_indexes());
+    settle_search(cx, &o);
+    pane::run(
+        cx,
+        &o,
+        "search.run",
+        serde_json::json!({ "text": "strong:G25", "mode": "bible", "bibles": "kjv" }),
+    );
+    settle_search(cx, &o);
+    let search = search_tabs(cx, &o)[0];
+    let (_, row) = *search_rows(cx, &o, search)
+        .first()
+        .unwrap_or_else(|| panic!("no result rows: {:?}", pane::labels(cx, &o)));
+    pane::right_click(cx, &o, row.center());
+    assert!(menu_open(cx, &o), "{:?}", pane::labels(cx, &o));
+    pane::click_label(cx, &o, "Cross-references");
+    assert_eq!(focused_kind(cx, &o), TabKind::Tool(Tool::CrossReferences));
+    let at = o.shell.read_with(cx, |s, _| {
+        let ws = &s.session().workspace;
+        ws.tab(ws.focused().unwrap()).unwrap().history.current()
+    });
+    assert_eq!(at, Some(Verse::new(Book::John, 3, 16)));
+    pane::close(cx, o);
+}
+
 #[test]
 fn native_references_cover_bridges_and_several_verses() {
     use obs_scripture::Standard;

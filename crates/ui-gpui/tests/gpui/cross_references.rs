@@ -1,0 +1,610 @@
+//! The Cross-references Tool (#51, #468) on GPUI's TestPlatform: the egui `reference_tests.rs`
+//! tests of the Tool under the same names (John 3:16's ranked targets and Show all, a click
+//! moving the Link set, a Ctrl/Cmd-click opening the ★ Bible in a new Tab), the Tool's parts of
+//! `pane_states_tests.rs` (its empty, loading and error states, no blank Tab in an empty
+//! Library, an unreadable preview said plainly), and the GPUI checks: the groups read on a
+//! worker with one job poll a frame, no frame once idle, a link's popover read on a worker, the
+//! keyboard, a restored Workspace starting the Tool afresh and the Tool floated into a window
+//! of its own (#388). `missing_resource_tests.rs`' Tool test is in `tests/gpui/guides.rs`, the
+//! right-click menu's in `tests/gpui/context_menu.rs`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use crate::support;
+
+use std::time::Duration;
+
+use gpui_kit::{AppContext as _, Modifiers, TestAppContext, px};
+use obs_engine::{JobMode, TabId, TabKind, Tool};
+use obs_scripture::{Book, Passage, Verse};
+use obs_ui_gpui::cross_references::{EMPTY_HINT, LOAD_FAILED, LOADING, SHOW_EXAMPLE};
+use serde_json::{Value, json};
+use support::Driver as _;
+use support::people::*;
+
+fn john(n: u16) -> Verse {
+    Verse::new(Book::John, 3, n)
+}
+
+/// The OpenBible.info excerpt; with `extra`, low-voted targets John 3:17-20 too, inside the
+/// sample Bible (the egui `setup`'s).
+fn references(extra: bool) -> obs_model::Resource {
+    let options = obs_formats::DatasetOptions {
+        resource_id: "openbible".into(),
+        title: "OpenBible.info".into(),
+        ..Default::default()
+    };
+    let (mut references, _) = obs_formats::import_openbible_cross_references(
+        include_str!("../../../formats/tests/assets/openbible/cross-references-excerpt.txt"),
+        &options,
+    )
+    .unwrap();
+    if extra {
+        for n in 17..21 {
+            references.cross_references.push(obs_model::CrossReference {
+                from: Passage::verse(john(16)),
+                to: Passage::verse(john(n)),
+                votes: 21 - i32::from(n),
+            });
+        }
+        references.cross_references.sort();
+        references.manifest.content_hash = references.content_hash();
+    }
+    references
+}
+
+/// The egui `setup`: the KJV sample Bible and the OpenBible.info excerpt, the default layout,
+/// its Bible at John 3:16, and a Cross-references Tool opened beside it, its rows in. Returns
+/// the window, the Bible and the Tool.
+fn setup(cx: &mut TestAppContext, name: &str, extra: bool, mode: JobMode) -> (Open, TabId, TabId) {
+    let o = setup_with(
+        cx,
+        name,
+        &[obs_store::sample_resource(), references(extra)],
+        mode,
+    );
+    let bible = tab_of(cx, &o, &TabKind::Resource("kjv-sample".into())).expect("the Bible");
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Jn 3:16" }),
+    );
+    let tool = open_tab(cx, &o, "tool.cross_references", json!({ "split": true }));
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    (o, bible, tool)
+}
+
+/// Draws the frames the window asks for until it asks for none, so nothing moves under a
+/// click (the one-line previews come a frame at a time).
+fn still(cx: &mut TestAppContext, o: &Open) {
+    settle(cx, o);
+    assert!(
+        scheduled_frames(cx, o).is_some(),
+        "the window kept asking for frames: {:?}",
+        texts(cx, o)
+    );
+}
+
+/// Click the text `text` in Tab `tab`'s view.
+fn click_text(cx: &mut TestAppContext, o: &Open, tab: TabId, text: &str, modifiers: Modifiers) {
+    let at = find_in(cx, o, tab, text)
+        .unwrap_or_else(|| panic!("no {text:?}: {:?}", texts(cx, o)))
+        .center();
+    click_at(cx, o, at, modifiers);
+}
+
+fn tabs(cx: &mut TestAppContext, o: &Open) -> usize {
+    o.shell
+        .read_with(cx, |s, _| s.session().workspace.tabs().count())
+}
+
+fn link_of(cx: &mut TestAppContext, o: &Open, tab: TabId) -> Option<char> {
+    o.shell
+        .read_with(cx, |s, _| s.session().workspace.tab(tab).unwrap().link)
+}
+
+/// Ports `reference_tests.rs::cross_references_follow_john_3_16_ranked_snapshot_and_show_all`:
+/// the Tool joins the Bible's Link set at John 3:16; its targets show ranked, the top eight;
+/// Show all shows the rest; a click on a target moves the Link set (the Bible follows), and the
+/// Passage with no Cross-references says so, its Show all forgotten.
+#[gpui_kit::test]
+fn cross_references_follow_john_3_16_ranked_snapshot_and_show_all(cx: &mut TestAppContext) {
+    let (o, bible, tool) = setup(cx, "xrefs-rows", true, JobMode::Inline);
+    assert_eq!(link_of(cx, &o, tool), Some('A'));
+    assert_eq!(verse_of(cx, &o, tool), Some(john(16)));
+    let labels = [
+        "John 11:25-26",
+        "John 6:40",
+        "1 Tim 1:15-16",
+        "John 1:29",
+        "Eph 2:4",
+        "John 1:18",
+        "John 3:17",
+        "John 3:18",
+    ];
+    let snapshot = shown(cx, &o)
+        .into_iter()
+        .filter(|s| s.in_tab(tool) && labels.contains(&s.text.as_str()))
+        .map(|s| s.text)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(snapshot, labels.join("\n"));
+    assert!(find_in(cx, &o, tool, "John 3:19").is_none());
+    still(cx, &o);
+    let all = control_in(cx, &o, tool, "Show all").expect("Show all");
+    click_at(cx, &o, all.center(), Modifiers::default());
+    assert!(find_in(cx, &o, tool, "John 3:19").is_some());
+    assert!(find_in(cx, &o, tool, "John 3:20").is_some());
+    assert!(control_in(cx, &o, tool, "Show less").is_some());
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.expanded_references(tool)),
+        [john(16)]
+    );
+    // A clicked Standard target drives the Tool's Link set and the Bible follows it.
+    still(cx, &o);
+    click_text(cx, &o, tool, "John 3:17", Modifiers::default());
+    frames(cx, &o, 1);
+    assert_eq!(verse_of(cx, &o, bible), Some(john(17)));
+    assert_eq!(verse_of(cx, &o, tool), Some(john(17)));
+    until(cx, &o, "None in your library", |cx, o| {
+        shown(cx, o)
+            .iter()
+            .any(|s| s.in_tab(tool) && s.text.starts_with("None in your library"))
+    });
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.expanded_references(tool))
+            .is_empty()
+    );
+    close(cx, o);
+}
+
+/// Ports `reference_tests.rs::reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map`:
+/// a Ctrl/Cmd-click on a target opens the ★ Bible in a new Tab, in the Tool's Link set, at the
+/// target once its Verse map is read.
+#[gpui_kit::test]
+fn reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map(cx: &mut TestAppContext) {
+    let (o, _bible, _tool) = setup(cx, "xrefs-new-tab", true, JobMode::Inline);
+    let count = tabs(cx, &o);
+    still(cx, &o);
+    let tool = tab_of(cx, &o, &TabKind::Tool(Tool::CrossReferences)).unwrap();
+    let new_tab = cx.update(|cx| Modifiers::secondary_key(cx));
+    click_text(cx, &o, tool, "John 3:17", new_tab);
+    settle(cx, &o);
+    assert_eq!(tabs(cx, &o), count + 1);
+    let new = focused(cx, &o).unwrap();
+    assert_eq!(
+        kind_of(cx, &o, new),
+        Some(TabKind::Resource("kjv-sample".into()))
+    );
+    assert_eq!(link_of(cx, &o, new), Some('A'));
+    assert_eq!(verse_of(cx, &o, new), Some(john(17)));
+    close(cx, o);
+}
+
+/// Hovering a target shows its popover: the egui link's tooltip ("<set> · N votes") first, then
+/// the ★ Bible's text of it, read on a worker as the rows' previews are (`PassagePreviews`):
+/// the frame reads no Resource, and once it is in, the window asks for no frame.
+#[gpui_kit::test]
+fn a_targets_popover_reads_its_passage_on_a_worker(cx: &mut TestAppContext) {
+    let (o, _bible, tool) = setup(cx, "xrefs-popover", true, JobMode::Inline);
+    still(cx, &o);
+    let reads =
+        |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.passage_previews().reads());
+    let before = reads(cx);
+    // A range: its row's one-line preview is of its first Verse, so the popover's read is
+    // its own.
+    let at = find_in(cx, &o, tool, "John 11:25-26").unwrap().center();
+    cx.update_window(o.handle, |_, window, cx| window.pointer_move(at, cx))
+        .unwrap();
+    until(cx, &o, "the popover", |cx, o| {
+        texts(cx, o)
+            .iter()
+            .any(|t| t.starts_with("OpenBible.info · ") && t.ends_with(" votes"))
+    });
+    assert_eq!(
+        reads(cx),
+        before + 1,
+        "the popover's Passage was not asked of the worker"
+    );
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the popover kept asking for frames"
+    );
+    assert_eq!(
+        reads(cx),
+        before + 1,
+        "the popover's Passage was read again"
+    );
+    close(cx, o);
+}
+
+/// No frame loop: once its rows and their previews are in, the Tool asks for no frame, and
+/// none after Show all; Show all reads the groups no more.
+#[gpui_kit::test]
+fn the_cross_references_tool_asks_for_no_frames_once_idle(cx: &mut TestAppContext) {
+    let (o, _bible, tool) = setup(cx, "xrefs-idle", true, JobMode::Inline);
+    still(cx, &o);
+    let reads = |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.tool_queries().reads());
+    let read = reads(cx);
+    let all = control_in(cx, &o, tool, "Show all").unwrap();
+    click_at(cx, &o, all.center(), Modifiers::default());
+    assert!(find_in(cx, &o, tool, "John 3:20").is_some());
+    still(cx, &o);
+    assert_eq!(reads(cx), read, "Show all read the Cross-references again");
+    close(cx, o);
+}
+
+/// On worker threads (as on the desktop): the Tool's first frame asks for its groups after the
+/// frame's one job poll, frames keep coming while they are read, and stop once they are in.
+#[gpui_kit::test]
+fn the_cross_references_are_read_on_a_worker_and_frames_stop_once_read(cx: &mut TestAppContext) {
+    let o = setup_with(
+        cx,
+        "xrefs-threads",
+        &[obs_store::sample_resource(), references(false)],
+        JobMode::Threads(1),
+    );
+    let bible = tab_of(cx, &o, &TabKind::Resource("kjv-sample".into())).unwrap();
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Jn 3:16" }),
+    );
+    // Not notified: no frame draws the Tool yet.
+    let tool = o.shell.update(cx, |s, _| {
+        TabId(
+            s.run("tool.cross_references", &json!({ "split": true }))
+                .unwrap()["tab"]
+                .as_u64()
+                .unwrap(),
+        )
+    });
+    let (polls, asked) = cx
+        .update_window(o.handle, |_, window, cx| {
+            let before = obs_ui_gpui::job_polls();
+            window.frame(cx);
+            let polls = obs_ui_gpui::job_polls() - before;
+            (polls, o.shell.read(cx).tool_queries().reads())
+        })
+        .unwrap();
+    assert_eq!(polls, 1, "one poll a frame");
+    assert_eq!(asked, 1, "the Tool's frame did not ask for its groups");
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    assert!(!o.shell.read_with(cx, |s, _| s.tool_queries().is_pending()));
+    let mut idle = None;
+    for _ in 0..200 {
+        idle = scheduled_frames(cx, &o);
+        if idle.is_some() {
+            break;
+        }
+    }
+    assert!(idle.is_some(), "the read Tool kept asking for frames");
+    assert_eq!(o.shell.read_with(cx, |s, _| s.tool_queries().reads()), 1);
+    close(cx, o);
+}
+
+/// From the keyboard: Tab reaches the targets (Links named for their Passage) and Show all;
+/// Enter on Show all shows every target, and on a target moves the Tool's Link set there, the
+/// keyboard staying in the Tool.
+#[gpui_kit::test]
+fn the_tools_targets_and_show_all_work_from_the_keyboard(cx: &mut TestAppContext) {
+    let (o, bible, tool) = setup(cx, "xrefs-keys", true, JobMode::Inline);
+    still(cx, &o);
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().workspace.user_focused(tool);
+        cx.notify();
+    });
+    frames(cx, &o, 2);
+    let role = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label() == Some(label))
+                .and_then(|e| e.role())
+        })
+        .unwrap()
+    };
+    assert_eq!(role(cx, "John 6:40"), Some(gpui_kit::Role::Link));
+    tab_to(cx, &o, "Show all");
+    press(cx, &o, "enter");
+    assert!(find_in(cx, &o, tool, "John 3:20").is_some());
+    assert_eq!(
+        focused_label(cx, &o).map(|(l, _)| l).as_deref(),
+        Some("Show less")
+    );
+    tab_to(cx, &o, "John 3:17");
+    press(cx, &o, "enter");
+    settle(cx, &o);
+    assert_eq!(verse_of(cx, &o, bible), Some(john(17)));
+    assert_eq!(verse_of(cx, &o, tool), Some(john(17)));
+    assert_eq!(focused(cx, &o), Some(tool));
+    close(cx, o);
+}
+
+/// A restored Workspace starts each Cross-references Tool afresh, as egui's `rebuild` makes
+/// every Tab's state again: Show all on before is not on in the restored Tool.
+#[gpui_kit::test]
+fn a_restored_layouts_cross_references_start_afresh(cx: &mut TestAppContext) {
+    let (o, _bible, tool) = setup(cx, "xrefs-rebuilt", true, JobMode::Inline);
+    run(cx, &o, "layout.save", json!({ "name": "Study" }));
+    still(cx, &o);
+    let all = control_in(cx, &o, tool, "Show all").unwrap();
+    click_at(cx, &o, all.center(), Modifiers::default());
+    assert!(
+        !o.shell
+            .read_with(cx, |s, _| s.expanded_references(tool).is_empty())
+    );
+    run(cx, &o, "layout.restore", json!({ "name": "Study" }));
+    settle(cx, &o);
+    let restored =
+        tab_of(cx, &o, &TabKind::Tool(Tool::CrossReferences)).expect("the Tool restored");
+    until(cx, &o, "the restored Tool's rows", |cx, o| {
+        find_in(cx, o, restored, "John 11:25-26").is_some()
+    });
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.expanded_references(restored))
+            .is_empty(),
+        "the restored Tool kept Show all"
+    );
+    assert!(find_in(cx, &o, restored, "John 3:19").is_none());
+    close(cx, o);
+}
+
+/// #468 on the floating windows (#388): a Cross-references Tool floated into a window of its
+/// own draws its groups there, each tick applying the job events once with both windows
+/// drawing, and a target clicked there moves its Link set.
+#[gpui_kit::test]
+fn a_floated_cross_references_tool_draws_and_follows_in_its_window(cx: &mut TestAppContext) {
+    let (o, bible, tool) = setup(cx, "xrefs-floated", true, JobMode::Inline);
+    run(cx, &o, "tab.float", json!({ "tab": tool.0 }));
+    let f = o.shell.read_with(cx, |s, _| {
+        let w = s.floating_windows()[0];
+        s.floating_window(w).expect("its window is open")
+    });
+    for tick in 0..5 {
+        let before = obs_ui_gpui::job_polls();
+        cx.executor().advance_clock(Duration::from_millis(16));
+        for window in [o.handle, f] {
+            cx.update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            obs_ui_gpui::job_polls() - before,
+            1,
+            "tick {tick} applied the job events other than once"
+        );
+    }
+    let shows = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(f, |_, window, cx| {
+            window.refresh();
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .any(|e| e.label() == Some(label) && e.visible())
+        })
+        .unwrap()
+    };
+    let mut seen = false;
+    for _ in 0..200 {
+        o.shell.read_with(cx, |s, _| s.session().jobs().pump(16));
+        cx.run_until_parked();
+        seen = shows(cx, "John 3:17");
+        if seen {
+            break;
+        }
+        frames(cx, &o, 1);
+    }
+    assert!(seen, "no target in the floating window");
+    cx.update_window(f, |_, window, cx| {
+        window.frame(cx);
+        window.click_label("John 3:17", cx);
+    })
+    .unwrap();
+    settle(cx, &o);
+    assert_eq!(verse_of(cx, &o, bible), Some(john(17)));
+    assert_eq!(verse_of(cx, &o, tool), Some(john(17)));
+    let _ = cx.update_window(f, |_, window, _| window.remove_window());
+    close(cx, o);
+}
+
+// ---------------------------------------------------------------------------------------
+// The Tool's empty, loading and error states (pane_states_tests.rs, #223).
+
+/// What the failing reads say: the error the Details show.
+const DETAIL: &str = "disk read error at block 7";
+
+/// The gallery's Library (the Starter subset and the BSB's Genesis 1), the default layout.
+fn launch(cx: &mut TestAppContext, name: &str) -> Open {
+    let (session, lab) = support::session_with(name, JobMode::Inline);
+    let o = open_session(cx, session, lab);
+    run(cx, &o, "layout.reset", json!({}));
+    o
+}
+
+fn open_split(cx: &mut TestAppContext, o: &Open, id: &str, mut params: Value) {
+    params["split"] = json!(true);
+    run(cx, o, id, params);
+}
+
+/// The Cross-references part of
+/// `pane_states_tests.rs::error_states_hide_the_error_until_details_and_retry_asks_again`
+/// ("Cross-references: loading", then "Cross-references: error"): while the groups are read
+/// the Tool says Loading Cross-references…; failed, it says so in plain words with Retry and
+/// Details; the error itself shows only after Details, and Retry asks again (loading, not
+/// failed).
+#[gpui_kit::test]
+fn error_states_hide_the_error_until_details_and_retry_asks_again(cx: &mut TestAppContext) {
+    let o = launch(cx, "xrefs-states-error");
+    o.shell.update(cx, |s, _| s.tool_queries_mut().hold(true));
+    open_split(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    assert_eq!(
+        focused_kind(cx, &o),
+        Some(TabKind::Tool(Tool::CrossReferences))
+    );
+    assert!(has_text(cx, &o, LOADING), "{:?}", texts(cx, &o));
+    o.shell.update(cx, |s, cx| {
+        s.tool_queries_mut().fail_held(DETAIL);
+        cx.notify();
+    });
+    frames(cx, &o, 2);
+    assert!(has_label(cx, &o, LOAD_FAILED), "{:?}", texts(cx, &o));
+    assert!(has_label(cx, &o, obs_ui_gpui::workspace::RETRY));
+    assert!(has_label(cx, &o, obs_ui_gpui::workspace::DETAILS));
+    let raw = |cx: &mut TestAppContext| texts(cx, &o).iter().any(|t| t.contains(DETAIL));
+    assert!(!raw(cx), "the raw error is on screen");
+    let details = controls(cx, &o)
+        .into_iter()
+        .find(|(l, ..)| l == obs_ui_gpui::workspace::DETAILS)
+        .unwrap()
+        .1;
+    click_at(cx, &o, details.center(), Modifiers::default());
+    assert!(raw(cx), "Details does not show the error");
+    click_label(cx, &o, obs_ui_gpui::workspace::HIDE_DETAILS);
+    assert!(!raw(cx), "Hide details leaves the error shown");
+    // Retry, with nothing running the new attempt yet (the read is still held).
+    let retry = controls(cx, &o)
+        .into_iter()
+        .find(|(l, ..)| l == obs_ui_gpui::workspace::RETRY)
+        .unwrap()
+        .1;
+    click_at(cx, &o, retry.center(), Modifiers::default());
+    assert!(
+        has_text(cx, &o, LOADING),
+        "Retry did not ask again: {:?}",
+        texts(cx, &o)
+    );
+    // Let go, the groups come.
+    o.shell.update(cx, |s, cx| {
+        s.tool_queries_mut().hold(false);
+        cx.notify();
+    });
+    until(cx, &o, "the Cross-references", |cx, o| {
+        has_text(cx, o, "John 11:25-26")
+    });
+    close(cx, o);
+}
+
+/// The Cross-references part of `pane_states_tests.rs::empty_states_offer_a_button_that_fills_the_tab`
+/// ("Cross-references: empty"): with no Passage, Show John 3:16 shows John 3:16.
+#[gpui_kit::test]
+fn empty_states_offer_a_button_that_fills_the_tab(cx: &mut TestAppContext) {
+    let o = launch(cx, "xrefs-states-empty");
+    let library = tab_of(cx, &o, &TabKind::Library).unwrap();
+    o.shell.update(cx, |s, cx| {
+        let ws = &mut s.session_mut().workspace;
+        ws.user_focused(library);
+        let request = obs_engine::OpenRequest {
+            panel: None,
+            split: true,
+        };
+        let tab = ws.open(
+            TabKind::Tool(Tool::CrossReferences),
+            "Cross-references".into(),
+            request,
+        );
+        ws.user_focused(tab);
+        cx.notify();
+    });
+    frames(cx, &o, 2);
+    assert!(has_text(cx, &o, EMPTY_HINT), "{:?}", texts(cx, &o));
+    assert!(has_label(cx, &o, SHOW_EXAMPLE));
+    click_label(cx, &o, SHOW_EXAMPLE);
+    settle(cx, &o);
+    assert!(!has_label(cx, &o, SHOW_EXAMPLE), "still empty");
+    assert!(
+        texts(cx, &o).iter().any(|t| t.contains("John 3:16")),
+        "John 3:16 not shown: {:?}",
+        texts(cx, &o)
+    );
+    assert!(has_text(cx, &o, "John 11:25-26"), "{:?}", texts(cx, &o));
+    close(cx, o);
+}
+
+/// The Cross-references part of `pane_states_tests.rs::no_tab_is_blank_in_an_empty_library`:
+/// with nothing in the Library, the Tool says something in its own pane, opened as the audit
+/// opens it.
+#[gpui_kit::test]
+fn no_tab_is_blank_in_an_empty_library(cx: &mut TestAppContext) {
+    let o = setup_with(cx, "xrefs-states-blank", &[], JobMode::Inline);
+    open_split(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    settle(cx, &o);
+    let tab = focused(cx, &o).unwrap();
+    assert_eq!(
+        kind_of(cx, &o, tab),
+        Some(TabKind::Tool(Tool::CrossReferences))
+    );
+    let mine = format!("\"tab-view\", {})", tab.0);
+    // Below the Tab's header strip: its own pane.
+    let header = controls(cx, &o)
+        .into_iter()
+        .filter(|(_, _, path)| path.contains(&mine))
+        .map(|(_, b, _)| b.top())
+        .fold(px(f32::MAX), |a, b| if b < a { b } else { a });
+    let said: Vec<String> = shown(cx, &o)
+        .into_iter()
+        .filter(|s| s.in_tab(tab) && s.bounds.top() > header + px(40.0))
+        .filter(|s| !s.text.trim().is_empty())
+        .map(|s| s.text)
+        .collect();
+    assert!(!said.is_empty(), "the Tool is blank in an empty Library");
+    close(cx, o);
+}
+
+/// Ports `pane_states_tests.rs::an_unreadable_cross_reference_preview_says_so_plainly`: a
+/// Cross-reference whose preview cannot be read (the ★ Bible's file is gone) says so in plain
+/// words, never with the read error.
+#[gpui_kit::test]
+fn an_unreadable_cross_reference_preview_says_so_plainly(cx: &mut TestAppContext) {
+    let o = launch(cx, "xrefs-states-preview");
+    let path = o.shell.read_with(cx, |s, _| {
+        s.session().library.get("kjv-strongs").unwrap().path.clone()
+    });
+    std::fs::rename(&path, path.with_extension("obr-away")).unwrap();
+    let passage = Passage::verse(john(16));
+    let error = o.shell.read_with(cx, |s, _| {
+        obs_engine::cross_references::preferred_preview(&s.session().library, passage)
+            .expect_err("the ★ Bible cannot be read")
+    });
+    open_split(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    settle(cx, &o);
+    assert!(
+        has_text(cx, &o, obs_ui_gpui::passage_guide::PREVIEW_FAILED),
+        "{:?}",
+        texts(cx, &o)
+    );
+    assert!(
+        !texts(cx, &o).iter().any(|t| t.contains(&error)),
+        "the raw error is on screen: {error}"
+    );
+    close(cx, o);
+}

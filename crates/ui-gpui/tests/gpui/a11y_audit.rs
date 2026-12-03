@@ -462,14 +462,16 @@ fn open_tab(cx: &mut impl Ctx, a: &A, kind: &TabKind) {
 
 /// The Guides and Tools that open with no Key when none is given: the Passage, Exegetical and
 /// Topic Guides, the Factbook (its hint page), the Atlas and the Timeline (the whole map and
-/// the whole Timeline; in an empty Library, their empty states).
-const UNKEYED: [&str; 6] = [
+/// the whole Timeline; in an empty Library, their empty states) and the Cross-references Tool
+/// (its hint page, #468).
+const UNKEYED: [&str; 7] = [
     "guide.passage_guide",
     "guide.exegetical_guide",
     "guide.topic_guide",
     "guide.factbook",
     "tool.atlas",
     "tool.timeline",
+    "tool.cross_references",
 ];
 
 /// Open command `id`'s Tab with no Key in its own Panel over the default layout, and check it

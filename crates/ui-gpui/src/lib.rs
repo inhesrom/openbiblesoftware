@@ -31,6 +31,7 @@ pub mod components;
 pub mod contents;
 pub mod context_menu;
 pub mod copy_verses;
+pub mod cross_references;
 pub mod dialogs;
 pub mod drafts;
 pub mod exegetical_guide;

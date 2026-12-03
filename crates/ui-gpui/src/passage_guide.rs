@@ -233,8 +233,9 @@ impl Shell {
         let button = self.hoverable(tab, id.clone(), button, cx);
         let popup = self.hovered_at(tab, &id).map(|at| {
             let page = self.tab_page(tab);
+            // Kept from the frame before once read; asked again while it is read.
             let mut preview = match page.hover_preview.take() {
-                Some((h, p)) if h == id => p,
+                Some((h, p)) if h == id && !p.pending => p,
                 _ => self.passage_link_preview(tab, passage, at),
             };
             let body = self.preview_popover(&mut preview, lead.as_deref(), look, window, cx);
