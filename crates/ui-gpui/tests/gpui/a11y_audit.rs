@@ -1231,6 +1231,88 @@ fn keyboard_only_panel_separator(cx: &mut TestAppContext) {
     close(cx, a);
 }
 
+/// A key down and up in window `handle` as the platform sends them, with no frame forced: the
+/// window draws only what asked for one (GPUI's test mode draws a window left dirty when the
+/// update ends).
+fn key_unforced(w: &mut Window, key: &str, cx: &mut App) {
+    use gpui_kit::InputEvent as _;
+    let keystroke = gpui_kit::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+    let down = gpui_kit::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    w.dispatch_event(down.to_platform_input(), cx);
+    w.dispatch_event(gpui_kit::KeyUpEvent { keystroke }.to_platform_input(), cx);
+}
+
+/// The focused separator where the last frame drew it, with no frame forced.
+fn separator_drawn(cx: &mut TestAppContext, a: &A) -> gpui_kit::Bounds<gpui_kit::Pixels> {
+    (elements(cx, a).into_iter())
+        .find(|e| e.focused() == Some(true) && e.label() == Some(SEPARATOR))
+        .expect("the separator has the keyboard")
+        .bounds()
+}
+
+/// The focused separator moves on from where the last arrow key left it, and is drawn there,
+/// with no frame forced between the keys (#398 review B1); `width`: the left Panel's width.
+fn separator_moves_unforced(
+    cx: &mut TestAppContext,
+    a: &A,
+    width: impl Fn(&mut TestAppContext, &A) -> f32,
+) {
+    tab_to(cx, a, SEPARATOR);
+    let before = width(cx, a);
+    let at = separator_drawn(cx, a).origin.x;
+    // Two keys in one update, then two with only the frames they ask for between them.
+    cx.win(a.handle, |w, cx| {
+        key_unforced(w, "right", cx);
+        key_unforced(w, "right", cx);
+    });
+    cx.park();
+    for _ in 0..2 {
+        cx.win(a.handle, |w, cx| key_unforced(w, "right", cx));
+        cx.park();
+    }
+    let after = width(cx, a);
+    assert!((after - before - 96.0).abs() < 2.0, "{before} -> {after}");
+    let moved = f32::from(separator_drawn(cx, a).origin.x - at);
+    assert!(
+        (moved - 96.0).abs() < 2.0,
+        "the separator is drawn {moved} pt on"
+    );
+}
+
+/// [`separator_moves_unforced`] between a Bible and the Panel beside it, and between two Panels
+/// whose width starts no layout (History | Favorites): Reduce motion is on (the audit's launch)
+/// and no job runs, so nothing but the separators asks for a frame.
+#[gpui_kit::test]
+fn a_separator_moves_on_from_the_last_arrow_key_without_a_frame_between(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-separator-unforced");
+    assert!(cx.app(|cx| a.shell.read(cx).session().appearance.reduce_motion));
+    let kjv = tab_of(cx, &a, "kjv-strongs");
+    separator_moves_unforced(cx, &a, |cx, a| {
+        cx.app(|cx| {
+            let pane = a.shell.read(cx).pane(kjv).unwrap();
+            f32::from(pane.read(cx).bounds().size.width)
+        })
+    });
+
+    let tabs: Vec<TabId> = cx.app(|cx| {
+        (a.shell.read(cx).session().workspace.tabs())
+            .map(|t| t.id)
+            .collect()
+    });
+    for tab in tabs {
+        run(cx, &a, "tab.close", json!({ "tab": tab.0 }));
+    }
+    run(cx, &a, "tool.history", json!({}));
+    run(cx, &a, "tool.favorites", json!({ "split": true }));
+    // The separator itself: where the dock laid the Panels out when it was drawn.
+    separator_moves_unforced(cx, &a, |cx, a| f32::from(separator_drawn(cx, a).origin.x));
+    close(cx, a);
+}
+
 /// A floating window that is an OS window of its own (#152, #388) is as usable by keyboard
 /// and screen reader as the main window (#182): no unnamed control, the focus ring on the
 /// control Tab reaches (the Search Tab's own view buttons), and a named separator between its

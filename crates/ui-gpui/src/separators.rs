@@ -29,6 +29,10 @@ pub const STEP: f32 = 24.0;
 /// The narrowest an arrow key makes a Panel, in points (the egui `tile_handles`' `MIN_PANEL`).
 const MIN_PANEL: f32 = 120.0;
 
+/// How far a Panel's frame may sit from the size the dock was given for it, in points: half the
+/// dock's 1-pt divider at each end.
+const LAID_SLACK: f32 = 1.0;
+
 /// How thick a separator's Tab stop is, in points: the gap between two Panels.
 const THICKNESS: f32 = 6.0;
 
@@ -36,11 +40,64 @@ const THICKNESS: f32 = 6.0;
 /// window (none: the main window) and dock node.
 type Drawn = Rc<RefCell<HashMap<(Option<WindowId>, NodeId), Bounds<Pixels>>>>;
 
-/// Where each dock node was laid out ([`Drawn`]), and each separator's keyboard focus.
+/// The sizes an arrow key last gave each split, by window and split, with the sizes [`Drawn`]
+/// held when it did: the next key moves on from them until a frame lays the split out other
+/// than they say (see [`Split::extents`]).
+type Asked = Rc<RefCell<HashMap<(Option<WindowId>, NodeId), (Vec<f32>, Vec<f32>)>>>;
+
+/// Where each dock node was laid out ([`Drawn`]), the sizes the arrow keys gave ([`Asked`]),
+/// and each separator's keyboard focus.
 #[derive(Default)]
 pub struct Separators {
     drawn: Drawn,
+    asked: Asked,
     focus: HashMap<(Option<WindowId>, NodeId, usize), FocusHandle>,
+}
+
+/// One split of a dock: its node, its axis and its children, in order.
+#[derive(Clone)]
+struct Split {
+    window: Option<WindowId>,
+    node: NodeId,
+    axis: Axis,
+    children: Vec<NodeId>,
+}
+
+impl Split {
+    /// A slot's start and size along the split's axis.
+    fn along(&self, b: &Bounds<Pixels>) -> (f32, f32) {
+        match self.axis {
+            Axis::Horizontal => (f32::from(b.origin.x), f32::from(b.size.width)),
+            Axis::Vertical => (f32::from(b.origin.y), f32::from(b.size.height)),
+        }
+    }
+
+    /// Where each child was laid out in the last frame; `None` while one has not been.
+    fn slots(&self, drawn: &Drawn) -> Option<Vec<Bounds<Pixels>>> {
+        let drawn = drawn.borrow();
+        (self.children.iter())
+            .map(|c| drawn.get(&(self.window, *c)).copied())
+            .collect()
+    }
+
+    /// Each child's size along the axis where the last frame laid it out, and now: the sizes
+    /// the last arrow key gave, while no frame has laid the split out since or the frame laid
+    /// it out as they say (the dock's 1-pt divider shifts a Panel's frame by up to
+    /// [`LAID_SLACK`]); else the laid ones (a drag, a window resized, a Panel opened).
+    fn extents(&self, drawn: &Drawn, asked: &Asked) -> Option<(Vec<f32>, Vec<f32>)> {
+        let laid: Vec<f32> = (self.slots(drawn)?.iter())
+            .map(|b| self.along(b).1)
+            .collect();
+        let as_asked = |sizes: &[f32]| {
+            sizes.len() == laid.len()
+                && (laid.iter().zip(sizes)).all(|(l, s)| (l - s).abs() <= LAID_SLACK)
+        };
+        let now = match asked.borrow().get(&(self.window, self.node)) {
+            Some((seen, sizes)) if *seen == laid || as_asked(sizes) => sizes.clone(),
+            _ => laid.clone(),
+        };
+        Some((laid, now))
+    }
 }
 
 impl Separators {
@@ -54,10 +111,16 @@ impl Separators {
     ) -> AnyElement {
         let drawn = Rc::clone(&self.drawn);
         gpui_kit::canvas(
-            move |bounds, _, _| {
-                drawn
-                    .borrow_mut()
-                    .insert((window, node), bounds.dilate(px(margin)));
+            move |bounds, w, cx| {
+                let bounds = bounds.dilate(px(margin));
+                let old = drawn.borrow_mut().insert((window, node), bounds);
+                // The separators were drawn from the last frame's layout, before this one's:
+                // when it moved them, ask for the frame that draws them where they now are
+                // (after this draw: GPUI ignores a refresh during one; gpui-base's
+                // `resizable/panel.rs` defers its notify for the same reason).
+                if old != Some(bounds) {
+                    w.defer(cx, |w, _| w.refresh());
+                }
             },
             |_, _, _, _| {},
         )
@@ -78,34 +141,29 @@ impl Separators {
         if let Some(tree) = dock.read(cx).layout(DockPlacement::Center) {
             tree.root().walk(&mut |n| {
                 if let PaneRef::Split { axis, children, .. } = n.kind() {
-                    splits.push((n.id(), axis, children.iter().map(|c| c.id()).collect()));
+                    splits.push(Split {
+                        window,
+                        node: n.id(),
+                        axis,
+                        children: children.iter().map(|c| c.id()).collect(),
+                    });
                 }
             });
         }
-        let drawn = self.drawn.borrow().clone();
         let mut out = Vec::new();
-        for (node, axis, children) in splits {
-            let children: Vec<NodeId> = children;
-            let Some(slots) = (children.iter())
-                .map(|c| drawn.get(&(window, *c)).copied())
-                .collect::<Option<Vec<Bounds<Pixels>>>>()
-            else {
+        for split in splits {
+            let Some(slots) = split.slots(&self.drawn) else {
                 continue;
             };
-            let along = |b: &Bounds<Pixels>| match axis {
-                Axis::Horizontal => (f32::from(b.origin.x), f32::from(b.size.width)),
-                Axis::Vertical => (f32::from(b.origin.y), f32::from(b.size.height)),
-            };
-            let extents: Vec<f32> = slots.iter().map(|b| along(b).1).collect();
             for i in 0..slots.len().saturating_sub(1) {
                 let focus = self
                     .focus
-                    .entry((window, node, i))
+                    .entry((window, split.node, i))
                     .or_insert_with(|| cx.focus_handle().tab_stop(true))
                     .clone();
                 let next = slots[i + 1];
-                let at = along(&next).0 - THICKNESS / 2.0;
-                let (left, top, width, height) = match axis {
+                let at = split.along(&next).0 - THICKNESS / 2.0;
+                let (left, top, width, height) = match split.axis {
                     Axis::Horizontal => (
                         at,
                         f32::from(next.origin.y),
@@ -119,10 +177,9 @@ impl Separators {
                         THICKNESS,
                     ),
                 };
-                out.push(separator(
-                    (node, i),
-                    axis,
-                    &extents,
+                out.push(self.separator(
+                    split.clone(),
+                    i,
                     Bounds::new(
                         gpui_kit::point(px(left), px(top)),
                         gpui_kit::size(px(width), px(height)),
@@ -135,69 +192,74 @@ impl Separators {
         }
         out
     }
-}
 
-/// Separator `i` of split `node`, between slots `i` and `i + 1` of `extents` (each slot's size
-/// along `axis`), drawn at `bounds`.
-fn separator(
-    (node, i): (NodeId, usize),
-    axis: Axis,
-    extents: &[f32],
-    bounds: Bounds<Pixels>,
-    focus: &FocusHandle,
-    dock: gpui_kit::WeakEntity<DockArea>,
-    look: &Look,
-) -> AnyElement {
-    let ch = look.chrome;
-    let ring = tokens::rgba(ch.lapis);
-    let extents = extents.to_vec();
-    let (back, forward) = match axis {
-        Axis::Horizontal => ("left", "right"),
-        Axis::Vertical => ("up", "down"),
-    };
-    div()
-        .id(ElementId::Name(
-            format!("panel-separator-{}-{i}", node.as_u64()).into(),
-        ))
-        .role(Role::Splitter)
-        .aria_label(SEPARATOR)
-        .track_focus(focus)
-        .absolute()
-        .left(bounds.origin.x)
-        .top(bounds.origin.y)
-        .w(bounds.size.width)
-        .h(bounds.size.height)
-        .cursor(match axis {
-            Axis::Horizontal => CursorStyle::ResizeLeftRight,
-            Axis::Vertical => CursorStyle::ResizeUpDown,
-        })
-        .rounded(px(look.pt(radius::S)))
-        .border(px(look.focus_width()))
-        .border_color(gpui_kit::transparent_black())
-        .focus_visible(move |s| s.border_color(ring))
-        .on_key_down(move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
-            let k = &e.keystroke;
-            if k.modifiers.modified() {
-                return;
-            }
-            let step = if k.key == back {
-                -STEP
-            } else if k.key == forward {
-                STEP
-            } else {
-                return;
-            };
-            cx.stop_propagation();
-            let Some(sizes) = moved(&extents, i, step) else {
-                return;
-            };
-            let _ = dock.update(cx, |d, cx| {
-                d.set_split_sizes(node, sizes.into_iter().map(px).collect(), window, cx);
-            });
-        })
-        .test_support()
-        .track_focus(focus)
-        .into_any_element()
+    /// Separator `i` of `split`, between its children `i` and `i + 1`, drawn at `bounds`.
+    fn separator(
+        &self,
+        split: Split,
+        i: usize,
+        bounds: Bounds<Pixels>,
+        focus: &FocusHandle,
+        dock: gpui_kit::WeakEntity<DockArea>,
+        look: &Look,
+    ) -> AnyElement {
+        let ch = look.chrome;
+        let ring = tokens::rgba(ch.lapis);
+        let (drawn, asked) = (Rc::clone(&self.drawn), Rc::clone(&self.asked));
+        let (back, forward) = match split.axis {
+            Axis::Horizontal => ("left", "right"),
+            Axis::Vertical => ("up", "down"),
+        };
+        div()
+            .id(ElementId::Name(
+                format!("panel-separator-{}-{i}", split.node.as_u64()).into(),
+            ))
+            .role(Role::Splitter)
+            .aria_label(SEPARATOR)
+            .track_focus(focus)
+            .absolute()
+            .left(bounds.origin.x)
+            .top(bounds.origin.y)
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .cursor(match split.axis {
+                Axis::Horizontal => CursorStyle::ResizeLeftRight,
+                Axis::Vertical => CursorStyle::ResizeUpDown,
+            })
+            .rounded(px(look.pt(radius::S)))
+            .border(px(look.focus_width()))
+            .border_color(gpui_kit::transparent_black())
+            .focus_visible(move |s| s.border_color(ring))
+            .on_key_down(move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let k = &e.keystroke;
+                if k.modifiers.modified() {
+                    return;
+                }
+                let step = if k.key == back {
+                    -STEP
+                } else if k.key == forward {
+                    STEP
+                } else {
+                    return;
+                };
+                cx.stop_propagation();
+                // Read when the key comes, not when the separator was drawn: a second key
+                // may come before the frame that lays out the first.
+                let Some((laid, extents)) = split.extents(&drawn, &asked) else {
+                    return;
+                };
+                let Some(sizes) = moved(&extents, i, step) else {
+                    return;
+                };
+                (asked.borrow_mut()).insert((split.window, split.node), (laid, sizes.clone()));
+                let _ = dock.update(cx, |d, cx| {
+                    d.set_split_sizes(split.node, sizes.into_iter().map(px).collect(), window, cx);
+                });
+            })
+            .test_support()
+            .track_focus(focus)
+            .into_any_element()
+    }
 }
 
 /// `extents` with the boundary after slot `i` moved by `step`, neither slot made narrower than
@@ -212,4 +274,79 @@ fn moved(extents: &[f32], i: usize, step: f32) -> Option<Vec<f32>> {
     out[i] = a + step;
     out[i + 1] = b - step;
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::base::dock::{PaneTree, RootKind};
+    use gpui_kit::{Context, IntoElement, Render, TestAppContext, Window, div, px};
+
+    use super::*;
+
+    /// A node's frame, `width` wide, with its recorder; counts its renders.
+    struct Frame {
+        separators: Separators,
+        node: NodeId,
+        width: Rc<Cell<f32>>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for Frame {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .relative()
+                .w(px(self.width.get()))
+                .h(px(40.0))
+                .child(self.separators.recorder(None, self.node, 0.0))
+        }
+    }
+
+    /// The separators are drawn from the last frame's layout, so a frame that lays a node out
+    /// anew asks for one more, which draws them where the node now is (#398 review B1).
+    #[gpui_kit::test]
+    fn a_node_laid_out_anew_asks_for_the_frame_that_draws_its_separators(cx: &mut TestAppContext) {
+        let node = PaneTree::new(RootKind::Any).root().id();
+        let width = Rc::new(Cell::new(200.0));
+        let renders = Rc::new(Cell::new(0));
+        let (frame, cx) = cx.add_window_view(|_, _| Frame {
+            separators: Separators::default(),
+            node,
+            width: Rc::clone(&width),
+            renders: Rc::clone(&renders),
+        });
+        cx.run_until_parked();
+        let drawn = cx.update(|_, cx| Rc::clone(&frame.read(cx).separators.drawn));
+        let laid = |drawn: &Drawn| {
+            drawn
+                .borrow()
+                .get(&(None, node))
+                .map(|b| f32::from(b.size.width))
+        };
+        assert_eq!(laid(&drawn), Some(200.0));
+
+        // The same layout again asks for nothing more.
+        let before = renders.get();
+        cx.update(|_, cx| frame.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert_eq!(
+            renders.get(),
+            before + 1,
+            "an unchanged layout asked for a frame"
+        );
+
+        // A new layout asks for the frame after it.
+        width.set(224.0);
+        let before = renders.get();
+        cx.update(|_, cx| frame.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert_eq!(laid(&drawn), Some(224.0));
+        assert_eq!(
+            renders.get(),
+            before + 2,
+            "the new layout asked for no frame"
+        );
+    }
 }
