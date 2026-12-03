@@ -895,3 +895,34 @@ fn a_targets_popover_is_read_again_when_the_library_changes(cx: &mut TestAppCont
     until(cx, &o, "the popover read again", |cx, _| failed(cx));
     close(cx, o);
 }
+
+/// A Resource's file moving (the same revision added from another path) is a library change,
+/// as egui's `References::refresh` keys the library by each file's path too: the groups and
+/// the rows' previews are read again.
+#[gpui_kit::test]
+fn a_resources_file_moving_reads_the_cross_references_again(cx: &mut TestAppContext) {
+    let (o, _bible, _tool) = setup(cx, "xrefs-moved-file", true, JobMode::Inline);
+    still(cx, &o);
+    let reads = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            (s.tool_queries().reads(), s.passage_previews().reads())
+        })
+    };
+    let (groups, previews) = reads(cx);
+    for id in ["openbible", "kjv-sample"] {
+        let path = o
+            .shell
+            .read_with(cx, |s, _| s.session().library.get(id).unwrap().path.clone());
+        let moved = o.lab.root.join(format!("{id}-moved.obr"));
+        std::fs::copy(&path, &moved).unwrap();
+        o.shell.update(cx, |s, cx| {
+            s.session_mut().library.add_file(&moved).unwrap();
+            cx.notify();
+        });
+    }
+    still(cx, &o);
+    let (groups_now, previews_now) = reads(cx);
+    assert!(groups_now > groups, "the groups were not read again");
+    assert!(previews_now > previews, "the previews were not read again");
+    close(cx, o);
+}

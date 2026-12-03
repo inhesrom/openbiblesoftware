@@ -1762,7 +1762,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
 - **Jobs and frames:** the groups are read as egui reads them, on a queue of their own
   (#392's `ToolQueries`, the egui `References::groups`: a worker thread when the Session's jobs
   run on threads, else the tests' inline queue), kept until the library changes (checked once
-  a frame after the tick's one job poll, so a Cross-reference set added fills the Tool in) or,
+  a frame after the tick's one job poll, so a Cross-reference set added fills the Tool in;
+  each Resource's id, revision, content and file, as egui's `refresh` keys it, so a file moved
+  is a change too: `tool_queries::LibraryKey`, the previews' as well) or,
   failed, until Retry (which forgets the failed previews too). While they are read the Tab
   asks for frames; once they and the previews are in, none. No job poll of its own.
 - **Text fields:** none of its own: the Passage is typed into the Tab header's box, made with
@@ -1819,6 +1821,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `a_targets_popover_with_no_bible_says_to_add_one`,
     `a_shortened_targets_popover_says_click_the_reference_to_read` (the #468 review's B1),
     `a_targets_popover_is_read_again_when_the_library_changes` (N3),
+    `a_resources_file_moving_reads_the_cross_references_again` (N7),
     `another_passages_cross_references_start_at_their_top`,
     `going_back_to_a_passage_scrolls_its_cross_references_back` (the #468 review's N2),
     `the_cross_references_tool_asks_for_no_frames_once_idle`,

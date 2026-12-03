@@ -139,8 +139,39 @@ pub struct ToolQueries {
     timeline: Queries<Timeline, ()>,
     /// The Cross-references Tool's groups (#468), by the Passage it shows.
     groups: Queries<Vec<ReferenceGroup>, Passage>,
-    /// The library the results were read from: each Resource's id, revision and content.
-    library_key: Vec<(String, u32, String)>,
+    /// The library the results were read from.
+    library_key: LibraryKey,
+}
+
+/// The library some results were read from: each Resource's id, revision, content and file
+/// (the egui `References::refresh`'s key). Another means they are read again.
+#[derive(Default)]
+pub(crate) struct LibraryKey(Vec<(String, u32, String, std::path::PathBuf)>);
+
+impl LibraryKey {
+    /// Whether `library` is another than the one last seen; it is the one seen now.
+    pub(crate) fn changed(&mut self, library: &Library) -> bool {
+        let same = self.0.len() == library.entries().len()
+            && (self.0.iter()).zip(library.entries()).all(|(k, e)| {
+                k.0 == e.manifest.resource_id
+                    && k.1 == e.manifest.revision
+                    && k.2 == e.manifest.content_hash
+                    && k.3 == e.path
+            });
+        if !same {
+            self.0 = (library.entries().iter())
+                .map(|e| {
+                    (
+                        e.manifest.resource_id.clone(),
+                        e.manifest.revision,
+                        e.manifest.content_hash.clone(),
+                        e.path.clone(),
+                    )
+                })
+                .collect();
+        }
+        !same
+    }
 }
 
 impl ToolQueries {
@@ -207,24 +238,9 @@ impl ToolQueries {
     /// Once a frame, after its job poll: start again if the library changed (a Resource added,
     /// removed or replaced; the egui `References::refresh`).
     pub(crate) fn begin_frame(&mut self, library: &Library) {
-        let same = self.library_key.len() == library.entries().len()
-            && (self.library_key.iter().zip(library.entries())).all(|(k, e)| {
-                k.0 == e.manifest.resource_id
-                    && k.1 == e.manifest.revision
-                    && k.2 == e.manifest.content_hash
-            });
-        if same {
+        if !self.library_key.changed(library) {
             return;
         }
-        self.library_key = (library.entries().iter())
-            .map(|e| {
-                (
-                    e.manifest.resource_id.clone(),
-                    e.manifest.revision,
-                    e.manifest.content_hash.clone(),
-                )
-            })
-            .collect();
         self.places.clear();
         self.timeline.clear();
         self.groups.clear();

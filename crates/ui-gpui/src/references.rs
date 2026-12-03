@@ -395,8 +395,8 @@ pub struct PassagePreviews {
     ready: std::collections::HashMap<Passage, Result<std::sync::Arc<BiblePreview>, String>>,
     /// The Bibles' text read so far, shared with the reads.
     text: std::sync::Arc<std::sync::Mutex<BiblePreviewCache>>,
-    /// The library the results were read from: each Resource's id, revision and content.
-    library_key: Vec<(String, u32, String)>,
+    /// The library the results were read from.
+    library_key: crate::tool_queries::LibraryKey,
     /// Tests and the gallery: reads wait, so a preview stays loading.
     pub hold: bool,
     /// How many reads were submitted.
@@ -500,24 +500,9 @@ impl PassagePreviews {
 
     /// Start again when the library changed (a Resource added, removed or updated).
     fn refresh(&mut self, library: &obs_engine::Library) {
-        let same = self.library_key.len() == library.entries().len()
-            && (self.library_key.iter().zip(library.entries())).all(|(k, e)| {
-                k.0 == e.manifest.resource_id
-                    && k.1 == e.manifest.revision
-                    && k.2 == e.manifest.content_hash
-            });
-        if same {
+        if !self.library_key.changed(library) {
             return;
         }
-        self.library_key = (library.entries().iter())
-            .map(|e| {
-                (
-                    e.manifest.resource_id.clone(),
-                    e.manifest.revision,
-                    e.manifest.content_hash.clone(),
-                )
-            })
-            .collect();
         if let Some(jobs) = &self.jobs {
             for id in self.pending.keys() {
                 jobs.cancel(*id);
