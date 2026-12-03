@@ -87,7 +87,8 @@ fn shows(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) -> bool 
 
 /// Acceptance (#223): every empty state explains itself and offers one Button; clicking it
 /// changes what the Tab shows. Here the Resource Tab's: "Resource: nothing to read" (TIPNR's
-/// Show Abraham opens the Factbook) and "Contents: empty" (Close Contents closes the pane).
+/// Show Abraham opens the Factbook), "Contents: empty" (Close Contents closes the pane) and
+/// "Notes: empty" (Open the Library, #395).
 #[gpui_kit::test]
 fn empty_states_offer_a_button_that_fills_the_tab(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "states-empty");
@@ -124,6 +125,28 @@ fn empty_states_offer_a_button_that_fills_the_tab(cx: &mut TestAppContext) {
         ws.focused().and_then(|t| ws.tab(t)).map(|t| t.kind.clone())
     });
     assert_eq!(focused, Some(TabKind::Guide(obs_engine::Guide::Factbook)));
+    // "Notes: empty" (#395): Open the Library opens it.
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.run("tool.notes", &serde_json::json!({ "split": true }));
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    assert!(
+        shows(cx, handle, "Open the Library"),
+        "the Notes Tool is empty"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.click_label("Open the Library", cx)
+    })
+    .unwrap();
+    settle(cx, handle);
+    let focused = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.focused().and_then(|t| ws.tab(t)).map(|t| t.kind.clone())
+    });
+    assert_eq!(focused, Some(TabKind::Library));
     close(cx, handle, shell, lab);
 }
 

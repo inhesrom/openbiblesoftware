@@ -2927,3 +2927,319 @@ fn recording_a_key_in_a_floated_keyboard_shortcuts_tab_outlasts_main_window_fram
     assert_eq!(cx.update(|cx| shell.read(cx).session().text.size), size);
     close(cx, handle, shell, lab);
 }
+
+/// Ports `floating_windows_tests.rs::a_note_on_a_floating_bible_is_written_in_its_window`
+/// (#395): Ctrl+Shift+N on a selection in a floating window opens the popup Note editor there,
+/// not in the main window; typed there and saved with Ctrl+Enter there.
+#[gpui_kit::test]
+fn a_note_on_a_floating_bible_is_written_in_its_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-note");
+    click_tab(cx, fh, &shell, "HEB");
+    let [x0, y0, x1, y1] = a_word_in_view(cx, &shell, heb);
+    let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
+    double_click_in(cx, fh, &shell, word);
+    assert!(cx.update(|cx| shell.read(cx).has_selection(heb, cx)));
+    press_in(cx, fh, &shell, "secondary-shift-n");
+    assert!(cx.update(|cx| shell.read(cx).popup_note().is_some()));
+    // The editor is in the floating window, not the main one.
+    frames(cx, fh, &shell, 2);
+    assert!(drew(cx, fh, "Note editor", None), "in the floating window");
+    assert!(
+        !drew(cx, handle, "Note editor", None),
+        "not in the main one"
+    );
+    // Typed there, and saved with Ctrl+Enter there.
+    cx.update_window(fh, |_, window, cx| {
+        window.type_text("Written in the floating window", cx)
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    press_in(cx, fh, &shell, "secondary-enter");
+    assert!(cx.update(|cx| shell.read(cx).popup_note().is_none()));
+    let notes = cx.update(|cx| shell.read(cx).session().annotations(None).unwrap());
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].body(), "Written in the floating window");
+    close(cx, handle, shell, lab);
+}
+
+/// Ports `floating_windows_tests.rs::the_move_note_box_for_a_floating_bible_is_shown_in_its_window`
+/// (#395): the Move Note box for a Note onto a floating Bible's text is drawn in that window,
+/// and Esc there cancels it.
+#[gpui_kit::test]
+fn the_move_note_box_for_a_floating_bible_is_shown_in_its_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-move-note");
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.confirm_reanchor(
+                "n".into(),
+                "Genesis 30:1 (TB)".into(),
+                heb,
+                json!({}),
+                "Genesis 30:5 (HEB)".into(),
+            );
+            cx.notify();
+        })
+    });
+    frames(cx, fh, &shell, 2);
+    frames(cx, handle, &shell, 2);
+    let ask = "Move Note";
+    assert!(drew(cx, fh, ask, None), "in the floating window");
+    assert!(!drew(cx, handle, ask, None), "not in the main window");
+    // Esc there cancels it.
+    press_in(cx, fh, &shell, "escape");
+    assert!(cx.update(|cx| shell.read(cx).reanchor().is_none()));
+    frames(cx, fh, &shell, 2);
+    assert!(!drew(cx, fh, ask, None));
+    close(cx, handle, shell, lab);
+}
+
+/// Text fields made with the window showing their Tab (#388, #395): a Note card's editor, half
+/// typed in the main window, is made again in the floating window its Tab moves to with the
+/// text kept (still editing), typed into there, and made again in the main window when docked
+/// back.
+#[gpui_kit::test]
+fn a_note_being_written_moves_with_its_tab_to_a_floating_window_and_back(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-note-editors");
+    frame(cx, handle, &shell);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    let id = cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.run(
+                "annotation.note",
+                &json!({ "passage": "Gen 1:1", "body": "In the beginning" }),
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+    });
+    run(cx, &shell, "tool.notes", json!({}));
+    frames(cx, handle, &shell, 3);
+    let notes = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .tabs()
+            .find(|t| t.kind == obs_engine::TabKind::Tool(obs_engine::Tool::Notes))
+            .map(|t| t.id)
+            .unwrap()
+    });
+    run(cx, &shell, "notes.open", json!({ "id": id }));
+    frames(cx, handle, &shell, 3);
+    let editing = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).card_edit().map(|e| e.text.clone()))
+    };
+    assert_eq!(editing(cx).as_deref(), Some("In the beginning"));
+    cx.update_window(handle, |_, window, cx| window.type_text(", God", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert_eq!(editing(cx).as_deref(), Some("In the beginning, God"));
+    // Floated: the editor is made again in the floating window, with the text typed.
+    run(cx, &shell, "tab.float", json!({ "tab": notes.0 }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    frames(cx, fh, &shell, 3);
+    assert_eq!(
+        editing(cx).as_deref(),
+        Some("In the beginning, God"),
+        "kept"
+    );
+    assert!(
+        drew(cx, fh, "Note", None),
+        "the editor in the floating window"
+    );
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let field = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label("Note").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(field, cx);
+        window.pointer_down(field, cx);
+        window.pointer_up(field, cx);
+        window.press("secondary-a", cx);
+        window.type_text("Created", cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    assert_eq!(
+        editing(cx).as_deref(),
+        Some("Created"),
+        "typed in its window"
+    );
+    // Docked back: made again in the main window, the text kept; Esc there saves it.
+    run(cx, &shell, "tab.dock", json!({ "tab": notes.0 }));
+    settle(cx, handle, &shell);
+    frames(cx, handle, &shell, 3);
+    assert_eq!(editing(cx).as_deref(), Some("Created"));
+    let field = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label("Note").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.pointer_move(field, cx);
+        window.pointer_down(field, cx);
+        window.pointer_up(field, cx);
+        window.press("escape", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 3);
+    assert!(editing(cx).is_none());
+    let saved = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .annotation(&id)
+            .unwrap()
+            .body()
+            .to_string()
+    });
+    assert_eq!(saved, "Created");
+    close(cx, handle, shell, lab);
+}
+
+/// A Notebook's rename half typed in the main window is made again in the floating window the
+/// Notes Tab moves to, with the name typed (#388, #395): the field no longer drawn in the main
+/// window still has the keyboard there, which is not leaving it, so nothing is renamed until
+/// Enter in the floating window.
+#[gpui_kit::test]
+fn a_notebook_rename_half_typed_moves_with_its_tab_to_a_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-notebook-rename");
+    frame(cx, handle, &shell);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    run(cx, &shell, "notebook.create", json!({ "name": "Study" }));
+    run(cx, &shell, "tool.notes", json!({}));
+    frames(cx, handle, &shell, 3);
+    let notes = cx.update(|cx| {
+        shell
+            .read(cx)
+            .session()
+            .workspace
+            .tabs()
+            .find(|t| t.kind == obs_engine::TabKind::Tool(obs_engine::Tool::Notes))
+            .map(|t| t.id)
+            .unwrap()
+    });
+    let notebooks = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            (shell.read(cx).session().notebooks().unwrap().into_iter())
+                .map(|n| n.name)
+                .collect::<Vec<_>>()
+        })
+    };
+    let name_field = obs_ui_gpui::notes::NOTEBOOK_NAME;
+    let study = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label("Study").bounds().center()
+        })
+        .unwrap();
+    double_click_in(cx, handle, &shell, study);
+    cx.update_window(handle, |_, window, cx| {
+        window.press("secondary-a", cx);
+        window.type_text("Genesis study", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    run(cx, &shell, "tab.float", json!({ "tab": notes.0 }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    frames(cx, fh, &shell, 3);
+    frames(cx, handle, &shell, 2);
+    assert_eq!(notebooks(cx), ["My Notebook", "Study"], "not renamed yet");
+    let (value, at) = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            let e = window.find_by_label(name_field);
+            (e.value().map(str::to_string), e.bounds().center())
+        })
+        .unwrap();
+    assert_eq!(value.as_deref(), Some("Genesis study"), "kept");
+    // Enter there renames it.
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(at, cx);
+        window.pointer_down(at, cx);
+        window.pointer_up(at, cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 3);
+    assert_eq!(notebooks(cx), ["My Notebook", "Genesis study"]);
+    close(cx, handle, shell, lab);
+}
+
+/// The popup Note editor, half typed on a Bible in the main window, is made again in the
+/// floating window the Bible's Tab moves to, with the text kept, and saved there (#388, #395).
+#[gpui_kit::test]
+fn a_popup_note_half_written_moves_with_its_bible_to_a_floating_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "float-popup-note");
+    frame(cx, handle, &shell);
+    let tb = open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    settle(cx, handle, &shell);
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .unwrap();
+    let [x0, y0, x1, y1] = a_word_in_view(cx, &shell, tb);
+    let word = point(px((x0 + x1) / 2.0), px((y0 + y1) / 2.0));
+    double_click_in(cx, handle, &shell, word);
+    press_in(cx, handle, &shell, "secondary-shift-n");
+    cx.update_window(handle, |_, window, cx| window.type_text("Half", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    let body = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).popup_note().map(|e| e.body.clone()))
+    };
+    assert_eq!(body(cx).as_deref(), Some("Half"));
+    run(cx, &shell, "tab.float", json!({ "tab": tb.0 }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    frames(cx, fh, &shell, 3);
+    assert_eq!(body(cx).as_deref(), Some("Half"), "kept");
+    assert!(drew(cx, fh, "Note editor", None), "in the floating window");
+    assert!(
+        !drew(cx, handle, "Note editor", None),
+        "not in the main one"
+    );
+    let field = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label("Note").bounds().center()
+        })
+        .unwrap();
+    cx.update_window(fh, |_, window, cx| {
+        window.activate_window();
+        window.pointer_move(field, cx);
+        window.pointer_down(field, cx);
+        window.pointer_up(field, cx);
+        window.press("secondary-end", cx);
+        window.type_text(" written", cx);
+    })
+    .unwrap();
+    frames(cx, fh, &shell, 2);
+    press_in(cx, fh, &shell, "secondary-enter");
+    assert!(body(cx).is_none());
+    let notes = cx.update(|cx| shell.read(cx).session().annotations(None).unwrap());
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].body().starts_with("Half") && notes[0].body().ends_with("written"),
+        "{:?}",
+        notes[0].body()
+    );
+    close(cx, handle, shell, lab);
+}

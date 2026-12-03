@@ -227,16 +227,10 @@ fn the_verse_target_opens_passage_keyed_tools_at_the_verse(cx: &mut TestAppConte
     pane::close(cx, o);
 }
 
-/// Ports the copying half of `context_menu_tests.rs::the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse`
-/// (Add Note on verse comes with Notes, #382). Then the menu's Copy verses with formatting,
-/// which the egui menu does not have (egui copies Verses from Edit → Copy verses…, #154;
-/// docs/dev/ui-gpui.md lists it as a difference): it copies the selection's Verses through the
-/// engine's `copy_verses` with the Copy verses options in use, as plain text, from this one
-/// Bible.
+/// Ports `context_menu_tests.rs::the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse`
+/// (the Note half with the popup Note editor, #395); also the selection's Copy.
 #[gpui_kit::test]
-fn the_verse_target_copies_with_reference_and_the_selection_copies_its_verses(
-    cx: &mut TestAppContext,
-) {
+fn the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse(cx: &mut TestAppContext) {
     let o = open_at_john_3_16(cx, "menu-copy", "kjv");
     let loved = pane::word_spot(cx, &o, "loved", 0);
     pane::right_click(cx, &o, loved);
@@ -253,21 +247,26 @@ fn the_verse_target_copies_with_reference_and_the_selection_copies_its_verses(
     hover(cx, &o, "Selection: “loved”");
     pane::click_label(cx, &o, "Copy");
     assert_eq!(pane::clipboard(cx).unwrap(), "loved\nJohn 3:16 (KJV)");
-    // Copy verses with formatting: the Verse as Copy verses lays it out.
-    let expected = o.shell.read_with(cx, |s, cx| {
-        let pane = s.pane(o.tab).unwrap().read(cx);
-        let doc = std::sync::Arc::clone(&pane.view().doc);
-        let list =
-            obs_scripture::parse_reference("John 3:16", &obs_scripture::Standard, None).unwrap();
-        let bibles: [&dyn obs_engine::CopiedBible; 1] = [doc.as_ref()];
-        obs_engine::copy_verses(&list, &bibles, s.session().copy_verses.options).plain_text()
-    });
+    // Add Note on verse: the popup Note editor, on the Verse.
     pane::right_click(cx, &o, loved);
-    hover(cx, &o, "Selection: “loved”");
-    pane::click_label(cx, &o, "Copy verses with formatting");
-    let copied = pane::clipboard(cx).unwrap();
-    assert_eq!(copied, expected);
-    assert!(copied.contains("For God so loved the world") && copied.contains("John 3:16"));
+    hover(cx, &o, "Verse: John 3:16");
+    pane::click_label(cx, &o, "Add Note on verse");
+    assert!(o.shell.read_with(cx, |s, _| s.popup_note().is_some()));
+    pane::type_text(cx, &o, "God's love for the world");
+    pane::press(cx, &o, "secondary-enter");
+    assert!(o.shell.read_with(cx, |s, _| s.popup_note().is_none()));
+    let notes = o
+        .shell
+        .read_with(cx, |s, _| s.session().annotations(None).unwrap());
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].body(), "God's love for the world");
+    let Some(obs_engine::Anchor::Passage { passage, .. }) = notes[0].anchor else {
+        panic!("{:?}", notes[0].anchor);
+    };
+    assert_eq!(
+        passage,
+        obs_scripture::Passage::verse(obs_scripture::Verse::new(obs_scripture::Book::John, 3, 16))
+    );
     pane::close(cx, o);
 }
 

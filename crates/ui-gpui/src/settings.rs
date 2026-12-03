@@ -200,6 +200,8 @@ impl Shell {
             (ui.filters.is_some(), crate::visual_filters::TITLE),
             (ui.styles.is_some(), crate::highlight_styles::TITLE),
             (ui.fonts.window.is_some(), crate::fonts::TITLE),
+            // Copy verses is drawn before them (#154, #395).
+            (self.copy_ui.window.is_some(), crate::copy_verses::TITLE),
         ]
         .into_iter()
         .find_map(|(open, title)| open.then_some(title))
@@ -218,6 +220,9 @@ impl Shell {
             crate::visual_filters::TITLE => ui.filters.take().map(|w| w.read(cx).focus.clone()),
             crate::fonts::TITLE => ui.fonts.window.take().map(|w| w.read(cx).focus.clone()),
             crate::theme_editor::TITLE => ui.theme_editor.take().map(|w| w.read(cx).focus.clone()),
+            crate::copy_verses::TITLE => {
+                (self.copy_ui.window.take()).map(|w| w.read(cx).focus.clone())
+            }
             _ => None,
         };
         if closed.is_some_and(|f| f.contains_focused(window, cx)) {

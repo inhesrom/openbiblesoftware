@@ -118,6 +118,8 @@ pub enum Popup {
     ChartBook,
     /// A Saved search's right-click menu.
     Saved(String),
+    /// Notes mode's Export… (#154, #395).
+    Export,
 }
 
 impl Popup {
@@ -2120,6 +2122,7 @@ impl SearchTool {
         &mut self,
         seen: &Seen,
         look: &Look,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let st = &seen.st;
@@ -2133,18 +2136,65 @@ impl SearchTool {
         let Some(results) = st.notes.clone() else {
             return out;
         };
+        // Export… the Notes found (#154): Markdown, HTML, or Print / Save as PDF.
+        let tab = self.tab;
+        let any = !results.hits.is_empty();
+        let export = self.with_popup(
+            Popup::Export,
+            components::button(("search-notes-export", tab.0), crate::notes::EXPORT, look)
+                .disabled(!any)
+                .when(!any, |b| b.opacity(0.4))
+                .with_tip(crate::notes::EXPORT_HINT),
+            move |this, look, _, cx| {
+                let mut m = components::menu(crate::notes::EXPORT, look);
+                this.popup_len = crate::notes::EXPORT_ITEMS.len();
+                for (i, (format, label)) in crate::notes::EXPORT_ITEMS.into_iter().enumerate() {
+                    m = m.child(
+                        this.item(i, ("search-notes-export-item", i), label, false, look, cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.close_popup(window, cx);
+                                let shell = this.shell.clone();
+                                cx.defer(move |cx| {
+                                    if let Some(shell) = shell.upgrade() {
+                                        shell.update(cx, |s, cx| {
+                                            s.export_or_print_later(
+                                                json!({ "tab": tab.0 }),
+                                                format,
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                });
+                            })),
+                    );
+                }
+                m
+            },
+            look,
+            window,
+            cx,
+        );
         out.push(
             Self::band(look)
                 .child(
-                    labelled(
-                        ("search-summary", self.tab.0),
-                        Role::Status,
-                        results.summary(),
-                        text::BODY,
-                        rgba(look.chrome.ink).into(),
-                        look,
-                    )
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(look.pt(space::S)))
+                        .child(
+                            labelled(
+                                ("search-summary", self.tab.0),
+                                Role::Status,
+                                results.summary(),
+                                text::BODY,
+                                rgba(look.chrome.ink).into(),
+                                look,
+                            )
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD),
+                        )
+                        .child(div().flex_1())
+                        .child(export),
                 )
                 .into_any_element(),
         );
@@ -2513,7 +2563,7 @@ impl Render for SearchTool {
             ))
         });
         let results = if st.mode == SearchMode::Notes {
-            self.notes_results(&seen, &look, cx)
+            self.notes_results(&seen, &look, window, cx)
         } else {
             self.search_results(&seen, &look, window, cx)
         };

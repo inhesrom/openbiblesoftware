@@ -216,6 +216,11 @@ fn measurements_equal_the_egui_ones() {
         ),
         ("chart::ROW", g::chart::ROW, e::chart::ROW),
         (
+            "scale::PARAGRAPH_GAP",
+            g::scale::PARAGRAPH_GAP,
+            e::scale::PARAGRAPH_GAP,
+        ),
+        (
             "scale::BLANK_LINE",
             g::scale::BLANK_LINE,
             e::scale::BLANK_LINE,

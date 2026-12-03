@@ -198,6 +198,8 @@ pub mod scale {
     pub const LEMMA: f32 = 1.15;
     /// A placeholder bar's length in ems, when the line's length is not known.
     pub const PLACEHOLDER_EMS: f32 = 8.0;
+    /// The gap between paragraphs of Resource text in a preview (Copy verses, #154).
+    pub const PARAGRAPH_GAP: f32 = 0.6;
     /// A blank line in a Note or a User guide page (the gap plain-text Notes have always had).
     pub const BLANK_LINE: f32 = 0.8;
     /// A Note's headings (levels 1 to 3; deeper ones are body size), and the room above one,

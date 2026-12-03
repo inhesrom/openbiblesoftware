@@ -371,6 +371,10 @@ impl Shell {
                 components::button("quit", "Quit", look)
                     .accessibility_label(QUIT_LABEL)
                     .on_click(cx.listener(|shell, _, _, cx| {
+                        // A Note being written is saved first, or the app stays (#395).
+                        if !shell.may_close(cx) {
+                            return;
+                        }
                         shell.quit_requested = true;
                         cx.quit();
                     })),

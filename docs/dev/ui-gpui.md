@@ -547,7 +547,8 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   toolbar or the right-click menu acts, the keyboard goes back to the pane in its own window
   (`Shell::focus_after_in`: a `DockOp::Focus` for a floating window;
   `a_floated_bibles_toolbar_and_menu_give_the_keyboard_back_to_its_pane_in_its_window`).
-  Highlights add no text field (the Note editor is #395's).
+  The popup Note editor and the Move Note box of a floating Bible are drawn in its window too,
+  the Note editor's field made there (#395, `Shell::note_overlays`).
 - **Differences from egui:**
   - GPUI cannot move a window once it is open: a window the system opens somewhere other than
     asked (at another display's scale) stays there; egui moves it, up to three times.
@@ -562,10 +563,8 @@ so Link sets, focus, commands, History and saving work across windows with no ex
     title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
   - the Tab switcher, toasts, the Layout-name prompt, Customize toolbar and the Update notice
     show in the main window only;
-  - the Note editor and the Move Note box (#395), a Resource dragged out of a floating Library
-    (#389) and the Keyboard shortcuts Tab's recording come with their surfaces (the egui
-    `a_note_on_a_floating_bible_is_written_in_its_window`,
-    `the_move_note_box_for_a_floating_bible_is_shown_in_its_window`,
+  - a Resource dragged out of a floating Library (#389) and the Keyboard shortcuts Tab's
+    recording come with their surfaces (the egui
     `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`,
     `ctrl_held_in_a_floating_library_opens_in_a_new_panel` and
     `recording_stops_when_another_os_window_is_used` are not ported);
@@ -761,20 +760,12 @@ menu do, on the same reading core:
   (`word_study.open`, `lexicon.open`, `search.run`, `dictionary.lookup`, `word_study.choose`,
   `guide.passage_guide`, `guide.exegetical_guide`, `tool.cross_references`,
   `tool.text_comparison`, `tool.word_info`), with Ctrl/Cmd for a new Tab: Copy, Copy with
-  reference, Copy of a Morphology, and **Copy verses with formatting**, which copies the Verses
-  the selection reaches through the engine's `copy_verses` (#154) with the Copy verses options
-  in use, as plain text. Shift+F10 opens it from the keyboard; Esc or a click outside closes
+  reference, Copy of a Morphology, Note… on the selection and Add Note on verse on the Verse
+  (the popup Note editor, #395). Shift+F10 opens it from the keyboard; Esc or a click outside closes
   it and gives the keyboard back to the pane; with nothing to act on it does not open. Tab and
   Shift+Tab stay in it (a focus trap); the keyboard on a target chooses it, and a resting
   pointer does not take it back. It is kept inside the window (`anchored().snap_to_window()`).
-- **Intended difference:** the menu's Copy verses with formatting has no egui counterpart (the
-  egui app copies Verses only from Edit → Copy verses…, #154); kept because the GPUI build has
-  no Copy verses window yet.
 - **Not yet:**
-  - the menu's Note… and Add Note on verse come with the Note editor (#395); its Highlight
-    styles came with #382 (below);
-  - the Copy verses window (Edit → Copy verses…, `ShowCopyVerses`) and rich-text (HTML)
-    copies: the system rich clipboard's trait is still in `obs-ui-egui`;
   - a drag that carries a reference or the selection out of the pane (#216); the Menu key
     (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field reports only
     Enter, Shift+Enter and the secondary Enter);
@@ -867,8 +858,6 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
 - **Not yet:**
-  - the popup Note editor (#395): the toolbar's Note is there, unable; Ctrl+Shift+N and the
-    menu's Note… and Add Note on verse wait for it;
   - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
 
 ## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
@@ -962,7 +951,7 @@ its pane's flash:
 - **Not yet:**
   - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) moves into
     `obs_reading::note_margin` with #376 (PR #438); the GPUI margin is drawn once that has
-    merged. Notes are drawn with #382, and edited with #395;
+    merged. Notes are drawn with #382, and written in the popup Note editor (#395);
   - a link focused in a long Footnote is not scrolled into view inside the popover (the
     wheel scrolls it);
   - the Contents' loading state has no placeholder bars (the shared loading component's).
@@ -1198,7 +1187,6 @@ goes through the engine (`search.*`), as in egui.
   - the sidebar's width and whether it shows follow the Tab's width of the frame before (the
     first frame of a wide Tab draws without it), as egui's measured rows settle a frame later.
 - **Not yet:**
-  - Notes mode's Export… menu (Notes export comes with the Notes Tool, #395);
   - the Interface size does not scale the results list (its chrome labels and Resource text),
     as it does not scale the reading pane;
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
@@ -1378,7 +1366,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
       what is typed there next does not go into the box.
     Other surfaces that open a Tab still leave the keyboard where it was, as before: the Starter
     library's and Get Resources' rows, Home's places, Favorites and History (#397), a Reading
-    plan's Passages (#397), the Library's rows and the Launcher panes.
+    plan's Passages (#397), the Library's rows, the Launcher panes and the Notes Tool's cards
+    and their links (#395).
   - **Previews near the viewport.** A row's one-line preview is read when the row was drawn
     within a viewport's height of the page's viewport in the last frame (egui reads only the
     rows its clip shows); a row's first frame shows its faint bar, and a row that moved, or
@@ -1513,8 +1502,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - a row dragged out of the Library onto a Panel (#216, with the other drags into the
     Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
-    search to a Collection) is not ported yet; their Passage Guide half is in
-    `tests/guides.rs` (#391);
+    search to a Collection) came with #395 (`tests/library.rs`); their Passage Guide half is
+    in `tests/guides.rs` (#391);
   - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
     title`): the rendering harness draws one window size; `tests/library.rs` checks both
     behaviours at a 690-point window.
@@ -1973,8 +1962,8 @@ holds every word, with the lines that hold one; a click shows the page and clear
   the page list's width test uses the Tab's width in the frame before, and the frame after a
   change of width is drawn for the new one.
 - **Not yet:** the reference preview on a Bible reference in a page (egui shows the popup; the
-  GPUI link's tooltip names the Passage); the Notes Tool's renderer is the egui one's, ported
-  here for the guide, to be shared with the Notes Tool (#395).
+  GPUI link's tooltip names the Passage). The Notes Tool's cards (#395) find their links with
+  the same `user_guide::link_targets`.
 
 ### Back up & restore (#217)
 
@@ -1990,8 +1979,9 @@ Export everything… (`data.export`). Each says what it did in a toast.
   lands in its State: the Shell backs up or exports, and a Backup chosen to restore is previewed
   when the Tab opens next. egui's `rfd` dialogs also filter by file type (`.obsbackup`,
   `.zip`) and title the save dialog: GPUI's take no filter or title.
-- **Not yet:** saving a Note being written before a restore (egui's `settle_note_editors`): the
-  GPUI build has no Note editor yet (#382, #395).
+- **A Note being written** is saved before a restore or its undo replaces the User database
+  (egui's `settle_note_editors`, in `Shell::run`, #395); one that cannot be saved holds the
+  restore back.
 
 ### Report a problem, crash reports and the Log folder (#219, #249)
 
@@ -2169,3 +2159,134 @@ the main window and in a floating one.
   system with a dark OS is not checked there (it draws Dark's palette, checked under Dark);
   `tiny_and_nonpositive_viewports_…` shrinks the window until the pane is under a row tall and
   then empty, but no lower: GPUI's layout gives no negative height (egui's -5).
+
+## The Notes Tool, the Note editor, Copy verses and Notes export (#395)
+
+The egui app's `shell/notes_tab.rs`, `shell/note_editor.rs`, the popup half of
+`shell/annotate.rs`, `shell/copy_window.rs` and `shell/export.rs`, on the same engine data and
+commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.export`).
+- **The Notes Tool** (`notes.rs`, a `NotesView` per Notes Tab): the Notebook column (All, Needs
+  attention while anything is Orphaned or while it is chosen, each Notebook with its
+  Show-in-text eye and count, + New notebook, Export…) beside the cards. A Notebook's
+  right-click menu (and Shift+F10) offers Rename… (in place; a double-click too) and Delete…
+  (moved to the default Notebook, pre-selected, or deleted; undo brings everything back). The
+  cards, in Bible order or by last change and narrowed by the header's Filter box, are a GPUI
+  `list`: only the cards in view are made, their text laid out by the layout workers (Note
+  formatting, the reading pane's `SnippetCache`) and painted with `paint_glyph`; a faint bar
+  stands in until a card's lines come back. A card's reference follows its anchor (Ctrl/Cmd: a
+  new Tab); its links and Bible references are buttons over their text (a reference previews
+  its Passage, as the reading pane's); a Highlight card shows its style's swatch. Its … button
+  and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
+  selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
+  Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every
+  Notebook, Clear the filter. A restore or its undo forgets a rename or new name half typed and
+  the Delete Notebook dialog, as egui (`Shell::forget_notes_drafts`; the view forgets its own
+  when next drawn).
+- **Editing a card in place:** a click on a Note's text (or Enter on it) makes the Note editor
+  there. It saves `AUTOSAVE_SECS` after the last keystroke on the executor's clock (one undo
+  step for the pass), and when the keyboard leaves it, a press outside it, Esc or Ctrl+Enter;
+  a save the User database refuses keeps the text and the error, tries again on the same timer
+  (no frames while it waits) and offers Discard changes. The pass ends, saved, as soon as the
+  Notes Tab is not shown (another Tab covers it, or it closes: its editor gives the keyboard
+  back, so Tab never stops in a field that is not drawn), before a restore or its undo
+  (`Shell::run`; also from a key or the Command box), when the main window closes and when the
+  app quits or restarts; a Note that cannot be saved keeps the window open, its card shown.
+- **The Note editor** (`note_editor.rs`; its text logic `note_format.rs`, a copy of the egui
+  editor's): gpui-base's `Textarea` (IME, selection, clipboard, undo) with the Markdown drawn
+  as written (text decorations: headings bold in the strong colour, bold, italics, markup
+  dimmed, links and references underlined in the link colour), a toolbar (Bold, Italic,
+  Heading, bulleted and numbered list, quote, link; each off, with why, where it would change
+  more than it says), Ctrl/Cmd+B and +I, Ctrl+Shift+Z, Enter continuing a list or quote and
+  ending an empty item, Ctrl+Enter and Esc finishing, Tab and Shift+Tab leaving the field.
+- **The popup Note editor** (`note_popup.rs`): the selection toolbar's Note, the right-click
+  menu's Note… and Add Note on verse, Ctrl+Shift+N. Beside the selection, in the window
+  showing its Tab; the Notebook it goes into (the last used first), Save (Ctrl+Enter), Open in
+  Notes and Discard; it saves on a press outside it, Esc or Ctrl+Enter, never saves only white
+  space, keeps the text and the error when the save fails, and a new revision arriving under
+  it never changes its quote (#259; the new revision is checked through `Shell::resource_doc`,
+  the read its Tabs have just made).
+- **The Move Note box** (`Shell::reanchor`): from the card menu's Move to selected text…; Move
+  re-anchors the Note (undoable), Cancel or Esc leaves it. It is drawn in the window showing the
+  Bible.
+- **Copy verses** (`copy_verses.rs`, Edit → Copy verses…, `ShowCopyVerses`): Passages, the
+  Bibles (switches), the Copy presets (a chooser, Save preset), the options, the preview (Plain
+  text, Rich text, Markdown; each line laid out by the layout workers, Hebrew right to left),
+  Copy plain text, Copy rich text, Copy Markdown and Print…. It is the main window's, over the
+  Workspace without blocking it, a `Dialog` with its ×; Esc in it closes it only (#182). What it
+  copies is made again only when its choices, the options or a chosen Bible change. Its Bibles
+  are the one shared read (`Shell::resource_doc`, egui's `doc`): one open in a Tab, or read for
+  a Tab since closed or a Text Comparison, is copied without reading it again.
+- **Notes export and printing** (`export.rs`, #154): the Notes Tool's Export… menu and the
+  Search Tool's Notes-mode Export… (Markdown, HTML, Print / Save as PDF). The save dialog is
+  GPUI's, answered on the executor; printing writes the print page to a folder kept for the
+  app's life and opens it in the browser, whose print dialog prints or saves a PDF.
+- **Collections:** the Library's (#389); this ticket adds the Search Tool's Choose… narrowing
+  a Library search to a Collection to the tests.
+- **Text fields in the window showing the Tab** (#388): the Filter box (`Shell::tab_filter`,
+  `workspace::sync_filter_box`), a Notebook's rename and new-name fields, a card's Note editor
+  and the popup Note editor are made in the window that shows their Tab, and made again, with
+  their text, when the Tab floats or docks. A field no longer drawn that still has its window's
+  keyboard is not left: a rename is not committed, nor a new name dropped, until the keyboard
+  goes somewhere else.
+- **Frames:** the Notes Tool asks for frames only while its cards' lines are being laid out;
+  the autosave and the retry are executor timers. No second `poll_imports`.
+- **Intended differences:**
+  - Delete Notebook's undo hint names the key of the platform it runs on (`⌘Z` on macOS,
+    `Ctrl+Z` elsewhere; the egui test forces macOS's);
+  - the Note editor's field shows headings at the field's size (gpui-base's decorations set
+    colour, weight, slant and underline, not size);
+  - Redo is Ctrl+Shift+Z everywhere (gpui-base binds it on macOS only), and Ctrl+Y redoes too
+    off macOS (gpui-base's);
+  - the Copy verses window's Bibles are switches and its Preset a chooser button (egui:
+    checkboxes and a combo box); the window is not moved by dragging its title;
+  - the export's save dialog is GPUI's (no file-type filter, no title);
+  - Esc or Ctrl+Enter in a card's editor leaves the keyboard on that card's text (egui leaves
+    nothing focused), so the keyboard goes on from where the user was;
+  - the port of `the_note_editor_saves_white_space_as_typed` pastes its text rather than typing
+    it: Tab in the Note editor's field moves the keyboard on (above), so the tab inside the
+    text comes in by pasting; what it checks, the text saved as written, is the same.
+- **Not yet:**
+  - **the Note margin** in the reading pane (#210): waits for `obs_reading::note_margin`
+    (#376, PR #438);
+  - a Note card dragged onto a Verse (#216, with the other drags into the text): Move to
+    selected text… reaches the same Move Note box (the egui
+    `a_note_card_dragged_onto_a_verse_moves_there_after_confirming` and
+    `a_note_card_drops_only_on_a_resources_text` are not ported);
+  - rich-text (HTML) copies: the GPUI app copies Rich text as plain text until
+    `apps/openbible` hands `Shell::set_rich_clipboard` its system clipboard (it hands it to the
+    egui build only; outside this crate);
+  - the Copy verses window and the export menus show in the main window only, as egui's.
+- **Tests:** `tests/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
+  part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,
+  as `tests/library.rs`; the Notes cards' part of
+  `page_tone_tests::every_reading_surface_follows_the_theme_with_page_tone_auto`; empty states,
+  Move to selected text… and no frames once idle); `tests/annotations.rs` (the popup Note's
+  `annotation_tests`: `a_note_saves_on_blur_and_survives_restart`,
+  `an_empty_note_is_not_saved_and_esc_saves_a_written_one`,
+  `the_note_editor_saves_white_space_as_typed`, `a_note_that_fails_to_save_keeps_its_text`,
+  `a_revision_arriving_under_an_open_note_never_changes_its_quote`,
+  `reattach_moves_an_orphaned_annotation_to_the_selection_and_clears_its_warning`);
+  `tests/copy_export.rs` (all five `copy_export_tests`); `tests/notes_keyboard.rs`
+  (`keyboard_only_copy_verses`, `escape_closes_the_window_with_the_keyboard_not_the_one_behind`,
+  `escape_in_the_note_editor_leaves_the_window_behind_open`, the Notes Tool from the keyboard,
+  and the Notes and Copy verses parts of `every_tab_kind_names_its_interactive_nodes` as
+  `every_notes_surface_names_its_controls`); `tests/floating_windows.rs`
+  (`a_note_on_a_floating_bible_is_written_in_its_window`,
+  `the_move_note_box_for_a_floating_bible_is_shown_in_its_window`, and a card's and the popup's
+  editor moving with their Tab to a floating window and back with their text);
+  `tests/context_menu.rs` (`the_verse_target_copies_with_reference_and_adds_a_note_on_the_verse`);
+  `tests/library.rs` (the Search-scope half of
+  `a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search`);
+  `tests/pane_states.rs` ("Notes: empty"); `tests/tour.rs` (Esc leaves a Note being edited or
+  Copy verses before it skips the tour); the egui editor's and export's unit tests in
+  `note_format.rs` and `export.rs`. The highlight-card swatch test checks the swatch's
+  accessible name, where egui reads its painted colour.
+- **Scenes** (`tests/rendering.rs`, beside the egui gallery's frames of the same name without
+  `-light-2x`): `tab-notes-light-2x`, `note-editor-light-2x`,
+  `note-editor-notebook-chooser-light-2x`, `move-note-light-2x`, `copy-verses-light-2x`,
+  `copy-verses-preset-chooser-light-2x`, `delete-notebook-light-2x`, `notebook-menu-light-2x`,
+  `note-card-menu-move-to-notebook-light-2x`, `highlight-card-menu-highlight-style-light-2x`,
+  `notes-export-menu-light-2x`, `view-menu-notebooks-in-text-light-2x`,
+  `search-notebook-chooser-light-2x`, `front-page-notes-and-highlights-light-2x`; states:
+  `notes-empty-light-2x`, `notes-in-a-side-panel-light-2x`, `notes-card-editing-light-2x`,
+  `notes-needs-attention-light-2x`; Looks: `tab-notes-dark-2x`, `tab-notes-high-contrast-2x`.
