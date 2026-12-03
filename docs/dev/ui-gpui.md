@@ -1825,6 +1825,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `another_passages_cross_references_start_at_their_top`,
     `going_back_to_a_passage_scrolls_its_cross_references_back` (the #468 review's N2),
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
+    `the_tools_hint_asks_for_no_frames_once_idle`,
+    `the_tools_missing_resource_state_asks_for_no_frames_once_idle`,
+    `the_tools_error_state_asks_for_no_frames_once_idle` (N6),
     `the_cross_references_are_read_on_a_worker_and_frames_stop_once_read` (on threads: one job
     poll a frame, frames while read, none after), `the_tools_targets_and_show_all_work_from_the_keyboard`,
     `a_restored_layouts_cross_references_start_afresh` and

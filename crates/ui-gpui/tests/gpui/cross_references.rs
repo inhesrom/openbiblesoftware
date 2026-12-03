@@ -926,3 +926,80 @@ fn a_resources_file_moving_reads_the_cross_references_again(cx: &mut TestAppCont
     assert!(previews_now > previews, "the previews were not read again");
     close(cx, o);
 }
+
+/// No frame loop on the Tool's other pages: its hint with no Passage asks for no frame once
+/// drawn.
+#[gpui_kit::test]
+fn the_tools_hint_asks_for_no_frames_once_idle(cx: &mut TestAppContext) {
+    let o = setup_with(
+        cx,
+        "xrefs-idle-hint",
+        &[obs_store::sample_resource(), references(false)],
+        JobMode::Inline,
+    );
+    // Opened beside the Library as a new Tab with no Key, as the empty state's test opens it.
+    let library = tab_of(cx, &o, &TabKind::Library).unwrap();
+    o.shell.update(cx, |s, cx| {
+        let ws = &mut s.session_mut().workspace;
+        ws.user_focused(library);
+        let request = obs_engine::OpenRequest {
+            panel: None,
+            split: true,
+        };
+        let tab = ws.open(
+            TabKind::Tool(Tool::CrossReferences),
+            "Cross-references".into(),
+            request,
+        );
+        ws.user_focused(tab);
+        cx.notify();
+    });
+    frames(cx, &o, 2);
+    assert!(has_text(cx, &o, EMPTY_HINT), "{:?}", texts(cx, &o));
+    still(cx, &o);
+    close(cx, o);
+}
+
+/// With no Cross-reference set, the missing-resource state asks for no frame once drawn.
+#[gpui_kit::test]
+fn the_tools_missing_resource_state_asks_for_no_frames_once_idle(cx: &mut TestAppContext) {
+    let o = setup_with(
+        cx,
+        "xrefs-idle-missing",
+        &[obs_store::sample_resource()],
+        JobMode::Inline,
+    );
+    let tool = open_tab(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16", "split": true }),
+    );
+    let hint = "None in your library. Add a Cross-reference set to see related Passages.";
+    until(cx, &o, "the missing-resource state", |cx, o| {
+        find_in(cx, o, tool, hint).is_some()
+    });
+    still(cx, &o);
+    close(cx, o);
+}
+
+/// The groups failed to load, the error state asks for no frame once drawn.
+#[gpui_kit::test]
+fn the_tools_error_state_asks_for_no_frames_once_idle(cx: &mut TestAppContext) {
+    let o = launch(cx, "xrefs-idle-error");
+    o.shell.update(cx, |s, _| s.tool_queries_mut().hold(true));
+    open_split(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    o.shell.update(cx, |s, cx| {
+        s.tool_queries_mut().fail_held(DETAIL);
+        cx.notify();
+    });
+    frames(cx, &o, 2);
+    assert!(has_label(cx, &o, LOAD_FAILED), "{:?}", texts(cx, &o));
+    still(cx, &o);
+    close(cx, o);
+}
