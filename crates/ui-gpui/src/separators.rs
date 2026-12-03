@@ -130,6 +130,27 @@ impl Separators {
         .into_any_element()
     }
 
+    /// Forget window `window`'s dock nodes that are gone: `nodes`, each node its dock has now,
+    /// and `splits`, each split (a separator past its last child is gone too).
+    fn prune(&mut self, window: Option<WindowId>, nodes: &[NodeId], splits: &[Split]) {
+        let gaps = |node: &NodeId| {
+            (splits.iter())
+                .find(|s| s.node == *node)
+                .map_or(0, |s| s.children.len().saturating_sub(1))
+        };
+        (self.drawn.borrow_mut()).retain(|(w, n), _| *w != window || nodes.contains(n));
+        (self.asked.borrow_mut()).retain(|(w, n), _| *w != window || gaps(n) > 0);
+        (self.focus).retain(|(w, n, i), _| *w != window || *i < gaps(n));
+    }
+
+    /// Forget the floating windows not in `open` (closed, or docked back).
+    pub(crate) fn keep_windows(&mut self, open: &[WindowId]) {
+        let kept = |w: &Option<WindowId>| w.is_none_or(|w| open.contains(&w));
+        (self.drawn.borrow_mut()).retain(|(w, _), _| kept(w));
+        (self.asked.borrow_mut()).retain(|(w, _), _| kept(w));
+        (self.focus).retain(|(w, _, _), _| kept(w));
+    }
+
     /// The separators of `dock`'s centre in window `window`, each over its divider.
     pub(crate) fn elements(
         &mut self,
@@ -138,9 +159,10 @@ impl Separators {
         look: &Look,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let mut splits = Vec::new();
+        let (mut nodes, mut splits) = (Vec::new(), Vec::new());
         if let Some(tree) = dock.read(cx).layout(DockPlacement::Center) {
             tree.root().walk(&mut |n| {
+                nodes.push(n.id());
                 if let PaneRef::Split { axis, children, .. } = n.kind() {
                     splits.push(Split {
                         window,
@@ -151,6 +173,7 @@ impl Separators {
                 }
             });
         }
+        self.prune(window, &nodes, &splits);
         let mut out = Vec::new();
         for split in splits {
             let Some(slots) = split.slots(&self.drawn) else {
@@ -420,6 +443,77 @@ mod tests {
         assert_eq!(
             moved(&[200.0, 300.0, 400.0], 1, STEP),
             Some(vec![200.0, 324.0, 376.0])
+        );
+    }
+
+    /// What the separators keep for a dock node goes with the node, and with its floating window
+    /// (#398 review N11): a session of splits opened and closed does not grow them.
+    #[gpui_kit::test]
+    fn what_separators_keep_for_a_node_goes_with_it(cx: &mut TestAppContext) {
+        let id = || PaneTree::new(RootKind::Any).root().id();
+        let (split, a, b, gone) = (id(), id(), id(), id());
+        let floating = Some(WindowId(7));
+        let mut separators = Separators::default();
+        cx.update(|cx| {
+            for window in [None, floating] {
+                for node in [split, a, b, gone] {
+                    (separators.drawn.borrow_mut()).insert((window, node), Bounds::default());
+                }
+                for i in 0..2 {
+                    separators
+                        .focus
+                        .insert((window, split, i), cx.focus_handle());
+                    separators
+                        .focus
+                        .insert((window, gone, i), cx.focus_handle());
+                }
+                for node in [split, gone] {
+                    (separators.asked.borrow_mut()).insert((window, node), (vec![], vec![]));
+                }
+            }
+        });
+        let kept = |s: &Separators, window: Option<WindowId>| {
+            let mut drawn: Vec<NodeId> = (s.drawn.borrow().keys())
+                .filter(|(w, _)| *w == window)
+                .map(|(_, n)| *n)
+                .collect();
+            drawn.sort();
+            let mut focus: Vec<(NodeId, usize)> = (s.focus.keys())
+                .filter(|(w, _, _)| *w == window)
+                .map(|(_, n, i)| (*n, *i))
+                .collect();
+            focus.sort();
+            let asked: Vec<NodeId> = (s.asked.borrow().keys())
+                .filter(|(w, _)| *w == window)
+                .map(|(_, n)| *n)
+                .collect();
+            (drawn, focus, asked)
+        };
+
+        // The main window's split now has two Panels, and node `gone` is gone.
+        let now = Split {
+            window: None,
+            node: split,
+            axis: Axis::Horizontal,
+            children: vec![a, b],
+        };
+        separators.prune(None, &[split, a, b], &[now]);
+        let mut nodes = vec![split, a, b];
+        nodes.sort();
+        assert_eq!(
+            kept(&separators, None),
+            (nodes, vec![(split, 0)], vec![split])
+        );
+        let floating_kept = kept(&separators, floating);
+        assert_eq!(floating_kept.0.len(), 4, "another window's nodes went");
+
+        // The floating window closes.
+        separators.keep_windows(&[]);
+        assert_eq!(kept(&separators, floating), (vec![], vec![], vec![]));
+        assert_eq!(
+            kept(&separators, None).0.len(),
+            3,
+            "the main window's nodes went"
         );
     }
 }

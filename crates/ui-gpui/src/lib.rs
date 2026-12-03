@@ -741,7 +741,10 @@ impl Render for Shell {
             .catalogue
             .is_none()
             .then(|| self.panel_motion_layer(&look));
-        // The Panel separators from the keyboard (#398), in the Tab order after the Panels.
+        // The Panel separators from the keyboard (#398), in the Tab order after the Panels; a
+        // floating window gone takes what they kept for it.
+        let open: Vec<obs_engine::WindowId> = self.windows.docks.iter().map(|d| d.id).collect();
+        self.separators.keep_windows(&open);
         let separators = match (&self.catalogue, self.dock.clone()) {
             (None, Some(dock)) => self.separators.elements(None, &dock, &look, cx),
             _ => Vec::new(),
