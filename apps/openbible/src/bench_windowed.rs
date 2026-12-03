@@ -260,8 +260,10 @@ impl Driver {
         {
             self.first_paint_ms = Some(self.ms(at));
         }
-        if self.ui_refresh_hz.is_none() {
-            self.ui_refresh_hz = f.ui_refresh_hz();
+        // The window's display as of the last frame: a tiling desktop may place it on another
+        // monitor after it opens.
+        if let Some(hz) = f.ui_refresh_hz() {
+            self.ui_refresh_hz = Some(hz);
         }
         // What the last scripted frame painted, and its CPU time where the UI tells it.
         if let Some(last) = self.starts.last().copied() {
