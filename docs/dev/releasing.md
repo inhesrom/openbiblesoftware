@@ -92,7 +92,72 @@ A pull request from a fork has no secrets, so its dry run skips the signing step
 
 ## Dry runs
 
-**Actions → Release → Run workflow** (`gh workflow run release.yml --ref <branch>`) runs everything except `publish`, even when `--ref` is a `v*` tag (only the `push` event publishes); the archives are named `openbible-dev-<sha7>-<target>` and land in the run's `release-assets` artifact with the Starter assets. Pull requests that change `release.yml`, `starter.yml` or `xtask/src/release.rs` run the same dry run.
+**Actions → Release → Run workflow** (`gh workflow run release.yml --ref <branch>`) runs everything except `publish`; its `ui` input builds the GPUI app instead ([A GPUI release candidate](#a-gpui-release-candidate-400)), even when `--ref` is a `v*` tag (only the `push` event publishes); the archives are named `openbible-dev-<sha7>-<target>` and land in the run's `release-assets` artifact with the Starter assets. Pull requests that change `release.yml`, `starter.yml` or `xtask/src/release.rs` run the same dry run.
+
+## A GPUI release candidate (#400)
+
+Until the cutover (#401, ADR 0025) every tag and every pull request builds the egui app. A
+GPUI release candidate is a dry run asked for by hand:
+
+- **Actions → Release → Run workflow**, `ui: gpui` (`gh workflow run release.yml --ref master -f
+  ui=gpui`): the `build` jobs build `cargo build --release -p openbible --no-default-features
+  --features gpui` (on Linux with GPUI's build dependencies), the archives are named
+  `openbible-dev-<sha7>-gpui-<target>`, and the Linux archive's `release-smoke` launch runs
+  under Xvfb with Vulkan (Mesa's lavapipe). Nothing is published.
+- **`macos_sign: true`** (`-f macos_sign=true`) signs the macOS executable with a Developer ID
+  (hardened runtime, timestamp) and notarizes it with `notarytool` before it is packed. It needs
+  six repository secrets, and fails without them: `APPLE_CERTIFICATE_P12_BASE64` (the
+  Developer ID Application certificate and key as a base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`,
+  `APPLE_SIGNING_IDENTITY` (`Developer ID Application: Name (TEAMID)`), `APPLE_ID`,
+  `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` (an app-specific password). A bare executable cannot
+  be stapled: Gatekeeper looks the notarization up online at its first launch. The option works
+  for an egui dry run too; a tag push never signs until #1 decides.
+- Installers (dmg, msi, AppImage) are not built: they wait for #1 ([Not yet](#not-yet)). A
+  release candidate is the Release archive, unpacked.
+
+### The owner's release-candidate checklist
+
+1. **Build it:** `gh workflow run release.yml --ref master -f ui=gpui -f macos_sign=true`
+   (without `macos_sign` until the Apple secrets exist). Wait for the run to be green: the
+   three `build` jobs, the `package` job (its Linux archive must launch, with its Starter
+   library, under Xvfb) and the signing step on macOS if asked. Download the run's
+   `release-assets` artifact (`gh run download <run> -n release-assets`) and its
+   `release-smoke-screenshot` (the Linux archive's first frame: it must show the GPUI app).
+2. **On each system** (macOS on Apple silicon, Windows 10/11 x64, Linux x64 with a desktop; on
+   each, a user account that has used the egui app, so its Library and User database are
+   there):
+   1. **Install:** unpack `openbible-dev-<sha7>-gpui-<target>.<tar.gz|zip>` somewhere new.
+      - macOS, unsigned: `xattr -dr com.apple.quarantine <folder>` or right-click → Open;
+        signed and notarized: it opens with a double click and no warning (check
+        `spctl -a -vv -t exec <folder>/openbible`: `accepted`, `source=Notarized Developer ID`).
+      - Windows: SmartScreen warns (unsigned): More info → Run anyway.
+   2. **First launch:** it opens within a few seconds, at the window's default size, with the
+      menu bar, the toolbar and the Workspace the egui app left (the Last session); nothing is
+      written over it unless `OBS_GPUI_SAVE_SESSION=1`. Help → About names the version.
+   3. **Every surface once:** open each Tab kind, Guide and Tool from the Tools menu and the
+      toolbar, the View windows (Theme editor, Fonts, Highlight styles, Visual filters,
+      Customize toolbar…), Settings, Keyboard shortcuts, Copy verses, Back up & restore, the
+      User guide, Report a problem; each shows its content (not blank), and nothing closes the
+      app. `cargo xtask gpui-smoke`'s screenshots (the CI job's `gpui-smoke-shots`) show what
+      each should look like on Linux.
+   4. **Reading:** scroll a Bible fast (wheel, Page Down, the thumb) and drag a selection;
+      text is crisp at the display's scale (Retina, Windows 150 %), Hebrew runs right to left.
+   5. **Windows:** float a Tab (Window → Float in new window), move it to a second display if
+      there is one, dock it back; quit with the floating window open and launch again.
+   6. **Keyboard and screen reader:** Tab moves through the controls; with VoiceOver (macOS),
+      Narrator (Windows) or Orca (Linux) the focused control's name is read (#398 has the
+      audit).
+   7. **Crash reports and logs:** Help → Open log folder shows `openbible.log` with this
+      launch's "started on" line; Help → Report a problem… shows the report and Save report as
+      zip… saves a zip with the log; Help → Save diagnostics as zip… works.
+   8. **Update now:** with an older egui or GPUI archive installed, Help → Check for updates…
+      finds the newest published release and Update now installs it and restarts (the
+      `update-e2e` CI jobs check this for both UIs against a mock release source).
+   9. **Quit** with Cmd+Q / Alt+F4 / the window's close button; launch again: the app opens as
+      it was left.
+3. **Record** the run's link, the sha, each system's version, and any bug (filed as an issue
+   with the `ui-review` label) in the cutover comment on #400; the cutover (#401) waits for
+   all three systems to pass and the two weeks of everyday use (ADR 0025, rule 9).
 
 ## Cutting a release
 
