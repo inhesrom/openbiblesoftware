@@ -70,8 +70,10 @@ transport and the OS language.
     data shows, with one button that goes there. A Resource that cannot be read says so, with
     Retry and Details; the error shows only after Details (#223).
 - **Overlays** (the + menu, the ⋯ menu, the Layout-name dialog) occlude what is under them,
-  so a click on them never reaches a reading pane.
-- **The Panel's +** opens a Resource or the Library in that Panel.
+  so a click on them never reaches a reading pane. How each opens, closes and gives the
+  keyboard back: [#432](#menus-popovers-dialogs-and-toasts-the--menu-aa-and-tab-drags-432).
+- **The Panel's +** opens its menu under it: each Resource, the Library, the Guides and the
+  Tools, in that Panel (Ctrl/Cmd-click: a new split beside it), as egui's (#432).
 - **Layouts** are engine data: save (the name dialog), restore, rename and delete run the
   `layout.*` commands; a Layout saved by the egui app restores in GPUI, in its proportions.
   A split's shares are its slots' sizes scaled to average 1, as egui_tiles' are.
@@ -327,9 +329,11 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   - the Factbook, the Atlas and the Timeline (#392), beside the egui gallery's frames of the
     same names, with the Dark and High contrast Looks of each Tab: the list is in that
     section's Scenes bullet.
+  - the + menu and the Layout-name prompt (#432): `add-tab-menu-light-2x` and
+    `save-layout-as-light-2x`, beside the egui gallery's frames of the same names.
 
-  The headless context has no asset source, so icon buttons draw without their icons in these
-  frames.
+  The headless context draws with the app's asset source (`icons::Assets`, #432), so every
+  frame shows its icons as the app does.
 - **Workspace tests** (`tests/gpui/workspace.rs`, #385): on the TestPlatform, ported from the egui
   tests' behaviour.
 - **Floating-window tests** (`tests/gpui/floating_windows.rs`, #388): the egui
@@ -2601,3 +2605,96 @@ match egui:
   row's middle); like egui's, it takes fills, not strokes, as backgrounds. The names and
   contrast tests also open the Guides, the Factbook, the Atlas and the Timeline with no Key
   (in an empty Library), which egui's do not.
+
+## Menus, popovers, dialogs and toasts; the + menu, Aa and Tab drags (#432)
+
+The chrome's interactive gaps left by #378 and #385. Every menu, popover, dialog and toast was
+audited against egui; those already right were left alone.
+
+- **Menus and popovers:** each opens (a click, or Enter or Space on its control), closes on
+  Escape and on a press outside it, and gives the keyboard back to the control that opened it.
+  The menu bar's menus, the toolbar's menu, » More launchers, the Launchers' panes and the +
+  menu are `gpui-base` `Popover`s (`menus.rs`); the Tab header's menus (Link set, Parallel
+  resources, Filters, Interlinear lines, Aa, ⋯ and its Add to Favorites folder, a tab's
+  right-click menu) keep their `MenuState`, the appearance windows' drop-downs `popups.rs`, and
+  the Tools' menus their own (#386, #394–#397). The Command box's dropdown and the right-click
+  menu leave the keyboard where it was before them.
+- **The + menu** (`workspace::plus_menu`) was pinned to the window's top right and neither
+  Escape nor a press outside closed it. It is a `Popover` under the + of the Panel it was
+  opened from (in a floating window too), kept inside the window, with egui's rows: each
+  Resource as "KJV — King James Version", then the Library, the Guides and the Tools of
+  egui's `top_bar_right_ui` (each named by its command), and "Ctrl/Cmd-click opens a new
+  split"; its Cancel row is gone, as egui's menu has none. A row opens in that
+  Panel; with Ctrl (Cmd on macOS) held, in a new split beside it. The + is named "Open a Tab
+  in this Panel", as egui's.
+- **Dialogs give the keyboard back** (`dialogs.rs`): a dialog that takes the keyboard when it
+  opens notes where the keyboard was; in the first frame it is no longer drawn, the keyboard
+  goes back there, or to the window when that is gone too, as Customize toolbar… did. Only
+  when the dialog still had the keyboard as it closed: one the user clicked away from leaves
+  the keyboard where it is. Help → About's window, Remove…, Import…, New and Edit Collection,
+  Move Note (in a floating window too), Report a problem and the Fonts, Highlight styles,
+  Visual filters and Theme editor windows; before, the keyboard was left on a control no
+  longer drawn (or the window).
+- **The Layout-name prompt** (Save layout as…, Rename…) is egui's `layout_prompt`: its box
+  takes the keyboard when it opens, Enter saves, Escape or Cancel closes it, and an empty name
+  leaves it open. Titled "Save layout as" and "Rename layout", as egui's. Before, Escape and
+  Enter did nothing and Save ran with an empty name.
+- **Toasts** show at the bottom of the window in its middle, `size::TOAST_RISE` above its
+  edge, at most three quarters of it wide, the message in lapis, as egui's (they were at the
+  bottom left, in ink). A toast takes no keyboard; Escape leaves it, as egui's (no window Esc
+  closes), and it goes after `TOAST_SECS`.
+- **Aa** opens the Text size row of the Tab's Text size Resource (#396), as egui's
+  `text_size_button` does: Reading layout is not in egui's Aa popover (it is View → Reading
+  layout), so it is not in GPUI's.
+- **Dragging a Tab:** the dock's tab groups draw egui_tiles' default drag preview
+  (`TabStrip::render_drop_indicator`), which nothing drew before: the Panel under the pointer
+  outlined in a lapis hairline, and the part the Tab would take (the half at the edge it is
+  over, or the whole Panel to join its Tabs) washed in lapis at half strength with a lapis
+  hairline, corners of 1 pt.
+- **The catalogue** marks the Look it opens in (`catalogue::look_name_of`, from the Look's
+  chrome and page colours); it marked Light for Sepia and High contrast, Dark for High contrast
+  dark.
+- **Headless frames have icons:** the rendering harness's context has the app's asset source
+  (`icons::Assets`), so every golden moved and was blessed again on Linux. GPUI's TestPlatform
+  (`#[gpui_kit::test]`) makes its own context with no asset source and draws no pixels, so
+  there is nothing to register there.
+- **Intended differences:**
+  - focus returns: egui leaves the keyboard nowhere when a menu or dialog closes (the widget
+    that had it is gone); GPUI gives it back to the control that opened it, or where it was,
+    as #432's criterion asks;
+  - no dialog traps the keyboard where egui's would not: egui's dialogs are `egui::Window`s,
+    which never trap it. The modal ones GPUI already had (About, Remove…, Import…, the
+    Collection window, Move Note, Delete Notebook) keep their focus trap; the Layout-name
+    prompt keeps blocking the pointer, as since #385;
+  - the drop preview shows where the Tab would go at once: egui_tiles eases it there over about
+    50 ms (`smooth_preview_rect`), whatever Reduce motion says. Where the pointer must be for
+    each edge is `gpui-base`'s (its outer 35 % on each side), where egui_tiles picks the zone
+    whose middle is nearest the pointer;
+  - menus opened from the keyboard put it on their first item (#386), where egui's leave it on
+    the control.
+- **Not done here:** the Page tone hint (egui's `page_tone.rs`) has no GPUI port yet; it is
+  not a #432 surface.
+- **Tests:**
+  - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
+    opens 35 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
+    key, a command), checks each shows, closes it with Escape and checks the keyboard is back
+    on its control (or where it was); `every_menu_closes_on_a_press_outside` closes each menu
+    and pop-up with a click in the text; `a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes`.
+    The overlays not in the list are opened by hover or by holding a key and are tested where
+    they live: the Footnote popover and reference preview (`footnotes.rs`), the selection
+    toolbar and the popup Note editor (`annotations.rs`, `notes_keyboard.rs`), the Tab switcher
+    (`keyboard_navigation.rs`), the Tools' menus and choosers (`search.rs`
+    `keyboard_only_search_views`, `favorites.rs`, `notes_keyboard.rs`, `reading_plans.rs`,
+    `guides.rs`, `word_study.rs`, `highlight_styles_window.rs`, `timeline.rs`
+    `a_chips_menu_takes_the_keyboard_and_esc_gives_it_back`), the First-run tour
+    (`tour.rs`) and the Update notice (`update_notice.rs`; egui's closes with its buttons, not
+    Escape);
+  - `tests/gpui/workspace.rs`
+    `a_tab_dragged_by_the_pointer_to_another_panels_edge_splits_it`: a Tab's tab pressed,
+    moved with the button held to the bottom of another Panel, and let go: the drop preview
+    shows that Panel's lower half while it is over it, and the Tab gets a Panel of its own under
+    that one, in the dock and the engine (`workspace::observed::drop_preview`, under
+    `test-support`);
+  - `tests/gpui/components.rs` `the_catalogue_marks_the_look_it_opens_in_in_every_look`;
+  - scenes: `add-tab-menu-light-2x`, `save-layout-as-light-2x`; every golden blessed again
+    with its icons.
