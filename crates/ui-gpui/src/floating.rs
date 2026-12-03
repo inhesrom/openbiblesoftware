@@ -720,6 +720,7 @@ impl Shell {
         self.apply_effects(window, cx);
         self.sync_panes(&look, cx);
         self.apply_effects(window, cx);
+        self.sync_comparisons(&look, cx);
         self.note_last_focused();
         self.wake_floating_windows(cx);
     }

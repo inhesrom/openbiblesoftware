@@ -278,6 +278,8 @@ fn measurements_equal_the_egui_ones() {
             e::mark::UNDERLINE_EMS,
         ),
         ("mark::BOX_EMS", g::mark::BOX_EMS, e::mark::BOX_EMS),
+        ("mark::CARET_EMS", g::mark::CARET_EMS, e::mark::CARET_EMS),
+        ("mark::CARET_RISE", g::mark::CARET_RISE, e::mark::CARET_RISE),
         ("mark::GAP_EMS", g::mark::GAP_EMS, e::mark::GAP_EMS),
         ("mark::GAP_MIN", g::mark::GAP_MIN, e::mark::GAP_MIN),
         ("mark::MARGIN_EMS", g::mark::MARGIN_EMS, e::mark::MARGIN_EMS),

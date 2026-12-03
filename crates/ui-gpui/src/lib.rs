@@ -26,6 +26,7 @@ pub mod annotate;
 pub mod backups;
 pub mod catalogue;
 pub mod command_box;
+pub mod comparison;
 pub mod components;
 pub mod contents;
 pub mod context_menu;
@@ -248,6 +249,8 @@ pub struct Shell {
     pub(crate) tool_views: tool_views::ToolViews,
     /// The Guides' one-line Passage previews, read on a worker (#391).
     pub(crate) passage_previews: references::PassagePreviews,
+    /// Each Text Comparison Tab's pane, and the Bibles they read (#393).
+    pub(crate) comparisons: comparison::Comparisons,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -306,6 +309,7 @@ impl Shell {
             tab_filters: std::collections::HashMap::new(),
             tool_views: tool_views::ToolViews::default(),
             passage_previews: Default::default(),
+            comparisons: comparison::Comparisons::default(),
         }
     }
 
@@ -591,7 +595,10 @@ impl Render for Shell {
             self.settings_frame(window, cx);
         }
         #[cfg(feature = "test-support")]
-        reading::observed::begin_frame();
+        {
+            reading::observed::begin_frame();
+            comparison::observed::clear();
+        }
         if self.catalogue.is_none() {
             self.library_frame(None, &look, window, cx);
         }
@@ -602,6 +609,10 @@ impl Render for Shell {
         self.contents_frame(None, window, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
+        // The Text Comparisons compare where their Tabs now are (#393).
+        if self.catalogue.is_none() {
+            self.sync_comparisons(&look, cx);
+        }
         // After the Effects: a Search Tab opened, floated, docked or rebuilt in this frame gets
         // its Tool before its view draws.
         if self.catalogue.is_none() {

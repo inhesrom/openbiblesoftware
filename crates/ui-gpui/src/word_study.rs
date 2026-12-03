@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, div, px};
 use obs_engine::{
     Chooser, Effect, Forms, Guide, GuideSection, LexiconEntry, OCCURRENCE_ROWS, OccurrenceList,
     OccurrenceVerse, TabId, TabKind, TranslatedAs, WordStatus, WordStudyHeader,
@@ -951,7 +951,7 @@ impl Shell {
     }
 
     /// Apply a Word Study action from its page (the egui `word_study_action`).
-    pub(crate) fn word_study_act(&mut self, tab: TabId, action: Action, cx: &App) {
+    pub(crate) fn word_study_act(&mut self, tab: TabId, action: Action) {
         match action {
             Action::WordStudy(n, new_tab) | Action::Choose(n, new_tab @ true) => {
                 self.run(
@@ -966,7 +966,7 @@ impl Shell {
             Action::ToggleEntry(id, open) => {
                 self.tab_page(tab).lexicon_open.insert(id, open);
             }
-            Action::OpenLexicon(entry, new_tab) => self.open_lexicon(tab, &entry, new_tab, cx),
+            Action::OpenLexicon(entry, new_tab) => self.open_lexicon(tab, &entry, new_tab),
             Action::Search {
                 text,
                 bibles,
@@ -1015,26 +1015,13 @@ impl Shell {
     /// Open a Lexicon at an entry: its open Tab if there is one (Ctrl/Cmd-click: always a new
     /// Tab), otherwise a new Tab in the usual place. The Word Study and its Link set stay where
     /// they are.
-    fn open_lexicon(&mut self, guide: TabId, entry: &LexiconEntry, new_tab: bool, cx: &App) {
+    fn open_lexicon(&mut self, guide: TabId, entry: &LexiconEntry, new_tab: bool) {
         let unit = obs_model::UnitId::new(entry.unit.clone()).ok();
-        // The entry's Key in the Lexicon's own navigation: from a pane that reads it, else
-        // read once for this click.
-        let doc = self
-            .panes
-            .values()
-            .find_map(|p| match p {
-                crate::workspace::ResourcePane::Reading(pane) => {
-                    let doc = &pane.read(cx).view().doc;
-                    (doc.manifest.resource_id == entry.resource_id).then(|| Arc::clone(doc))
-                }
-                crate::workspace::ResourcePane::Failed { .. } => None,
-            })
-            .or_else(|| {
-                crate::reading::open_doc(&self.session, &entry.resource_id)
-                    .ok()
-                    .map(|(d, _)| d)
-            });
-        let key = doc
+        // The entry's Key in the Lexicon's own navigation, from the Shell's one read of it
+        // (egui's `doc`).
+        let key = self
+            .resource_doc(&entry.resource_id)
+            .ok()
             .and_then(|d| {
                 unit.as_ref()
                     .and_then(|u| d.navigation.entry_for_unit(u))
