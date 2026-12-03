@@ -289,7 +289,8 @@ check warns, and the rate is xrandr's primary output's.
 The run fails unless the GPUI runs meet #19, each run counting: at most 1 % of frames missed
 while scrolling and while flinging, and no stall there (#372's 120 Hz check: a stall is left
 out of the missed share, so it fails the check on its own), and every Link-set follower settled
-within 3 frames of each jump (#386). The egui runs are measured beside it, not held.
+within 3 frames of each jump, every jump going (`tab.go` refusing one fails it) (#386). The
+egui runs are measured beside it, not held.
 
 The app's UI-thread layout a frame (every Panel's together) is checked against #19's 2 ms p99
 and reported as `PASS` or `WARN`, never `FAIL`: the app gives each pane 2 ms of its own by
