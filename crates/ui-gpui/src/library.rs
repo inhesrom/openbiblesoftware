@@ -1479,15 +1479,17 @@ impl LibraryTab {
                 t.run(cx, "resource.about", json!({ "id": i2 }));
             }),
         ));
+        // With no Collection, the submenu has nothing to take the keyboard: it stays here.
+        let has_collections = !collections.is_empty();
         items.push(item(
             self,
             "Collections",
             true,
             cx,
-            Box::new(|t, window, cx| {
+            Box::new(move |t, window, cx| {
                 if let Some(m) = t.menu.as_mut() {
                     m.collections = !m.collections;
-                    if m.collections {
+                    if m.collections && has_collections {
                         let first = t.menu_item_focus(6, cx);
                         window.focus(&first, cx);
                     }
@@ -1562,6 +1564,7 @@ impl LibraryTab {
         });
         self.menu_len = n;
         let frame = components::menu(ROW_MENU, look)
+            .test_support()
             .track_focus(&self.menu_focus)
             .occlude()
             .children(items);
@@ -1576,7 +1579,7 @@ impl LibraryTab {
                         .gap(px(look.pt(space::XXS)))
                         .on_key_down(cx.listener(Self::menu_key_down))
                         .on_mouse_down_out(cx.listener(|t, _, window, cx| t.close_menu(window, cx)))
-                        .child(frame.test_support())
+                        .child(frame)
                         .children(sub.map(|s| s.occlude().test_support())),
                 ),
             )

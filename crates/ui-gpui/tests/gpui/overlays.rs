@@ -547,6 +547,38 @@ fn every_overlay() -> Vec<Overlay> {
             back: Back::To(obs_ui_gpui::comparison::ADD_BIBLE),
         },
         Overlay {
+            name: "Library row menu (right-click)",
+            open: |cx, o| {
+                click_role(cx, o, "Library", Role::Tab);
+                let at = spot(cx, o, KJV_ROW, Some(Role::ListItem));
+                click_at(cx, o, at, MouseButton::Right);
+            },
+            shown: |cx, o| row_menu(cx, o).is_some(),
+            back: Back::To(KJV_ROW),
+        },
+        Overlay {
+            name: "Library row menu (Shift+F10)",
+            open: |cx, o| {
+                click_role(cx, o, "Library", Role::Tab);
+                let at = spot(cx, o, KJV_ROW, Some(Role::ListItem));
+                click_at(cx, o, at, MouseButton::Left);
+                press(cx, o, "shift-f10");
+            },
+            shown: |cx, o| row_menu(cx, o).is_some(),
+            back: Back::To(KJV_ROW),
+        },
+        Overlay {
+            name: "Library row menu, Collections",
+            open: |cx, o| {
+                click_role(cx, o, "Library", Role::Tab);
+                let at = spot(cx, o, KJV_ROW, Some(Role::ListItem));
+                click_at(cx, o, at, MouseButton::Right);
+                click_role(cx, o, "Collections", Role::MenuItem);
+            },
+            shown: |cx, o| row_menu(cx, o).is_some_and(|m| m.collections),
+            back: Back::To("Collections"),
+        },
+        Overlay {
             name: "Report a problem",
             open: |cx, o| {
                 run(cx, o, "help.report_problem", json!({}));
@@ -555,6 +587,20 @@ fn every_overlay() -> Vec<Overlay> {
             back: Back::Before,
         },
     ]
+}
+
+/// The KJV's row in the Library Tab.
+const KJV_ROW: &str = "KJV KJV (test)";
+
+/// The Library Tab's row menu, while it is open.
+fn row_menu(cx: &mut TestAppContext, o: &O) -> Option<obs_ui_gpui::library::RowMenu> {
+    cx.update(|cx| {
+        let s = o.shell.read(cx);
+        let tab = (s.session().workspace.tabs())
+            .find(|t| t.kind == TabKind::Library)
+            .map(|t| t.id)?;
+        s.library_tab(tab)?.read(cx).menu.clone()
+    })
 }
 
 /// The Panel's + (#385).

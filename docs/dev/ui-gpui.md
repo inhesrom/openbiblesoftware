@@ -2618,7 +2618,10 @@ audited against egui; those already right were left alone.
   resources, Filters, Interlinear lines, Aa, ⋯ and its Add to Favorites folder, a tab's
   right-click menu) keep their `MenuState`, the appearance windows' drop-downs `popups.rs`, and
   the Tools' menus their own (#386, #394–#397). The Command box's dropdown and the right-click
-  menu leave the keyboard where it was before them.
+  menu leave the keyboard where it was before them. The Library's row menu opened its
+  Collections submenu with the keyboard on a first item that is not drawn when there is no
+  Collection yet, so Escape did nothing there; with no Collection the keyboard stays on
+  "Collections".
 - **The + menu** (`workspace::plus_menu`) was pinned to the window's top right and neither
   Escape nor a press outside closed it. It is a `Popover` under the + of the Panel it was
   opened from (in a floating window too), kept inside the window, with egui's rows: each
@@ -2676,7 +2679,7 @@ audited against egui; those already right were left alone.
   not a #432 surface.
 - **Tests:**
   - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
-    opens 35 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
+    opens 38 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
     key, a command), checks each shows, closes it with Escape and checks the keyboard is back
     on its control (or where it was); `every_menu_closes_on_a_press_outside` closes each menu
     and pop-up with a click in the text; `a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes`;
@@ -2684,15 +2687,25 @@ audited against egui; those already right were left alone.
     `shell_tests::menu_items_are_dispatched_through_the_command_registry`: Cross-references
     from the left Panel's + opens there, a Ctrl/Cmd-clicked Resource in a new split, and the
     menu under that +, not at the window's corner).
-    The overlays not in the list are opened by hover or by holding a key and are tested where
-    they live: the Footnote popover and reference preview (`footnotes.rs`), the selection
-    toolbar and the popup Note editor (`annotations.rs`, `notes_keyboard.rs`), the Tab switcher
-    (`keyboard_navigation.rs`), the Tools' menus and choosers (`search.rs`
-    `keyboard_only_search_views`, `favorites.rs`, `notes_keyboard.rs`, `reading_plans.rs`,
-    `guides.rs`, `word_study.rs`, `highlight_styles_window.rs`, `timeline.rs`
-    `a_chips_menu_takes_the_keyboard_and_esc_gives_it_back`), the First-run tour
-    (`tour.rs`) and the Update notice (`update_notice.rs`; egui's closes with its buttons, not
-    Escape);
+    The list includes the Library's row menu (by right-click and by Shift+F10; Escape gives
+    the keyboard back to the row) and its Collections submenu (Escape closes the submenu and
+    gives the keyboard back to "Collections"). The overlays not in the list, each tested where
+    it lives, and why:
+    - shown by hovering or by a selection, with no control that opens them: the Footnote
+      popover and reference preview (`footnotes.rs`), the selection toolbar and a Note
+      marker's preview (`annotations.rs`);
+    - opened by a key on a selection or by holding a key: the popup Note editor
+      (`annotations.rs`, `notes_keyboard.rs`), the Tab switcher (`keyboard_navigation.rs`);
+    - in a Tool Tab or a Tab state the default Workspace does not show: the Tools' menus and
+      choosers (`search.rs` `keyboard_only_search_views`, `favorites.rs`,
+      `notes_keyboard.rs`, `reading_plans.rs`, `word_study.rs`,
+      `highlight_styles_window.rs`, `timeline.rs`
+      `a_chips_menu_takes_the_keyboard_and_esc_gives_it_back`), the Guides' Collection
+      chooser (`guides.rs`, Escape), Interlinear lines (shown only while a Bible's lines are
+      on; `interlinear.rs`, Escape) and Delete Notebook (`notes.rs`, which gives the keyboard
+      back itself);
+    - shown only at launch or from outside: the First-run tour (`tour.rs`) and the Update
+      notice (`update_notice.rs`; egui's closes with its buttons, not Escape);
   - `tests/gpui/workspace.rs`
     `a_tab_dragged_by_the_pointer_to_another_panels_edge_splits_it`: a Tab's tab pressed,
     moved with the button held to the bottom of another Panel, and let go: the drop preview
