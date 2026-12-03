@@ -552,6 +552,11 @@ impl GuideView {
             .mt(px(above))
             .w(px(width))
             .h(px(laid.height))
+            // A Page tone that is not the Theme's (Paper in Dark): the lines keep their own
+            // page, as a Guide's snippets do (#306), so the page's ink reads (#398).
+            .when(!crate::guide::text_reads_on_page(palette, look), |d| {
+                d.bg(rgba(palette.page))
+            })
             .child(
                 div()
                     .absolute()

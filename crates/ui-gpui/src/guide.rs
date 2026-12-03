@@ -501,6 +501,18 @@ pub fn text_reads_on(ch: &Chrome, ground: obs_engine::Rgb) -> bool {
         .all(|c| obs_reading::contrast(c, ground) >= needed)
 }
 
+/// Whether `palette`'s text, drawn on the chrome's surface (a page laid out as a Note's text
+/// is, the User guide's), reads there: its ink at AA (AAA in High contrast). Where it does
+/// not (a Page tone that is not the Theme's), the text is drawn on its own page (#398).
+pub fn text_reads_on_page(palette: &obs_reading::TonePalette, look: &Look) -> bool {
+    let needed = if look.chrome.high_contrast {
+        obs_reading::palette::AAA_TEXT_CONTRAST
+    } else {
+        obs_reading::palette::TEXT_CONTRAST
+    };
+    obs_reading::contrast(palette.ink, look.chrome.surface) >= needed
+}
+
 /// The rectangles over the clusters of bytes `range` in a laid snippet, one per line run, as
 /// `[x0, top, x1, bottom]` (the egui `compare_view::range_rects`).
 pub fn laid_range_rects(laid: &LaidBlock, range: &Range<usize>) -> Vec<[f32; 4]> {
