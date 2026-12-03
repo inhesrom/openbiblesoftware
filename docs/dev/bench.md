@@ -272,6 +272,7 @@ Measured, by phase (`idle`, `scroll`, `fling`, `jump`, and `all`):
 | UI-thread layout | each frame's synchronous layout on the UI thread, every reading pane's together (each pane within its own 2 ms, as in the app: GPUI's panes tally it with the `bench` feature, egui's views keep their last frame's). Reported against #19's 2 ms (p99), not held: #461. |
 | frame work | from a frame's start to the end of the UI's paint: GPUI's Shell painted (`obs-ui-gpui`'s `bench` feature), egui's UI pass. egui's report has eframe's own CPU time of each frame beside it (the UI pass, tessellation and the GL calls, not the swap); GPUI has no such hook. |
 | Link-set follow | after each jump, the frames until every follower shows its place (no placeholder, not waiting for a layout); 0 is the jump's own frame. A jump not settled in 30 frames is counted apart. An entry-keyed Lexicon follower is not measured: it settles off the UI thread only once #433 lands (the report says so). |
+| load | the window's drawn size (`window_drawn`, beside the asked `window`: a tiling desktop may tile it smaller) and, GPUI only, the glyphs its reading panes painted each frame (`glyphs`: the `bench` feature counts them; egui's pane has no such hook). #372's check wants about 2,800 a frame. |
 | CPU | the process's CPU time, every thread, over the scripted frames, and per frame (Linux `/proc`, `ps` on macOS; none on Windows) |
 | RSS | the process's peak resident set (Linux's peak; sampled every 250 ms elsewhere) |
 | startup | from `main` to the first frame begun, the first frame painted, and every Panel showing its text |
@@ -313,6 +314,9 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
 
 1. Log in to the desktop session itself (not over SSH, not Xvfb). Set the monitor the window
    opens on to 120 Hz, and leave nothing else running that draws (a video, a game, a build).
+   On a tiling desktop (Hyprland, Sway, i3), make the app's window float at its own size
+   (Hyprland: `windowrulev2 = float, title:^(Open Bible Software)$`), or it is tiled smaller
+   and draws less text than #372 asks.
 2. In the repository, at the commit to check:
    `cargo xtask bench --windowed --runs 3`
    It builds the app, then opens its window six times (GPUI, egui, three times over), about
@@ -323,10 +327,16 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    "GPUI reads the display as 120.0 Hz" should agree; when it is more than 5 % off, the
    `GPUI refresh` check fails and names the `--hz` to run again with.
 4. Read the end of `summary.md` (printed, and in the folder it names), `## #19 checks`:
-   - **Pass:** `PASS GPUI scroll: …% of frames missed (at most 1%…)`,
-     `PASS GPUI fling: …`, `PASS GPUI Link-set follow: followers settled in at most N frames,
-     0 jumps never (at most 3…)`, and the command exits 0
-     (`bench --windowed: reports and summary in …` with no `FAIL` line).
+   - **Pass:** `PASS GPUI refresh: …`, `PASS GPUI scroll: …% of frames missed, 0 stalls over
+     1 s (at most 1% and no stall…), N glyphs a frame`, `PASS GPUI fling: …`,
+     `PASS GPUI Link-set follow: followers settled in at most N frames, 0 jumps never (at most
+     3…)`, and the command exits 0 (`bench --windowed: reports and summary in …` with no
+     `FAIL` line).
+   - `PASS GPUI load: N glyphs a frame while scrolling …, the window drawn 1400 × 900 as
+     asked`. A `WARN` here (under 2,500 glyphs, or another window size) means the run was
+     lighter than #372's: float the window (step 1) and run again.
+   - `GPUI UI-thread layout a frame …` is `PASS` or `WARN`, never `FAIL`, until #461 is
+     settled; note its p99 in the report to #384.
    - `SKIP … entry-keyed Lexicon` is expected until #433.
 5. Look at the frame interval table, `scroll` and `fling` rows: GPUI's `p50_ms` near 8.33 and
    its `missed_pct` beside egui's in the same run, which #372 compares against.
