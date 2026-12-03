@@ -2640,7 +2640,11 @@ audited against egui; those already right were left alone.
   over a Tab docked back) takes the keyboard there anew. Help → About's window, Remove…, Import…, New and Edit Collection,
   Move Note (in a floating window too), Report a problem and the Fonts, Highlight styles,
   Visual filters and Theme editor windows; before, the keyboard was left on a control no
-  longer drawn (or the window).
+  longer drawn (or the window). This keeps #398's rule (the keyboard leaves a control no
+  longer drawn, `Shell::drop_stale_focus`): the place a dialog gives it back to must be drawn
+  in the frame the dialog closes in, else the window takes it (a dialog opened from a Bible
+  that Home has since replaced in its Panel); the stale rule alone would not take it out of
+  that pane, which has not had the keyboard in a frame that drew it since.
 - **The Layout-name prompt** (Save layout as…, Rename…) is egui's `layout_prompt`: its box
   takes the keyboard when it opens, Enter saves, Escape or Cancel closes it, and an empty name
   leaves it open with the keyboard back in its box (egui's box asks for it every frame). Titled "Save layout as" and "Rename layout", as egui's. Before, Escape and
@@ -2661,7 +2665,11 @@ audited against egui; those already right were left alone.
   chrome and page colours); it marked Light for Sepia and High contrast, Dark for High contrast
   dark.
 - **Headless frames have icons:** the rendering harness's context has the app's asset source
-  (`icons::Assets`), so every golden moved and was blessed again on Linux. GPUI's TestPlatform
+  (`icons::Assets`), so every golden moved and was blessed again on Linux; so does the
+  accessibility audit's contrast test (`a11y_audit.rs` `painting_context`), so it reads the
+  frames the goldens show. The icons are SVG sprites with no glyph behind them, which its
+  recorder does not read (`accessibility.md`): it reads the same 444,716 text runs with them
+  as without (macOS). GPUI's TestPlatform
   (`#[gpui_kit::test]`) makes its own context with no asset source and draws no pixels, so
   there is nothing to register there.
 - **Intended differences:**
@@ -2705,7 +2713,9 @@ audited against egui; those already right were left alone.
     on the node it was on in that Bible's pane;
     `a_floating_window_closed_under_its_move_note_box_forgets_its_keyboard`;
     `overlays.rs` `an_empty_save_keeps_the_layout_prompt_open_with_the_keyboard_in_its_box`
-    and `a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there`;
+    `a_dialog_closing_as_the_keyboard_goes_to_a_tab_leaves_it_there` and
+    `a_dialog_whose_opener_is_no_longer_drawn_gives_the_keyboard_to_the_window` (with #398's
+    stale-keyboard rule);
     `a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel` (the menu under
     the floating Panel's +, kept inside that narrow window; Cross-references opens in that
     Panel there while the main window's Tab is the focused one).
@@ -2728,6 +2738,11 @@ audited against egui; those already right were left alone.
       back itself);
     - shown only at launch or from outside: the First-run tour (`tour.rs`) and the Update
       notice (`update_notice.rs`; egui's closes with its buttons, not Escape);
+
+    `a11y_audit.rs` `every_pane_menu_and_window_names_its_interactive_nodes` keeps its own
+    list of 16 overlays (#398, egui's names test): it checks their names, where
+    `overlays.rs` checks one Escape and where the keyboard goes; most are in both, and the
+    tour and the Library pane while searching only there;
   - `tests/gpui/workspace.rs`
     `a_tab_dragged_by_the_pointer_to_another_panels_edge_splits_it`: a Tab's tab pressed,
     moved with the button held to the bottom of another Panel, and let go: the drop preview
