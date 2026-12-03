@@ -487,3 +487,22 @@ fn highlight_keys_are_nine_palette_slots_and_old_saved_keys_carry_over() {
     assert_eq!(s.shortcut("selection.highlight_9"), Some("Alt+9"));
     assert!(s.key_conflicts().is_empty());
 }
+
+/// #424: a record holding a Selection key under both its old and its new id is read in sorted
+/// id order, whatever order the record wrote them in (or `serde_json` keeps): the old id's key
+/// wins, as the egui build has always read it.
+#[test]
+fn a_record_with_both_ids_of_a_selection_key_reads_the_same_in_any_order() {
+    for record in [
+        r#"{"selection.highlight_1": "F6", "selection.highlight_yellow": "F7"}"#,
+        r#"{"selection.highlight_yellow": "F7", "selection.highlight_1": "F6"}"#,
+    ] {
+        let t = Temp::new("both-ids");
+        {
+            let (store, _) = obs_store::UserStore::open(&t.db()).unwrap();
+            store.set_preference(KEY_BINDINGS_PREF, record).unwrap();
+        }
+        let s = launch(&t.db());
+        assert_eq!(s.shortcut("selection.highlight_1"), Some("F7"), "{record}");
+    }
+}
