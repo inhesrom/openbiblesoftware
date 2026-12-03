@@ -301,6 +301,11 @@ instead.
 layer (docs/research/gpui-stack.md, #373). It is pinned exactly, because every weekly release
 may break the API; bump it on purpose, in its own pull request, as a UI change (ADR 0020).
 
+`gpui-pre` turns on `serde_json`'s `preserve_order`, so in this build a `serde_json::Value`
+keeps its keys in insertion order. JSON the app stores or exports goes through
+`obs_model::canonical_json` so it is the same bytes as the egui build's: see
+[canonical-json.md](canonical-json.md) (#424).
+
 ## Gates
 
 - **Layers:** GPUI and GPUI Kit crates (every crate named `gpui`, `gpui-…` or `gpui_…`) are UI
