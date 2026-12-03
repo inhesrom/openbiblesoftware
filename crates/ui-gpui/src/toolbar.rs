@@ -828,8 +828,9 @@ impl Shell {
                 move |_, _, _, cx| run_weak(&shell, "toolbar.labels", json!({ "value": id }), cx),
             ));
         }
+        let focus = self.customize_focus(cx);
         let dialog = components::dialog(CUSTOMIZE_TITLE, look)
-            .track_focus(&self.customize_focus(cx))
+            .track_focus(&focus)
             .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
                     s.close_customize(window, cx);
@@ -872,7 +873,14 @@ impl Shell {
                     ch.ink,
                     crate::tokens::alpha::WASH,
                 ))
-                .child(dialog.rounded(px(look.pt(radius::XL))).test_support())
+                // Its focus observed too, so headless tests read which control has the
+                // keyboard (#398).
+                .child(
+                    dialog
+                        .rounded(px(look.pt(radius::XL)))
+                        .test_support()
+                        .track_focus(&focus),
+                )
                 .into_any_element(),
         )
     }
