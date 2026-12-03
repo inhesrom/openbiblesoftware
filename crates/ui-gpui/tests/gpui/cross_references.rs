@@ -5,8 +5,14 @@
 //! Library, an unreadable preview said plainly), and the GPUI checks: the groups read on a
 //! worker with one job poll a frame, no frame once idle, a link's popover read on a worker, the
 //! keyboard, a restored Workspace starting the Tool afresh and the Tool floated into a window
-//! of its own (#388). `missing_resource_tests.rs`' Tool test is in `tests/gpui/guides.rs`, the
-//! right-click menu's in `tests/gpui/context_menu.rs`.
+//! of its own (#388); from the #468 review, a target's popover as egui's `reference_popup`
+//! draws it (a failed read said plainly, the whole shortened line, read again when the library
+//! changes), each Passage's scroll place kept, a file moved as a library change, no frames on
+//! the hint, missing-resource and error pages, the hint at the top left and the targets flush
+//! with their heading; and `reference_tests.rs`' popover test of a reference in a Bible's text
+//! (`range_and_split_map_reference_popups_keep_one_preview_per_written_target`).
+//! `missing_resource_tests.rs`' Tool test is in `tests/gpui/guides.rs`, the right-click menu's
+//! in `tests/gpui/context_menu.rs`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
