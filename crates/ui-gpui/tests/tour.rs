@@ -432,6 +432,73 @@ fn esc_closes_a_pane_window_or_field_before_it_skips_the_tour(cx: &mut TestAppCo
     close(cx, handle, shell, lab);
 }
 
+/// The Notes surfaces' part of the egui tour's Esc order (#395, the egui `tour_keys`): Esc in a
+/// Note being edited in its card, or in the Copy verses window, leaves that first; the tour
+/// stays at its Coach mark.
+#[gpui_kit::test]
+fn esc_leaves_a_note_being_edited_or_copy_verses_before_it_skips_the_tour(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "tour-esc-notes");
+    run(
+        cx,
+        &shell,
+        "annotation.note",
+        json!({ "passage": "Gen 1:1", "body": "Beginnings" }),
+    );
+    // The first launch's tour and Home put away, so the card is in view to be clicked.
+    if cx.update(|cx| shell.read(cx).session().tour().is_running()) {
+        run(cx, &shell, "tour.skip", json!({}));
+    }
+    let home = cx.update(|cx| {
+        (shell.read(cx).session().workspace.tabs())
+            .find(|t| t.kind == TabKind::Home)
+            .map(|t| t.id)
+    });
+    if let Some(home) = home {
+        run(cx, &shell, "tab.close", json!({ "tab": home.0 }));
+    }
+    run(cx, &shell, "tool.notes", json!({ "split": true }));
+    let _ = cx.update_window(handle, |_, window, _| window.activate_window());
+    // The card's text laid out off the UI thread.
+    for _ in 0..400 {
+        settle(cx, handle);
+        let busy =
+            cx.update(|cx| (shell.read(cx).notes_view()).is_some_and(|v| v.read(cx).has_pending()));
+        if !busy {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    cx.update_window(handle, |_, window, cx| {
+        window.click_label("Edit the Note on Genesis 1:1", cx);
+    })
+    .unwrap();
+    settle(cx, handle);
+    run(cx, &shell, "help.tour", json!({}));
+    run(cx, &shell, "tour.next", json!({}));
+    settle(cx, handle);
+    assert!(
+        cx.update(|cx| shell.read(cx).card_edit().is_some()),
+        "the Note is being edited"
+    );
+    press(cx, handle, "escape");
+    assert!(
+        cx.update(|cx| shell.read(cx).card_edit().is_none()),
+        "Esc leaves the Note"
+    );
+    assert_eq!(step(cx, &shell), Some(1), "and the tour stays");
+
+    run(cx, &shell, "tool.copy_verses", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).copy_window().is_some()));
+    press(cx, handle, "escape");
+    assert!(
+        cx.update(|cx| shell.read(cx).copy_window().is_none()),
+        "Esc closes Copy verses"
+    );
+    assert_eq!(step(cx, &shell), Some(1));
+    close(cx, handle, shell, lab);
+}
+
 /// A target not on screen (the toolbar Auto-hidden, so no Launchers drawn) puts its Coach mark
 /// in the middle of the window.
 #[gpui_kit::test]

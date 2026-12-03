@@ -5,8 +5,8 @@
 //!
 //! | Target | Actions |
 //! |---|---|
-//! | Selection | the active palette's Highlight styles, Highlight styles, Copy, Copy verses with formatting, Search this, Look up in Dictionary, Word Study… |
-//! | Verse | Passage Guide, Exegetical Guide, Cross-references, Text Comparison, Copy with reference |
+//! | Selection | the active palette's Highlight styles, Highlight styles, Note…, Copy, Search this, Look up in Dictionary, Word Study… |
+//! | Verse | Passage Guide, Exegetical Guide, Cross-references, Text Comparison, Copy with reference, Add Note on verse |
 //! | Lemma, Strong's number | Word Study, Open in preferred Lexicon, Pin in Word Info, Search Bible for it |
 //! | Morphology | Copy, Pin in Word Info |
 //!
@@ -16,10 +16,7 @@
 //!
 //! Actions run engine commands (`word_study.open`, `search.run`, …); with Ctrl/Cmd held they
 //! open a new Tab. Shift+F10 opens it from the keyboard. The Highlight styles (#382) highlight
-//! the selection; Note… and Add Note on verse come with the Note editor (#395). Copy verses
-//! with formatting copies the
-//! Verses the selection reaches through the engine's `copy_verses` (#154), with the Copy verses
-//! options in use.
+//! the selection; Note… and Add Note on verse open the popup Note editor (#395).
 
 use std::sync::Arc;
 
@@ -29,12 +26,12 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Window, anchored, div, px,
 };
+use obs_engine::TabId;
 use obs_engine::link::{ToStandard, to_standard};
-use obs_engine::{CopiedBible, TabId};
 use obs_model::ResourceType;
 use obs_reading::{ReadingDoc, copy_text, selected_text};
 use obs_scripture::{
-    Passage, PassageList, RefStyle, Standard, StrongsNumber, Verse, Versification, format_passage,
+    Passage, RefStyle, Standard, StrongsNumber, Verse, Versification, format_passage,
 };
 use serde_json::json;
 
@@ -125,8 +122,6 @@ pub struct WordTarget {
 pub struct MenuTargets {
     /// The selected text, as selected.
     pub selection: Option<String>,
-    /// The Standard Verses the selection reaches, for Copy verses with formatting.
-    pub selected_verses: Option<PassageList>,
     pub verse: Option<VerseTarget>,
     pub word: Option<WordTarget>,
     /// The Resource clicked in (id and type), for Search this.
@@ -137,6 +132,8 @@ pub struct MenuTargets {
     pub styles: Vec<StyleItem>,
     /// There is a User database to keep Annotations in.
     pub can_annotate: bool,
+    /// The Note Selection key, as the platform writes it (#395).
+    pub note_key: String,
 }
 
 /// A Highlight style as the menu offers it: its id, name, look and Selection key.
@@ -151,20 +148,19 @@ pub struct StyleItem {
 impl MenuTargets {
     fn new(
         selection: Option<String>,
-        selected_verses: Option<PassageList>,
         verse: Option<VerseTarget>,
         word: Option<WordTarget>,
         resource: Option<(String, ResourceType)>,
     ) -> Self {
         let mut m = Self {
             selection,
-            selected_verses,
             verse,
             word,
             resource,
             chosen: Target::Selection,
             styles: Vec::new(),
             can_annotate: false,
+            note_key: String::new(),
         };
         // A Tagged word's study comes first; then the selection; then the Verse.
         let targets = m.targets();
@@ -258,12 +254,9 @@ impl MenuTargets {
                     "Highlight styles".into(),
                     self.can_annotate,
                 ));
+                // The popup Note editor (#395).
+                out.push((MenuAction::Note, "Note…".into(), self.can_annotate));
                 out.push((MenuAction::Copy, "Copy".into(), true));
-                out.push((
-                    MenuAction::CopyVerses,
-                    "Copy verses with formatting".into(),
-                    self.selected_verses.is_some(),
-                ));
                 out.push((MenuAction::SearchThis, "Search this".into(), true));
                 out.push((MenuAction::LookUp, "Look up in Dictionary".into(), true));
                 out.push((
@@ -289,6 +282,11 @@ impl MenuTargets {
                     MenuAction::CopyVerse,
                     "Copy with reference".into(),
                     v.native.is_some() || v.copy.is_some(),
+                ));
+                out.push((
+                    MenuAction::NoteOnVerse,
+                    "Add Note on verse".into(),
+                    self.can_annotate && (v.native.is_some() || mapped),
                 ));
             }
             Target::Lemma | Target::Strongs => {
@@ -324,8 +322,9 @@ pub enum MenuAction {
     Highlight(usize),
     /// Open the Highlight styles window (#181).
     HighlightStyles,
+    /// Write a Note on the selection (#395).
+    Note,
     Copy,
-    CopyVerses,
     SearchThis,
     LookUp,
     ChooseWord,
@@ -334,6 +333,8 @@ pub enum MenuAction {
     CrossReferences,
     TextComparison,
     CopyVerse,
+    /// Write a Note on the Verse (#395).
+    NoteOnVerse,
     WordStudy,
     OpenLexicon,
     PinWordInfo,
@@ -362,26 +363,6 @@ pub struct ContextMenu {
 /// "Jn 3:16" in `doc`'s own numbering.
 fn short_label(doc: &ReadingDoc, verse: Verse) -> String {
     format_passage(Passage::verse(verse), &doc.versification, RefStyle::Short)
-}
-
-/// The Verses (Standard) a selection reaches in a Bible, for Copy verses with formatting.
-fn selected_verses(doc: &ReadingDoc, pane: &ReadingPane) -> Option<PassageList> {
-    if doc.manifest.resource_type != ResourceType::Bible {
-        return None;
-    }
-    let sel = pane.selection().filter(|s| has_text(pane.view(), s))?;
-    let (a, b) = sel.range(doc);
-    let first = doc.verse_containing(a.unit, a.byte)?;
-    let last = doc
-        .verse_containing(b.unit, b.byte.saturating_sub(1).max(a.byte))
-        .unwrap_or(first);
-    let standard = |v: Verse| match to_standard(doc.verse_map.as_deref(), v) {
-        ToStandard::Verse(s) => Some(s),
-        ToStandard::Unmapped => None,
-    };
-    let (first, last) = (standard(first)?, standard(last.max(first))?);
-    let passage = Passage::new(first, last.max(first)).unwrap_or(Passage::verse(first));
-    Some(vec![passage].into())
 }
 
 impl Shell {
@@ -429,13 +410,7 @@ impl Shell {
             });
         let verse = verse_target(&doc, at, req.reference);
         let resource = Some((doc.manifest.resource_id.clone(), doc.manifest.resource_type));
-        MenuTargets::new(
-            selection,
-            selected_verses(&doc, pane),
-            verse,
-            word,
-            resource,
-        )
+        MenuTargets::new(selection, verse, word, resource)
     }
 
     /// The active palette's styles, as the menu offers them (#181).
@@ -466,6 +441,9 @@ impl Shell {
         let mut targets = self.reading_targets(pane.read(cx), &req);
         targets.styles = self.menu_styles();
         targets.can_annotate = self.session.is_enabled("annotation.highlight");
+        targets.note_key = crate::annotate::SelectionKeyText::of(&self.session)
+            .note()
+            .to_string();
         let return_focus = pane.read(cx).focus_handle().clone();
         self.context_menu = (!targets.targets().is_empty()).then(|| ContextMenu {
             tab,
@@ -538,8 +516,16 @@ impl Shell {
                 }
                 None
             }
-            MenuAction::CopyVerses => {
-                self.copy_verses_with_formatting(tab, m, cx);
+            MenuAction::Note => {
+                self.annotate(tab, crate::annotate::Annotate::Note, false, cx);
+                None
+            }
+            MenuAction::NoteOnVerse => {
+                let (native, standard) = m
+                    .verse
+                    .as_ref()
+                    .map_or((None, None), |v| (v.native, v.standard));
+                self.note_on_verse(tab, native, standard, menu.at, cx);
                 None
             }
             MenuAction::SearchThis => {
@@ -716,7 +702,8 @@ impl Shell {
                 copy: Some(copy),
             })
         })();
-        let targets = MenuTargets::new(None, None, verse, None, None);
+        let mut targets = MenuTargets::new(None, verse, None, None);
+        targets.can_annotate = self.session.is_enabled("annotation.highlight");
         self.context_menu = (!targets.targets().is_empty()).then(|| ContextMenu {
             tab,
             target_focus: targets
@@ -750,7 +737,8 @@ impl Shell {
             native: None,
             copy: req.copy,
         };
-        let targets = MenuTargets::new(None, None, Some(verse), None, None);
+        let mut targets = MenuTargets::new(None, Some(verse), None, None);
+        targets.can_annotate = self.session.is_enabled("annotation.highlight");
         self.context_menu = Some(ContextMenu {
             tab,
             target_focus: targets
@@ -766,24 +754,6 @@ impl Shell {
             return_focus,
         });
         cx.notify();
-    }
-
-    /// Copy verses with formatting (#154): the Verses the selection reaches, from this Bible,
-    /// laid out by the Copy verses options in use, as plain text.
-    fn copy_verses_with_formatting(&mut self, tab: TabId, m: &MenuTargets, cx: &mut Context<Self>) {
-        let Some(list) = m.selected_verses.as_ref() else {
-            return;
-        };
-        let Some(doc) = self.pane(tab).map(|p| Arc::clone(&p.read(cx).view().doc)) else {
-            return;
-        };
-        let bibles: [&dyn CopiedBible; 1] = [doc.as_ref()];
-        let copied = obs_engine::copy_verses(list, &bibles, self.session.copy_verses.options);
-        if copied.blocks.is_empty() {
-            self.show_toast("None of these Verses is in this Bible".into(), cx);
-            return;
-        }
-        cx.write_to_clipboard(ClipboardItem::new_string(copied.plain_text()));
     }
 
     /// The open menu, drawn at where it was opened, over a backdrop a click on closes it.
@@ -864,6 +834,11 @@ impl Shell {
                     ),
                     None => components::menu_item(id, label, None, look),
                 },
+                // Note… with its Selection key, as egui's (#395).
+                MenuAction::Note => {
+                    let key = (!m.note_key.is_empty()).then_some(m.note_key.as_str());
+                    components::menu_item(id, label, key, look)
+                }
                 _ => components::menu_item(id, label, None, look),
             };
             right = right.child(

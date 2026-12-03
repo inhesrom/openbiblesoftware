@@ -232,6 +232,9 @@ impl Shell {
             || self.escape_is_for_another(window, cx)
             // An appearance window takes Esc first, as egui's tour leaves it to such windows.
             || self.front_appearance_window().is_some()
+            // So does a Note being written (#395), as egui's tour leaves it to the editors.
+            || self.note_editor.is_some()
+            || self.notes.editing.is_some()
         {
             return false;
         }

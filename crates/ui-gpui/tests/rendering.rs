@@ -1083,8 +1083,10 @@ mod rendering {
     type Setup = fn(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>);
 
     /// The chrome surfaces drawn (#387): golden name and what is done first.
-    const CHROME: [(&str, Setup); 8] = [
+    const CHROME: [(&str, Setup); 9] = [
         ("menu-view-open-light-2x", open_view_menu),
+        // View → Notebooks in text (#395), beside the egui gallery's.
+        ("view-menu-notebooks-in-text-light-2x", notebooks_in_text),
         ("toolbar-bottom-light-2x", toolbar_bottom),
         ("toolbar-left-light-2x", toolbar_left),
         ("toolbar-right-light-2x", toolbar_right),
@@ -1127,6 +1129,38 @@ mod rendering {
             })
             .unwrap_or_else(|e| panic!("{e}"));
         cx.update_window(handle, |_, window, cx| {
+            window.pointer_down(at, cx);
+            window.pointer_up(at, cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// The View menu with its Notebooks in text submenu open, a second Notebook made.
+    fn notebooks_in_text(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        run_all(
+            cx,
+            shell,
+            &[("notebook.create", json!({ "name": "Study" }))],
+        );
+        open_view_menu(cx, handle, shell);
+        let at = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                window
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.label() == Some("Notebooks in text"))
+                    .expect("Notebooks in text")
+                    .bounds()
+                    .center()
+            })
+            .unwrap_or_else(|e| panic!("{e}"));
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(at, cx);
             window.pointer_down(at, cx);
             window.pointer_up(at, cx);
         })
@@ -1208,8 +1242,14 @@ mod rendering {
     /// The Word Info and Word Study surfaces drawn (#390), beside the egui gallery's
     /// `tab-word-info`, `front-page-word-info`, `tab-word-study` and the Word Study's pane
     /// states: golden name, the window's size (the default when `None`) and what is done first.
-    const STUDY: [StudySurface; 8] = [
+    const STUDY: [StudySurface; 9] = [
         ("tab-word-info-light-2x", None, word_info_tab),
+        // The front page's Notes and Highlights (#395): beside the egui front page's frame.
+        (
+            "front-page-notes-and-highlights-light-2x",
+            Some((1000.0, 625.0)),
+            notes_and_highlights,
+        ),
         (
             "front-page-word-info-light-2x",
             Some((1000.0, 625.0)),
@@ -1275,6 +1315,75 @@ mod rendering {
     fn default_layout(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
         run_all(cx, shell, &[("layout.reset", json!({}))]);
         let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+    }
+
+    /// The egui front page's `notes_and_highlights`: the KJV alone, Genesis 1:1 highlighted in
+    /// the palette's first style and a Note on Genesis 1:3, the Notes Tool beside the Bible.
+    fn notes_and_highlights(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let library = (s.session().workspace.tabs())
+                    .find(|t| t.kind == obs_engine::TabKind::Library)
+                    .map(|t| t.id);
+                if let Some(l) = library {
+                    s.run("panel.close", &json!({ "tab": l.0 }));
+                }
+                cx.notify();
+            })
+        });
+        let _ = frame(cx, handle);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let (doc, _) =
+                    obs_ui_gpui::reading::open_doc(s.session(), "kjv-tagged").expect("the KJV");
+                let verse = |n: u16| {
+                    let (unit, byte) = doc
+                        .verse_position(obs_scripture::Verse::new(
+                            obs_scripture::Book::Genesis,
+                            1,
+                            n,
+                        ))
+                        .expect("a Verse of Genesis 1");
+                    let range = doc.verse_range_at(unit, byte).expect("its range");
+                    json!({
+                        "resource": "kjv-tagged",
+                        "start_unit": doc.units[unit].id.as_str(),
+                        "start": range.start,
+                        "end": range.end,
+                        "revision": doc.manifest.content_hash,
+                    })
+                };
+                let mut first = verse(1);
+                let style = s.highlight_styles().active_styles()[0].id.clone();
+                first["style"] = json!(style);
+                s.run("annotation.highlight", &first).expect("a Highlight");
+                let mut third = verse(3);
+                third["body"] = json!("Light before the sun (v. 16): God himself is its source.");
+                s.run("annotation.note", &third).expect("a Note");
+                s.run("tool.notes", &json!({ "split": true }));
+                cx.notify();
+            })
+        });
+        for _ in 0..200 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            let busy = cx.update(|cx| {
+                let s = shell.read(cx);
+                s.notes_view().is_some_and(|v| v.read(cx).has_pending())
+                    || (s.session().workspace.tabs())
+                        .filter_map(|t| s.pane(t.id))
+                        .any(|p| p.read(cx).view().has_pending())
+            });
+            if !busy {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
     }
 
     /// Focus the Tab of `kind`.
@@ -3222,6 +3331,329 @@ mod rendering {
     const BACKUP_SURFACE: (&str, ToolSetup, SearchClicks) =
         ("tab-back-up-restore-light-2x", backups, &[]);
 
+    /// The Notes Tool's surfaces (#395), beside the egui gallery frames of the same name: the
+    /// KJV at Genesis 1:1 and the Notes Tool beside it with a Note on Genesis 1:1 (the egui
+    /// gallery's `a_note`), its menus and dialog, its empty state, in a narrow Panel, a card
+    /// being edited, and in the Dark and High contrast Looks.
+    const NOTES_SURFACES: [(&str, ToolSetup, SearchClicks); 13] = [
+        ("tab-notes-light-2x", notes_one, &[]),
+        ("notes-empty-light-2x", notes_none, &[]),
+        ("notes-in-a-side-panel-light-2x", notes_side_panel, &[]),
+        ("notebook-menu-light-2x", notes_one, &["right:My Notebook"]),
+        (
+            "note-card-menu-move-to-notebook-light-2x",
+            notes_alone_with_study,
+            &["Note menu", "Move to Notebook"],
+        ),
+        (
+            "highlight-card-menu-highlight-style-light-2x",
+            notes_alone_with_highlight,
+            &["Note menu", "Highlight style"],
+        ),
+        ("notes-export-menu-light-2x", notes_one, &["Export…"]),
+        (
+            "delete-notebook-light-2x",
+            notes_in_study,
+            &["right:Study", "Delete…"],
+        ),
+        (
+            "notes-card-editing-light-2x",
+            notes_one,
+            &["Edit the Note on Genesis 1:1"],
+        ),
+        ("notes-needs-attention-light-2x", notes_needs_attention, &[]),
+        ("tab-notes-dark-2x", notes_one_dark, &[]),
+        ("tab-notes-high-contrast-2x", notes_one_high_contrast, &[]),
+        (
+            "search-notebook-chooser-light-2x",
+            search_notes_mode,
+            &["Notebook: All Notebooks"],
+        ),
+    ];
+
+    /// The egui gallery's `a_note`: a Note on Genesis 1:1.
+    fn a_note(s: &mut Shell) {
+        s.run(
+            "annotation.note",
+            &json!({ "passage": "Gen 1:1", "body": "**Beginnings**: before all things." }),
+        )
+        .expect("a Note");
+    }
+
+    fn notes_one(s: &mut Shell) {
+        open_kjv(s);
+        a_note(s);
+        split(s, "tool.notes");
+    }
+
+    fn notes_none(s: &mut Shell) {
+        open_kjv(s);
+        split(s, "tool.notes");
+    }
+
+    /// The Notes Tool in a third of the window: the KJV, the BSB and Notes side by side.
+    fn notes_side_panel(s: &mut Shell) {
+        open_kjv(s);
+        a_note(s);
+        assert!(
+            s.run("resource.open", &json!({ "id": "bsb", "split": true }))
+                .is_some()
+        );
+        split(s, "tool.notes");
+    }
+
+    /// The Notes Tab alone in the window (the egui gallery's `notes_alone`).
+    fn notes_alone(s: &mut Shell) {
+        split(s, "tool.notes");
+        let notes = s.session().workspace.focused().expect("Notes");
+        let others: Vec<obs_engine::TabId> = (s.session().workspace.tabs())
+            .filter(|t| t.id != notes)
+            .map(|t| t.id)
+            .collect();
+        for t in others {
+            s.run("tab.close", &json!({ "tab": t.0 }));
+        }
+    }
+
+    fn notes_alone_with_study(s: &mut Shell) {
+        open_kjv(s);
+        s.run("notebook.create", &json!({ "name": "Study" }));
+        a_note(s);
+        notes_alone(s);
+    }
+
+    /// "beginning" in Genesis 1:1 highlighted in the palette's first style (the egui gallery's
+    /// `highlight_a_word`), the Notes Tab alone.
+    fn notes_alone_with_highlight(s: &mut Shell) {
+        open_kjv(s);
+        let (doc, _) = obs_ui_gpui::reading::open_doc(s.session(), "kjv-strongs").expect("KJV");
+        let (unit, byte) = doc
+            .verse_position(obs_scripture::Verse::new(
+                obs_scripture::Book::Genesis,
+                1,
+                1,
+            ))
+            .expect("Gen 1:1");
+        let text = &doc.units[unit].text;
+        let at = byte + text[byte..].find("beginning").expect("beginning");
+        s.run(
+            "annotation.highlight",
+            &json!({
+                "resource": "kjv-strongs",
+                "start_unit": doc.units[unit].id.as_str(),
+                "start": at,
+                "end": at + "beginning".len(),
+                "revision": doc.manifest.content_hash,
+                "style": "yellow",
+            }),
+        )
+        .expect("a Highlight");
+        notes_alone(s);
+    }
+
+    /// A Note in the Notebook Study, the Notes Tool beside the KJV.
+    fn notes_in_study(s: &mut Shell) {
+        open_kjv(s);
+        let study = s
+            .run("notebook.create", &json!({ "name": "Study" }))
+            .expect("Study")["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        s.run(
+            "annotation.note",
+            &json!({ "passage": "Gen 1:1", "body": "Beginnings", "notebook": study }),
+        );
+        split(s, "tool.notes");
+    }
+
+    /// An Orphaned Highlight (its text not found in the KJV after it changed), listed under
+    /// Needs attention with Re-attach here.
+    fn notes_needs_attention(s: &mut Shell) {
+        open_kjv(s);
+        let (doc, _) = obs_ui_gpui::reading::open_doc(s.session(), "kjv-strongs").expect("KJV");
+        let (unit, byte) = doc
+            .verse_position(obs_scripture::Verse::new(
+                obs_scripture::Book::Genesis,
+                1,
+                1,
+            ))
+            .expect("Gen 1:1");
+        let session = s.session_mut();
+        let notebook = session.default_notebook().expect("a Notebook").id;
+        let gone = obs_engine::Annotation {
+            id: "01a1bfdb-0000-7000-8000-000000000001".into(),
+            notebook_id: notebook,
+            content: obs_engine::Content::Highlight {
+                style: "yellow".into(),
+            },
+            anchor: Some(obs_engine::Anchor::TextRange {
+                range: obs_engine::TextRange {
+                    resource_id: "kjv-strongs".into(),
+                    unit: doc.units[unit].id.clone(),
+                    start: byte as u32,
+                    end: byte as u32 + 14,
+                    quote: "vanished words".into(),
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    content_hash: "sha256:an-older-revision".into(),
+                    native_ref: None,
+                    whole_verses: false,
+                    orphaned: true,
+                    checked_hash: None,
+                },
+            }),
+            created_at: 1,
+            modified_at: 1,
+        };
+        session
+            .user
+            .as_ref()
+            .expect("the User database")
+            .apply_changes(&[obs_engine::Change::insert(obs_engine::Row::Annotation(
+                gone,
+            ))])
+            .expect("an Orphaned annotation");
+        split(s, "tool.notes");
+        s.run("notes.notebook", &json!({ "value": "attention" }));
+    }
+
+    fn notes_one_dark(s: &mut Shell) {
+        look(s, "dark");
+        notes_one(s);
+    }
+
+    fn notes_one_high_contrast(s: &mut Shell) {
+        look(s, "high_contrast_light");
+        notes_one(s);
+    }
+
+    /// The Search Tool in Notes mode beside the KJV, with a Note (the egui gallery's "Search,
+    /// Notebook chooser").
+    fn search_notes_mode(s: &mut Shell) {
+        open_kjv(s);
+        a_note(s);
+        let tab = s
+            .run("tool.search", &json!({ "split": true }))
+            .and_then(|v| v["tab"].as_u64())
+            .expect("Search");
+        s.run("search.mode", &json!({ "tab": tab, "value": "notes" }));
+    }
+
+    /// The popup Note editor, the Move Note box and Copy verses (#395), over the KJV at
+    /// Genesis 1:1, beside the egui gallery frames of the same name.
+    const NOTE_WINDOW_SURFACES: [Surface; 5] = [
+        (
+            "note-editor-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            note_editor,
+        ),
+        (
+            "note-editor-notebook-chooser-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            note_editor_notebook_chooser,
+        ),
+        (
+            "move-note-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            move_note,
+        ),
+        (
+            "copy-verses-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            copy_verses,
+        ),
+        (
+            "copy-verses-preset-chooser-light-2x",
+            &[("kjv-strongs", "Gen 1:1")],
+            copy_verses_preset_chooser,
+        ),
+    ];
+
+    /// "beginning" selected, Note on the selection toolbar, a line typed (the egui gallery's
+    /// `note_editor`).
+    fn note_editor(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        selection_toolbar(cx, handle, shell, panes);
+        click_named(cx, handle, "Note");
+        cx.update_window(handle, |_, window, cx| {
+            window.type_text("In the beginning: before all things.", cx);
+            window.frame(cx);
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = frame(cx, handle);
+    }
+
+    fn note_editor_notebook_chooser(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        note_editor(cx, handle, shell, panes);
+        click_named(cx, handle, "Notebook: My Notebook");
+    }
+
+    /// The Move Note box: a Note on Genesis 1:1 onto Genesis 1:2 (the egui gallery's).
+    fn move_note(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        _: &[Entity<ReadingPane>],
+    ) {
+        let kjv = cx.update(|cx| shell.read(cx).session().workspace.focused().expect("KJV"));
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.confirm_reanchor(
+                    "n".into(),
+                    "Genesis 1:1 (KJV)".into(),
+                    kjv,
+                    json!({}),
+                    "Genesis 1:2 (KJV)".into(),
+                );
+                cx.notify();
+            })
+        });
+        let _ = frame(cx, handle);
+    }
+
+    /// Edit → Copy verses… at the KJV's Genesis 1:1, its preview laid out.
+    fn copy_verses(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        _: &[Entity<ReadingPane>],
+    ) {
+        run_all(
+            cx,
+            shell,
+            &[("tool.copy_verses", json!({ "passages": "Gen 1:1-3" }))],
+        );
+        frames_until(cx, handle, |cx| {
+            cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .copy_window()
+                    .is_some_and(|w| !w.read(cx).has_pending())
+            })
+        });
+        let _ = frame(cx, handle);
+    }
+
+    fn copy_verses_preset_chooser(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        copy_verses(cx, handle, shell, panes);
+        click_named(cx, handle, "Preset: Custom");
+    }
+
     fn split(s: &mut Shell, id: &str) {
         assert!(s.run(id, &json!({ "split": true })).is_some(), "{id}");
     }
@@ -3324,7 +3756,9 @@ mod rendering {
                         .filter_map(|t| sh.tool_view(t.id).cloned())
                         .filter_map(|v| v.downcast::<obs_ui_gpui::user_guide::GuideView>().ok())
                         .any(|g| g.read(cx).has_pending());
-                    panes || guide
+                    // The Notes Tool's lines (#395).
+                    let notes = sh.notes_view().is_some_and(|v| v.read(cx).has_pending());
+                    panes || guide || notes
                 });
                 if !busy {
                     let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
@@ -4039,6 +4473,8 @@ mod rendering {
             .into_iter()
             .chain(ANNOTATION_SURFACES)
             .chain(LOOK_READING_SURFACES)
+            // The popup Note editor, the Move Note box and Copy verses (#395).
+            .chain(NOTE_WINDOW_SURFACES)
         {
             let shots: Vec<RgbaImage> =
                 (0..3).map(|_| shoot_surface(panels, Some(after))).collect();
@@ -4090,6 +4526,8 @@ mod rendering {
             .into_iter()
             .chain([BACKUP_SURFACE])
             .chain(LOOK_TOOL_SURFACES)
+            // The Notes Tool (#395).
+            .chain(NOTES_SURFACES)
         {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_tool(setup, clicks)).collect();
             check_surface(name, &shots, &mut failures);

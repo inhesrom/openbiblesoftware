@@ -30,8 +30,10 @@ pub mod comparison;
 pub mod components;
 pub mod contents;
 pub mod context_menu;
+pub mod copy_verses;
 pub mod drafts;
 pub mod exegetical_guide;
+pub mod export;
 pub mod favorites;
 pub mod filters;
 pub mod find;
@@ -52,6 +54,10 @@ pub mod menu_bar;
 pub mod menu_state;
 pub mod menus;
 pub mod missing;
+pub mod note_editor;
+pub mod note_format;
+pub mod note_popup;
+pub mod notes;
 pub mod notices;
 pub mod passage_guide;
 pub mod popups;
@@ -251,6 +257,14 @@ pub struct Shell {
     pub(crate) passage_previews: references::PassagePreviews,
     /// Each Text Comparison Tab's pane, and the Bibles they read (#393).
     pub(crate) comparisons: comparison::Comparisons,
+    /// The Notes Tool's card being edited, the Move Note box (#395).
+    pub(crate) notes: notes::NotesUi,
+    /// The popup Note editor (#395).
+    pub(crate) note_editor: Option<note_popup::PopupNote>,
+    /// Edit → Copy verses… (#154, #395).
+    pub(crate) copy_ui: copy_verses::CopyUi,
+    /// Notes export and print pages (#154, #395).
+    pub(crate) export_ui: export::ExportUi,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -310,6 +324,10 @@ impl Shell {
             tool_views: tool_views::ToolViews::default(),
             passage_previews: Default::default(),
             comparisons: comparison::Comparisons::default(),
+            notes: notes::NotesUi::default(),
+            note_editor: None,
+            copy_ui: copy_verses::CopyUi::default(),
+            export_ui: export::ExportUi::default(),
         }
     }
 
@@ -353,14 +371,36 @@ impl Shell {
 
     /// Run a command, as the egui Shell's `run` does: its result, or `None` when it failed
     /// (logged; the toast comes with the Workspace's chrome, #385).
+    ///
+    /// Every way a command runs comes here, so a restore or its undo (#217) always saves the
+    /// Notes being written first, and forgets what the Notes Tab was in the middle of after
+    /// (#395, the egui `run`): a Note that cannot be saved holds the restore back, its card
+    /// shown.
     pub fn run(&mut self, id: &str, params: &Value) -> Option<Value> {
-        match self.session.run(id, params) {
+        let pinned = (id == "command_box.run")
+            .then(|| self.command_box_replacing_user_data(params))
+            .flatten();
+        let params = pinned.as_ref().unwrap_or(params);
+        let replaces = notes::replaces_user_data(id) || pinned.is_some();
+        if replaces && !self.settle_note_editors() {
+            self.notes_toast(
+                "Nothing was restored: a Note you are writing could not be saved. Save it or \
+                 discard its changes, then restore."
+                    .into(),
+            );
+            return None;
+        }
+        let out = match self.session.run(id, params) {
             Ok(out) => Some(out),
             Err(e) => {
                 log::warn!("{id}: {e}");
                 None
             }
+        };
+        if replaces && out.is_some() {
+            self.forget_notes_drafts();
         }
+        out
     }
 
     /// Tests: whether the keyboard is in something the window drew in its last frame, or in
@@ -607,6 +647,8 @@ impl Render for Shell {
         self.sync_panes(&look, cx);
         self.footnotes_frame(None, window, cx);
         self.contents_frame(None, window, cx);
+        // A Note card's reference under the pointer previews it (#395).
+        self.notes_frame(None, cx);
         // The Link sets the panes moved follow in this same frame (#19).
         self.apply_effects(window, cx);
         // The Text Comparisons compare where their Tabs now are (#393).
@@ -618,6 +660,10 @@ impl Render for Shell {
         if self.catalogue.is_none() {
             self.sync_search_tools(None, window, cx);
             self.sync_settings_pages(None, window, cx);
+            // A card being edited saves a moment after typing stops, or at once when its Tab
+            // is covered (#395).
+            self.notes_after_frame(cx);
+            self.release_hidden_card_editor(window, cx);
         }
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
@@ -663,6 +709,8 @@ impl Render for Shell {
         overlays.extend(self.library_overlays(&look, window, cx));
         // The selection toolbar and the Note preview (#382).
         overlays.extend(self.annotation_overlays(None, &look, cx));
+        // The popup Note editor, the Move Note box and Copy verses (#395).
+        overlays.extend(self.note_overlays(None, &look, window, cx));
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.appearance_windows(&look));
@@ -798,12 +846,25 @@ fn open_shell(
             // moved just before is saved where it is (#388). Cmd+Q quits with the main window
             // open; closing the main window (the usual quit) releases the Shell first, before
             // the quit's shutdown, so its release writes it too.
+            // A Note being written is saved first (#395); quitting cannot wait for one the
+            // database refuses.
             cx.on_app_quit(|s: &mut Shell, _| {
+                s.settle_note_editors();
                 s.save_at_quit();
                 async {}
             })
             .detach();
-            cx.on_release(|s: &mut Shell, _| s.save_at_quit()).detach();
+            cx.on_release(|s: &mut Shell, _| {
+                s.settle_note_editors();
+                s.save_at_quit();
+            })
+            .detach();
+            // Closing the main window saves a Note being written, as if the keyboard had left
+            // it; one that cannot be saved keeps the window open, its card shown (#395).
+            let weak = cx.weak_entity();
+            window.on_window_should_close(cx, move |_, cx| {
+                weak.update(cx, |s, cx| s.may_close(cx)).unwrap_or(true)
+            });
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
                 if !window.is_window_active() && s.switcher.take().is_some() {
                     cx.notify();

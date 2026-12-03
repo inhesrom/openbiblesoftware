@@ -518,6 +518,16 @@ impl Shell {
             .map(|d| d.id)
     }
 
+    /// Whether Tab `tab` is on its way into a floating window's dock: that window's frame
+    /// puts it there (#388).
+    pub(crate) fn floating_insert_pending(&self, tab: TabId) -> bool {
+        self.windows.docks.iter().any(|d| {
+            d.ops
+                .iter()
+                .any(|op| matches!(op, DockOp::Insert(t, _) if *t == tab))
+        })
+    }
+
     /// Tab `tab`'s view, in whichever window shows it.
     pub(crate) fn tab_view(&self, tab: TabId) -> Option<&Entity<TabView>> {
         self.map.views.get(&tab).or_else(|| {
@@ -1447,6 +1457,8 @@ impl Shell {
         }
         // The selection toolbar and the Note preview of its Tabs (#382).
         out.extend(self.annotation_overlays(Some(id), look, cx));
+        // Its Tabs' popup Note editor and Move Note box (#395).
+        out.extend(self.note_overlays(Some(id), look, window, cx));
         out.extend(self.plus_menu_overlay(Some(id), look, cx));
         out
     }
@@ -1628,6 +1640,8 @@ impl Render for FloatingView {
             s.keys_frame(window);
             s.footnotes_frame(Some(id), window, cx);
             s.contents_frame(Some(id), window, cx);
+            s.notes_frame(Some(id), cx);
+            s.release_hidden_card_editor(window, cx);
             s.library_frame(Some(id), &look, window, cx);
             s.floating_jobs(window, cx);
             s.floating_overlays(id, &look, window, cx)

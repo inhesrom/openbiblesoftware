@@ -191,6 +191,15 @@ impl Shell {
     /// `Restart(exe)`: start the updated app and close this one, the Last session written
     /// first when the Shell writes it.
     pub(crate) fn restart_into(&mut self, exe: &Path, cx: &mut Context<Self>) {
+        // A Note being written is saved first, as closing does; one that cannot be saved
+        // stops the restart and shows why (#395, the egui `restart_now`).
+        if !self.may_close(cx) {
+            self.show_toast(
+                "Save or discard the Note being written, then click Restart now again.".into(),
+                cx,
+            );
+            return;
+        }
         if self.save_session
             && let Err(e) = self.session.save_last_session()
         {

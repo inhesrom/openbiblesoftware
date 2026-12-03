@@ -1,5 +1,6 @@
 //! Making and showing Highlights in a GPUI reading pane (#62, #181, on GPUI #382): the egui
-//! Shell's `shell/annotate.rs` without the popup Note editor (#395). The engine stores the
+//! Shell's `shell/annotate.rs` (the popup Note editor is `note_popup.rs`, #395). The engine
+//! stores the
 //! Annotations and keeps undo (#61); this is the UI round a pane's selection:
 //!
 //! - **The Marks:** [`MarkCache`] loads the Annotations shown in text and the Highlight styles
@@ -13,8 +14,9 @@
 //!   triple-clicked) in the focused Tab shows a floating toolbar just above it (below it at the
 //!   top of the pane): the active Highlight palette's swatches, Highlight styles, Note, Copy and
 //!   Search this. A press, a right-click or Esc puts it away.
-//! - **The Selection keys:** Alt+1…9 highlight the selection with the active palette's first
-//!   nine styles (as the user has them bound, #177), unless a text field has the keyboard.
+//! - **The Selection keys:** Ctrl+Shift+N writes a Note on the selection; Alt+1…9 highlight it
+//!   with the active palette's first nine styles (as the user has them bound, #177), unless a
+//!   text field has the keyboard.
 //! - **The right-click menu** offers the same styles (`crate::context_menu`).
 //! - A Note marker clicked opens the Note in the Notes Tool (`notes.open`); the pointer on one
 //!   previews the Note.
@@ -226,6 +228,8 @@ pub enum Annotate {
     Search,
     /// Open the Highlight styles window (#181).
     Styles,
+    /// Write a Note on it: the popup Note editor (#395).
+    Note,
 }
 
 /// The selection as command params: resource, start_unit, start, end_unit, end, and the
@@ -502,13 +506,18 @@ impl Shell {
             let copied = matches!(action, Annotate::Copy).then(|| view.copy_text(&sel));
             (Arc::clone(&view.doc), sel, copied)
         };
+        self.session.workspace.user_focused(tab);
+        // The Note editor takes the keyboard (#395).
+        if action == Annotate::Note {
+            self.note_on_selection(tab, cx);
+            return;
+        }
         pane.update(cx, |p, cx| {
             p.hide_toolbar();
             cx.notify();
         });
         let focus = pane.read(cx).focus_handle().clone();
         self.focus_after_in(tab, focus);
-        self.session.workspace.user_focused(tab);
         match action {
             Annotate::Copy => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
@@ -537,15 +546,16 @@ impl Shell {
                     self.run_in(cx, "search.run", &params);
                 }
             }
+            Annotate::Note => {}
         }
     }
 
     /// A Selection key (#177) typed as `key` (the engine's key name for `keystroke`), on the
     /// selection of the Tab the keyboard is in (else the one window `in_window` acts on,
-    /// [`Shell::focus_in`]): Alt+1…9 highlight it
+    /// [`Shell::focus_in`]): Ctrl+Shift+N writes a Note on it (#395), Alt+1…9 highlight it
     /// with the active palette's first nine styles. Whether one ran. Not while a text field
     /// has the keyboard; a key whose place has no style, or with nothing selected, is left to
-    /// the shortcuts. Ctrl+Shift+N (Note) waits for the Note editor (#395).
+    /// the shortcuts.
     pub(crate) fn selection_key(
         &mut self,
         in_window: Option<WindowId>,
@@ -598,8 +608,14 @@ impl Shell {
                 .and_then(bound)
                 .is_some_and(|s| pressed.contains(&s))
         });
-        let Some(SelectionAction::Highlight(slot)) = hit.map(|k| k.action) else {
-            return false;
+        let slot = match hit.map(|k| k.action) {
+            Some(SelectionAction::Highlight(slot)) => slot,
+            // The popup Note editor (#395); without a User database it says why.
+            Some(SelectionAction::Note) => {
+                self.annotate(tab, Annotate::Note, false, cx);
+                return true;
+            }
+            None => return false,
         };
         let Some(style) = active.get(slot).cloned() else {
             return false;
@@ -725,12 +741,15 @@ impl Shell {
                     })),
             )
             .child(rule())
-            // The Note editor comes with #395: until then the button is there, unable.
+            // The popup Note editor (#395).
             .child(
                 components::button("toolbar-note", "Note", look)
                     .with_tip(with_key_text("Write a Note on the selection", keys.note()))
-                    .disabled(true)
-                    .opacity(0.4),
+                    .disabled(!can_annotate)
+                    .when(!can_annotate, |b| b.opacity(0.4))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.annotate(tab, Annotate::Note, false, cx);
+                    })),
             )
             .child(
                 components::button("toolbar-copy", "Copy", look)

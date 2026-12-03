@@ -2825,11 +2825,21 @@ impl Shell {
                         self.forget_about(&id, cx);
                         // Its Marks, and the interlinear lines that look words up in it (#382).
                         self.resource_replaced(&id, cx);
+                        // Copy verses copies its new text; an open Note on it checks its
+                        // quote is still there (#259, #395).
+                        self.copy_ui.replaced(&id);
+                        self.note_editor_replaced(&id);
                     }
-                    // Its Marks go with it, as egui forgets them (#382 on #389).
+                    // Its Marks go with it, as egui forgets them (#382 on #389); Copy verses
+                    // no longer chooses it (#395).
                     Effect::Removed(id) => {
                         self.marks.forget(&id);
                         self.comparison_resource_changed(&id, false);
+                        self.copy_ui.removed(&id);
+                    }
+                    // Edit → Copy verses… (#154, #395).
+                    Effect::ShowCopyVerses { passages, bibles } => {
+                        self.open_copy_verses(passages, bibles, window, cx);
                     }
                     Effect::Focus(tab) | Effect::Activate(tab) => {
                         self.show_tab(tab, window, cx);
@@ -2932,8 +2942,6 @@ impl Shell {
                     | Effect::ShowHighlightStyles
                     | Effect::ShowVisualFilters
                     | Effect::ShowThemeEditor) => self.show_appearance_window(&e, window, cx),
-                    // Moving views and Tools' windows come with their tickets (#380–#397).
-                    _ => {}
                 }
             }
         }

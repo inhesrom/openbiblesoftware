@@ -1583,8 +1583,9 @@ fn type_into(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str, text
 }
 
 /// Port of collections_tests
-/// `a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search`: the
-/// Library half (New Collection…, the rules' count, Save, the chip and All).
+/// `a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search`: New
+/// Collection…, the rules' count, Save, the chip and All; then the Search Tool's Choose…
+/// narrowing a Library search to the Collection (#395).
 #[gpui_kit::test]
 fn a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search(
     cx: &mut TestAppContext,
@@ -1617,6 +1618,66 @@ fn a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_s
     assert_eq!(row_names(cx, &o), ["TCC", "ALPHA", "BETA"]);
     click_chip(cx, &o, library::ALL_RESOURCES);
     assert_eq!(row_names(cx, &o).len(), 6);
+
+    // The Search Tool: Choose… → the Collection searches just its Commentaries.
+    let settle_search = |cx: &mut TestAppContext| {
+        for _ in 0..400 {
+            cx.update(|cx| o.shell.update(cx, |s, _| s.session().jobs().pump(16)));
+            settle(cx, o.handle);
+            let busy = cx.update(|cx| {
+                let s = o.shell.read(cx).session();
+                s.search.is_building() || s.bible_search_running()
+            });
+            if !busy {
+                return;
+            }
+        }
+    };
+    // The library's Search indexes built first, as the egui harness's settle builds them.
+    settle_search(cx);
+    run(
+        cx,
+        &o.shell,
+        "search.run",
+        json!({ "text": "covenant", "mode": "library" }),
+    );
+    settle_search(cx);
+    let summary = |cx: &mut TestAppContext| {
+        let shown: Vec<String> = support::windows::all_shown(cx, o.handle);
+        shown
+            .iter()
+            .find(|t| t.ends_with(" searched)"))
+            .cloned()
+            .unwrap_or_else(|| panic!("no summary: {shown:?}"))
+    };
+    assert!(
+        summary(cx).ends_with("in 3 Resources (5 searched)"),
+        "{}",
+        summary(cx)
+    );
+    click_label(cx, o.handle, "Choose…");
+    let collection = with_window(cx, o.handle, |w, _| {
+        w.elements()
+            .into_iter()
+            .find(|e| {
+                e.path()
+                    .iter()
+                    .any(|p| format!("{p:?}").contains("\"search-collection-Commentaries\""))
+            })
+            .map(|e| e.bounds().center())
+            .expect("the Collection's switch")
+    });
+    click_at(cx, o.handle, collection);
+    press(cx, o.handle, "escape");
+    settle_search(cx);
+    assert_eq!(summary(cx), "3 paragraphs in 1 Resource (3 searched)");
+    // Its chip, found by its Close button's name.
+    assert!(
+        support::windows::all_shown(cx, o.handle)
+            .iter()
+            .any(|t| t == "Remove Collection: Commentaries"),
+        "its chip"
+    );
     close(cx, o);
 }
 

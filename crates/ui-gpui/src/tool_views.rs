@@ -1,5 +1,5 @@
 //! The views of the Tabs #397 brings (Favorites, History, Reading plans, the User guide, Back
-//! up & restore), one per Tab from its opening to its closing (their header boxes filter by
+//! up & restore) and the Notes Tool (#395), one per Tab from its opening to its closing (their header boxes filter by
 //! [`Shell::tab_filter`]). Each view is an entity of its own, so its menus, fields and scroll positions
 //! last across frames; one whose text fields belong to a window makes them again in the
 //! window that draws it (a Tab floated or docked, #388).
@@ -33,6 +33,8 @@ enum Kind {
     ReadingPlans,
     UserGuide,
     Backups,
+    /// The Notes Tool (#395).
+    Notes,
 }
 
 fn kind_of(kind: &TabKind) -> Option<Kind> {
@@ -42,6 +44,7 @@ fn kind_of(kind: &TabKind) -> Option<Kind> {
         TabKind::Tool(Tool::ReadingPlans) => Kind::ReadingPlans,
         TabKind::UserGuide => Kind::UserGuide,
         TabKind::Backups => Kind::Backups,
+        TabKind::Tool(Tool::Notes) => Kind::Notes,
         _ => return None,
     })
 }
@@ -82,6 +85,11 @@ impl Shell {
                     let preview = self.take_data_restore();
                     cx.new(|cx| crate::backups::BackupsView::new(shell, tab, preview, cx))
                         .into()
+                }
+                Kind::Notes => {
+                    let view = cx.new(|cx| crate::notes::NotesView::new(shell, tab, cx));
+                    self.notes.view = Some(view.downgrade());
+                    view.into()
                 }
             };
             self.tool_views.views.insert(tab, view);
