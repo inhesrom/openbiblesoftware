@@ -246,7 +246,9 @@ words, in Light and Dark; 7:1, or 4.5:1 for large text, in High contrast light a
 each Page tone (Auto, Paper, Sepia, Dark): 16 combinations, every Tab state and overlay of
 section 1. Disabled controls and the Theme editor's preview are exempt, as egui's. Unlike
 egui's, text laid out by the layout workers (Resource text, a Note's, the User guide's) is
-checked too, against what it is drawn on: about 400,000 runs a pass.
+checked too, against what it is drawn on: about 400,000 runs a pass. The test fails when a
+surface in some Theme and Page tone shows no text it read, or the pass reads fewer than
+300,000 runs (egui's asks only more than 10,000 in all).
 
 `chrome_text_colours_meet_wcag_aa_on_every_chrome_background` runs
 `theme_editor::contrast_shorts` (egui's `theme::contrast_shorts`) on the four built-in themes

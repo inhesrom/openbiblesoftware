@@ -1555,10 +1555,14 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
     assert_eq!(scale, PAINT_SCALE, "the recording renderer's scale");
     let mut failures = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut checked = 0;
+    let mut silent = Vec::new();
     let mut record =
         |cx: &mut gpui_kit::HeadlessAppContext, surface: &str, theme: &str, tone: &str| {
             let (n, bad) = contrast_failures(cx, &a);
             checked += n;
+            if n == 0 {
+                silent.push(format!("{surface} ({theme}, {tone})"));
+            }
             for f in bad {
                 failures
                     .entry(f)
@@ -1583,7 +1587,10 @@ fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
         }
     }
     eprintln!("contrast: {checked} text runs checked");
-    assert!(checked > 10_000, "only {checked} text runs checked");
+    // Every surface in every Look drew text the recorder read, and the pass read about as much
+    // as it does (the egui audit asks only more than 10,000 in all).
+    assert!(silent.is_empty(), "no text read in {silent:#?}");
+    assert!(checked > 300_000, "only {checked} text runs checked");
     let report: Vec<String> = (failures.iter())
         .map(|(f, at)| format!("{f}\n    in {} (and {} more)", at[0], at.len() - 1))
         .collect();
