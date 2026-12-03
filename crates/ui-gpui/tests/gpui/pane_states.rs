@@ -1,7 +1,8 @@
 //! The empty, loading and error states of a Resource Tab and its Contents pane (#223) on
-//! GPUI, ported from the egui `pane_states_tests.rs` under the same names. Only a Resource
-//! Tab's states are here: the other surfaces' states (the Guides', the Tools', the Library's)
-//! come with their tickets. #380 ported the Resource Tab's own: `tests/gpui/resource_tabs.rs`'s
+//! GPUI, ported from the egui `pane_states_tests.rs` under the same names; and in
+//! `people_states`, the Factbook's, the Atlas's and the Timeline's parts of the same tests
+//! (#392). The other surfaces' states (the Guides', the other Tools', the Library's) come with
+//! their tickets. #380 ported the Resource Tab's own: `tests/gpui/resource_tabs.rs`'s
 //! `a_resource_with_nothing_to_read_offers_where_it_shows` and
 //! `an_unreadable_resource_hides_its_error_until_details_and_retry_reads_it_again`.
 
@@ -169,4 +170,249 @@ fn the_contents_pane_says_it_is_loading_while_it_is_built(cx: &mut TestAppContex
     assert!(!shows(cx, handle, obs_ui_gpui::contents::LOADING));
     assert!(shows(cx, handle, "Genesis"));
     close(cx, handle, shell, lab);
+}
+
+// ---------------------------------------------------------------------------------------
+// The Factbook's, the Atlas's and the Timeline's states (#392).
+
+mod people_states {
+    use gpui_kit::{Modifiers, TestAppContext};
+    use obs_engine::{
+        Guide, GuideSection, JobContext, JobMode, Library, SectionData, SectionSource, TabKind,
+        Tool,
+    };
+    use obs_model::Key;
+    use serde_json::{Value, json};
+
+    use super::support;
+    use super::support::people::*;
+
+    /// What the failing reads say: the error the Details show.
+    const DETAIL: &str = "disk read error at block 7";
+
+    /// Guide sections that fail (the egui `FailingSections`).
+    #[derive(Debug)]
+    struct FailingSections;
+
+    impl SectionSource for FailingSections {
+        fn compute(
+            &self,
+            _: &Library,
+            _: &Key,
+            _: GuideSection,
+            _: &JobContext,
+        ) -> Result<SectionData, String> {
+            Err(DETAIL.into())
+        }
+    }
+
+    /// The gallery's fixtures (the Starter subset and Theographic's events), the default
+    /// layout.
+    fn launch(cx: &mut TestAppContext, name: &str) -> Open {
+        let (mut session, lab) = support::session_with(name, JobMode::Inline);
+        let tipnr = obs_engine::testing::tipnr();
+        support::add_resource(
+            &mut session,
+            &lab,
+            &obs_engine::testing::theographic(Some(&tipnr)),
+        );
+        let o = open_session(cx, session, lab);
+        run(cx, &o, "layout.reset", json!({}));
+        o
+    }
+
+    fn open_split(cx: &mut TestAppContext, o: &Open, id: &str, mut params: Value) {
+        params["split"] = json!(true);
+        run(cx, o, id, params);
+    }
+
+    /// An error state: its Retry and Details.
+    fn error_shown(cx: &mut TestAppContext, o: &Open) -> bool {
+        has_label(cx, o, obs_ui_gpui::workspace::RETRY)
+            && has_label(cx, o, obs_ui_gpui::workspace::DETAILS)
+    }
+
+    /// A loading state's line: what is loading.
+    fn loading_shown(cx: &mut TestAppContext, o: &Open) -> bool {
+        texts(cx, o).iter().any(|t| {
+            ["Loading", "Looking up", "Finding", "Reading"]
+                .iter()
+                .any(|s| t.starts_with(s))
+        })
+    }
+
+    /// A state's name, what brings it about, and the kind of Tab it shows in.
+    type Case = (&'static str, fn(&mut TestAppContext, &Open), TabKind);
+
+    /// Each error state of the Factbook, the Atlas and the Timeline: what brings it about.
+    fn error_cases() -> Vec<Case> {
+        vec![
+            (
+                "Factbook: error",
+                |cx, o| {
+                    o.shell.update(cx, |s, _| {
+                        s.session_mut()
+                            .guides
+                            .set_source(std::sync::Arc::new(FailingSections));
+                    });
+                    let entity = json!({ "entity": "Abraham@Gen.11.26-1Pe" });
+                    open_split(cx, o, "guide.factbook", entity);
+                    settle(cx, o);
+                },
+                TabKind::Guide(Guide::Factbook),
+            ),
+            (
+                "Atlas: error",
+                |cx, o| {
+                    o.shell.update(cx, |s, _| s.tool_queries_mut().hold(true));
+                    open_split(cx, o, "tool.atlas", json!({ "passage": "Acts 13" }));
+                    o.shell.update(cx, |s, cx| {
+                        s.tool_queries_mut().fail_held(DETAIL);
+                        cx.notify();
+                    });
+                    frames(cx, o, 2);
+                },
+                TabKind::Tool(Tool::Atlas),
+            ),
+            (
+                "Timeline: error",
+                |cx, o| {
+                    o.shell.update(cx, |s, _| s.tool_queries_mut().hold(true));
+                    open_split(cx, o, "tool.timeline", json!({}));
+                    o.shell.update(cx, |s, cx| {
+                        s.tool_queries_mut().fail_held(DETAIL);
+                        cx.notify();
+                    });
+                    frames(cx, o, 2);
+                },
+                TabKind::Tool(Tool::Timeline),
+            ),
+        ]
+    }
+
+    /// The Factbook, Atlas and Timeline part of
+    /// `pane_states_tests.rs::error_states_hide_the_error_until_details_and_retry_asks_again`
+    /// (#223): each error state says what failed in plain words, with Retry and Details; the
+    /// error itself shows only after Details, and Retry asks again (the surface is loading,
+    /// not failed).
+    #[gpui_kit::test]
+    fn error_states_hide_the_error_until_details_and_retry_asks_again(cx: &mut TestAppContext) {
+        for (name, open, kind) in error_cases() {
+            let o = launch(cx, &format!("states-{}", name.replace([':', ' '], "-")));
+            open(cx, &o);
+            assert_eq!(focused_kind(cx, &o), Some(kind), "{name}");
+            assert!(
+                error_shown(cx, &o),
+                "{name} is not on screen: {:?}",
+                texts(cx, &o)
+            );
+            let raw = |cx: &mut TestAppContext| texts(cx, &o).iter().any(|t| t.contains(DETAIL));
+            assert!(!raw(cx), "{name}: the raw error is on screen");
+            let details = controls(cx, &o)
+                .into_iter()
+                .find(|(l, ..)| l == obs_ui_gpui::workspace::DETAILS)
+                .unwrap()
+                .1;
+            click_at(cx, &o, details.center(), Modifiers::default());
+            assert!(raw(cx), "{name}: Details does not show the error");
+            assert!(has_label(cx, &o, obs_ui_gpui::workspace::HIDE_DETAILS));
+            click_label(cx, &o, obs_ui_gpui::workspace::HIDE_DETAILS);
+            assert!(!raw(cx), "{name}: Hide details leaves the error shown");
+            // Retry, with nothing running the new attempt yet (the inline jobs are not
+            // pumped; the places and the Timeline are still held).
+            let retry = controls(cx, &o)
+                .into_iter()
+                .find(|(l, ..)| l == obs_ui_gpui::workspace::RETRY)
+                .unwrap_or_else(|| panic!("{name}: no Retry"))
+                .1;
+            click_at(cx, &o, retry.center(), Modifiers::default());
+            assert!(
+                loading_shown(cx, &o),
+                "{name}: Retry did not ask again: {:?}",
+                texts(cx, &o)
+            );
+            close(cx, o);
+        }
+    }
+
+    /// The Atlas part of `pane_states_tests.rs::empty_states_offer_a_button_that_fills_the_tab`
+    /// ("Atlas: empty"): with no Passage, Show Acts 13 shows Acts 13.
+    #[gpui_kit::test]
+    fn empty_states_offer_a_button_that_fills_the_tab(cx: &mut TestAppContext) {
+        let o = launch(cx, "states-atlas-empty");
+        let library = tab_of(cx, &o, &TabKind::Library).unwrap();
+        o.shell.update(cx, |s, cx| {
+            let ws = &mut s.session_mut().workspace;
+            ws.user_focused(library);
+            let request = obs_engine::OpenRequest {
+                panel: None,
+                split: true,
+            };
+            let tab = ws.open(TabKind::Tool(Tool::Atlas), "Atlas".into(), request);
+            ws.user_focused(tab);
+            cx.notify();
+        });
+        frames(cx, &o, 2);
+        assert!(has_label(cx, &o, obs_ui_gpui::atlas::SHOW_EXAMPLE));
+        click_label(cx, &o, obs_ui_gpui::atlas::SHOW_EXAMPLE);
+        settle(cx, &o);
+        assert!(
+            !has_label(cx, &o, obs_ui_gpui::atlas::SHOW_EXAMPLE),
+            "still empty"
+        );
+        assert!(
+            texts(cx, &o).iter().any(|t| t.contains("Acts 13")),
+            "Acts 13 not shown: {:?}",
+            texts(cx, &o)
+        );
+        close(cx, o);
+    }
+
+    /// The Factbook, Atlas and Timeline part of
+    /// `pane_states_tests.rs::no_tab_is_blank_in_an_empty_library` (#223): with nothing in the
+    /// Library, each says something in its own pane, opened as the audit opens it.
+    #[gpui_kit::test]
+    fn no_tab_is_blank_in_an_empty_library(cx: &mut TestAppContext) {
+        for (i, (id, params, kind)) in [
+            (
+                "guide.factbook",
+                json!({ "name": "John" }),
+                TabKind::Guide(Guide::Factbook),
+            ),
+            (
+                "tool.atlas",
+                json!({ "passage": "Acts 13" }),
+                TabKind::Tool(Tool::Atlas),
+            ),
+            (
+                "tool.timeline",
+                json!({ "passage": "1 Kings 6" }),
+                TabKind::Tool(Tool::Timeline),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let o = setup_with(cx, &format!("states-blank-{i}"), &[], JobMode::Inline);
+            open_split(cx, &o, id, params);
+            settle(cx, &o);
+            let tab = focused(cx, &o).unwrap();
+            assert_eq!(kind_of(cx, &o, tab), Some(kind.clone()));
+            let mine = format!("\"tab-view\", {})", tab.0);
+            // Below the Tab's header strip: its own pane.
+            let header = controls(cx, &o)
+                .into_iter()
+                .filter(|(_, _, path)| path.contains(&mine))
+                .map(|(_, b, _)| b.top())
+                .fold(gpui_kit::px(f32::MAX), |a, b| if b < a { b } else { a });
+            let said: Vec<String> = shown(cx, &o)
+                .into_iter()
+                .filter(|s| s.in_tab(tab) && s.bounds.top() > header + gpui_kit::px(40.0))
+                .filter(|s| !s.text.trim().is_empty())
+                .map(|s| s.text)
+                .collect();
+            assert!(!said.is_empty(), "{kind:?} is blank in an empty Library");
+            close(cx, o);
+        }
+    }
 }

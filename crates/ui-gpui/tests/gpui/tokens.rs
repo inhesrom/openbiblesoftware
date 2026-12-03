@@ -324,11 +324,70 @@ fn measurements_equal_the_egui_ones() {
         e::chart::ANALYSIS_COLUMNS_LEAST
     );
     assert_eq!(g::mark::NOTE_RULES, e::mark::NOTE_RULES, "mark::NOTE_RULES");
+    // The Atlas and the Timeline (#392).
+    for (name, ours, theirs) in [
+        ("chart::TICKS", g::chart::TICKS, e::chart::TICKS),
+        ("chart::BAND", g::chart::BAND, e::chart::BAND),
+        ("chart::TICK", g::chart::TICK, e::chart::TICK),
+        (
+            "chart::TICK_SPACING",
+            g::chart::TICK_SPACING,
+            e::chart::TICK_SPACING,
+        ),
+        ("chart::DIAMOND", g::chart::DIAMOND, e::chart::DIAMOND),
+        ("chart::AXIS_MIN", g::chart::AXIS_MIN, e::chart::AXIS_MIN),
+        ("chart::MARKER", g::chart::MARKER, e::chart::MARKER),
+        (
+            "chart::MARKER_STRONG",
+            g::chart::MARKER_STRONG,
+            e::chart::MARKER_STRONG,
+        ),
+        ("chart::RING_GAP", g::chart::RING_GAP, e::chart::RING_GAP),
+        ("chart::HIT", g::chart::HIT, e::chart::HIT),
+        ("chart::MINI_MAP", g::chart::MINI_MAP, e::chart::MINI_MAP),
+        ("chart::MAP_SHARE", g::chart::MAP_SHARE, e::chart::MAP_SHARE),
+        ("chart::SHADE", g::chart::SHADE, e::chart::SHADE),
+        (
+            "chart::SHADE_STRONG",
+            g::chart::SHADE_STRONG,
+            e::chart::SHADE_STRONG,
+        ),
+        ("chart::TINT", g::chart::TINT, e::chart::TINT),
+        (
+            "chart::TINT_STRONG",
+            g::chart::TINT_STRONG,
+            e::chart::TINT_STRONG,
+        ),
+        ("chart::POINT", g::chart::POINT, e::chart::POINT),
+        ("chart::GRID", g::chart::GRID, e::chart::GRID),
+    ] {
+        assert_eq!(ours, theirs, "{name}");
+    }
+    assert_eq!(
+        g::chart::MAP_FIT_PAD,
+        e::chart::MAP_FIT_PAD,
+        "chart::MAP_FIT_PAD"
+    );
+    assert_eq!(g::alpha::HALO, e::alpha::HALO, "alpha::HALO");
     assert_eq!(
         g::mark::SAMPLE_PAD,
         (e::mark::SAMPLE_PAD.x, e::mark::SAMPLE_PAD.y),
         "mark::SAMPLE_PAD"
     );
+}
+
+/// The Atlas's map colours (#150, #392): the halo's colour, its opacity being `alpha::HALO`.
+#[test]
+fn map_colours_equal_the_egui_ones() {
+    for (ours, theirs) in [(g::MAP_LIGHT, e::MAP_LIGHT), (g::MAP_DARK, e::MAP_DARK)] {
+        assert_eq!(ours.water, from_egui!(theirs.water));
+        assert_eq!(ours.land, from_egui!(theirs.land));
+        assert_eq!(ours.coast, from_egui!(theirs.coast));
+        assert_eq!(ours.river, from_egui!(theirs.river));
+        let [r, g_, b, a] = theirs.halo.to_srgba_unmultiplied();
+        assert_eq!(ours.halo, Rgb::new(r, g_, b));
+        assert_eq!(a, g::alpha::HALO);
+    }
 }
 
 #[test]

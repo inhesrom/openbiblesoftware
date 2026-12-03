@@ -313,6 +313,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     is a KJV Genesis 1 with Strong's numbers (the Starter subset's KJV has none), as the egui
     gallery's is; each is drawn three times from a fresh context and must be identical.
 
+  - the Factbook, the Atlas and the Timeline (#392), beside the egui gallery's frames of the
+    same names, with the Dark and High contrast Looks of each Tab: the list is in that
+    section's Scenes bullet.
+
   The headless context has no asset source, so icon buttons draw without their icons in these
   frames.
 - **Workspace tests** (`tests/gpui/workspace.rs`, #385): on the TestPlatform, ported from the egui
@@ -1274,9 +1278,8 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   italic); a row's hover is its outline (egui paints the outline around it); the page has no
   scroll bar (as Home); Esc in the box with the chooser open also takes the keyboard out of the
   box, as egui's box lets go of it.
-- **Not yet:**
-  - the Factbook's sections (#392): its Tab keeps the placeholder, though its ⋯ menu lists its
-    sections. The Passage, Exegetical and Topic Guides came with #391 (below).
+- **Not yet:** none here. The Factbook's sections came with #392, the Passage, Exegetical and
+  Topic Guides with #391 (below).
 
 ## The Passage, Exegetical and Topic Guides (#391)
 
@@ -1312,7 +1315,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     part of speech and Gloss); a click moves the open Word Study there (Ctrl/Cmd: a new one); the
     function words left out under them.
   - **People & places (#54):** the name as the Passage gives it (a Link "Factbook: <usual
-    name>", which runs `guide.factbook`; the Factbook's page is #392's), the usual name, kind and
+    name>", which runs `guide.factbook`; the Factbook's page since #392), the usual name, kind and
     region, the facts (each value list a Label, all of them on hover), "Mentioned in" for a range,
     and the Dictionary article links ("Easton: Abraham" opens Easton at the article, its open Tab
     or a new one).
@@ -1370,6 +1373,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     - every Guide control (`Shell::page_click`): a word's or Key word's Word Study, a
       Commentary row, a Passage link that focuses a Bible Tab, a Parallel passage (to its Text
       Comparison's tab, #393), a Dictionary article, a Factbook link, the Topic Guide's Search;
+    - the Factbook's links and rows, the Atlas's Factbook › and a Timeline entry or list link
+      (#392);
     - every `missing.rs` offer (`missing::run_later`: Get Resources, Add the Starter library…,
       Import a file…), wherever it shows: the Passage, Exegetical and Topic Guides' empty
       sections and chooser, the Word Study's empty sections and chooser (#390) and the
@@ -1391,8 +1396,6 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   - **Word by word's first frame** draws 40 rows in all before any Verse is laid out; then
     only the rows near the viewport (egui knows its row heights at once).
 - **Not yet:**
-  - the Factbook's page (#392): People & places' and Word Info's Factbook links open its Tab, which
-    keeps the placeholder;
   - the Topical Bible entries are all laid out when Show all shows a long topic (egui keeps an
     unseen subtopic row's height instead, #183).
 - **Tests** (`tests/gpui/guides.rs`, by the egui names):
@@ -1418,22 +1421,18 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     steps as written), `keyboard_only_missing_resource_buttons`; the Guide half of
     `collections_tests.rs::a_rows_collections_submenu_adds_by_hand_and_the_guide_filters_commentaries`
     (its Library half is in `tests/gpui/library.rs`).
-  - **Partial:** `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (Abram's link
-    opens the Factbook Tab at Abraham; the Factbook page and the John chooser are #392's);
-    `every_tab_kind_names_its_interactive_nodes`
+  - **Partial:** `every_tab_kind_names_its_interactive_nodes`
     (the three Guides, with resources and with an empty Library as egui's, each also with no
-    Key, which egui's does not open; the other Tab kinds are their tickets').
+    Key, which egui's does not open; the Factbook, Atlas and Timeline since #392; the other Tab
+    kinds are their tickets'). `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns`,
+    partial in #391, is whole since #392.
   - **Adapted:** `an_unlinked_guides_reference_moves_the_most_recent_bible_tab` goes through
     link clicks, and the sample Bible has only John 3:16-17, so each click goes 3:16 → 3:17
     with `tab.go` back to 3:16 between them: the 3:17 → 3:16 step itself is not clicked (the
     #391 review's N6). The keyboard tests wait for the sections (`until`) where egui's settle.
-  - **Not ported:** `a_cold_factbook_chooser_loads_the_directory_by_itself`,
-    `every_factbook_section_and_its_chooser_have_a_working_action`,
-    `factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh`,
-    `the_atlas_without_a_people_and_places_index_offers_the_starter_library` and
-    `keyboard_only_factbook` (the Factbook and Atlas, #392);
-    `the_cross_references_tool_offers_the_starter_library_and_refreshes` (the Cross-references
-    Tool, not this ticket); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes.
+  - **Not ported:** `the_cross_references_tool_offers_the_starter_library_and_refreshes` (the
+    Cross-references Tool, not this ticket); the tests' screenshot steps (`UPDATE_PREVIEWS`) are
+    the scenes. The Factbook and Atlas tests listed here before are #392's (below).
 - **Scenes** (`tests/rendering.rs`, `GUIDES`, beside the gallery's frames of the same names):
   `tab-passage-guide`, `passage-guide-empty`, `-loading`, `-error`, `tab-exegetical-guide`,
   `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
@@ -1454,6 +1453,230 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a_command_box_command_that_focuses_a_floating_tab_leaves_the_command_box`; in
     `tests/gpui/favorites.rs` (with #397), `a_passage_guides_tab_menu_has_its_sections_then_add_to_favorites_folder`
     (the ⋯ menu's Guide items, then Add to Favorites folder, in egui's order, and the ☆).
+
+## The Factbook, the Atlas and the Timeline (#392)
+
+The egui app's `shell/factbook_tab.rs`, `shell/atlas_tab.rs` and `shell/timeline_tab.rs`,
+drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `timeline`):
+`factbook.rs` (on the Guide page of `guide.rs`), `map.rs`, `atlas.rs`, `timeline.rs` and
+`tool_queries.rs`. The Tabs draw with the Session at hand (`Shell::tool_content`).
+
+- **The Factbook (#149):** with no person or place, the hint and Show Abraham. A name typed into
+  the box shows the chooser: "“John”" (Cancel and Esc go back to the person or place shown
+  before), Looking up…, its error, "N people and places called “…”. Choose one:" (or whose
+  names start with it), each a row — the title (`John (son of Zebedee)`) in lapis, "also
+  called …", the details under it — a Link "Factbook: <title>" (a click shows it here,
+  Ctrl/Cmd-click in a new Factbook); none: "No person or place is called …", or with no People &
+  places index the missing-resource state. The People & places directory is loaded on the
+  Session's job queue (`Session::people_directory`), so a chooser opened first thing loads it
+  by itself. Then the header (the name, what tells it apart, kind, region, where the Bible
+  names it; Loading <name>…, or its error with Retry and Details) and the Guide's sections:
+  - **Summary:** Also called, Name means "…" with its Dictionary's link ("— Hitchcock"), and the
+    family (Father, Siblings, Partners…), each relative a link to their Factbook ("Name (?)"
+    where the source is unsure; plain text when the directory has no Factbook for them), the
+    comma right after its name (#261).
+  - **Map (#150):** the map of `map.rs`, 240 points tall: a place at every location it may have
+    had, fitted to them (0.25° at the least, so they spread apart, #304), each "<location> ·
+    <confidence>" under it; a person's places with the land around them (7°), each a link
+    "<place> · <location> · <confidence>" to its Factbook, as a click on its marker is.
+  - **Key Passages:** by Bible book ("Genesis · 94"), each Passage a link in its book's numbering
+    without the book ("12:1"); forty with Show all N / Show fewer (kept from one person or
+    place to the next, as egui's Factbook keeps `guide_expanded`); a click moves the Link set
+    there (the most recent Bible Tab when unlinked, `Shell::reference_navigate`).
+  - **Dictionary articles:** the Topic Guide's section (#391), shared as egui shares it.
+  - **Related people and places:** chooser-like rows with how they relate, twelve with Show all.
+  - The header box shows the chooser's text, else the entity's name (from the directory when it
+    is loaded: `DirectoryCache::current` never reads a file), as egui's `location_text`.
+- **The map (`map.rs`, #150):** the built-in base map, its land and lakes as GPUI path triangles
+  from the engine's meshes and its coasts, shores and rivers (rivers by rank as the view zooms)
+  as thin quads per segment, in the egui map colours (`tokens::MAP_LIGHT`, `MAP_DARK`);
+  triangles and segments wholly off the map are left out, and so are lines whose box misses the
+  view. Markers: filled for high confidence, half-filled for medium, hollow for low; larger
+  where the Tab's Verse names the place; ringed in gilt when picked, drawn last. Labels: each
+  where it covers no label already placed and, where it can, no marker (#301, #304), on a halo;
+  one that fits nowhere is left out. The pointer on a marker shows its tooltip (the place, the
+  location and how sure, "N of M possible locations", the Verses, "Click for its Factbook");
+  a click opens its Factbook (Ctrl/Cmd: a new one). It is laid out in its canvas's prepaint
+  with its own bounds, and asks for no frame.
+- **The Atlas (#150):** with no Passage, the hint and Show Acts 13; with no People & places
+  index, the missing-resource state (`Session::atlas_empty_state`); Finding the places of …,
+  or its error with Retry and Details. Then: the search box ("Find a place…", named "Find a
+  place on the map"), Zoom out, Zoom in, Fit (every place of the Passage again) and "Acts 13 ·
+  12 places[, N without a location]", beside the controls where it fits, else on a row of its
+  own under them, cut short with "…" (the whole text its tooltip) only when even that row is
+  too narrow (egui's `toolbar_summary`, `atlas::toolbar_summary`, as the Timeline's); what is
+  typed lists up to eight places on the map
+  (`Session::atlas_search`; Looking up places…, its error, "No place called … is on the map"),
+  and one picked is ringed and centred. The map takes the rest, the place list beside it (220
+  points) when the Tab is 2.4 times that wide, else under it (the map 62 % of the room, at least
+  240 points): each located place's name (picks it on the map, centred; again: unpicks it) and
+  Factbook ›, where it was and how sure, and the Verses that name it; then "Not on the map
+  (location unknown)". A press is a drag once the pointer has gone past 6 points
+  (`reading::CLICK_SLOP`, egui's `max_click_dist`: a shorter press is a click) or off the map
+  (no click can come then, egui's `click_and_drag` decision), and pans by the movement from
+  then on (egui's `drag_delta`: the map lags the pointer by the first points, as egui's), and
+  keeps panning past the map's edge; the wheel (the same at every Scroll speed, #293) and a pinch zoom about the pointer; a
+  double-click zooms in. The map is fitted to the Passage's places
+  when the Passage changes, when Fit is pressed and, until the user moves it, when its size
+  does.
+- **The Timeline (#185):** Reading the Timeline…, or its error; with no index that has events,
+  the missing-resource state. Then Earlier, Later (a third of the axis), Zoom out, Zoom in,
+  Fit (the whole Timeline), Passage (with a focus: back to it) and what the Passage brings out
+  ("1 Kings 6 · 2 events", "… · no event on the Timeline", or "Enter a Bible reference or join a
+  Link set to bring its events out"). The axis: year ticks; the Eras' band, alternately lapis
+  and verdigris, stronger for the Passage's, shading the axis under them; up to three rows of
+  Lifespans, then rows of Events, each entry in the first row where its bar or diamond and its
+  label fit, emphasised ones first; the focus ringed in gilt; entries with no room counted in
+  "+N" chips (#304) whose menu lists them ("title · dates", opening as the entry; it closes
+  when its chip is no longer drawn or the keyboard leaves it). Drag (following the pointer
+  past the axis's edge; one past 6 points clicks no entry, as egui's) and a
+  sideways swipe pan, the wheel and a pinch zoom. Each Era, Lifespan and Event on the axis is a
+  button named "Era: Patriarchs, 1996–1635 BC" with its tooltip: an Event opens its Passage, a
+  Lifespan its person's Factbook (or says they are in no index), an Era fits the view to it.
+  Under the axis, "In 1 Kings 6" and the Passage's events (the title shows it on the axis; its
+  Passages; its people's Factbooks), then "Dates as … gives them".
+- **Jobs and frames:** the Factbook's directory and sections are the Session's jobs, applied by
+  the tick's one poll (`Shell::poll_jobs`, a floating window's deferred poll), never a second.
+  The Atlas's places and the Timeline are read as egui reads them, on a queue of their own
+  (`ToolQueries`, the egui `References::places` and `timeline`: a worker thread when the
+  Session's jobs run on threads, else the tests' inline queue, one read an ask), kept until the
+  library changes (checked once a frame after the poll) or, failed, until Retry; while one is
+  read the Tab asks for frames, and once it is read none. Moving the map or the axis draws only
+  the frames GPUI schedules for the change; the Timeline's axis and the Atlas's map-and-list
+  split are laid out for the room measured in the last frame (a new size asks for one frame
+  more). `ToolQueries::hold` (tests and the gallery) holds an inline queue only, where egui's
+  `hold` makes a threaded one inline; every caller's queue is inline.
+- **Text fields:** the Atlas's search box is made in the window that shows the Tab
+  (`favorites::field_in`, #388): floated, the Tab's box is made again there with what was
+  typed. The Factbook's name is typed into the Tab header's box, made with its window.
+- **Keyboard:** every control is in the Tab order: the Factbook's links and rows, the maps (as
+  egui's focusable map: named "Map of Acts 13: Antioch, …" in the Atlas, "Map: …" in the
+  Factbook, ringed in lapis inside their edge while they have the keyboard, with no key of
+  their own), the Atlas's controls and its list's names and Factbook ›, the Timeline's
+  controls, each entry and chip on the axis (the keyboard stays on an entry as the view moves)
+  and the list's links. A chip's menu takes the keyboard on its first item (↑ ↓, Enter, Esc
+  back to the chip, a press outside). A control pressed from the keyboard that focuses another Tab takes the keyboard to
+  its tab (#391's keyboard-follow: a Factbook link or row opening a new Factbook, the Atlas's
+  Factbook ›, a Timeline entry or list link); a Factbook link that shows another person in the
+  same Tab takes it to the Factbook's own tab, as the Topic Guide's chooser does.
+- **Per-Tab state:** a Workspace rebuilt (a Layout or the Last session restored) starts every
+  Tab's page afresh, as egui's `rebuild` makes each `TabUi` again: the Atlas's map and search,
+  the Timeline's view, and the Guide pages (`Shell::tab_pages`: what is expanded, the
+  Factbook's Map, and since #392 the Word Study's and #391's Guides' too, which before kept a
+  reused Tab id's page). A Resource replaced keeps them, as egui's; the places and the Timeline
+  are read again when the library changes.
+- **Intended differences:**
+  - A Timeline entry's or chip's tooltip shows where the pointer rested when it came (GPUI
+    places every tooltip at the pointer then); egui's `on_hover_text_at_pointer` follows the
+    pointer as it moves over the entry.
+  - A marker's tooltip shows at the pointer from the next frame (egui's in the same frame);
+    lines are drawn a quad a segment, with no joins (hairlines: not visible at 1 point).
+  - The Atlas's map-and-list split and the Timeline's axis follow a new size one frame later
+    (egui lays them out for the room it has in the same frame).
+  - A chip's menu opens under the chip, inside the window (egui's popup may open above it).
+  - A focused map's ring is drawn inside its edge, square, and shows only when the keyboard
+    brought it there (`focus_width` lapis, painted by the map's canvas: the parents clip
+    anything outside the map). egui's `focus_ring` (shell.rs) draws it outside, 1 point out,
+    radius S, on the Foreground layer whenever the map has focus; egui never focuses a map
+    on a click, so its ring too shows only from the keyboard, where a GPUI click focuses the
+    map and the ring stays hidden.
+  - A Guide section's empty-state controls are named with their section too (the Factbook's
+    sections can share one message).
+- **Matches egui (not a difference):** egui's "strong" text is lapis in its regular weight
+  (`RichText::strong` only sets `strong_text_color`, egui's `widgets.active` lapis; egui bolds
+  nothing), and so it is here: a chooser row's title, a place's name in the list, the
+  Timeline's list titles. #390's and #391's pages (the Topic Guide, the Passage Guide, the Word
+  Study, the Exegetical Guide, Word Info) draw some of their egui `.strong()` texts bold: that
+  is the mismatch, left for a follow-up (#452) as it moves their scenes.
+- **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the
+  keys but show no scroll bar (egui's do).
+- **Tests** (`tests/gpui/atlas.rs`, `tests/gpui/timeline.rs`, `tests/gpui/guides.rs`,
+  `tests/gpui/pane_states.rs`; the driver in `tests/support/people.rs`; what a map drew is read
+  from `Shell::atlas_ui` and `Shell::factbook_map`, its labels being painted):
+  - **Ported** from `atlas_tests.rs`, all of them:
+    `acts_13_shows_the_first_journey_and_a_place_opens_its_factbook`,
+    `a_picked_place_sharing_a_spot_is_the_one_clicked`,
+    `the_search_box_finds_a_place_and_shows_it`,
+    `the_atlas_follows_its_link_sets_bible_to_another_chapter`,
+    `the_wheel_zooms_the_map_the_same_at_every_scroll_speed`,
+    `a_places_factbook_map_fits_its_several_locations`,
+    `jerusalems_factbook_map_fits_its_four_locations` (drawn in a window of its own, as egui's
+    draws `map_canvas` into a bare context); from `timeline_tests.rs`, all of them:
+    `opening_1_kings_6_emphasises_the_temple_and_clicks_open_factbooks_and_passages`,
+    `the_patriarchs_kingdom_and_exile_eras_show_with_davids_life`,
+    `the_whole_timeline_opens_without_a_passage_and_says_when_it_has_no_events`,
+    `fit_shows_the_whole_timeline_across_the_whole_axis`,
+    `the_wheel_zooms_the_timeline_the_same_at_every_scroll_speed`,
+    `crowded_entries_are_counted_in_chips_not_piled_up`,
+    `a_chips_menu_lists_its_events_and_opens_one`; from `narrow_panels_tests.rs`:
+    `an_atlas_in_a_side_panel_keeps_labels_clear_of_markers`,
+    `a_timeline_in_a_side_panel_shows_its_whole_summary`,
+    `a_timeline_in_a_wide_panel_keeps_its_summary_beside_the_controls`; from `guide_tests.rs`:
+    `abram_opens_his_factbook_and_the_john_chooser_lists_the_johns` (whole now),
+    `a_cold_factbook_chooser_loads_the_directory_by_itself` (on threads: the directory loading,
+    frames asked for, at most one poll a frame, none once loaded); from
+    `missing_resource_tests.rs`: `every_factbook_section_and_its_chooser_have_a_working_action`,
+    `factbook_dictionary_articles_without_tipnr_offer_tipnr_and_refresh`,
+    `the_atlas_without_a_people_and_places_index_offers_the_starter_library`; from
+    `a11y_audit_tests.rs`: `keyboard_only_timeline`; the Factbook and `factbook_tab.rs` unit
+    tests `the_chooser_heading_tells_exact_names_from_longer_ones` and
+    `in_book_drops_the_whole_book_abbreviation` (`src/factbook.rs`).
+  - **Partial:** `every_tab_kind_names_its_interactive_nodes` (the Factbook, the Atlas and the
+    Timeline, both passes, in `tests/gpui/guides.rs`); from `pane_states_tests.rs`, their parts of
+    `error_states_hide_the_error_until_details_and_retry_asks_again`,
+    `empty_states_offer_a_button_that_fills_the_tab` ("Atlas: empty") and
+    `no_tab_is_blank_in_an_empty_library` (`tests/gpui/pane_states.rs`, `people_states`).
+  - **Adapted:** `keyboard_only_factbook`: the GPUI Guides pane is a menu (The chrome, Not
+    yet), so Down to Factbook and Enter open it, and the name goes into its own box, which
+    egui's pane field fills in; the rest is egui's (Terah's link, Ctrl+W). The map tests read
+    the labels and markers the map drew (`MapDrawn`) where egui's read its painted shapes. The
+    narrow-Panel ones look for any text drawn past the Panel's edge (`spills`: past the map
+    and list, or the axis, which fill it) as egui's `check` does, and for text cut with "…"
+    as egui's `elided` does (any label egui truncates): in the Timeline any text of its Tab,
+    the summary and the axis's labels (egui cuts both, `toolbar_summary` and
+    `components::elided`); in the Atlas the summary only, the one text egui's Atlas cuts.
+  - **Not ported:** `comma_list_puts_each_comma_right_after_its_item` (egui's painter; the
+    comma here is a text right after its name in one row item); the Factbook part of
+    `page_tone_tests.rs::every_guide_is_on_the_page_tone_its_snippets_are_on` (no GPUI port of
+    that test yet for any Guide, a cross-Guide follow-up, #453: the Factbook is on the Guides'
+    shared `guide_frame`); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes; the
+    Factbook, Atlas and Timeline parts of `a11y_audit_tests.rs::every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone`
+    (no GPUI port of the contrast audit yet: it reads every painted text and the fill under it,
+    which GPUI's test support does not record; #398). The egui context-menu, text-size
+    and other narrow-Panel tests have no Factbook, Atlas or Timeline part.
+  - **New:** `the_factbook_chooser_goes_back_with_cancel_or_esc`;
+    `the_atlas_asks_for_no_frames_once_idle_after_zoom_and_pan` and
+    `the_timeline_asks_for_no_frames_once_idle_after_zoom_and_pan` (only the frames GPUI
+    schedules, after the wheel, a drag and a button);
+    `a_chips_menu_takes_the_keyboard_and_esc_gives_it_back`;
+    `an_atlas_search_typed_then_floated_finds_places_in_its_window` and
+    `a_floated_timeline_draws_its_axis_and_opens_a_factbook_in_its_window` (#388; the Atlas one
+    also checks one `job_polls()` a tick with both windows drawing, as #391's does);
+    `a_restored_layouts_atlas_starts_afresh`;
+    `the_atlas_and_factbook_maps_are_tab_stops_named_for_their_places`;
+    `a_summary_too_long_for_its_row_is_cut_short`;
+    `a_drag_from_an_era_or_a_bar_pans_and_clicks_nothing`, `a_drag_from_a_chip_opens_no_menu` and
+    `a_jittery_click_opens_a_place_and_a_drag_pans_past_the_maps_edge` (no click after a drag,
+    egui's `max_click_dist`; the drag past the edge);
+    `a_drag_pans_the_map_only_by_its_movement_past_the_click_distance` (egui's `drag_delta`;
+    a press leaving the map is a drag at once);
+    `the_factbook_keeps_show_all_from_one_person_to_the_next`;
+    `tab_out_of_a_chips_menu_closes_it`; `tests/gpui/tokens.rs` checks the new `chart` tokens
+    and the map colours against egui's.
+- **Scenes** (`tests/rendering.rs`, `PEOPLE`, the gallery's Library: the fixtures, Nave's and
+  Theographic's events), beside the egui gallery's frames of the same names, each `-light-2x`:
+  `tab-factbook` (the gallery's Library has no John: "No person or place is called"),
+  `factbook-empty`, `-loading`, `-error`, `factbook-map-a-place-s-several-locations`,
+  `tab-atlas` (no geocoding: "Acts 13 · 0 places"), `atlas-empty`,
+  `atlas-nothing-in-the-library`, `atlas-loading`, `atlas-error`, `atlas-in-a-side-panel`,
+  `front-page-atlas` (1000×625), `tab-timeline`, `timeline-loading`, `timeline-error`,
+  `timeline-nothing-in-the-library`, `timeline-in-a-side-panel`, `timeline-crowded-1-kings-6`,
+  `timeline-crowded-in-the-right-panel`, `timeline-crowded-whole`, `timeline-a-chip-s-menu`
+  and `front-page-timeline` (1000×625); the Dark and High contrast Looks of each Tab:
+  `tab-factbook-dark-2x`, `tab-factbook-high-contrast-2x`, `tab-atlas-dark-2x`,
+  `tab-atlas-high-contrast-2x`, `tab-timeline-dark-2x`, `tab-timeline-high-contrast-2x`; and
+  `factbook-abraham` and `factbook-john-chooser` (the egui guide tests' previews of those
+  names) and `timeline-empty` (the whole Timeline with no Passage), which the gallery lacks.
 
 ## The Library (#389)
 
@@ -1645,9 +1868,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   file… link; each runs its command on the Shell. The Word Study's empty sections and its
   chooser show it (#390; `Shell::missing_resource` in `guide.rs` keeps each button in view while
   focused, `PageScroll::keep`), and so do the interlinear lines' hint (#382) and the Passage,
-  Exegetical and Topic Guides' empty sections and topic chooser (#391); the other Tools that
-  show it (the Cross-references Tool, the Factbook, the Atlas and the Timeline) use it with
-  their tickets. Since #391 an offer pressed from the keyboard that focuses another Tab (Get
+  Exegetical and Topic Guides' empty sections and topic chooser (#391), and the Factbook's
+  sections and chooser, the Atlas and the Timeline (#392); the Cross-references Tool uses it
+  with its ticket. Since #391 an offer pressed from the keyboard that focuses another Tab (Get
   Resources, the Starter library) takes the keyboard to that Tab's tab (`missing::run_later`),
   in every one of these, the Word Study's and the interlinear hint's included: an intended
   difference, the keyboard-follow one of #391's section. A Resource Tab's own states (nothing to read; could not
@@ -1660,7 +1883,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   button's tooltip. Of the egui `missing_resource_tests` themselves, the Word Study's are in
   `tests/gpui/word_study.rs` (each section's Import a file… asks for a file, `expect_import`), the
   Passage Guide's and the Word Study G26 ones in `tests/gpui/guides.rs` (#391); the
-  Cross-references, Factbook and Atlas ones port with those Tools.
+  Factbook and Atlas ones in `tests/gpui/guides.rs` (#392); the Cross-references one ports with
+  its Tool.
 
 ## Settings, Keyboard shortcuts and Text size (#396)
 

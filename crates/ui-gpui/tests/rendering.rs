@@ -2010,6 +2010,645 @@ mod rendering {
         image
     }
 
+    /// The Factbook, the Atlas and the Timeline drawn (#392), beside the egui gallery's frames of
+    /// the same names (`docs/previews/gallery/<name>`), and in the Dark and High contrast
+    /// Looks: golden name, the window's size (the default when `None`) and what is done first
+    /// (whether the jobs then run). `factbook-abraham` and `factbook-john-chooser` are the
+    /// egui guide tests' previews of the same names (the gallery's Library has no Johns).
+    const PEOPLE: [StudySurface; 31] = [
+        ("tab-factbook-light-2x", None, factbook_john),
+        ("tab-factbook-dark-2x", None, factbook_john),
+        ("tab-factbook-high-contrast-2x", None, factbook_john),
+        ("factbook-empty-light-2x", None, factbook_unkeyed),
+        ("factbook-loading-light-2x", None, factbook_held),
+        ("factbook-error-light-2x", None, factbook_failed),
+        (
+            "factbook-map-a-place-s-several-locations-light-2x",
+            None,
+            factbook_arimathea,
+        ),
+        ("factbook-abraham-light-2x", None, factbook_abraham),
+        ("factbook-john-chooser-light-2x", None, factbook_johns),
+        ("tab-atlas-light-2x", None, atlas_acts_13),
+        ("tab-atlas-dark-2x", None, atlas_acts_13),
+        ("tab-atlas-high-contrast-2x", None, atlas_acts_13),
+        ("atlas-empty-light-2x", None, atlas_unkeyed),
+        (
+            "atlas-nothing-in-the-library-light-2x",
+            None,
+            atlas_empty_library,
+        ),
+        ("atlas-loading-light-2x", None, atlas_held),
+        ("atlas-error-light-2x", None, atlas_failed),
+        (
+            "atlas-in-a-side-panel-light-2x",
+            None,
+            atlas_in_a_side_panel,
+        ),
+        (
+            "front-page-atlas-light-2x",
+            Some((1000.0, 625.0)),
+            atlas_front_page,
+        ),
+        ("tab-timeline-light-2x", None, timeline_1_kings_6),
+        ("tab-timeline-dark-2x", None, timeline_1_kings_6),
+        ("tab-timeline-high-contrast-2x", None, timeline_1_kings_6),
+        ("timeline-loading-light-2x", None, timeline_held),
+        ("timeline-error-light-2x", None, timeline_failed),
+        (
+            "timeline-nothing-in-the-library-light-2x",
+            None,
+            timeline_empty_library,
+        ),
+        (
+            "timeline-in-a-side-panel-light-2x",
+            None,
+            timeline_in_a_side_panel,
+        ),
+        (
+            "timeline-crowded-1-kings-6-light-2x",
+            None,
+            timeline_crowded_1_kings_6,
+        ),
+        (
+            "timeline-crowded-in-the-right-panel-light-2x",
+            None,
+            timeline_crowded_right,
+        ),
+        (
+            "timeline-crowded-whole-light-2x",
+            None,
+            timeline_crowded_whole,
+        ),
+        ("timeline-a-chip-s-menu-light-2x", None, timeline_chip_menu),
+        (
+            "front-page-timeline-light-2x",
+            Some((1000.0, 625.0)),
+            timeline_front_page,
+        ),
+        ("timeline-empty-light-2x", None, timeline_unkeyed),
+    ];
+
+    /// `resources` added to the library (the egui front page's `add`).
+    fn add_resources(
+        cx: &mut HeadlessAppContext,
+        shell: &Entity<Shell>,
+        resources: &[obs_model::Resource],
+    ) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                support::add_to_library(s.session_mut(), resources);
+                cx.notify();
+            })
+        });
+    }
+
+    /// A Tool or Guide of `kind` with nothing to show yet, opened from the Library (no Link
+    /// set), as the egui pane states' `open_unkeyed`.
+    fn open_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        kind: obs_engine::TabKind,
+        title: &str,
+    ) {
+        default_layout(cx, handle, shell);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &mut s.session_mut().workspace;
+                let library = (ws.tabs())
+                    .find(|t| t.kind == obs_engine::TabKind::Library)
+                    .map(|t| t.id);
+                if let Some(l) = library {
+                    ws.user_focused(l);
+                }
+                let request = obs_engine::OpenRequest {
+                    panel: None,
+                    split: true,
+                };
+                let tab = ws.open(kind, title.into(), request);
+                ws.user_focused(tab);
+                cx.notify();
+            })
+        });
+    }
+
+    /// The Atlas's and the Timeline's reads held (a loading state).
+    fn hold_tool_queries(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| shell.update(cx, |s, _| s.tool_queries_mut().hold(true)));
+    }
+
+    /// The held reads failed (an error state), after a frame asked for them.
+    fn fail_tool_queries(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        let _ = frame(cx, handle);
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.tool_queries_mut().fail_held(DETAIL);
+                cx.notify();
+            })
+        });
+    }
+
+    /// The Library emptied (the egui pane states' `empty_library`).
+    fn empty_library(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                s.session_mut().library = obs_engine::Library::new();
+                cx.notify();
+            })
+        });
+    }
+
+    fn factbook_john(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_beside(
+            cx,
+            handle,
+            shell,
+            "guide.factbook",
+            json!({ "name": "John" }),
+        );
+        true
+    }
+
+    fn factbook_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_unkeyed(cx, handle, shell, obs_engine::Guide::Factbook);
+        true
+    }
+
+    fn factbook_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        factbook_john(cx, handle, shell);
+        false
+    }
+
+    fn factbook_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        sections_fail(cx, shell);
+        let params = json!({ "entity": "Abraham@Gen.11.26-1Pe" });
+        guide_beside(cx, handle, shell, "guide.factbook", params);
+        true
+    }
+
+    /// Arimathea's seven possible locations, from the geocoding excerpt put in the library
+    /// (the egui atlas tests' `factbook_maps`).
+    fn factbook_arimathea(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        add_resources(cx, shell, &[obs_engine::testing::openbible_geo(None)]);
+        guide_beside(
+            cx,
+            handle,
+            shell,
+            "guide.factbook",
+            json!({ "name": "Arimathea" }),
+        );
+        true
+    }
+
+    /// Abraham's Factbook over the egui guide tests' library (Genesis 12, TIPNR, Easton, Smith,
+    /// Hitchcock and the Johns).
+    fn factbook_people(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        use obs_engine::testing::{dictionary, hitchcock, johns, kjv_genesis_12};
+        add_resources(
+            cx,
+            shell,
+            &[
+                kjv_genesis_12(),
+                dictionary("easton"),
+                dictionary("smith"),
+                hitchcock(),
+                johns(),
+            ],
+        );
+    }
+
+    fn factbook_abraham(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        factbook_people(cx, shell);
+        let params = json!({ "entity": "Abraham@Gen.11.26-1Pe" });
+        guide_beside(cx, handle, shell, "guide.factbook", params);
+        true
+    }
+
+    fn factbook_johns(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        factbook_people(cx, shell);
+        guide_beside(
+            cx,
+            handle,
+            shell,
+            "guide.factbook",
+            json!({ "name": "John" }),
+        );
+        true
+    }
+
+    fn atlas_acts_13(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_beside(
+            cx,
+            handle,
+            shell,
+            "tool.atlas",
+            json!({ "passage": "Acts 13" }),
+        );
+        true
+    }
+
+    fn atlas_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let kind = obs_engine::TabKind::Tool(obs_engine::Tool::Atlas);
+        open_unkeyed(cx, handle, shell, kind, "Atlas");
+        true
+    }
+
+    fn atlas_empty_library(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        empty_library(cx, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tool.atlas", json!({ "passage": "Acts 13", "split": true }))],
+        );
+        true
+    }
+
+    fn atlas_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        hold_tool_queries(cx, shell);
+        atlas_acts_13(cx, handle, shell)
+    }
+
+    fn atlas_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        atlas_held(cx, handle, shell);
+        fail_tool_queries(cx, handle, shell);
+        true
+    }
+
+    /// TIPNR's places of Paul's first journey and the geocoding matched to them.
+    fn first_journey(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        let tipnr = obs_engine::testing::tipnr_acts_13();
+        let geo = obs_engine::testing::openbible_geo(Some(&tipnr));
+        add_resources(cx, shell, &[tipnr, geo]);
+    }
+
+    /// The Atlas at Acts 13 where it opens by default (the side Panel), with the places of
+    /// Paul's first journey (the egui narrow Panels' `atlas`).
+    fn atlas_in_a_side_panel(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        first_journey(cx, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tool.atlas", json!({ "passage": "Acts 13" }))],
+        );
+        true
+    }
+
+    /// Only the focused Tab left, in the feature window (the egui front page's `alone`).
+    fn alone(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let ws = &s.session().workspace;
+                let keep = ws.focused();
+                let others: Vec<u64> = (ws.tabs())
+                    .filter(|t| Some(t.id) != keep)
+                    .map(|t| t.id.0)
+                    .collect();
+                for t in others {
+                    s.run("tab.close", &json!({ "tab": t }));
+                }
+                if let Some(k) = keep {
+                    s.session_mut().workspace.focus(k);
+                }
+                cx.notify();
+            })
+        });
+    }
+
+    fn atlas_front_page(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        first_journey(cx, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tool.atlas", json!({ "passage": "Acts 13", "split": true }))],
+        );
+        alone(cx, shell);
+        true
+    }
+
+    fn timeline_1_kings_6(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        guide_beside(
+            cx,
+            handle,
+            shell,
+            "tool.timeline",
+            json!({ "passage": "1 Kings 6" }),
+        );
+        true
+    }
+
+    fn timeline_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let kind = obs_engine::TabKind::Tool(obs_engine::Tool::Timeline);
+        open_unkeyed(cx, handle, shell, kind, "Timeline");
+        true
+    }
+
+    fn timeline_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        hold_tool_queries(cx, shell);
+        default_layout(cx, handle, shell);
+        run_all(cx, shell, &[("tool.timeline", json!({ "split": true }))]);
+        true
+    }
+
+    fn timeline_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        timeline_held(cx, handle, shell);
+        fail_tool_queries(cx, handle, shell);
+        true
+    }
+
+    fn timeline_empty_library(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        empty_library(cx, shell);
+        run_all(cx, shell, &[("tool.timeline", json!({ "split": true }))]);
+        true
+    }
+
+    /// The Timeline at Genesis 12 where it opens by default (the side Panel), with TIPNR's
+    /// people and Theographic's events matched to them (the egui narrow Panels' `timeline`).
+    fn timeline_in_a_side_panel(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        let tipnr = obs_engine::testing::tipnr_timeline();
+        let events = obs_engine::testing::theographic(Some(&tipnr));
+        add_resources(cx, shell, &[tipnr, events]);
+        run_all(
+            cx,
+            shell,
+            &[("tool.timeline", json!({ "passage": "Gen 12" }))],
+        );
+        true
+    }
+
+    /// The crowded Timeline (the egui timeline tests' `open_crowded`) opened with `params`.
+    fn open_crowded(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        params: serde_json::Value,
+    ) {
+        default_layout(cx, handle, shell);
+        add_resources(cx, shell, &[support::crowded_events()]);
+        run_all(cx, shell, &[("tool.timeline", params)]);
+    }
+
+    fn timeline_crowded_1_kings_6(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        open_crowded(
+            cx,
+            handle,
+            shell,
+            json!({ "passage": "1 Kings 6", "split": true }),
+        );
+        true
+    }
+
+    /// In the narrow right Panel, the Library's.
+    fn timeline_crowded_right(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        let right = cx.update(|cx| {
+            let s = shell.read(cx);
+            let ws = &s.session().workspace;
+            let library = (ws.tabs())
+                .find(|t| t.kind == obs_engine::TabKind::Library)
+                .map(|t| t.id)
+                .unwrap();
+            ws.panel_of(library).unwrap().0
+        });
+        open_crowded(
+            cx,
+            handle,
+            shell,
+            json!({ "passage": "1 Kings 6", "panel": right }),
+        );
+        true
+    }
+
+    /// The whole Timeline: the Bible leaves its Link set first.
+    fn timeline_crowded_whole(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        let bible = cx.update(|cx| {
+            let s = shell.read(cx);
+            (s.session().workspace.tabs())
+                .find(|t| matches!(t.kind, obs_engine::TabKind::Resource(_)))
+                .map(|t| t.id.0)
+                .unwrap()
+        });
+        run_all(
+            cx,
+            shell,
+            &[("tab.link", json!({ "tab": bible, "set": "" }))],
+        );
+        open_crowded(cx, handle, shell, json!({ "split": true }));
+        true
+    }
+
+    /// A "+N" chip's menu open: the first chip of Events, clicked.
+    fn timeline_chip_menu(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        timeline_crowded_1_kings_6(cx, handle, shell);
+        for _ in 0..100 {
+            cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        let chip = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                window
+                    .elements()
+                    .into_iter()
+                    .filter_map(|e| e.label().map(str::to_string))
+                    .find(|l| l.ends_with(" more Events"))
+            })
+            .unwrap_or_else(|e| panic!("{e}"))
+            .expect("a chip of Events");
+        click_label(cx, handle, &chip);
+        // The items do not move: the jobs are done.
+        false
+    }
+
+    /// The whole Timeline alone in the feature window (the egui front page's `timeline`).
+    fn timeline_front_page(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        default_layout(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[(
+                "tool.timeline",
+                json!({ "passage": "Gen 1:1", "split": true }),
+            )],
+        );
+        alone(cx, shell);
+        for _ in 0..50 {
+            cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        click_label(cx, handle, obs_ui_gpui::timeline::FIT);
+        true
+    }
+
+    /// A fresh context and window (the Look its name says: `-dark-`, `-high-contrast-`, else
+    /// Light) over the egui gallery's Library (the fixtures, Nave's Topical Bible and the
+    /// Theographic timeline), `window`'s size (else the default), motion reduced, `setup` done;
+    /// the jobs run (unless it holds them) and the Resource text laid out; one capture.
+    fn shoot_people(name: &str, window: Option<(f32, f32)>, setup: StudySetup) -> RgbaImage {
+        let mut cx = context();
+        let (mut session, lab) = support::session("render-people");
+        let tipnr = obs_engine::testing::tipnr();
+        for r in [
+            obs_engine::testing::topical_index("nave"),
+            obs_engine::testing::theographic(Some(&tipnr)),
+        ] {
+            support::add_resource(&mut session, &lab, &r);
+        }
+        let (w, h) = window.unwrap_or((
+            obs_ui_gpui::tokens::WINDOW_WIDTH,
+            obs_ui_gpui::tokens::WINDOW_HEIGHT,
+        ));
+        let (handle, shell) = cx
+            .update(|cx| {
+                let bounds = Bounds {
+                    origin: point(px(0.), px(0.)),
+                    size: size(px(w), px(h)),
+                };
+                let mut options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+                options.focus = false;
+                options.show = false;
+                obs_ui_gpui::open_main_window(session, options, cx)
+            })
+            .unwrap_or_else(|e| panic!("the window did not open: {e}"));
+        let theme = if name.contains("-dark-") {
+            "dark"
+        } else if name.contains("-high-contrast-") {
+            "high_contrast_light"
+        } else {
+            "light"
+        };
+        run_all(
+            &mut cx,
+            &shell,
+            &[
+                ("view.theme", json!({ "value": theme })),
+                ("view.reduce_motion", json!({ "on": true })),
+            ],
+        );
+        let _ = frame(&mut cx, handle);
+        let run_jobs = setup(&mut cx, handle, &shell);
+        for _ in 0..300 {
+            if run_jobs {
+                cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            }
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let image = frame(&mut cx, handle);
+        close(cx, shell, lab);
+        image
+    }
+
     /// The Library's surfaces drawn (#389), beside the egui gallery's: golden name and what is
     /// done first. The gallery's frame of each is `docs/previews/gallery/<name>` without the
     /// `-light-2x` (`tab-library`, `library-empty`, …).
@@ -4388,6 +5027,11 @@ mod rendering {
         // Word Info and the Word Study Guide (#390).
         for (name, window, setup) in STUDY {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_study(window, setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Factbook, the Atlas and the Timeline (#392).
+        for (name, window, setup) in PEOPLE {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_people(name, window, setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
         // The Passage, Exegetical and Topic Guides (#391).

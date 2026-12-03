@@ -1008,6 +1008,8 @@ impl Shell {
             | Action::TogglePreview(_)
             | Action::SearchTopic(..)
             | Action::StopChoosingTopic
+            | Action::FactbookEntity(..)
+            | Action::StopChoosingFactbook
             | Action::Command(..) => {}
         }
     }

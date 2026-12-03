@@ -10,6 +10,7 @@
 
 pub mod marks;
 pub mod pane;
+pub mod people;
 pub mod tool_tabs;
 pub mod windows;
 
@@ -1081,4 +1082,77 @@ pub fn tagged_psalm_119() -> obs_model::Resource {
         .map(|(w, s)| (w.as_str(), s.as_str()))
         .collect();
     bible("tagged-psalm", "TPS", &verses, None, &tagged)
+}
+
+/// Events of [`crowded_events`]: one a year from 1050 to 971 BC.
+pub const CROWDED_EVENTS: i32 = 80;
+/// Lifespans of [`crowded_events`], each across the whole of its Events.
+pub const CROWDED_LIFESPANS: i32 = 10;
+
+/// A People & places index (`crowded`) whose Events crowd the years around Solomon's temple:
+/// more Events and Lifespans than an axis has rows for (#304). Each Event tells a Verse of
+/// 1 Kings 4, so none is emphasised by 1 Kings 6 (the egui `timeline_tests::crowded_events`).
+pub fn crowded_events() -> obs_model::Resource {
+    use obs_model::{Event, EventKind, HistoricalDate};
+    let mut r = obs_engine::testing::theographic(None);
+    r.manifest.resource_id = "crowded".into();
+    r.manifest.title = "Crowded Timeline (test)".into();
+    r.manifest.abbreviation = "Crowded".into();
+    r.entities.clear();
+    r.mentions.clear();
+    let event =
+        |id: String, title: String, kind, start, end: Option<i32>, passage: Option<Passage>| {
+            Event {
+                id,
+                title,
+                kind,
+                start: HistoricalDate::bc(start),
+                end: end.map(HistoricalDate::bc),
+                approximate: false,
+                part_of: None,
+                people: Vec::new(),
+                places: Vec::new(),
+                passages: passage.into_iter().collect(),
+            }
+        };
+    r.events = (0..CROWDED_EVENTS)
+        .map(|n| {
+            let verse = u16::try_from(n % 34 + 1).unwrap();
+            event(
+                format!("event:crowd-{n:02}"),
+                format!("Crowded event {}", n + 1),
+                EventKind::Event,
+                1050 - n,
+                None,
+                Some(Passage::verse(Verse::new(Book::FirstKings, 4, verse))),
+            )
+        })
+        .chain((0..CROWDED_LIFESPANS).map(|n| {
+            event(
+                format!("lifespan:crowd-{n:02}"),
+                format!("Crowded life {}", n + 1),
+                EventKind::Lifespan,
+                1060 - n,
+                Some(960 - n),
+                None,
+            )
+        }))
+        .collect();
+    r.events.sort_by(|a, b| a.id.cmp(&b.id));
+    r
+}
+
+/// `resources` written into `session`'s library folder and added to it (the egui front page's
+/// `add`).
+pub fn add_to_library(session: &mut Session, resources: &[obs_model::Resource]) {
+    let dir = session
+        .library
+        .directory()
+        .expect("a library folder")
+        .to_path_buf();
+    for r in resources {
+        let path = dir.join(format!("{}.obr", r.manifest.resource_id));
+        obs_store::write_obr(r, &path).unwrap();
+        session.library.add_file(&path).unwrap();
+    }
 }

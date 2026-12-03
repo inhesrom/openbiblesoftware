@@ -15,7 +15,7 @@
 //!
 //! The Word Study's sections are drawn by [`crate::word_study`] (#390); the Passage Guide's and
 //! the Exegetical Guide's by [`crate::passage_guide`] and [`crate::exegetical_guide`], the Topic
-//! Guide's by [`crate::topic_guide`] (#391). The Factbook keeps its placeholder until #392.
+//! Guide's by [`crate::topic_guide`] (#391), the Factbook's by [`crate::factbook`] (#392).
 //! A filterable section (Commentaries, #153) has its Collection chooser over its rows once the
 //! user has Collections.
 
@@ -124,6 +124,8 @@ pub struct TabPage {
     /// Where each one-line Passage preview was drawn in the last frame (window coordinates),
     /// by its id: only those near the viewport are read (the egui `preview_body`'s).
     pub(crate) preview_tops: Rc<RefCell<HashMap<SharedString, f32>>>,
+    /// The Factbook's Map (#150, #392): what it drew, the marker the pointer is on.
+    pub(crate) map: crate::map::SharedMap,
 }
 
 impl TabPage {
@@ -140,6 +142,15 @@ impl TabPage {
             self.word_rows.borrow_mut().clear();
             self.preview_tops.borrow_mut().clear();
         }
+    }
+
+    /// [`Self::show_key`] for the Factbook: Show all stays from one person or place to the
+    /// next, as egui's Factbook never clears `guide_expanded` (only the Passage-keyed Guides
+    /// and the Topic Guide do); the other per-Key state starts again.
+    pub(crate) fn show_entity(&mut self, key: &Key) {
+        let expanded = std::mem::take(&mut self.expanded);
+        self.show_key(key);
+        self.expanded = expanded;
     }
 }
 
@@ -196,34 +207,43 @@ impl PageScroll {
     /// where it is drawn while it has the keyboard.
     pub(crate) fn keep(&self, id: impl Into<SharedString>, button: Button, cx: &mut App) -> Button {
         let id: SharedString = id.into();
-        let focus = {
-            let mut controls = self.controls.borrow_mut();
-            let (now, last) = &mut *controls;
-            match now.get(&id) {
-                Some(f) => f.clone(),
-                None => {
-                    let f = last.remove(&id).unwrap_or_else(|| cx.focus_handle());
-                    now.insert(id.clone(), f.clone());
-                    f
-                }
+        let focus = self.handle_for(&id, cx);
+        button
+            .track_focus(&focus)
+            .relative()
+            .child(self.note(id, focus))
+    }
+
+    /// The focus handle of the content's control `id`, kept here (made on first use).
+    pub(crate) fn handle_for(&self, id: &SharedString, cx: &mut App) -> FocusHandle {
+        let mut controls = self.controls.borrow_mut();
+        let (now, last) = &mut *controls;
+        match now.get(id) {
+            Some(f) => f.clone(),
+            None => {
+                let f = last.remove(id).unwrap_or_else(|| cx.focus_handle());
+                now.insert(id.clone(), f.clone());
+                f
             }
-        };
+        }
+    }
+
+    /// A canvas the size of its parent noting where control `id` is drawn while `focus` has
+    /// the keyboard, for [`Self::follow`] ([`Self::keep`]'s, for a control not a Button).
+    pub(crate) fn note(&self, id: SharedString, focus: FocusHandle) -> impl IntoElement {
         let at = Rc::clone(&self.focused);
-        let watch = focus.clone();
-        button.track_focus(&focus).relative().child(
-            canvas(
-                move |bounds, window, _| {
-                    if watch.is_focused(window) {
-                        *at.borrow_mut() = Some((id.clone(), bounds));
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
+        canvas(
+            move |bounds, window, _| {
+                if focus.is_focused(window) {
+                    *at.borrow_mut() = Some((id.clone(), bounds));
+                }
+            },
+            |_, _, _, _| {},
         )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 
     /// The last child of the scrolled content: once the content is laid out, a control newly
@@ -395,6 +415,11 @@ pub(crate) enum Action {
     SearchTopic(String, bool),
     /// Topic Guide: close the chooser.
     StopChoosingTopic,
+    /// Factbook (#149): another person or place, by People & places id: a plain click moves
+    /// this Factbook there, Ctrl/Cmd-click opens a new one (the egui `FactbookAction::Entity`).
+    FactbookEntity(String, bool),
+    /// Factbook: close the chooser.
+    StopChoosingFactbook,
     /// Run a command: the Collection chooser's choice, Show every Resource.
     Command(&'static str, Value),
 }
@@ -632,8 +657,8 @@ fn loading_text(section: GuideSection) -> String {
 
 impl Shell {
     /// The page of a Tab whose content the Shell draws with its Session at hand: Word Info and
-    /// the Word Study (#390), the Passage, Exegetical and Topic Guides (#391). `None` for every
-    /// other kind of Tab. The jobs they ask for are
+    /// the Word Study (#390), the Passage, Exegetical and Topic Guides (#391), the Factbook,
+    /// the Atlas and the Timeline (#392). `None` for every other kind of Tab. The jobs they ask for are
     /// applied, and their frames asked for, by the one poll a tick ([`Shell::poll_jobs`] in a
     /// main window frame, else a floating window's deferred poll): a second poll before the
     /// Tabs ask again would cancel them.
@@ -646,6 +671,8 @@ impl Shell {
     ) -> Option<AnyElement> {
         let ws = &self.session.workspace;
         self.tab_pages.retain(|t, _| ws.tab(*t).is_some());
+        self.maps.retain(|t, _| ws.tab(*t).is_some());
+        self.timelines.retain(|t, _| ws.tab(*t).is_some());
         let kind = ws.tab(tab)?.kind.clone();
         match kind {
             TabKind::Tool(Tool::WordInfo) => Some(self.word_info_content(tab, look, window, cx)),
@@ -658,6 +685,9 @@ impl Shell {
             TabKind::Guide(Guide::TopicGuide) => {
                 Some(self.topic_guide_content(tab, look, window, cx))
             }
+            TabKind::Guide(Guide::Factbook) => Some(self.factbook_content(tab, look, window, cx)),
+            TabKind::Tool(Tool::Atlas) => Some(self.atlas_content(tab, look, window, cx)),
+            TabKind::Tool(Tool::Timeline) => Some(self.timeline_content(tab, look, window, cx)),
             _ => None,
         }
     }
@@ -1081,11 +1111,13 @@ impl Shell {
                 }
                 _ => {
                     let empty = self.session.guide_empty_state(key, section);
-                    self.missing_resource(tab, empty.message, &empty.missing, look, cx)
+                    // Named by its section too: the Factbook's sections can share a message.
+                    let id = format!("missing-{}-{}-{}", tab.0, section.id(), empty.message);
+                    self.missing_resource_as(tab, id, empty.message, &empty.missing, look, cx)
                 }
             }
         } else {
-            self.section_rows(tab, section, &data, key, look, window, cx)
+            self.section_rows(tab, &data, key, look, window, cx)
         };
         match chooser {
             Some(chooser) => div()
@@ -1104,7 +1136,6 @@ impl Shell {
     fn section_rows(
         &mut self,
         tab: TabId,
-        section: GuideSection,
         data: &SectionData,
         key: &Key,
         look: &Look,
@@ -1154,13 +1185,28 @@ impl Shell {
                 self.topic_passages_section(tab, passages, look, window, cx)
             }
             (SectionData::TopicSearch(query), _) => self.topic_search_section(tab, query, look, cx),
-            // The Factbook's sections come with its ticket (#392).
-            _ => hint_for(
-                SharedString::from(format!("not-yet-{}-{}", tab.0, section.id())),
-                format!("{} comes with its Guide's ticket.", section.title()),
-                look,
-            )
-            .into_any_element(),
+            // The Factbook's (#149, #392).
+            (SectionData::FactbookSummary(sum), _) => {
+                self.factbook_summary_section(tab, sum, look, cx)
+            }
+            (SectionData::KeyPassages(passages), _) => {
+                self.key_passages_section(tab, passages, look, cx)
+            }
+            (SectionData::Related(rows), _) => self.related_section(tab, rows, look, cx),
+            // A Factbook's Key is its entity's id.
+            (SectionData::Map(places), Key::Headword(subject)) => {
+                self.factbook_map_section(tab, places, subject, look, cx)
+            }
+            // Data under a Key of another kind than its Guide's, which the engine never makes.
+            // Each kind is named, so a new kind of section does not compile until it is drawn.
+            (
+                SectionData::TranslatedAs(_)
+                | SectionData::Occurrences(_)
+                | SectionData::ParallelPassages(_)
+                | SectionData::PeopleAndPlaces(_)
+                | SectionData::Map(_),
+                _,
+            ) => div().into_any_element(),
         }
     }
 
@@ -1418,6 +1464,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = format!("missing-{}-{message}", tab.0);
+        self.missing_resource_as(tab, id, message, missing, look, cx)
+    }
+
+    /// [`Self::missing_resource`] whose controls' ids start with `id`.
+    pub(crate) fn missing_resource_as(
+        &mut self,
+        tab: TabId,
+        id: String,
+        message: &str,
+        missing: &MissingResource,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let scroll = self.tab_page(tab).scroll.clone();
         let this = cx.weak_entity();
         let offers = crate::missing::offer_buttons(&id, missing, &self.session, &this, tab, look);
@@ -1461,6 +1520,7 @@ impl Shell {
             Action::Retry => {
                 self.session.retry_failed();
                 self.passage_previews.forget_failures();
+                self.tool_queries.forget_failures();
             }
             action @ (Action::Passage(..)
             | Action::Commentary(..)
@@ -1475,6 +1535,9 @@ impl Shell {
             | Action::TogglePreview(_)
             | Action::SearchTopic(..)
             | Action::StopChoosingTopic) => self.topic_act(tab, action),
+            action @ (Action::FactbookEntity(..) | Action::StopChoosingFactbook) => {
+                self.factbook_act(tab, action);
+            }
             action => self.word_study_act(tab, action),
         }
         cx.notify();
