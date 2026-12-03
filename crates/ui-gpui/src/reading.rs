@@ -1771,7 +1771,10 @@ impl Element for PaneElement {
                 let drag_scrolled = pane.drag_scroll();
                 let frame = pane.view.frame(height, Some(sync_budget()));
                 #[cfg(feature = "bench")]
-                bench_budget::spend(frame.stats.sync_layout);
+                {
+                    bench_budget::spend(frame.stats.sync_layout);
+                    bench_tally::laid_out(frame.stats.sync_layout);
+                }
                 if drag_scrolled {
                     pane.follow_drag();
                 }
@@ -2204,6 +2207,29 @@ pub mod bench_budget {
         if let Some(left) = LEFT.get() {
             LEFT.set(Some(left.saturating_sub(spent)));
         }
+    }
+}
+
+/// The windowed bench's tally (#384): what every reading pane laid out on the UI thread since
+/// the bench last [`take`]s it (it takes it at each frame's start, so one frame's, all panes
+/// together: the app's real UI-thread layout a frame, each pane with its own budget). Only
+/// built with the `bench` feature.
+#[cfg(feature = "bench")]
+pub mod bench_tally {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static SYNC_LAYOUT: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    }
+
+    pub(super) fn laid_out(spent: Duration) {
+        SYNC_LAYOUT.set(SYNC_LAYOUT.get() + spent);
+    }
+
+    /// The UI-thread layout of every pane since the last take; the tally starts again.
+    pub fn take() -> Duration {
+        SYNC_LAYOUT.replace(Duration::ZERO)
     }
 }
 

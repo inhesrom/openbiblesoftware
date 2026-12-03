@@ -101,8 +101,15 @@ dev-dependencies of `obs-ui-gpui`.
   egui's), `interlinear`, `reading-layout`, `find`, `filters` and `resize`, with egui's
   budgets.
 - The panes share one 2 ms layout budget a frame, as the egui bench's do
-  (`reading::bench_budget`, only built with `obs-ui-gpui`'s `bench` feature). In both apps each
-  pane has a budget of its own.
+  (`reading::bench_budget`, only built with `obs-ui-gpui`'s `bench` feature). **The app does
+  not:** in both apps each pane has a 2 ms budget of its own (egui `pane.rs`, GPUI
+  `reading.rs`), so a frame with four Panels may spend about 8 ms laying out on the UI thread,
+  and #19's 2 ms a frame (p99) is not what the app holds. Measured with each pane given its own
+  budget, as the app does, GPUI's `resize` spends p99 2.1 ms a frame on Linux (Ryzen 7 7840HS)
+  and 4.0 ms on macOS (Apple M-series, loaded), both over 2 ms; with the shared budget, the
+  gate's, it is within it. The headless gate therefore does not see the app's real per-frame
+  layout; the windowed bench reports it (below). How the 2 ms applies to several Panels is the
+  owner's to settle: #461.
 - Not measured on GPUI yet, so reported and not held: the Shell-driven feature scenarios
   (`[gpui] not_yet` in `xtask/bench.toml`: `atlas`, `search-grid`, `search-chart`,
   `exegetical-guide`, `topic-guide`, `get-resources`, `text-size`, `text-size-tools`,
@@ -260,6 +267,7 @@ Measured, by phase (`idle`, `scroll`, `fling`, `jump`, and `all`):
 | Measure | What it is |
 |---|---|
 | frame interval | from a frame's start to the next's: what the user sees. A frame is **missed** when its interval is over 1.5 refresh intervals; intervals over 1 s are stalls, counted apart. |
+| UI-thread layout | each frame's synchronous layout on the UI thread, every reading pane's together (each pane within its own 2 ms, as in the app: GPUI's panes tally it with the `bench` feature, egui's views keep their last frame's). Reported against #19's 2 ms (p99), not held: #461. |
 | frame work | from a frame's start to the end of the UI's paint: GPUI's Shell painted (`obs-ui-gpui`'s `bench` feature), egui's UI pass. egui's report has eframe's own CPU time of each frame beside it (the UI pass, tessellation and the GL calls, not the swap); GPUI has no such hook. |
 | Link-set follow | after each jump, the frames until every follower shows its place (no placeholder, not waiting for a layout); 0 is the jump's own frame. A jump not settled in 30 frames is counted apart. An entry-keyed Lexicon follower is not measured: it settles off the UI thread only once #433 lands (the report says so). |
 | CPU | the process's CPU time, every thread, over the scripted frames, and per frame (Linux `/proc`, `ps` on macOS; none on Windows) |
@@ -274,6 +282,11 @@ a warning). GPUI's own reading of it is in its reports (`ui_refresh_hz`).
 The run fails unless the GPUI runs meet #19, each run counting: at most 1 % of frames missed
 while scrolling and while flinging (#372's 120 Hz check) and every Link-set follower settled
 within 3 frames of each jump (#386). The egui runs are measured beside it, not held.
+
+The app's UI-thread layout a frame (every Panel's together) is checked against #19's 2 ms p99
+and reported as `PASS` or `WARN`, never `FAIL`: the app gives each pane 2 ms of its own by
+design, so holding the sum to 2 ms would fail the cutover bar on a rule not yet decided
+(#461), not on a regression. It gates once #461 settles the rule.
 
 - `cargo xtask bench --windowed [--ui gpui|egui|both] [--runs N] [--hz N] [--quick]
   [--out DIR] [--no-build]`: both UIs once by default. `--runs 3` alternates GPUI, egui three

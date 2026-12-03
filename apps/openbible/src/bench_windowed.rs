@@ -102,6 +102,8 @@ trait Frame {
     fn last_frame_cpu(&self) -> Option<Duration>;
     /// The display's refresh rate as the UI's platform tells it (GPUI).
     fn ui_refresh_hz(&self) -> Option<f64>;
+    /// What the reading panes laid out on the UI thread in the last frame, all together.
+    fn last_ui_layout(&self) -> Option<Duration>;
     fn ready(&mut self) -> bool;
     fn followers_settled(&mut self) -> bool;
     fn scroll(&mut self, dy: f32);
@@ -125,6 +127,9 @@ impl Frame for obs_ui_gpui::windowed_bench::BenchFrame<'_> {
         self.refresh_interval
             .filter(|d| !d.is_zero())
             .map(|d| 1.0 / d.as_secs_f64())
+    }
+    fn last_ui_layout(&self) -> Option<Duration> {
+        Some(self.last_ui_layout)
     }
     fn ready(&mut self) -> bool {
         obs_ui_gpui::windowed_bench::BenchFrame::ready(self)
@@ -155,6 +160,9 @@ impl Frame for obs_ui_egui::bench::windowed::BenchFrame<'_> {
     }
     fn ui_refresh_hz(&self) -> Option<f64> {
         None
+    }
+    fn last_ui_layout(&self) -> Option<Duration> {
+        self.last_ui_layout
     }
     fn ready(&mut self) -> bool {
         obs_ui_egui::bench::windowed::BenchFrame::ready(self)
@@ -192,6 +200,8 @@ struct Driver {
     phases: Vec<&'static str>,
     paint_ends: Vec<Option<Instant>>,
     frame_cpu: Vec<Option<f64>>,
+    /// Each frame's UI-thread layout, every reading pane's together, ms.
+    ui_layout: Vec<Option<f64>>,
     /// The jump being watched: its frame's index, and the frames watched so far.
     following: Option<(usize, usize)>,
     follow_frames: Vec<usize>,
@@ -220,6 +230,7 @@ impl Driver {
             phases: Vec::new(),
             paint_ends: Vec::new(),
             frame_cpu: Vec::new(),
+            ui_layout: Vec::new(),
             following: None,
             follow_frames: Vec::new(),
             unsettled_jumps: 0,
@@ -257,6 +268,7 @@ impl Driver {
             let k = self.starts.len() - 1;
             self.paint_ends[k] = f.last_painted().filter(|p| *p >= last);
             self.frame_cpu[k] = f.last_frame_cpu().map(|d| d.as_secs_f64() * 1000.0);
+            self.ui_layout[k] = f.last_ui_layout().map(|d| d.as_secs_f64() * 1000.0);
         }
         let Some(next) = self.next else {
             self.setup_frames += 1;
@@ -296,6 +308,7 @@ impl Driver {
         self.phases.push(phase);
         self.paint_ends.push(None);
         self.frame_cpu.push(None);
+        self.ui_layout.push(None);
         match action {
             Action::None => {}
             Action::Scroll(dy) => f.scroll(dy),
@@ -350,16 +363,18 @@ impl Driver {
                 e.0.extend(interval);
                 e.1.extend(work);
                 e.2.extend(self.frame_cpu[k]);
+                e.3.extend(self.ui_layout[k]);
             }
         }
         let mut phases = serde_json::Map::new();
-        for (name, (mut i, mut w, mut c)) in by {
+        for (name, (mut i, mut w, mut c, mut l)) in by {
             phases.insert(
                 name.into(),
                 json!({
                     "interval": stats(&mut i, hz),
                     "work": stats(&mut w, hz),
                     "frame_cpu": if c.is_empty() { Value::Null } else { stats(&mut c, hz) },
+                    "ui_layout": layout_stats(&mut l),
                 }),
             );
         }
@@ -394,8 +409,27 @@ impl Driver {
     }
 }
 
-/// One phase's frame intervals, frame work and (egui) eframe frame CPU, ms.
-type PhaseSamples = (Vec<f64>, Vec<f64>, Vec<f64>);
+/// One phase's frame intervals, frame work, (egui) eframe frame CPU and UI-thread layout, ms.
+type PhaseSamples = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
+/// The frames' UI-thread layout, every reading pane's together (ms): count, mean, percentiles
+/// and the frames over #19's 2 ms (`SYNC_BUDGET`, which each pane has to itself).
+fn layout_stats(v: &mut [f64]) -> Value {
+    if v.is_empty() {
+        return Value::Null;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize];
+    let budget = obs_ui_egui::SYNC_BUDGET.as_secs_f64() * 1000.0;
+    json!({
+        "count": v.len(),
+        "mean_ms": v.iter().sum::<f64>() / v.len() as f64,
+        "p50_ms": q(0.50),
+        "p99_ms": q(0.99),
+        "max_ms": v[v.len() - 1],
+        "frames_over_budget": v.iter().filter(|x| **x > budget).count(),
+    })
+}
 
 /// Count, mean, percentiles and missed frames (over 1.5 refresh intervals) of `v`, frames
 /// over [`STALL_MS`] counted apart.
@@ -658,6 +692,17 @@ mod tests {
             .filter(|(_, a)| matches!(a, Action::Jump(_)))
             .count();
         assert_eq!(jumps, 8);
+    }
+
+    #[test]
+    fn ui_layout_is_held_to_the_2_ms_budget() {
+        let mut v = vec![0.5, 2.5, 0.0, 1.0];
+        let s = layout_stats(&mut v);
+        assert_eq!(s["count"], 4);
+        assert_eq!(s["p50_ms"], 1.0);
+        assert_eq!(s["max_ms"], 2.5);
+        assert_eq!(s["frames_over_budget"], 1);
+        assert!(layout_stats(&mut []).is_null());
     }
 
     #[test]
