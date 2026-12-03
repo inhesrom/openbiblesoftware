@@ -26,6 +26,9 @@ const MAX_FOLLOW_FRAMES: u64 = 3;
 /// (every pane's together) is reported. Reported, not held: the app gives each pane 2 ms of
 /// its own, so four Panels may spend ~8 ms a frame, a rule for the owner to settle (#461).
 const MAX_UI_LAYOUT_MS: f64 = 2.0;
+/// How far GPUI's own reading of the window's display rate may be from the rate the run timed
+/// frames against before the run's missed frames are counted against the wrong interval.
+const MAX_REFRESH_DIFF: f64 = 0.05;
 
 /// A check's outcome: a `Fail` fails the run, a `Warn` is reported only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,21 +120,51 @@ fn parse_hyprctl(json: &str) -> Option<f64> {
     focused.or(monitors.first())?["refreshRate"].as_f64()
 }
 
-/// `wlr-randr`: the current mode's rate (`1920x1080 px, 120.000000 Hz (preferred, current)`).
-fn parse_wlr_randr(text: &str) -> Option<f64> {
+/// `wlr-randr`: each output's current mode's rate (`1920x1080 px, 120.000000 Hz (preferred,
+/// current)`), in the order listed (it does not tell which output a window opens on).
+fn parse_wlr_randr(text: &str) -> Vec<f64> {
     text.lines()
         .filter(|l| l.contains("current"))
-        .find_map(|l| rate_before(l, "Hz"))
+        .filter_map(|l| rate_before(l, "Hz"))
+        .collect()
 }
 
-/// `xrandr --current`: the rate marked `*` (`1920x1080 120.00*+ 60.00`).
-fn parse_xrandr(text: &str) -> Option<f64> {
-    text.lines().find_map(|l| {
-        l.split_whitespace()
+/// `xrandr --current`: each connected output's rate marked `*` (`1920x1080 120.00*+ 60.00`),
+/// the primary output's first (where a window opens unless placed).
+fn parse_xrandr(text: &str) -> Vec<f64> {
+    let mut rates = Vec::new();
+    let mut primary = false;
+    for l in text.lines() {
+        if !l.starts_with(char::is_whitespace) {
+            primary = l.contains(" connected primary");
+            continue;
+        }
+        let rate = l
+            .split_whitespace()
             .skip(1)
             .find(|w| w.contains('*'))
-            .and_then(|w| w.trim_end_matches(['*', '+']).parse().ok())
-    })
+            .and_then(|w| w.trim_end_matches(['*', '+']).parse().ok());
+        if let Some(hz) = rate {
+            if primary {
+                rates.insert(0, hz);
+            } else {
+                rates.push(hz);
+            }
+        }
+    }
+    rates
+}
+
+/// The first of `rates` (the output the window most likely opens on), with a warning when
+/// other outputs run at other rates.
+fn first_rate(rates: Vec<f64>, source: &str) -> Option<f64> {
+    let first = *rates.first()?;
+    if rates.iter().any(|hz| (hz - first).abs() > 0.5) {
+        eprintln!(
+            "bench --windowed: WARNING {source}: outputs at {rates:?} Hz; taking {first} Hz (give --hz with the window's monitor's rate if it opens elsewhere)"
+        );
+    }
+    Some(first)
 }
 
 /// macOS `system_profiler SPDisplaysDataType`: `UI Looks like: 1920 x 1080 @ 120.00Hz`.
@@ -194,11 +227,11 @@ fn detect_refresh() -> Option<(f64, &'static str)> {
             .map(|hz| (hz, "Hyprland hyprctl"))
     } else if env("WAYLAND_DISPLAY") {
         output("wlr-randr", &[])
-            .and_then(|t| parse_wlr_randr(&t))
+            .and_then(|t| first_rate(parse_wlr_randr(&t), "wlr-randr"))
             .map(|hz| (hz, "wlroots wlr-randr"))
     } else if env("DISPLAY") {
         output("xrandr", &["--current"])
-            .and_then(|t| parse_xrandr(&t))
+            .and_then(|t| first_rate(parse_xrandr(&t), "xrandr"))
             .map(|hz| (hz, "X11 xrandr"))
     } else {
         None
@@ -463,7 +496,7 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
     if !reports.iter().any(|(u, _)| u == "gpui") {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut out = vec![refresh_check(reports)];
     for phase in ["scroll", "fling"] {
         let missed = worst(
             reports,
@@ -521,6 +554,40 @@ fn verdicts(reports: &[(String, Value)]) -> Vec<(Status, String)> {
         ),
     });
     out
+}
+
+/// Whether the rate the runs timed frames against (`display_hz`) is the one GPUI reads for the
+/// window's own display (`ui_refresh_hz`; Wayland, macOS and Windows tell it, X11 does not):
+/// at 60 Hz a frame is missed only past 25 ms, so a 120 Hz display read as 60 Hz passes #372's
+/// check far too easily.
+fn refresh_check(reports: &[(String, Value)]) -> (Status, String) {
+    let mut told = Vec::new();
+    for (_, r) in reports.iter().filter(|(u, _)| u == "gpui") {
+        if let (Some(ui), Some(timed)) = (r["ui_refresh_hz"].as_f64(), r["display_hz"].as_f64()) {
+            told.push((ui, timed));
+        }
+    }
+    let off = told
+        .iter()
+        .copied()
+        .find(|(ui, timed)| (ui - timed).abs() > timed * MAX_REFRESH_DIFF);
+    match (off, told.first()) {
+        (Some((ui, timed)), _) => (
+            Status::Fail,
+            format!(
+                "GPUI refresh: GPUI reads the window's display as {ui:.1} Hz, the run timed frames at {timed} Hz, over {:.0}% apart: the missed frames are counted against the wrong interval; run again with --hz {ui:.0}",
+                MAX_REFRESH_DIFF * 100.0
+            ),
+        ),
+        (None, Some((ui, timed))) => (
+            Status::Pass,
+            format!("GPUI refresh: GPUI reads the window's display as {ui:.1} Hz, the run timed frames at {timed} Hz"),
+        ),
+        (None, None) => (
+            Status::Warn,
+            "GPUI refresh: GPUI's platform does not tell the window's display rate (X11): check display_hz is the window's monitor's".into(),
+        ),
+    }
 }
 
 fn cell(v: Option<f64>) -> String {
@@ -659,13 +726,18 @@ mod tests {
                        {"name":"DP-2","focused":true,"refreshRate":119.998}]"#;
         assert_eq!(parse_hyprctl(hypr), Some(119.998));
         let wlr = "DP-1 \"Dell\"\n  Modes:\n    1920x1080 px, 60.000000 Hz\n    1920x1080 px, 120.000000 Hz (preferred, current)\n";
-        assert_eq!(parse_wlr_randr(wlr), Some(120.0));
+        assert_eq!(parse_wlr_randr(wlr), [120.0]);
         let x = "Screen 0: minimum 8 x 8\nDP-0 connected primary 2560x1440+0+0\n   2560x1440    143.97 +  119.88*   59.95  \n";
-        assert_eq!(parse_xrandr(x), Some(119.88));
+        assert_eq!(parse_xrandr(x), [119.88]);
+        // The primary output's rate first, wherever xrandr lists it.
+        let two = "Screen 0: minimum 8 x 8\nHDMI-0 connected 1920x1080+2560+0\n   1920x1080     60.00*+\nDP-0 connected primary 2560x1440+0+0\n   2560x1440    143.97 +  119.88*   59.95  \nDP-1 disconnected\n";
+        assert_eq!(parse_xrandr(two), [119.88, 60.0]);
+        assert_eq!(first_rate(parse_xrandr(two), "xrandr"), Some(119.88));
         let mac = "      Display Type: Retina\n          UI Looks like: 1920 x 1080 @ 120.00Hz\n";
         assert_eq!(parse_system_profiler(mac), Some(120.0));
         assert_eq!(parse_windows("\r\n144\r\n"), Some(144.0));
-        assert_eq!(parse_xrandr("no rates here"), None);
+        assert!(parse_xrandr("no rates here").is_empty());
+        assert_eq!(first_rate(Vec::new(), "xrandr"), None);
     }
 
     #[test]
@@ -688,6 +760,8 @@ mod tests {
             ui.into(),
             json!({
                 "ui": ui,
+                "display_hz": 120.0,
+                "ui_refresh_hz": 119.9,
                 "phases": {
                     "scroll": { "interval": { "missed_pct": scroll_missed, "p50_ms": 8.3 } },
                     "fling": { "interval": { "missed_pct": fling_missed } },
@@ -722,6 +796,25 @@ mod tests {
         assert!(s.contains("- PASS GPUI fling"), "{s}");
         assert!(s.contains("#433"), "{s}");
         assert!(s.contains("| all | p99_ms | 1.50 | 1.50 |"), "{s}");
+    }
+
+    /// A run timed at 60 Hz on a display GPUI reads as 120 Hz (xrandr's other monitor, an
+    /// assumed rate) fails, telling the rate to give; no rate from GPUI (X11) only warns.
+    #[test]
+    fn a_refresh_rate_gpui_disagrees_with_fails() {
+        let (ui, mut r) = report("gpui", 0.0, 0.0, 1);
+        r["display_hz"] = json!(60.0);
+        let checks = verdicts(&[(ui.clone(), r.clone())]);
+        let refresh = checks
+            .iter()
+            .find(|(_, w)| w.starts_with("GPUI refresh"))
+            .unwrap();
+        assert_eq!(refresh.0, Status::Fail, "{refresh:?}");
+        assert!(refresh.1.contains("--hz 120"), "{refresh:?}");
+        r["display_hz"] = json!(116.0);
+        assert_eq!(refresh_check(&[(ui.clone(), r.clone())]).0, Status::Pass);
+        r["ui_refresh_hz"] = Value::Null;
+        assert_eq!(refresh_check(&[(ui, r)]).0, Status::Warn);
     }
 
     /// A GPUI freeze of over a second while scrolling or flinging fails its check, however few

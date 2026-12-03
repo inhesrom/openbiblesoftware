@@ -275,9 +275,14 @@ Measured, by phase (`idle`, `scroll`, `fling`, `jump`, and `all`):
 | startup | from `main` to the first frame begun, the first frame painted, and every Panel showing its text |
 
 The display's refresh rate is read from Hyprland (`hyprctl monitors -j`, the focused
-monitor), wlroots compositors (`wlr-randr`), X11 (`xrandr`), macOS (`system_profiler
-SPDisplaysDataType`) or Windows (`Win32_VideoController`), else `--hz` gives it (else 60, with
-a warning). GPUI's own reading of it is in its reports (`ui_refresh_hz`).
+monitor), wlroots compositors (`wlr-randr`, the first output), X11 (`xrandr`, the primary
+output), macOS (`system_profiler SPDisplaysDataType`) or Windows (`Win32_VideoController`),
+else `--hz` gives it (else 60, with a warning). Outputs at different rates bring a warning
+naming the one taken. GPUI's own reading of the window's display (`ui_refresh_hz`, as of the
+run's last frame) is in its reports, and the run **fails** when it is more than 5 % from the
+rate the frames were timed at (a 120 Hz display read as 60 Hz lets a frame take 25 ms before
+it counts as missed), naming the `--hz` to give. X11 does not tell GPUI the rate: there the
+check warns, and the rate is xrandr's primary output's.
 
 The run fails unless the GPUI runs meet #19, each run counting: at most 1 % of frames missed
 while scrolling and while flinging, and no stall there (#372's 120 Hz check: a stall is left
@@ -312,7 +317,8 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    the pointer over it or touch the keyboard.
 3. Check the header it prints: `display_hz: 120 (…)` read from the right source (Hyprland,
    wlr-randr or xrandr). If it says `assumed`, run again with `--hz 120`. The summary's line
-   "GPUI reads the display as 120.0 Hz" should agree.
+   "GPUI reads the display as 120.0 Hz" should agree; when it is more than 5 % off, the
+   `GPUI refresh` check fails and names the `--hz` to run again with.
 4. Read the end of `summary.md` (printed, and in the folder it names), `## #19 checks`:
    - **Pass:** `PASS GPUI scroll: …% of frames missed (at most 1%…)`,
      `PASS GPUI fling: …`, `PASS GPUI Link-set follow: followers settled in at most N frames,
