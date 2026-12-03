@@ -1696,8 +1696,10 @@ fn comparison_copy_cites_the_rows_own_numbering(cx: &mut TestAppContext) {
 /// Panel's width. As egui's `comparison_from_parallels`: the KJV's John, the Bibles with
 /// Matthew 3:13-14 and the BSB's Parallel passages; a Passage Guide at Mark 1:9-11 (its
 /// Commentaries and Cross-references folded away), then a click on "Matt 3:13-17" under
-/// Parallel passages, which opens the Text Comparison in a narrow Panel beside the Guide. As
-/// egui's `check`: in a side Panel, nothing drawn past its edge, no text cut short.
+/// Parallel passages, which opens the Text Comparison in a narrow Panel beside the Guide.
+/// egui's case; egui's checks (in a side Panel, the ASV, WEB and TAHOT chips inside its right
+/// edge, nothing drawn past it) plus the KJV, TAGNT and range chips, each chip's left edge, the
+/// range chip under the first and no text cut short.
 #[gpui_kit::test]
 fn a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text(cx: &mut TestAppContext) {
     let mut resources = vec![obs_engine::testing::kjv_john()];
@@ -1744,6 +1746,8 @@ fn a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text(cx: &mu
         right > window * 0.9,
         "{panel:?} is not at the window's right"
     );
+    // GPUI's dock halves the Guide's Panel here, where egui's adds a third Panel to the row
+    // (#455), so this bound holds either way; tighten it to egui's third once #455 lands.
     assert!(panel.size.width < window * 0.5, "{panel:?} is not narrow");
     let header = cx
         .update_window(t.handle, |_, window, _| {

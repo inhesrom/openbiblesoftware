@@ -1736,7 +1736,8 @@ impl Element for BlocksElement {
                                     window,
                                     cx,
                                 );
-                                row_height = row_height.max(f32::from(s.height));
+                                // Drawn XS below the row's top: the row holds all of it.
+                                row_height = row_height.max(f32::from(s.height) + space::XS);
                                 body = Some(el);
                                 value = merged;
                             }
@@ -1753,7 +1754,8 @@ impl Element for BlocksElement {
                                     window,
                                     cx,
                                 );
-                                row_height = row_height.max(f32::from(s.height));
+                                // Drawn XS below the row's top: the row holds all of it.
+                                row_height = row_height.max(f32::from(s.height) + space::XS);
                                 body = Some(el);
                                 value = ABSENT.to_string();
                             }

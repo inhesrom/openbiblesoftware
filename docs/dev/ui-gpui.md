@@ -79,6 +79,11 @@ transport and the OS language.
   `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
   must not overwrite the egui app's Last session with a Workspace whose Tools are
   placeholders.
+- **Not yet:** a Tab opened on a side of another Panel halves that Panel
+  (`InsertTarget::Split` on its group), where egui's `attach_beside` adds the new Panel to the
+  row (or column) the Panel is in when it runs the same way: a Text Comparison opened beside a
+  Guide that shares a row with a Bible gets about a third of the row in egui, half the Guide's
+  share here (#455).
 
 ## Link sets, Parallel resources and keyboard navigation (#386)
 
@@ -2339,8 +2344,8 @@ the main window and in a floating one.
   (egui's checkbox, as every egui toggle on GPUI); the error state is GPUI's (`could_not_open`'s
   look) rather than egui's framed box; "— not in this Bible —" and "31:55 is shown at 32:1"
   wrap in the text column (egui paints them on one line): a Panel opened beside another is
-  narrower here (the dock halves the Panel it splits, where egui_tiles adds a Panel to the row),
-  and the Text Comparison a Parallel passage opens beside a Guide is too narrow for them.
+  narrower here (the dock halves the Panel it splits, where egui_tiles adds a Panel to the row,
+  #455), and the Text Comparison a Parallel passage opens beside a Guide is too narrow for them.
 - **Shown Tabs only:** the Shell compares each frame only the Text Comparisons shown, as egui
   compares as it draws: those their dock shows (`Shell::dock_shown_tabs`, as the reading panes'
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
@@ -2370,9 +2375,10 @@ the main window and in a floating one.
   `resource_text_size_tests.rs`' `a_text_comparison_draws_each_row_…`; `context_menu_tests.rs`'
   `text_comparison_and_search_rows_offer_their_verse` (its Text Comparison half) and
   `comparison_copy_cites_the_rows_own_numbering`; `narrow_panels_tests.rs`'
-  `a_text_comparison_beside_a_guide_wraps_…` (egui's case and checks: the Text Comparison a
-  Passage Guide's Parallel passage opens in a side Panel, each chip whole in it and the range
-  chip under the first, nothing drawn past its edge, no text cut short);
+  `a_text_comparison_beside_a_guide_wraps_…` (egui's case: the Text Comparison a Passage
+  Guide's Parallel passage opens in a side Panel; egui's checks, the ASV, WEB and TAHOT chips
+  inside its right edge and nothing drawn past it, plus the KJV, TAGNT and range chips too,
+  each chip's left edge, the range chip under the first and no text cut short);
   `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
   under its range chip (in `tests/gpui/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and
