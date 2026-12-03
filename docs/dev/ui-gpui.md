@@ -1743,8 +1743,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   starts Show all again (egui's `reference_at`; `TabPage::show_key`) and its list at the top;
   back at a Passage shown before, its list is where it was left (egui's scroll area is salted
   with the Passage and keeps its place for the session; `guide::PassageScroll`, given back
-  once the rows' previews are in and the list is tall enough again). A Workspace rebuilt
-  forgets the places with the rest of the Tab's state.
+  once the rows' previews are in and the list is tall enough again; the frame after the rows
+  reach the place only stops giving it back, so a scroll the user makes then is kept). A
+  Workspace rebuilt forgets the places with the rest of the Tab's state.
 - **Previews:** a row's one-line preview is read on a worker (#391's `PassagePreviews`, only
   the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
   to your library to see previews."; a failed read, "The preview could not be read.", the
@@ -1835,6 +1836,8 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `a_resources_file_moving_reads_the_cross_references_again` (N7),
     `another_passages_cross_references_start_at_their_top`,
     `going_back_to_a_passage_scrolls_its_cross_references_back` (the #468 review's N2),
+    `guide.rs` `a_scroll_right_after_the_place_is_given_back_is_kept` (the fix review's P2,
+    `PassageScroll` on a plain scroll area),
     `the_cross_references_tool_asks_for_no_frames_once_idle`,
     `the_tools_hint_asks_for_no_frames_once_idle`,
     `the_tools_missing_resource_state_asks_for_no_frames_once_idle`,

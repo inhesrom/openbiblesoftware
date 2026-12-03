@@ -165,7 +165,8 @@ impl PassageScroll {
             handle.set_offset(at);
             self.restoring = Some((at, true));
         } else if max >= -at.y {
-            handle.set_offset(at);
+            // The last frame's rows reached the place, so that frame laid the list out there;
+            // the offset now is that or the user's scroll since, which stays.
             self.restoring = None;
         } else if offset > -max + px(0.5) {
             self.restoring = None;
@@ -1783,5 +1784,72 @@ mod tests {
                 assert!(!text_reads_on_page(&palette, &look), "{what} unread");
             }
         }
+    }
+
+    /// A list of `rows` rows 50 points tall in a scroll area 200 points tall, its place kept
+    /// by Passage, as the Cross-references Tool's.
+    struct ScrolledList {
+        rows: Rc<Cell<usize>>,
+        handle: ScrollHandle,
+        scroll: Rc<RefCell<PassageScroll>>,
+    }
+
+    impl Render for ScrolledList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.scroll.borrow_mut().restore(&self.handle);
+            div().size_full().child(
+                div()
+                    .id("list")
+                    .h(px(200.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.handle)
+                    .children((0..self.rows.get()).map(|_| div().h(px(50.0)))),
+            )
+        }
+    }
+
+    /// The #468 fix review's P2: once a Passage's list has its place back, the user's next
+    /// scroll is kept. The rows reach the place in the last frame drawn (nothing asks for
+    /// another); the user scrolls with no frame between, and the frame that scroll draws does
+    /// not set the list back to the place given back.
+    #[gpui_kit::test]
+    fn a_scroll_right_after_the_place_is_given_back_is_kept(cx: &mut gpui_kit::TestAppContext) {
+        let john = Passage::verse(Verse::new(obs_scripture::Book::John, 3, 16));
+        let genesis = Passage::verse(Verse::new(obs_scripture::Book::Genesis, 1, 1));
+        let rows = Rc::new(Cell::new(20));
+        let handle = ScrollHandle::new();
+        let scroll = Rc::new(RefCell::new(PassageScroll::default()));
+        let (list, cx) = cx.add_window_view(|_, _| ScrolledList {
+            rows: Rc::clone(&rows),
+            handle: handle.clone(),
+            scroll: Rc::clone(&scroll),
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| list.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+        };
+        draw(cx);
+        // John 3:16's list scrolled 600 points down, then Genesis 1:1's shown.
+        scroll.borrow_mut().shows(None, john, &handle);
+        handle.set_offset(point(px(0.0), px(-600.0)));
+        draw(cx);
+        scroll.borrow_mut().shows(Some(john), genesis, &handle);
+        draw(cx);
+        // Back at John 3:16, its rows first shorter than its place (their previews not laid
+        // out yet), then all of them.
+        rows.set(5);
+        scroll.borrow_mut().shows(Some(genesis), john, &handle);
+        draw(cx);
+        rows.set(20);
+        draw(cx);
+        assert_eq!(
+            handle.offset().y,
+            px(-600.0),
+            "the place was not given back"
+        );
+        // The user scrolls up 40 points (the wheel writes the scroll's offset).
+        handle.set_offset(point(px(0.0), px(-560.0)));
+        draw(cx);
+        assert_eq!(handle.offset().y, px(-560.0), "the scroll was undone");
     }
 }
