@@ -259,7 +259,7 @@ The scenario, the same script in both UIs: the four Bibles side by side, each in
 own, all in Link set A, in a 1400 × 900 window, Light, motion reduced (jumps land at once),
 no User database. Once every Panel shows its text: still 60 frames; the leader scrolled 600
 frames at 12 points a frame; flung three times (150 points a frame, slowing by 6 % a frame,
-then 20 still frames); jumped (`tab.go`) to Psalm 119:1, John 3:16, Isaiah 53:1, Romans 8:28,
+then 20 still frames, counted `idle` so the fling's share is of moving frames only); jumped (`tab.go`) to Psalm 119:1, John 3:16, Isaiah 53:1, Romans 8:28,
 Genesis 50:1, Revelation 22:1, Exodus 20:1 and Matthew 5:1, 30 frames each; scrolled back 300
 frames; still 30 frames. The scroll is trackpad scroll events over the leader, applied in full
 the frame they arrive; the followers follow as they do for a user. Every frame is drawn.
@@ -268,7 +268,7 @@ Measured, by phase (`idle`, `scroll`, `fling`, `jump`, and `all`):
 
 | Measure | What it is |
 |---|---|
-| frame interval | from a frame's start to the next's: what the user sees. A frame is **missed** when its interval is over 1.5 refresh intervals; intervals over 1 s are stalls, counted apart (`stalls_over_1s`, in the summary's interval table). |
+| frame interval | from a frame's start to the next's: what the user sees. A frame is **missed** when its interval is over 1.5 refresh intervals, and counts once however many refreshes it took (a 50 ms hitch at 120 Hz is one missed frame, not five: the same for both UIs, so they compare, but lenient against a target in refreshes); the `jump` phase's frames include the 29 still frames after each jump, while its followers settle; intervals over 1 s are stalls, counted apart (`stalls_over_1s`, in the summary's interval table). |
 | UI-thread layout | each frame's synchronous layout on the UI thread, every reading pane's together (each pane within its own 2 ms, as in the app: GPUI's panes tally it with the `bench` feature, egui's views keep their last frame's). Reported against #19's 2 ms (p99), not held: #461. |
 | frame work | from a frame's start to the end of the UI's paint: GPUI's Shell painted (`obs-ui-gpui`'s `bench` feature), egui's UI pass. egui's report has eframe's own CPU time of each frame beside it (the UI pass, tessellation and the GL calls, not the swap); GPUI has no such hook. |
 | Link-set follow | after each jump, the frames until every follower shows its place (no placeholder, not waiting for a layout); 0 is the jump's own frame. A jump not settled in 30 frames is counted apart. An entry-keyed Lexicon follower is not measured: it settles off the UI thread only once #433 lands (the report says so). |
