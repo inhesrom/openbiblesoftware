@@ -224,10 +224,12 @@ match in `every_tab_kind` has no catch-all, as egui's, and the test asserts it r
 ### 2. Everything works from the keyboard, with a visible focus ring
 
 As egui's: keyboard events only, open, use, close. `tab_to` presses Tab until the named
-control has the keyboard (the innermost node that says it is focused) and then checks a border
-in the focus colour (lapis; a primary button's inner ring in its label's colour) is painted
-round it: the window's painted quads, the ring holding the node and no more than 12 points
-bigger. Ctrl is pressed as Cmd on macOS. Steps differ from egui's only where GPUI names a
+control has the keyboard (the innermost node whose focus scope holds it, named or not, as
+egui's AccessKit focus) and then checks a border in the focus colour (lapis; a primary
+button's inner ring in its label's colour) is painted round it: the window's painted quads,
+the ring holding the node and no more than 8 points bigger, as egui's. A text field's ring may
+be 12 points bigger: its node is the editing area inside the 10-point padding of the frame the
+ring goes round, where egui's node is the whole frame. Ctrl is pressed as Cmd on macOS. Steps differ from egui's only where GPUI names a
 control differently (a header's Filter box is "Filter Keyboard shortcuts", not "Filter").
 
 ### 3. Contrast meets WCAG AA in every Look × Page tone

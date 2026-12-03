@@ -857,11 +857,25 @@ fn focused_in(
     a: &A,
     handle: AnyWindowHandle,
 ) -> Option<(String, gpui_kit::Bounds<gpui_kit::Pixels>)> {
+    focused_node_in(cx, a, handle).map(|e| (name_of(&e), e.bounds()))
+}
+
+/// The node [`focused_in`] reports.
+fn focused_node_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle) -> Option<ElementSnapshot> {
     frames(cx, a, 1);
     (cx.win(handle, |w, _| w.elements()).into_iter())
         .filter(|e| e.focused() == Some(true))
         .max_by_key(|e| e.path().len())
-        .map(|e| (name_of(&e), e.bounds()))
+}
+
+/// How much bigger than the focused node its focus ring may be, in points: the egui audit's 8,
+/// and 12 round a text field, whose node is its editing area inside the 10-pt padding of the
+/// frame the ring goes round (egui's node is the whole frame).
+fn ring_slack(role: Option<Role>) -> f32 {
+    match role {
+        Some(Role::TextInput | Role::SearchInput | Role::MultilineTextInput) => 12.0,
+        _ => 8.0,
+    }
 }
 
 /// A border in the focus colour (lapis; a primary button's inner ring in its label's colour)
@@ -872,7 +886,8 @@ fn assert_focus_ring(cx: &mut impl Ctx, a: &A) {
 
 /// [`assert_focus_ring`] in window `handle`.
 fn assert_focus_ring_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle) {
-    let (name, bounds) = focused_in(cx, a, handle).expect("something has the keyboard");
+    let node = focused_node_in(cx, a, handle).expect("something has the keyboard");
+    let (name, bounds, slack) = (name_of(&node), node.bounds(), ring_slack(node.role()));
     let (quads, scale, look) = cx.win(handle, |w, cx| {
         (
             w.painted_quads(),
@@ -904,15 +919,15 @@ fn assert_focus_ring_in(cx: &mut impl Ctx, a: &A, handle: AnyWindowHandle) {
         );
         ring && width >= 1.0
             // The ring round the node: it holds the node (4 points to spare) and is no more
-            // than 12 points bigger (a field's ring is round its frame, padding and all).
+            // than `slack` bigger.
             && qx0 <= x0 + 4.0
             && qy0 <= y0 + 4.0
             && qx1 >= x1 - 4.0
             && qy1 >= y1 - 4.0
-            && qx0 >= x0 - 12.0
-            && qy0 >= y0 - 12.0
-            && qx1 <= x1 + 12.0
-            && qy1 <= y1 + 12.0
+            && qx0 >= x0 - slack
+            && qy0 >= y0 - slack
+            && qx1 <= x1 + slack
+            && qy1 <= y1 + slack
     });
     assert!(found, "no focus ring round {name:?} at {bounds:?}");
 }
