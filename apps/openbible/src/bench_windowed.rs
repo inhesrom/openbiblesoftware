@@ -750,6 +750,112 @@ mod tests {
         assert_eq!(jumps, 8);
     }
 
+    /// A frame as a test sets it: the followers settled or not, whether a jump goes.
+    struct FakeFrame {
+        started: Instant,
+        settled: bool,
+        jump_goes: bool,
+    }
+
+    impl Frame for FakeFrame {
+        fn started(&self) -> Instant {
+            self.started
+        }
+        fn last_painted(&self) -> Option<Instant> {
+            None
+        }
+        fn first_painted(&self) -> Option<Instant> {
+            None
+        }
+        fn last_frame_cpu(&self) -> Option<Duration> {
+            None
+        }
+        fn ui_refresh_hz(&self) -> Option<f64> {
+            None
+        }
+        fn last_ui_layout(&self) -> Option<Duration> {
+            None
+        }
+        fn last_glyphs(&self) -> Option<usize> {
+            None
+        }
+        fn window_size(&self) -> Option<(f32, f32)> {
+            None
+        }
+        fn ready(&mut self) -> bool {
+            true
+        }
+        fn followers_settled(&mut self) -> bool {
+            self.settled
+        }
+        fn scroll(&mut self, _dy: f32) {}
+        fn jump(&mut self, _reference: &str) -> bool {
+            self.jump_goes
+        }
+    }
+
+    /// A driver over one jump and `still` still frames after it, never reaching its end (so
+    /// it writes no report).
+    fn one_jump(still: usize) -> Driver {
+        let cfg = Config {
+            ui: "test".into(),
+            hz: 120.0,
+            library: PathBuf::new(),
+            bibles: Vec::new(),
+            json: PathBuf::new(),
+            quick: true,
+        };
+        let mut d = Driver::new(cfg, Instant::now());
+        d.frames = vec![("jump", Action::Jump("John 3:16"))];
+        d.frames.extend((0..still).map(|_| ("jump", Action::None)));
+        d
+    }
+
+    /// Steps `d` through setup, the jump's frame, then frames whose starts see the followers
+    /// settled from the `settle_at`th frame after the jump's own (`None`: never).
+    fn follow(d: &mut Driver, frames: usize, settle_at: Option<usize>, jump_goes: bool) {
+        let t0 = Instant::now();
+        for step in 0..frames + 2 {
+            // Step 0 is setup, step 1 the jump's frame; step 2 starts the frame after it and
+            // sees what the jump's own frame drew.
+            let after_jump = step.checked_sub(2);
+            let mut f = FakeFrame {
+                started: t0 + Duration::from_millis(8 * step as u64),
+                settled: settle_at.zip(after_jump).is_some_and(|(at, k)| k >= at),
+                jump_goes,
+            };
+            assert!(d.step(&mut f), "the driver ended at step {step}");
+        }
+    }
+
+    /// The follow count is the frames after the jump's own until the followers are seen
+    /// settled at a frame's start: 0 when the jump's own frame drew them settled.
+    #[test]
+    fn the_follow_count_starts_at_the_jumps_own_frame() {
+        for settle_at in [0, 1, 3, 7] {
+            let mut d = one_jump(40);
+            follow(&mut d, 12, Some(settle_at), true);
+            assert_eq!(d.follow_frames, [settle_at], "settled at {settle_at}");
+            assert_eq!(d.unsettled_jumps, 0);
+            assert!(d.failed_jumps.is_empty());
+        }
+    }
+
+    /// A jump never settled within the watch is counted apart; one that went nowhere is a
+    /// failed jump, never watched.
+    #[test]
+    fn unsettled_and_failed_jumps_are_counted_apart() {
+        let mut d = one_jump(40);
+        follow(&mut d, FOLLOW_LIMIT + 5, None, true);
+        assert!(d.follow_frames.is_empty());
+        assert_eq!(d.unsettled_jumps, 1);
+        let mut d = one_jump(40);
+        follow(&mut d, 5, Some(0), false);
+        assert!(d.follow_frames.is_empty());
+        assert_eq!(d.unsettled_jumps, 0);
+        assert_eq!(d.failed_jumps, ["John 3:16"]);
+    }
+
     #[test]
     fn ui_layout_is_held_to_the_2_ms_budget() {
         let mut v = vec![0.5, 2.5, 0.0, 1.0];
