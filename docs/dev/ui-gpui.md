@@ -175,7 +175,8 @@ screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `
   the automation runs on the frame just drawn, before the next (`Window::on_next_frame`), and
   asks for frames while anything is left to do, as egui's asks for repaints.
 - **`OBS_INPUT`** is a JSON array of `[frame, event]` in egui's `Event` JSON, sent to the main
-  window before that frame is drawn: `PointerMoved`, `PointerButton` (Primary, Secondary,
+  window before that frame is drawn (frame 1's when the automation starts, as egui sends them
+  before its first frame): `PointerMoved`, `PointerButton` (Primary, Secondary,
   Middle), `Text` (a keystroke a character), `Key` (egui's key names: `ArrowDown`, `Enter`,
   `Num1`, `A`, `F5`; `command` is Cmd on macOS, Ctrl elsewhere) and `MouseWheel` (points, lines,
   pages as 20 lines). Coordinates are the window's logical points. egui's other events (`Copy`,
@@ -207,7 +208,8 @@ screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `
 - **Tests:** `src/automation.rs` (the egui `automation_injects_input_before_its_scheduled_ui_frame`,
   the egui-to-GPUI event translation, the script and step parsing) and `tests/gpui/automation.rs`
   (the egui `automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label`, on a
-  GPUI window: the same frames, shots and click).
+  GPUI window: the same frames, shots and click; and frame 1's input reaching the main window
+  before frame 1 is drawn).
 
 ### Every surface, photographed (`cargo xtask gpui-smoke`)
 
@@ -228,8 +230,15 @@ Screenshots are PNGs in `target/gpui-smoke/shots/` (a surface that never showed 
 the frame the app closed on as `<surface>-failed.png`); `--only a,b` runs some, `--bin` takes
 a built app. It needs a display: CI's `gpui-smoke` job runs it on Linux under `xvfb-run` and
 uploads the screenshots (`gpui-smoke-shots`); it takes about 7.5 minutes there (mini-ryzen,
-debug build, Xvfb with lavapipe). Get Resources fetches the live SWORD catalogs (as the app
-does when it opens); the Update checks ask a port nothing listens on.
+debug build, Xvfb with lavapipe). The run touches no network: the Get Resources catalog cache
+(`OBS_SWORD_CATALOG`) is seeded before the launches with a catalog read just then from the
+engine's mock `file://` SWORD repositories (`obs_engine::testing::MockRepos`), fresh and of the
+current `CATALOG_VERSION`, so Get Resources and Get Bibles show it and never refresh it; the
+Starter library's release source (`OBS_STARTER_URL`) is a `file://` folder that does not exist;
+the Update checks (`OBS_UPDATE_URL`) ask a loopback port nothing listens on. The floating
+window is checked by what the main window shows: the Library Tab is floated from its ⋯ menu,
+then the main window must show Word Info in its place and no longer show the Library
+(`skip_if`).
 
 What it shows today: the Cross-references Tool is still its placeholder ("comes with its
 Tool's ticket"), and the Starter library says its list could not be loaded (no release source

@@ -172,3 +172,35 @@ fn automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label(
         )
     ));
 }
+
+/// The egui `automation_injects_input_before_its_scheduled_ui_frame` on the app's main window:
+/// `OBS_INPUT`'s frame-1 events reach the window when the automation starts (`run_with`),
+/// before frame 1 is drawn, as egui sends them before its first frame; frame 2's wait for
+/// frame 1.
+#[gpui_kit::test]
+fn automation_sends_frame_one_input_before_the_first_frame(cx: &mut TestAppContext) {
+    use obs_ui_gpui::automation::Automation;
+    let (session, _lab) = crate::support::session("automation-frame-one");
+    let (handle, shell) = cx.update(|cx| {
+        obs_ui_gpui::install(cx);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(1280.), px(800.)),
+        };
+        let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
+        obs_ui_gpui::open_main_window(session, options, cx).unwrap()
+    });
+    let input = r#"[[1,{"PointerMoved":{"x":321.0,"y":123.0}}],
+                    [2,{"PointerMoved":{"x":40.0,"y":50.0}}]]"#;
+    let automation = Automation::parse(None, Some(input), None, None, None);
+    cx.update_window(handle, |_, window, cx| {
+        assert_ne!(window.mouse_position(), Point::new(px(321.), px(123.)));
+        obs_ui_gpui::automation::start(&shell, automation, window, cx);
+        assert_eq!(window.mouse_position(), Point::new(px(321.), px(123.)));
+    })
+    .unwrap();
+    drop(shell);
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+}

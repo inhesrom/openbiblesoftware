@@ -979,11 +979,13 @@ pub fn run_with(
                     // A Crash report from the last run is offered over the Workspace (#219).
                     s.offer_crash_report();
                     s.arm_launch_update_check();
-                    // Smoke checks and screenshots (#400), as the egui app's.
-                    if let Some(automation) = automation::Automation::from_env() {
-                        s.automate(automation);
-                    }
                 });
+                // Smoke checks and screenshots (#400), as the egui app's.
+                if let Some(automation) = automation::Automation::from_env() {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        automation::start(&shell, automation, window, cx)
+                    });
+                }
             }
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {

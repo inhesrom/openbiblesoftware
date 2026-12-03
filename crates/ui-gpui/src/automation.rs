@@ -16,7 +16,9 @@
 //!
 //! A frame here is one drawing of the main window: the automation runs just before the next
 //! one is drawn (`Window::on_next_frame`), on the frame just drawn, and asks for frames while
-//! anything is left to do, as egui's asks for repaints.
+//! anything is left to do, as egui's asks for repaints. Frame 1 is the first drawn after the
+//! automation starts ([`start`]); its input is sent when it starts, as egui sends it before its
+//! first frame.
 //!
 //! Finding elements needs the element snapshots of `gpui-base`'s test support, and the
 //! screenshot GPUI's `render_to_image` (macOS, Windows) or the X server (Linux): both come
@@ -27,9 +29,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use gpui_kit::{
-    App, Bounds, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollDelta,
-    ScrollEvent, WeakEntity, Window, point, px,
+    App, Bounds, Entity, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role,
+    ScrollDelta, ScrollEvent, WeakEntity, Window, point, px,
 };
 use serde_json::Value;
 
@@ -534,6 +536,19 @@ impl Shell {
     }
 }
 
+/// Start `automation` in `shell`'s main window `window` (`run_with`, once the window has
+/// opened): the input due before frame 1 is sent now, before the frame is drawn, as egui sends
+/// it before its first frame; every later frame's goes after the frame before it.
+pub fn start(shell: &Entity<Shell>, automation: Automation, window: &mut Window, cx: &mut App) {
+    let first = automation.input_for(1);
+    shell.update(cx, |s, cx| {
+        s.automate(automation);
+        // Frame 1, and the automation after it.
+        cx.notify();
+    });
+    send_all(&shell.downgrade(), first, window, cx);
+}
+
 /// Run the automation of the frame `shell`'s main window just drew.
 fn tick(shell: &WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
     let Ok(due) = shell.update(cx, |s, cx| s.automation_frame(window, cx)) else {
@@ -544,7 +559,15 @@ fn tick(shell: &WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
             eprintln!("openbible: {}: {e}", path.display());
         }
     }
-    for event in due.events {
+    send_all(shell, due.events, window, cx);
+    if due.close {
+        window.remove_window();
+    }
+}
+
+/// Send `events` to `window` in order, keeping the button they hold down.
+fn send_all(shell: &WeakEntity<Shell>, events: Vec<InputEvent>, window: &mut Window, cx: &mut App) {
+    for event in events {
         let held = shell
             .update(cx, |s, _| s.automation.as_ref().and_then(|a| a.held))
             .ok()
@@ -555,9 +578,6 @@ fn tick(shell: &WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
                 a.held = held;
             }
         });
-    }
-    if due.close {
-        window.remove_window();
     }
 }
 
