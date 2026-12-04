@@ -42,10 +42,6 @@ pub const LOOKS: [Look; 3] = [
 /// The egui gallery's window, in points, for a surface that does not ask for another.
 const WINDOW: (f32, f32) = (1400.0, 900.0);
 
-/// Why `page-tone-hint` is not drawn yet.
-const WHY_PAGE_TONE_HINT: &str = "the Page tone hint (egui's `page_tone.rs`) has no GPUI port yet \
-     (docs/dev/ui-gpui.md, #432's Not done here); #482";
-
 /// Why five front page images are not drawn here yet.
 const FRONT_PAGE: &str = "the egui front page's library of real excerpts (`front_page::library`) \
      is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one \
@@ -421,7 +417,10 @@ pub fn surfaces() -> Vec<Surface> {
                 Step::Pointer(1395.0, 895.0),
             ]),
         ),
-        surface("page-tone-hint", Draw::Gap(WHY_PAGE_TONE_HINT)),
+        surface(
+            "page-tone-hint",
+            Draw::Own(|| shoot_steps_with(page_tone_hint)),
+        ),
         surface(
             "update-available",
             Draw::Own(|| shoot_steps_with(update_available)),
@@ -1467,6 +1466,39 @@ fn update_available(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell:
     offer_updates(cx, shell, "v1.3.0");
     run_all(cx, shell, &[("help.check_for_updates", json!({}))]);
     settle(cx, handle, shell, true);
+}
+
+/// The egui gallery's Page tone hint: the Look's light Page tone (Sepia), or else Paper, chosen;
+/// the theme turned light, dark, then back to the Look's; the hint open, unanswered. The
+/// commands are run on the Shell itself: [`run_all`] puts any `view.theme` in the Look.
+fn page_tone_hint(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    let look = gallery_shot().expect("drawn by the gallery").look;
+    let tone = match look.page_tone {
+        "auto" => "paper",
+        chosen => chosen,
+    };
+    let run = |cx: &mut HeadlessAppContext, id: &str, value: &str| {
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                assert!(
+                    s.run(id, &json!({ "value": value })).is_some(),
+                    "{id} {value}"
+                );
+                cx.notify();
+            })
+        });
+    };
+    run(cx, "view.page_tone", tone);
+    for theme in ["light", "dark", look.theme] {
+        run(cx, "view.theme", theme);
+        for _ in 0..2 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+    assert!(
+        cx.update(|cx| shell.read(cx).page_tone_hint().is_some()),
+        "the Page tone hint is open"
+    );
 }
 
 /// The first launch that checks by itself says so, once (the newest release is this one).
