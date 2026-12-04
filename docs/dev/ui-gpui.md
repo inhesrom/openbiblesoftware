@@ -846,9 +846,11 @@ menu do, on the same reading core:
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
     shortened" (the egui app adds "click the reference to read"). A Guide's, the
-    Cross-references Tool's (#468) or a Footnote popover's link (#472), whose click does go
+    Cross-references Tool's (#468), a Footnote popover's link (#472) or a Note card's Bible
+    reference (`references::note_link_span`, the #485 review's N1), whose click does go
     there, says egui's whole line, "Preview shortened — click the reference to read"
-    (`ReferencePreview::opens_on_click`).
+    (`ReferencePreview::opens_on_click`;
+    `notes.rs` `a_note_card_reference_s_shortened_preview_says_to_click_it`).
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 

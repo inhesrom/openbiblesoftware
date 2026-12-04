@@ -3188,8 +3188,7 @@ impl Shell {
         if self.window_showing(tab) != in_window {
             return;
         }
-        // A span no reading pane's reference has.
-        let span = (usize::MAX - 1, key);
+        let span = crate::references::note_link_span(key);
         match self.reference_preview.as_mut() {
             Some(p) if p.tab == tab && p.span == span => p.at = at,
             _ => {
