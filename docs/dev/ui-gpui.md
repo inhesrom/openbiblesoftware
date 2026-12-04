@@ -1242,7 +1242,8 @@ data.
     lays it out (egui's `launcher_size`); the » its padding, focus ring and icon as laid out
     (36 points; egui's is 34), so the Launchers shown and » stay that clear of Home. At
     the gallery's 1400 points all four show; with the bundled fonts the Layouts Launcher goes
-    into » below about 1300 points. Tests: `chrome.rs`
+    into » below 1286 points (measured on Linux, and the same on macOS's test platform with
+    them), so the 1280-point goldens show Library, Guides, Tools and ». Tests: `chrome.rs`
     `the_menu_bar_has_room_for_every_launcher_at_1400_points`,
     `a_launcher_goes_into_the_more_button_only_without_room_for_it`. macOS's test platform
     lays text out wider than the bundled fonts (Linux's lays it out with them), so there the
