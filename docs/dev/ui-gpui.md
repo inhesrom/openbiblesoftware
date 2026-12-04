@@ -134,8 +134,12 @@ transport and the OS language.
     the window it was opened in, centred on its Panel as egui's (`tab_switcher_ui` pivots it on
     the Panel's middle; #481, before which it was in the middle of the main window whatever
     the Panel): `Shell::panel_bounds` reads where the last frame laid the Panel out (the
-    separators' record, #398), and the list is kept inside the window, as egui keeps its Area
-    on screen. A floating window that loses the keyboard closes the switcher opened in it, as
+    separators' record, #398), and the list is kept inside the window across and down by its
+    real size, as egui keeps its Area on screen (spacers around it, `centred_in_window`; at
+    most the Panel's width, at least `1.5 × size::MENU_COLUMN`, and the window's height, its
+    rows scrolling past that; the #485 review's N4,
+    `keyboard_navigation.rs` `the_tab_switcher_stays_inside_its_window`). A floating window
+    that loses the keyboard closes the switcher opened in it, as
     the main window does (`keyboard_navigation.rs` `the_tab_switcher_shows_over_its_panel`,
     `floating_windows.rs` `the_tab_switcher_shows_over_its_panel_in_a_floating_window`; scene
     `tab-switcher-light-2x`, as the egui gallery's).

@@ -920,6 +920,52 @@ fn the_tab_switcher_closes_when_the_window_loses_the_keyboard(cx: &mut TestAppCo
     close(cx, handle, shell, lab);
 }
 
+/// The Tab switcher stays inside its window, as egui's Area is kept on screen: a title wider
+/// than its Panel near the window's right edge, and a list taller than a short window, do not
+/// put it past the window's edges (#485 review N4).
+#[gpui_kit::test]
+fn the_tab_switcher_stays_inside_its_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-switcher-inside");
+    let (_, tabs) = two_panels(cx, handle, &shell);
+    let history = tabs[3];
+    let long = "A Tab title much wider than the right Panel it is in, so the switcher's list is \
+                wider than that Panel and would pass the window's right edge if centred on it";
+    shell.update(cx, |s, cx| {
+        s.session_mut().workspace.tab_mut(tabs[0]).unwrap().title = long.into();
+        cx.notify();
+    });
+    settle(cx, handle);
+    let inside = |cx: &mut TestAppContext, what: &str| {
+        keyboard_to(cx, handle, &shell, history);
+        modifiers(cx, handle, ctrl());
+        press(cx, handle, "ctrl-tab");
+        let (switcher, viewport) = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                let switcher = window.find_by_label(SWITCHER_TITLE);
+                (switcher.bounds(), window.viewport_size())
+            })
+            .unwrap();
+        assert!(
+            switcher.left() >= px(0.)
+                && switcher.right() <= viewport.width
+                && switcher.top() >= px(0.)
+                && switcher.bottom() <= viewport.height,
+            "{what}: the switcher {switcher:?} is not inside the window {viewport:?}"
+        );
+        modifiers(cx, handle, Modifiers::default());
+        settle(cx, handle);
+    };
+    inside(cx, "a wide title");
+    gpui_kit::VisualTestContext::from_window(handle, cx).simulate_resize(gpui_kit::size(
+        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        px(180.),
+    ));
+    settle(cx, handle);
+    inside(cx, "a short window");
+    close(cx, handle, shell, lab);
+}
+
 /// The Tab switcher is drawn over its Panel, centred on it, as egui's (`tab_switcher_ui`
 /// pivots it on the Panel's centre), not over the window's middle (#481).
 #[gpui_kit::test]

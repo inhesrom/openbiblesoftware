@@ -3920,25 +3920,55 @@ impl Shell {
                 || Bounds::new(gpui_kit::point(px(0.), px(0.)), viewport),
                 |(_, b)| b,
             );
-        // At least as wide as the list, and inside the window (egui's Area is kept on screen).
-        let width = over.size.width.max(px(narrowest)).min(viewport.width);
-        let left = (over.center().x - width / 2.)
-            .max(px(0.))
-            .min(viewport.width - width);
+        // No wider than the Panel (at least the list's narrowest), no taller than the window.
+        let widest = over.size.width.max(px(narrowest)).min(viewport.width);
+        let list = list
+            .max_w(widest)
+            .max_h(viewport.height)
+            .overflow_y_scroll();
+        // Centred on the Panel, then moved by as much as its real size needs to stay inside
+        // the window, as egui's Area is kept on screen: each axis's spacers
+        // (`centred_in_window`).
+        let (left, right) = centred_in_window(over.center().x, viewport.width);
+        let (top, bottom) = centred_in_window(over.center().y, viewport.height);
         Some(
             div()
                 .absolute()
-                .left(left)
-                .top(over.origin.y)
-                .w(width)
-                .h(over.size.height)
+                .inset_0()
                 .flex()
-                .items_center()
-                .justify_center()
-                .child(list.occlude().test_support())
+                .flex_col()
+                .child(switcher_spacer(top))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(switcher_spacer(left))
+                        .child(list.flex_none().occlude().test_support())
+                        .child(switcher_spacer(right)),
+                )
+                .child(switcher_spacer(bottom))
                 .into_any_element(),
         )
     }
+}
+
+/// One of the Tab switcher's spacers (`centred_in_window`), `basis` long.
+fn switcher_spacer(basis: Pixels) -> Div {
+    div()
+        .flex_basis(basis)
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_w(px(0.))
+        .min_h(px(0.))
+}
+
+/// The bases of the two spacers around something centred on `centre` along an axis of
+/// `extent` (a window's width or height): with room, they share it equally beyond these
+/// bases, so it is centred there; without, only the larger base gives up room (flex shrinks in
+/// proportion to the basis; the other's is zero), so it moves just enough to stay inside.
+fn centred_in_window(centre: Pixels, extent: Pixels) -> (Pixels, Pixels) {
+    let lead = centre * 2. - extent;
+    (lead.max(px(0.)), (-lead).max(px(0.)))
 }
 
 /// The Layout-name prompt (Save layout as…, Rename…; the egui Shell's `layout_prompt`): the
