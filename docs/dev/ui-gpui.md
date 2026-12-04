@@ -2370,7 +2370,7 @@ Paper (closes it).
   not close it (its buttons do); it is at most `share::DIALOG` of the window wide,
   where egui's Area has no width cap and is only kept on screen (popover_frame's
   `size::POPOVER` cap would wrap the row at normal widths; at those the two look the same).
-- **Tests** (`tests/gpui/page_tone.rs`): the egui `page_tone_tests` hint tests by the same names,
+- **Tests** (`tests/gpui/page_tone_hint.rs`): the egui `page_tone_tests` hint tests by the same names,
   `an_explicit_paper_choice_is_kept_and_the_hint_appears_once` (Keep Paper, not again on the
   next switch nor after a restart over the same User database) and
   `the_page_tone_hint_use_auto_follows_the_theme` (the BSB's page from Sepia to Dark); and
