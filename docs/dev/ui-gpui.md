@@ -764,12 +764,21 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     Import's chooser, Report a problem, Help → About) has egui's × at the band's right
     (`components::window_close_button`, egui's `close_button`: an `icon_width` square, 14
     points, centred in a square of the title row `space::M` after the title, its × drawn
-    `space::XXS` in from its corners in a hairline of the ink), which does what Esc does;
+    `space::XXS` in from its corners in a hairline of the ink; pressed or with the keyboard,
+    egui's active stroke, `stroke::MEDIUM` in lapis), which does what Esc does;
     the others (the Update notice and its first-run note, the Layout name, Move Note, Delete
     Notebook, Remove…) have none, as egui's. Help → About's window has only the ×, as egui's
     (its Close button went). Tests: `tests/gpui/window_chrome.rs`
-    `a_window_has_egui_s_title_band_with_its_title_centred_and_close`, `update_notice.rs`
-    `the_notice_heads_with_its_title_centred_in_egui_s_title_band`.
+    `a_window_has_egui_s_title_band_with_its_title_centred_and_close`,
+    `a_windows_close_is_drawn_in_egui_s_active_stroke_while_pressed`, `update_notice.rs`
+    `the_notice_heads_with_its_title_centred_in_egui_s_title_band`; the × of About, Import,
+    a Collection, Customize toolbar and Report a problem is clicked in `about.rs`,
+    `import.rs`, `library.rs`, `chrome.rs` and `report_problem.rs`.
+    Intended difference: every window's band is tinted. egui tints only the window on top
+    (`on_top`, the top `Order::Middle` layer), which shows only with two windows open at once
+    (the appearance windows and Copy verses); GPUI draws those in a fixed order, with no
+    click to bring one to the front, so which is on top would have to be worked out from that
+    order in every window's code.
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.

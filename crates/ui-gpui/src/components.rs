@@ -961,8 +961,10 @@ fn window_dialog(t: SharedString, close: Option<Button>, look: &Look) -> Statefu
 
 /// egui's window Close (`close_button`): a square of egui's `icon_width` ([`COMBO_ICON`])
 /// with no fill, an × drawn across it less `space::XXS` each side in the widget's foreground
-/// stroke (a hairline in the ink, resting or hovered), named `label`; the keyboard's focus
-/// ring still goes round it.
+/// stroke: a hairline in the ink resting or hovered, egui's active one (`stroke::MEDIUM` in
+/// lapis) pressed or with the keyboard (egui's `has_focus` is active too), named `label`; the
+/// keyboard's focus ring still goes round it. The state reaches the × as the button's text
+/// colour.
 pub fn window_close_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -972,35 +974,36 @@ pub fn window_close_button(
     let ring = hsla(ch.lapis);
     let side = look.pt(COMBO_ICON);
     let hair = look.pt(stroke::HAIR);
+    let medium = look.pt(stroke::MEDIUM);
     let inset = look.pt(space::XXS);
     let ink = hsla(ch.ink);
-    let cross = move |colour: Hsla, width: f32| {
-        canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                let b = Bounds {
-                    origin: point(b.origin.x + px(inset), b.origin.y + px(inset)),
-                    size: gpui_kit::size(
-                        b.size.width - px(2.0 * inset),
-                        b.size.height - px(2.0 * inset),
-                    ),
-                };
-                for (from, to) in [
-                    (b.origin, b.bottom_right()),
-                    (b.top_right(), b.bottom_left()),
-                ] {
-                    let mut path = PathBuilder::stroke(px(width));
-                    path.move_to(from);
-                    path.line_to(to);
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, colour);
-                    }
+    let cross = canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let active = window.text_style().color == ring;
+            let (colour, width) = if active { (ring, medium) } else { (ink, hair) };
+            let b = Bounds {
+                origin: point(b.origin.x + px(inset), b.origin.y + px(inset)),
+                size: gpui_kit::size(
+                    b.size.width - px(2.0 * inset),
+                    b.size.height - px(2.0 * inset),
+                ),
+            };
+            for (from, to) in [
+                (b.origin, b.bottom_right()),
+                (b.top_right(), b.bottom_left()),
+            ] {
+                let mut path = PathBuilder::stroke(px(width));
+                path.move_to(from);
+                path.line_to(to);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, colour);
                 }
-            },
-        )
-        .absolute()
-        .size_full()
-    };
+            }
+        },
+    )
+    .absolute()
+    .size_full();
     Button::new(id)
         .accessibility_label(label.into())
         .relative()
@@ -1008,8 +1011,10 @@ pub fn window_close_button(
         .flex_none()
         .border(px(look.focus_width()))
         .border_color(gpui_kit::transparent_black())
-        .focus_visible(move |s| s.border_color(ring))
-        .child(cross(ink, hair))
+        .text_color(ink)
+        .active(move |s| s.text_color(ring))
+        .focus_visible(move |s| s.border_color(ring).text_color(ring))
+        .child(cross)
 }
 
 /// The room between an empty state's text and its Button: egui's item spacing (`space::S`)

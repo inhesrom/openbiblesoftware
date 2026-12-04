@@ -166,3 +166,42 @@ fn a_window_has_egui_s_title_band_with_its_title_centred_and_close() {
     check(&mut cx, &o, "Save layout as", false);
     close(&mut cx, o);
 }
+
+/// egui's × in the widget's foreground stroke (`close_button`): a hairline in the ink at rest,
+/// egui's active stroke (`stroke::MEDIUM` in lapis) while pressed.
+#[test]
+fn a_windows_close_is_drawn_in_egui_s_active_stroke_while_pressed() {
+    let mut cx = support::paint::context();
+    let o = launch(&mut cx, "window-close-pressed");
+    run(&mut cx, &o, "view.highlight_styles", json!({}));
+    let ch = cx.update(|cx| obs_ui_gpui::theme::look(cx).chrome);
+    let (_, x) = dialog(&mut cx, &o, obs_ui_gpui::highlight_styles::TITLE);
+    let x = x.expect("the ×");
+    let strokes = |frame: &PaintedFrame| -> Vec<support::paint::PaintedFill> {
+        (frame.paths.iter())
+            .filter(|p| x.contains(&p.bounds.center()))
+            .cloned()
+            .collect()
+    };
+    let resting = strokes(&painted(&mut cx, &o));
+    assert!(
+        resting.len() == 2 && resting.iter().all(|p| p.color == colour(ch.ink)),
+        "the × in the ink at rest: {resting:?}"
+    );
+    let at = gpui_kit::point(gpui_kit::px(x.center().x), gpui_kit::px(x.center().y));
+    cx.update_window(o.handle, |_, w, cx| {
+        w.pointer_move(at, cx);
+        w.pointer_down(at, cx);
+    })
+    .unwrap();
+    let pressed = strokes(&painted(&mut cx, &o));
+    assert!(
+        pressed.len() == 2 && pressed.iter().all(|p| p.color == colour(ch.lapis)),
+        "the × in lapis while pressed: {pressed:?}"
+    );
+    assert!(
+        pressed[0].bounds.size.width > resting[0].bounds.size.width,
+        "egui's active stroke is wider: {pressed:?} {resting:?}"
+    );
+    close(&mut cx, o);
+}
