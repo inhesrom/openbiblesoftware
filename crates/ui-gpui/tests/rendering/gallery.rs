@@ -8,6 +8,7 @@
 //!   tolerance; `UPDATE_GOLDEN=1` (`cargo xtask gallery --gpui --bless`) writes those missing
 //!   or off and, when every surface was drawn, removes those no surface draws.
 //! - **macOS:** no goldens (Core Text): every image must be drawn, not blank.
+//! - On both, every image is the egui image's size unless its surface carries a note.
 //! - A scene of the gallery's own is drawn twice in Light, and both must be identical (the
 //!   rendering test checks its own scenes three times).
 //! - `OBS_GPUI_GALLERY=slug,slug` draws only those surfaces (and removes no golden).
@@ -43,35 +44,40 @@ const WINDOW: (f32, f32) = (1400.0, 900.0);
 
 /// Why `page-tone-hint` is not drawn yet.
 const WHY_PAGE_TONE_HINT: &str = "the Page tone hint (egui's `page_tone.rs`) has no GPUI port yet \
-     (docs/dev/ui-gpui.md, #432's Not done here)";
-
-/// Why the Cross-references Tool's surfaces are not drawn here yet.
-const PENDING_468: &str = "pending #468 (the Cross-references Tool on GPUI, not on master yet)";
+     (docs/dev/ui-gpui.md, #432's Not done here); #482";
 
 /// Why five front page images are not drawn here yet.
 const FRONT_PAGE: &str = "the egui front page's library of real excerpts (`front_page::library`) \
      is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one \
-     is not written yet";
+     is not written yet; #483";
+
+/// How the six GPUI front page images that are drawn differ from egui's.
+const NOTE_FRONT_PAGE: &str = "GPUI's scene draws over the rendering test's fixtures, not the \
+     egui front page's library of real excerpts (`front_page::library`); #483";
 
 /// Why `library-pane-searching` is not drawn yet.
 const WHY_LIBRARY_PANE_SEARCHING: &str = "the Library Launcher's pane is a menu of its items, with \
-     no search field (docs/dev/ui-gpui.md, The chrome, Not yet)";
+     no search field (docs/dev/ui-gpui.md, The chrome, Not yet); #478";
 
 /// Why `reference-preview-shortened` is not drawn yet.
 const WHY_REFERENCE_PREVIEW_SHORTENED: &str = "needs the egui footnotes_ui long Psalm 119 fixture \
-     and a hover on a footnote's reference link; no GPUI scene yet";
+     and a hover on a footnote's reference link; no GPUI scene yet; #483";
+
+/// Why GPUI's `library-rows-larger-interface-size` is smaller than egui's.
+const NOTE_LARGER_INTERFACE_SIZE: &str = "egui's gallery enlarges its window by the Interface size \
+     (1750 × 1125); GPUI scales inside the same 1400 × 900 window, as the app does (intended)";
 
 /// How GPUI's `reference-preview` differs from egui's.
 const NOTE_REFERENCE_PREVIEW: &str = "GPUI's scene hovers a Bible reference in a Commentary; \
-     egui's hovers the link in the BSB's cross-reference note";
+     egui's hovers the link in the BSB's cross-reference note; #483";
 
 /// How GPUI's `parallel-resources-chooser` differs from egui's.
 const NOTE_PARALLEL_RESOURCES_CHOOSER: &str = "GPUI's scene opens the chooser of a test Bible \
-     linked to a Hebrew-numbered one; egui's opens the KJV's in the default layout";
+     linked to a Hebrew-numbered one; egui's opens the KJV's in the default layout; #483";
 
 /// How GPUI's `library-search-in-a-side-panel` differs from egui's.
 const NOTE_LIBRARY_SEARCH_IN_A_SIDE_PANEL: &str = "GPUI's scene is a Library search alone in the \
-     window; egui's is in a side Panel, with a long-titled JFB";
+     window; egui's is in a side Panel, with a long-titled JFB; #483";
 
 /// How GPUI draws an egui gallery surface.
 #[derive(Clone, Copy)]
@@ -217,7 +223,10 @@ pub fn surfaces() -> Vec<Surface> {
         ),
         surface("tab-notes", Draw::Scene("tab-notes-light-2x")),
         surface("tab-word-info", Draw::Scene("tab-word-info-light-2x")),
-        surface("tab-cross-references", Draw::Gap(PENDING_468)),
+        surface(
+            "tab-cross-references",
+            Draw::Scene("tab-cross-references-light-2x"),
+        ),
         surface("tab-favorites", Draw::Scene("tab-favorites-light-2x")),
         surface("tab-history", Draw::Scene("tab-history-light-2x")),
         surface(
@@ -234,7 +243,8 @@ pub fn surfaces() -> Vec<Surface> {
         surface(
             "library-rows-larger-interface-size",
             Draw::Scene("library-rows-larger-interface-size-light-2x"),
-        ),
+        )
+        .noted(NOTE_LARGER_INTERFACE_SIZE),
         sized(
             "library-rows-filter-match-in-a-cut-title",
             (690.0, 900.0),
@@ -669,9 +679,18 @@ pub fn surfaces() -> Vec<Surface> {
             "topic-guide-error",
             Draw::Scene("topic-guide-error-light-2x"),
         ),
-        surface("cross-references-empty", Draw::Gap(PENDING_468)),
-        surface("cross-references-loading", Draw::Gap(PENDING_468)),
-        surface("cross-references-error", Draw::Gap(PENDING_468)),
+        surface(
+            "cross-references-empty",
+            Draw::Scene("cross-references-empty-light-2x"),
+        ),
+        surface(
+            "cross-references-loading",
+            Draw::Scene("cross-references-loading-light-2x"),
+        ),
+        surface(
+            "cross-references-error",
+            Draw::Scene("cross-references-error-light-2x"),
+        ),
         surface("atlas-empty", Draw::Scene("atlas-empty-light-2x")),
         surface(
             "atlas-nothing-in-the-library",
@@ -799,7 +818,8 @@ pub fn surfaces() -> Vec<Surface> {
             "front-page-text-comparison",
             (1000.0, 625.0),
             Draw::Scene("front-page-text-comparison-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized(
             "front-page-interlinear",
             (1000.0, 625.0),
@@ -809,28 +829,33 @@ pub fn surfaces() -> Vec<Surface> {
             "front-page-word-info",
             (1000.0, 625.0),
             Draw::Scene("front-page-word-info-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized(
             "front-page-exegetical-guide",
             (1000.0, 625.0),
             Draw::Scene("front-page-exegetical-guide-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized("front-page-search", (1000.0, 625.0), Draw::Gap(FRONT_PAGE)),
         sized(
             "front-page-notes-and-highlights",
             (1000.0, 625.0),
             Draw::Scene("front-page-notes-and-highlights-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized(
             "front-page-atlas",
             (1000.0, 625.0),
             Draw::Scene("front-page-atlas-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized(
             "front-page-timeline",
             (1000.0, 625.0),
             Draw::Scene("front-page-timeline-light-2x"),
-        ),
+        )
+        .noted(NOTE_FRONT_PAGE),
         sized(
             "front-page-home-and-a-reading-plan",
             (1000.0, 625.0),
@@ -958,6 +983,11 @@ pub fn run() {
                 if !support::not_blank(image) {
                     failures.push(format!("{name}: the frame is blank"));
                 }
+                if surface.note.is_empty()
+                    && let Some(failure) = check_egui_size(&name, image)
+                {
+                    failures.push(failure);
+                }
                 if GOLDENS && let Some(failure) = check_golden_in(&golden_dir(), &name, image) {
                     failures.push(failure);
                 }
@@ -1026,6 +1056,20 @@ fn check_complete(all: &[Surface]) -> Vec<String> {
         }
     }
     failures
+}
+
+/// An image is the size of the egui gallery's of the same name, unless its surface carries a
+/// note saying how it differs: a scene with a window of its own cannot differ unnoticed.
+fn check_egui_size(name: &str, image: &RgbaImage) -> Option<String> {
+    let (w, h) = image::image_dimensions(egui_dir().join(format!("{name}.png"))).ok()?;
+    (image.dimensions() != (w, h)).then(|| {
+        format!(
+            "{name}: {} × {} px, egui's is {w} × {h}; draw it at egui's size or note why \
+             (`Surface::noted`)",
+            image.width(),
+            image.height()
+        )
+    })
 }
 
 /// Remove the goldens no surface drew (a surface renamed or dropped).

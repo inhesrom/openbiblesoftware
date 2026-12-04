@@ -9,11 +9,15 @@ gpui-pre's headless windows draw at 2x only, and the GPUI Screenshot gallery nee
 (ADR 0019 as amended by #374, rule 4; #399). The root `Cargo.toml` puts it in place with
 `[patch.crates-io]` and excludes it from the workspace.
 
-Left out of the published crate: `examples/`, `tests/`, `benches/` and `docs/`, and their
-`[[example]]`, `[[test]]` and `[[bench]]` entries in `Cargo.toml` (nothing in the library
-reads them outside its own `#[cfg(test)]` code).
+Left out of the published crate: `examples/`, `tests/`, `benches/` and `docs/`, the
+`[[example]]` and `[[test]]` entries in `Cargo.toml` that point into them (the published
+`Cargo.toml` has no `[[bench]]` entry), and `Cargo.lock`, `Cargo.toml.orig` and `.cargo-ok`.
+Nothing in the library reads the folders left out outside its own `#[cfg(test)]` code. So
+`Cargo.toml` differs too, in those entries only.
 
-To check the copy, unpack the published crate and diff it:
+To check the copy, unpack the published crate and diff it (expect the one method in
+`src/app/headless_app_context.rs`; `build.rs`, `resources/`, `README.md` and `LICENSE-APACHE`
+are identical):
 
     diff -r ~/.cargo/registry/src/*/gpui-pre-0.3.12/src vendor/gpui-pre-0.3.12/src
 

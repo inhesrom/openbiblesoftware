@@ -2325,9 +2325,10 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
     search to a Collection) came with #395 (`tests/gpui/library.rs`); their Passage Guide half is
     in `tests/gpui/guides.rs` (#391);
-  - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
-    title`): the rendering harness draws one window size; `tests/gpui/library.rs` checks both
-    behaviours at a 690-point window.
+  - the Library Tab's ground, row spacing and ← → as egui's (#476).
+- **Narrow Panels:** the gallery (#399) draws `library-rows-narrow-panel` and
+  `library-rows-filter-match-in-a-cut-title` in egui's 690-point window, and
+  `tests/gpui/library.rs` checks both behaviours at that width.
 
 ### Get Resources and the Starter library (#389)
 
