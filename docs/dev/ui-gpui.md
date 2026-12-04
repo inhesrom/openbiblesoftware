@@ -96,7 +96,10 @@ transport and the OS language.
     Filters in ⋯ and the compact first line: #489.
   - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
     Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
-    Key (Home, Search, About, Get Resources, Reading plans…): #489.
+    Key (Home, Search, About, Get Resources, Reading plans…): #489. ← → are framed 28-point
+    icon buttons, where egui's (`history_buttons`) are frameless and `size::CONTROL_COMPACT`
+    (22) wide, so in a very narrow Panel (a Text Comparison or the Library beside two others)
+    Aa, ★ and ⋯ run over the box sooner than egui's: #489.
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text
