@@ -433,7 +433,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   one for one and by the same names, against the engine's mock release source with jobs on a
   worker thread. The launch check's delay passes on the executor's simulated clock.
 - **Search tests** (`tests/gpui/search.rs`, #394), on the TestPlatform with jobs run inline and
-  pumped by the test (`settle`). Each names the egui test it ports from `search_tests.rs` and
+  pumped by the test (`settle`, which watches the Search lists' layouts but not the Shell's
+  snippets: Word Info's Search this word is clicked once the window stops asking for frames,
+  `scheduled_frames`, as the card's word and Lemma lay out on the workers and move the
+  buttons down). Each names the egui test it ports from `search_tests.rs` and
   `saved_searches_tests.rs`, plus the egui `a11y_audit_tests::keyboard_only_search_views`
   (extended: the query box, ↓ and Enter on the results, a drop-down opened with Enter and left
   with Esc), a hit moving the Search Tab's Link set, and a Saved search's right-click menu.
