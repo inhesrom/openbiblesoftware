@@ -298,6 +298,23 @@ pub fn icon_button_with_tip(
         .with_tip(tip)
 }
 
+/// [`icon_button`] as egui's frameless button (`frame(false)`, a Tab header's ← →): egui 0.37
+/// draws it with `Frame::new()`, so no fill and no edge, hovered or not, and no padding: it is
+/// `size::CONTROL_COMPACT` wide. The keyboard's focus ring is kept.
+pub fn frameless_icon_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    name: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let none = gpui_kit::transparent_black();
+    icon_button(id, icon, name, look)
+        .w(px(look.pt(size::CONTROL_COMPACT)))
+        .bg(none)
+        .border_color(none)
+        .hover(move |s| s.bg(none).border_color(none))
+}
+
 /// A tooltip on a control, shown while the pointer rests on it.
 pub trait WithTip {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self;

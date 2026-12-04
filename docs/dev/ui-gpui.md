@@ -79,27 +79,30 @@ transport and the OS language.
     leave, at most `size::HEADER_BOX` (140 points; `size::HEADER_BOX_NARROW`, 110, in a narrow
     header) and at least `size::FIELD_NUMBER` (48), and the controls after it are laid out
     from the header's right edge, as egui's right-to-left layout: without room they run over
-    the box, and ⋯ stays at the right. Nothing wraps. Tests: `tests/gpui/tab_header.rs`
+    the box, and ⋯ stays at the right. Nothing wraps. ← → are egui's frameless buttons
+    (`history_buttons`, `frame(false)`: `components::frameless_icon_button`),
+    `size::CONTROL_COMPACT` (22 points) wide with no fill or edge, hovered or not; the
+    keyboard's focus ring still goes round them. ⋯ stays a framed `components::icon_button`:
+    egui's is a framed `MenuButton`.
+    Tests: `tests/gpui/tab_header.rs`
     (`the_resource_title_sits_right_before_the_parallel_controls`,
     `the_parallel_chooser_is_a_combo_box_with_its_triangle`,
     `the_parallel_chooser_grows_to_a_long_abbreviation`,
     `the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab`,
     `the_title_gives_way_without_room_for_it`,
     `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
-    `the_resource_controls_go_to_a_second_line_as_egui_s`).
+    `the_resource_controls_go_to_a_second_line_as_egui_s`,
+    `the_history_buttons_are_egui_s_frameless_buttons`).
   - **Intended differences:** egui's narrow header with a Resource's controls on its first
     line (the chooser 52 points, `size::HEADER_CHOOSER_NARROW`, "Int.", and Filters in ⋯'s
     Visual filters submenu) is not drawn: Filters stays in the header (⋯ has no submenu here),
     and with it a Resource's controls (187 points or more for every Resource of the test
     library) never leave a narrow header's box `size::HEADER_BOX_NARROW` (its room is about
-    226 points at most), so they go to the second line, which egui draws full size too.
+    238 points at most), so they go to the second line, which egui draws full size too.
     Filters in ⋯ and the compact first line: #489.
   - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
     Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
-    Key (Home, Search, About, Get Resources, Reading plans…): #489. ← → are framed 28-point
-    icon buttons, where egui's (`history_buttons`) are frameless and `size::CONTROL_COMPACT`
-    (22) wide, so in a very narrow Panel (a Text Comparison or the Library beside two others)
-    Aa, ★ and ⋯ run over the box sooner than egui's: #489.
+    Key (Home, Search, About, Get Resources, Reading plans…): #489.
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text

@@ -603,3 +603,114 @@ fn the_resource_controls_go_to_a_second_line_as_egui_s() {
     );
     close(&mut cx, o);
 }
+
+/// egui's ← → (`history_buttons`) are frameless buttons (`frame(false)`: egui 0.37's
+/// `Frame::new()`, no fill, no edge, no padding, hovered or not) `size::CONTROL_COMPACT` wide:
+/// over the focused Tab's header, on the field colour, they paint nothing of their own but
+/// their icon, and the keyboard's focus ring still goes round them.
+#[test]
+fn the_history_buttons_are_egui_s_frameless_buttons() {
+    let mut cx = support::paint::context();
+    let (o, kjv) = the_kjv(&mut cx, "tab-header-history");
+    // Somewhere to go back to: ← enabled, as drawn at full strength.
+    for at in ["Gen 1:2", "Gen 1:3"] {
+        run(&mut cx, &o, "tab.go", json!({ "tab": kjv.0, "text": at }));
+    }
+    let can_back = cx.update(|cx| {
+        let ws = &o.shell.read(cx).session().workspace;
+        ws.tab(kjv).unwrap().history.can_go_back()
+    });
+    assert!(can_back, "the KJV has somewhere to go back to");
+    let ch = chrome(&mut cx);
+    let title =
+        cx.update(|cx| (o.shell.read(cx).session().workspace.tab(kjv).unwrap().title).clone());
+    let back_label = format!("Back in {title}");
+    let back = logical(labelled(&mut cx, &o, kjv, &back_label).bounds());
+    assert!(
+        (back.size.width - size::CONTROL_COMPACT).abs() < 0.5,
+        "← {} points wide: {back:?}",
+        size::CONTROL_COMPACT
+    );
+    let forward = logical(labelled(&mut cx, &o, kjv, &format!("Forward in {title}")).bounds());
+    assert!(
+        (forward.size.width - size::CONTROL_COMPACT).abs() < 0.5,
+        "→ {} points wide: {forward:?}",
+        size::CONTROL_COMPACT
+    );
+    // The top fill under ←, resting and hovered: the header's own field colour.
+    let top_fill = |frame: &PaintedFrame| {
+        (frame.fills.iter())
+            .filter(|f| f.bounds.contains(&back.center()))
+            .max_by_key(|f| f.order)
+            .cloned()
+            .expect("the header's fill")
+    };
+    let resting = top_fill(&painted(&mut cx, &o));
+    assert_eq!(
+        resting.color,
+        hsla(ch.field),
+        "← paints no fill: {resting:?}"
+    );
+    let at = gpui_kit::point(gpui_kit::px(back.center().x), gpui_kit::px(back.center().y));
+    cx.update_window(o.handle, |_, w, cx| w.pointer_move(at, cx))
+        .unwrap();
+    settle(&mut cx, &o);
+    let hovered = top_fill(&painted(&mut cx, &o));
+    assert_eq!(
+        hovered.color,
+        hsla(ch.field),
+        "← paints no fill hovered: {hovered:?}"
+    );
+    // No edge round ← until it has the keyboard, then the lapis focus ring.
+    let edges_round = |cx: &mut HeadlessAppContext| {
+        cx.update_window(o.handle, |_, w, cx| {
+            w.frame(cx);
+            let scale = w.scale_factor();
+            (w.painted_quads().into_iter())
+                .filter(|q| {
+                    let b = Bounds::new(
+                        gpui_kit::point(q.bounds.origin.x.0 / scale, q.bounds.origin.y.0 / scale),
+                        gpui_kit::size(
+                            q.bounds.size.width.0 / scale,
+                            q.bounds.size.height.0 / scale,
+                        ),
+                    );
+                    let width = q.border_widths.top.0.max(q.border_widths.left.0);
+                    (b.size.width - back.size.width).abs() < 0.5
+                        && b.contains(&back.center())
+                        && width > 0.0
+                        && q.border_color.a > 0.0
+                })
+                .map(|q| q.border_color)
+                .collect::<Vec<Hsla>>()
+        })
+        .unwrap()
+    };
+    let unfocused = edges_round(&mut cx);
+    assert!(unfocused.is_empty(), "← has no edge: {unfocused:?}");
+    let mut seen = Vec::new();
+    for _ in 0..100 {
+        let focused = cx
+            .update_window(o.handle, |_, w, cx| {
+                w.frame(cx);
+                (w.elements().into_iter())
+                    .filter(|e| e.focused() == Some(true))
+                    .max_by_key(|e| e.path().len())
+                    .and_then(|e| e.label().map(str::to_string))
+            })
+            .unwrap();
+        if focused.as_deref() == Some(back_label.as_str()) {
+            break;
+        }
+        seen.push(focused);
+        cx.update_window(o.handle, |_, w, cx| w.press("tab", cx))
+            .unwrap();
+        settle(&mut cx, &o);
+    }
+    let ring = edges_round(&mut cx);
+    assert!(
+        !ring.is_empty() && ring.iter().all(|c| *c == hsla(ch.lapis)),
+        "the lapis focus ring round ← (after {seen:?}): {ring:?}"
+    );
+    close(&mut cx, o);
+}

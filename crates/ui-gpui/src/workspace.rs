@@ -1799,7 +1799,7 @@ impl TabView {
             })
             .when(!follows_hover, |row| {
                 row.child(
-                    components::icon_button(
+                    components::frameless_icon_button(
                         ("back", tab.0),
                         Icon::Back,
                         format!("Back in {title}"),
@@ -1811,7 +1811,7 @@ impl TabView {
                     })),
                 )
                 .child(
-                    components::icon_button(
+                    components::frameless_icon_button(
                         ("forward", tab.0),
                         Icon::Forward,
                         format!("Forward in {title}"),
