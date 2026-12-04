@@ -1582,6 +1582,29 @@ fn type_into(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str, text
     type_text(cx, handle, text);
 }
 
+/// The Collection window's × in its title band (egui's `Window::open`, #477) closes it,
+/// saving nothing.
+#[gpui_kit::test]
+fn the_collection_windows_close_button_closes_it(cx: &mut TestAppContext) {
+    let o = open_collections(cx, "collections-close");
+    click_label(cx, o.handle, library::NEW_COLLECTION);
+    assert!(cx.update(|cx| o.shell.read(cx).library_ui().editor.is_some()));
+    type_into(cx, o.handle, "Name", "Commentaries");
+    click_label(
+        cx,
+        o.handle,
+        &format!("Close {}", library::NEW_COLLECTION_TITLE),
+    );
+    assert!(cx.update(|cx| o.shell.read(cx).library_ui().editor.is_none()));
+    let saved = cx.update(|cx| {
+        (o.shell.read(cx).session().library)
+            .collection_members("Commentaries")
+            .len()
+    });
+    assert_eq!(saved, 0, "nothing saved");
+    close(cx, o);
+}
+
 /// Port of collections_tests
 /// `a_rule_collection_made_with_new_collection_filters_the_library_and_scopes_a_search`: New
 /// Collection…, the rules' count, Save, the chip and All; then the Search Tool's Choose…

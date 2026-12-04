@@ -420,6 +420,21 @@ fn help_about_shows_the_apps_window(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
+/// The text window's × in its title band (egui's `Window::open`, #477) closes it.
+#[gpui_kit::test]
+fn the_text_windows_close_button_closes_it(cx: &mut TestAppContext) {
+    let o = open(cx, "about-close");
+    run(cx, &o, "help.about", json!({}));
+    let title = cx.update(|cx| o.shell.read(cx).library_ui().window.clone());
+    let (title, _) = title.expect("the text window");
+    with_window(cx, o.handle, |w, cx| {
+        w.click_label(&format!("Close {title}"), cx);
+    });
+    settle(cx, &o);
+    assert!(cx.update(|cx| o.shell.read(cx).library_ui().window.is_none()));
+    close(cx, o);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Credits (credits_tests).
 

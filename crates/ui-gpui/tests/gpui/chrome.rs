@@ -1041,6 +1041,23 @@ fn customize_hides_and_reorders_launchers(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// Customize toolbar's × in its title band (egui's `Window::open`, #477) closes it.
+#[gpui_kit::test]
+fn customize_closes_from_its_close_button(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "chrome-customize-close");
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_some()));
+    let at = with_window(cx, handle, |w, _| {
+        (w.find_by_label(&format!("Close {CUSTOMIZE_TITLE}"))
+            .bounds())
+        .center()
+    });
+    click_at(cx, handle, at);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
+    close(cx, handle, shell, lab);
+}
+
 /// Port of home_tests `cards_move_and_hide_from_their_headers_and_home_can_open_at_every_launch`
 /// (its UI part): Home's cards hide and move from their headers' buttons, and a hidden card
 /// shows again.

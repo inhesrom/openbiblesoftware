@@ -208,6 +208,19 @@ fn without_a_crash_report_help_report_a_problem_shows_a_problem_report(cx: &mut 
     close(cx, t);
 }
 
+/// The window's × in its title band (egui's `Window::open`, #477) closes it, as Esc does.
+#[gpui_kit::test]
+fn the_report_windows_close_button_closes_it(cx: &mut TestAppContext) {
+    let root = scratch("report-problem-close");
+    let t = launch_logs(cx, &root);
+    menu_command(cx, &t, "Help", "Report a problem…");
+    let title = window_title(cx, &t).expect("the window");
+    click(cx, &t, &format!("Close {title}"));
+    assert!(window_title(cx, &t).is_none());
+    assert!(cx.opened_url().is_none() && copied(cx).is_none());
+    close(cx, t);
+}
+
 /// Ports `report_problem_tests.rs::help_open_log_folder_shows_the_log_folder`.
 #[gpui_kit::test]
 fn help_open_log_folder_shows_the_log_folder(cx: &mut TestAppContext) {
