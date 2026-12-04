@@ -54,6 +54,9 @@ struct Drawn {
 struct Verdict {
     approved: bool,
     note: String,
+    /// The line had no arrow, so `note` is all the text after the slug, title included; the
+    /// checklist takes the title off when it writes the line again.
+    titled: bool,
 }
 
 /// How an egui image and its GPUI counterpart compare.
@@ -178,6 +181,7 @@ fn verdicts(text: &str) -> (Option<Verdict>, BTreeMap<String, Verdict>) {
             overall = Some(Verdict {
                 approved,
                 note: note.trim_start_matches(':').trim().to_string(),
+                titled: false,
             });
             continue;
         }
@@ -188,11 +192,20 @@ fn verdicts(text: &str) -> (Option<Verdict>, BTreeMap<String, Verdict>) {
             continue;
         };
         let slug = rest[..end].to_string();
-        let note = rest[end + 1..]
-            .split_once(ARROW)
-            .map(|(_, n)| n.trim().to_string())
-            .unwrap_or_default();
-        out.insert(slug, Verdict { approved, note });
+        // A line whose arrow was deleted keeps everything after the slug, so no note is lost.
+        let tail = &rest[end + 1..];
+        let (note, titled) = match tail.split_once(ARROW) {
+            Some((_, n)) => (n.trim().to_string(), false),
+            None => (tail.trim().to_string(), true),
+        };
+        out.insert(
+            slug,
+            Verdict {
+                approved,
+                note,
+                titled,
+            },
+        );
     }
     (overall, out)
 }
@@ -237,6 +250,13 @@ fn checklist(
             let _ = write!(md, "\n## {section}\n\n");
         }
         let (tick, note) = line(verdicts.get(&s.slug));
+        let note = match verdicts.get(&s.slug) {
+            Some(v) if v.titled => note
+                .strip_prefix(s.title.as_str())
+                .map_or(note.as_str(), str::trim)
+                .to_string(),
+            _ => note,
+        };
         let _ = writeln!(
             md,
             "- [{tick}] `{}` {} {ARROW}{}",
@@ -582,7 +602,8 @@ mod tests {
             v["tab-library"],
             Verdict {
                 approved: true,
-                note: "fine".into()
+                note: "fine".into(),
+                titled: false,
             }
         );
         assert_eq!(v["find-bar"].note, "the count is cut: see 2x");
@@ -609,6 +630,24 @@ mod tests {
         let grown = checklist(&more, overall.as_ref(), &v);
         assert!(grown.contains("- [x] `tab-library` Library → fine\n"));
         assert!(grown.contains("- [ ] `move-note` Move Note →\n"));
+        // A note whose arrow was deleted is kept, and the arrow comes back.
+        let no_arrow = first.replace(
+            "- [ ] `find-bar` Find bar →",
+            "- [ ] `find-bar` Find bar the count is cut",
+        );
+        let (_, v3) = verdicts(&no_arrow);
+        assert!(
+            checklist(&s, None, &v3).contains("- [ ] `find-bar` Find bar → the count is cut\n")
+        );
+        // So is one whose title was edited too.
+        let retitled = first.replace(
+            "- [ ] `find-bar` Find bar →",
+            "- [x] `find-bar` the count is cut",
+        );
+        let (_, v4) = verdicts(&retitled);
+        assert!(
+            checklist(&s, None, &v4).contains("- [x] `find-bar` Find bar → the count is cut\n")
+        );
     }
 
     #[test]
