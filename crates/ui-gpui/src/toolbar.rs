@@ -418,12 +418,14 @@ impl Shell {
         } else {
             0.0
         };
-        let fitting = fit(
-            &lengths,
-            look.pt(size::CONTROL) + pop_out,
-            look.pt(size::LAUNCHER),
-            room,
-        );
+        // Along a top or bottom toolbar, the » button as laid out (its padding, focus ring
+        // and icon), so the strip stays in its room.
+        let overflow = if vertical {
+            look.pt(size::LAUNCHER)
+        } else {
+            look.pt(2.0 * space::M + size::ICON) + 2.0 * look.focus_width()
+        };
+        let fitting = fit(&lengths, look.pt(size::CONTROL) + pop_out, overflow, room);
         // Panes open beside a side toolbar, above a bottom one, under a top one.
         let anchor = match position {
             ToolbarPosition::Top => Anchor::TopLeft,

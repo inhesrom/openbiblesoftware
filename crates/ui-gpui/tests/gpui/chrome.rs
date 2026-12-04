@@ -924,15 +924,20 @@ fn the_menu_bar_has_room_for_every_launcher_at_1400_points() {
 /// egui's Launchers take the room the menu bar's right side leaves, measured in the last
 /// frame (egui's `menu_bar`: `available_width - reserve`, #480): at every window width, a
 /// Launcher is in the » menu only when the room between the toolbar and Home could not hold
-/// it.
+/// it, and those shown stay clear of Home by egui's gaps. egui's room is the width between
+/// the menus and Home less `space::M` on each side and three of its `space::XS` item spacings
+/// (one after the menus, two in `reserve`).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
+    use obs_ui_gpui::tokens::space;
     let mut cx = support::paint::context();
     let launchers = ["Library", "Guides", "Tools", "Layouts"];
     let find = |buttons: &[(String, Bounds<f32>)], label: &str| {
         (buttons.iter()).find(|(l, _)| l == label).map(|(_, b)| *b)
     };
+    // The nearest the toolbar's end may come to Home.
+    let clear = space::M + 3.0 * space::XS;
     // Each Launcher's width with room for all.
     let o = menu_bar_at(&mut cx, "chrome-launcher-room-wide", 1800.0);
     let wide = buttons_in_view(&mut cx, &o);
@@ -940,6 +945,25 @@ fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
         .map(|l| find(&wide, l).expect("every Launcher").size.width)
         .collect();
     crate::page_tone::close(&mut cx, o);
+    // The laid-out Launchers are whole points wide, a little wider than their measured labels
+    // (`toolbar::fit`): up to this much in all.
+    let rounding = 2.0;
+    // The narrowest window that holds all four, from the wide one: the right side keeps its
+    // width, so Home moves with the window's right edge. Narrower by `space::XS` (the item
+    // spacing egui's room leaves out), it holds three and ».
+    let home = find(&wide, "Home").expect("Home");
+    let layouts = find(&wide, "Layouts").expect("Layouts");
+    let narrowest = 1800.0 - (home.left() - clear - layouts.right());
+    for (width, all) in [(narrowest + 1.0, true), (narrowest - rounding - 1.0, false)] {
+        let o = menu_bar_at(&mut cx, "chrome-launcher-room-edge", width);
+        let buttons = buttons_in_view(&mut cx, &o);
+        crate::page_tone::close(&mut cx, o);
+        assert_eq!(
+            find(&buttons, MORE_LABEL).is_none(),
+            all,
+            "{width} points (all four fit from {narrowest}): {buttons:?}"
+        );
+    }
     let mut overflowed = 0;
     for width in (900..=1400).step_by(25) {
         #[allow(clippy::cast_precision_loss)]
@@ -950,6 +974,18 @@ fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
         );
         let buttons = buttons_in_view(&mut cx, &o);
         crate::page_tone::close(&mut cx, o);
+        // The toolbar's end (» or the last Launcher shown) stays clear of Home, while the room
+        // holds a Launcher (narrower, egui's grip and » still take their width and reach
+        // under Home, as GPUI's do).
+        let home = find(&buttons, "Home").expect("Home");
+        let end = (launchers.iter().chain([&MORE_LABEL]))
+            .filter_map(|l| find(&buttons, l))
+            .map(|b| b.right())
+            .fold(0.0, f32::max);
+        assert!(
+            find(&buttons, launchers[0]).is_none() || end <= home.left() - clear + rounding,
+            "{width} points: the toolbar ends at {end}, {clear} clear of Home {home:?} {buttons:?}"
+        );
         let Some(more) = find(&buttons, MORE_LABEL) else {
             continue;
         };
@@ -957,7 +993,6 @@ fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
         let shown = (launchers.iter())
             .take_while(|l| find(&buttons, l).is_some())
             .count();
-        let home = find(&buttons, "Home").expect("Home");
         // The room left after », and the gap the next Launcher would add.
         let free = home.left() - more.right();
         let next = widths[shown];

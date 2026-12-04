@@ -1227,9 +1227,11 @@ data.
   - **Overflow:** Launchers the window has no room for go into the » button's menu ("More
     launchers"), which opens their panes. As egui's `menu_bar` (#480), the room is what the
     menu bar's right side (Home, Today's reading, the Command box) leaves after the menus, as
-    laid out in the last frame (`Shell::launcher_room`, less egui's two `space::XS` item
-    spacings; an estimate before the first layout), and each Launcher's length is its padding,
-    focus ring, icon and label as the Interface font lays it out (egui's `launcher_size`). At
+    laid out in the last frame (`Shell::launcher_room`, less egui's three `space::XS` item
+    spacings: one after its menus, two in its `reserve`; an estimate before the first layout),
+    and each Launcher's length is its padding, focus ring, icon and label as the Interface font
+    lays it out (egui's `launcher_size`); the » its padding, focus ring and icon as laid out
+    (36 points; egui's is 34), so the Launchers shown and » stay that clear of Home. At
     the gallery's 1400 points all four show; with the bundled fonts the Layouts Launcher goes
     into » below about 1300 points. Tests: `chrome.rs`
     `the_menu_bar_has_room_for_every_launcher_at_1400_points`,

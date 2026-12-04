@@ -307,11 +307,11 @@ impl Shell {
         let command_box = self.command_box_field(look, window, cx);
         // egui's `menu_bar` gives the Launchers the room its right side (Home, Today's reading,
         // the Command box) leaves, as laid out in the last frame (#480): here the width between
-        // the menus and Home, less egui's two item spacings. Before the first layout, an
-        // estimate of it.
+        // the menus and Home, less egui's three item spacings (one after its menus, two in its
+        // `reserve`). Before the first layout, an estimate of it.
         let measured = self.launcher_room.get();
         let room = if measured > 0.0 {
-            measured - look.pt(2.0 * space::XS)
+            measured - look.pt(3.0 * space::XS)
         } else {
             let width = window.viewport_size().width.as_f32();
             let reserve = lead
