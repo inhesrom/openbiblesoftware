@@ -631,7 +631,11 @@ impl Shell {
         let container = (self.tool_views.report.container)
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        let mut dialog = components::dialog(title, look)
+        // egui's window has Close in its title band (`Window::open`): as Esc, Not now or Close.
+        let close =
+            components::window_close_button("report-problem-close", format!("Close {title}"), look)
+                .on_click(cx.listener(move |s, _, _, cx| s.report_act(escape, cx)));
+        let mut dialog = components::dialog_with_close(title, close, look)
             .occlude()
             .max_w(px(look.pt(size::DIALOG_WIDE)))
             .on_key_down(cx.listener(move |s, ev: &KeyDownEvent, _, cx| {

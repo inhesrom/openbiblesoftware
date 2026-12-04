@@ -332,6 +332,48 @@ fn the_notice_shows_the_release_notes_and_skip_this_version_persists(cx: &mut Te
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The notice is an egui window with no Close (#477): its heading "Update available" centred
+/// in its title band across the notice's top, the band `inset::WINDOW` round the title row.
+#[gpui_kit::test]
+fn the_notice_heads_with_its_title_centred_in_egui_s_title_band(cx: &mut TestAppContext) {
+    let dir = folder("notice-band");
+    let releases = published(&[release("v1.3.0")]);
+    let (handle, shell) = launch(cx, &dir, &releases);
+    past_launch_delay(cx, handle);
+    frames_until(cx, handle, 300, |cx| has(cx, handle, "Update available"));
+    let (notice, heading, closes) = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let notice = (window.elements().into_iter())
+                .find(|e| {
+                    e.role() == Some(gpui_kit::Role::Dialog)
+                        && e.label() == Some("Update available")
+                })
+                .expect("the notice")
+                .bounds();
+            let heading = (texts(window).into_iter())
+                .find(|t| t.visible() && t.text() == "Update available")
+                .expect("its heading")
+                .bounds();
+            let closes = (window.elements().into_iter())
+                .any(|e| e.label().is_some_and(|l| l.starts_with("Close Update")));
+            (notice, heading, closes)
+        })
+        .unwrap();
+    assert!(!closes, "egui's notice has no Close");
+    let centre = |b: Bounds<gpui_kit::Pixels>| f32::from(b.center().x);
+    assert!(
+        (centre(heading) - centre(notice)).abs() < 1.0,
+        "the heading {heading:?} centred in the notice {notice:?}"
+    );
+    let margin = obs_ui_gpui::tokens::inset::WINDOW.1;
+    assert!(
+        f32::from(heading.top() - notice.top()) >= margin,
+        "the heading {heading:?} inside the band's margin, from the notice's top {notice:?}"
+    );
+    close(cx, handle, shell);
+}
+
 #[gpui_kit::test]
 fn update_now_shows_progress_then_restart_now_starts_the_new_version(cx: &mut TestAppContext) {
     if obs_engine::updates::platform_target().is_none() {

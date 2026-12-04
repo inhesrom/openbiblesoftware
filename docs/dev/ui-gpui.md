@@ -93,16 +93,28 @@ transport and the OS language.
     `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
     `the_resource_controls_go_to_a_second_line_as_egui_s`,
     `the_history_buttons_are_egui_s_frameless_buttons`).
+  - **← → and the box only with a Key (#489):** as egui's `header`, ← → show only before a
+    Key box (`history_buttons` after a reference, a Lexicon's or Dictionary's entry, a word,
+    a name or a topic: `HeaderBox::Reference`, `Lexicon`, `Headword`, `Word`, `Name`,
+    `Topic`), a Filter Tab (the Library, Notes, Favorites, History, Settings, Keyboard
+    shortcuts, the User guide) has its Filter box alone, and a Tab with no Key
+    (`HeaderBox::Keyless`: Home, Search, About, Credits, Get Resources, the Starter library,
+    the Import report, Back up & restore, Reading plans) has neither, so its title and Aa ★ ⋯
+    follow the link chip. Test: `tab_header.rs`
+    `history_and_the_box_show_only_for_a_tab_with_a_key`.
   - **Intended differences:** egui's narrow header with a Resource's controls on its first
     line (the chooser 52 points, `size::HEADER_CHOOSER_NARROW`, "Int.", and Filters in ⋯'s
     Visual filters submenu) is not drawn: Filters stays in the header (⋯ has no submenu here),
     and with it a Resource's controls (187 points or more for every Resource of the test
     library) never leave a narrow header's box `size::HEADER_BOX_NARROW` (its room is about
     238 points at most), so they go to the second line, which egui draws full size too.
-    Filters in ⋯ and the compact first line: #489.
-  - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
-    Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
-    Key (Home, Search, About, Get Resources, Reading plans…): #489.
+    egui keeps that first line only while its compact controls, measured there, leave the box
+    110 points: they are at least 120 points (‹ and ›, `components::button`s 30 points wide
+    with their padding, and the 52-point chooser, `space::XS` apart; a Bible's "Int." more),
+    so it needs about 234 points of room after Aa ★ ⋯, more than a header under 430 points
+    leaves once its link chip, Contents button and ← → are laid out. Its next frame puts them
+    on the second line at full size, where they stay: the compact first line is only ever a
+    first frame in egui, so it is not ported (#489).
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text
@@ -292,7 +304,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   - **Not checkable yet:** the shape of the AccessKit tree. GPUI's test windows never turn
     accessibility on, so only single nodes can be checked (#374).
 - **Interaction tests** (`tests/gpui/interaction.rs`): `#[gpui_kit::test]` on GPUI's
-  TestPlatform, on Linux, macOS and Windows alike.
+  TestPlatform, on Linux, macOS and Windows alike: the menu bar's Home button found by its
+  accessible label and clicked, and reached and pressed from the keyboard (they reached a Quit
+  button until #480 took it out, as egui's menu bar has none).
 - **The accessibility audit** (`tests/gpui/a11y_audit.rs`, #398): the egui
   `a11y_audit_tests.rs` by the same names (every Tab kind's and overlay's controls named, each
   surface by keyboard alone with its focus ring, the chrome's colours, and every text painted
@@ -621,7 +635,7 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   windows are open, and when the displays are read (before a Tab floats); with none open its
   frames look nothing up. `Shell::set_screens` tells them instead (tests). A window moved or
   resized is saved to the Last session with nothing else done, at most once a second (as
-  egui saves it). Quitting saves it too: Cmd+Q through
+  egui saves it). Quitting saves it too: macOS's Quit (Cmd+Q, `app_menu.rs`) through
   `on_app_quit`, and closing the main window (the usual quit) through the Shell's release
   (`on_release`), which comes before the quit's shutdown, when `on_app_quit` could no longer
   reach the Shell.
@@ -683,9 +697,12 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 
 ## Screen readers
 
-GPUI's AccessKit is on by default. The title bar's **Quit** button (labelled "Quit Open Bible
-Software") is there so a screen reader has something to reach; check it with VoiceOver
-(macOS), NVDA (Windows) and Orca (Linux). A known upstream bug on Windows: the window's content
+GPUI's AccessKit is on by default: a screen reader reaches the menu bar's menus, Launchers,
+Home and the Command box, and the Workspace (check them with VoiceOver on macOS, NVDA on
+Windows and Orca on Linux). The menu bar had a Quit button for G0 (#377), so a screen reader
+had something to reach; egui's menu bar has none, so #480 took it out. The app quits as
+egui's does: on macOS from the application menu or Cmd+Q (`app_menu.rs`, winit's default menu
+that eframe's window has), elsewhere by closing the main window. A known upstream bug on Windows: the window's content
 is reachable only after focus leaves the window and comes back. The audit that runs headlessly
 and the owner's screen-reader checklist for each system are in `accessibility.md` (#398).
 
@@ -735,6 +752,33 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     with no Key and a Resource with nothing to read. The other egui callers (the Atlas and
     Cross-references hints, a Guide section's Collection filter, the Library's filter) add
     nothing.
+  - **Windows and dialogs (#477)** are egui's `Window` (`components::dialog`,
+    `dialog_with_close`): a title band across the top on egui's open widget fill
+    (`widgets.open.weak_bg_fill`, the selection colour, as egui fills it while the window is
+    on top), `inset::WINDOW` round the title row (a line of the heading face, Gentium Plus Bold
+    at `text::TITLE`: its row is (2250 + 750) / 2048 of the size, egui's `row_height`), the
+    title in the ink centred in it (cut short with "…"), the window's rule under it, then the
+    body on the window fill (the field colour, egui's `window_fill`), `space::L` apart, inside
+    the window margin. A window egui gives Close (`Window::open`: Highlight styles, Visual
+    filters, Fonts, the Theme editor, Copy verses, Customize toolbar, a Collection's window,
+    Import's chooser, Report a problem, Help → About) has egui's × at the band's right
+    (`components::window_close_button`, egui's `close_button`: an `icon_width` square, 14
+    points, centred in a square of the title row `space::M` after the title, its × drawn
+    `space::XXS` in from its corners in a hairline of the ink; pressed or with the keyboard,
+    egui's active stroke, `stroke::MEDIUM` in lapis), which does what Esc does;
+    the others (the Update notice and its first-run note, the Layout name, Move Note, Delete
+    Notebook, Remove…) have none, as egui's. Help → About's window has only the ×, as egui's
+    (its Close button went). Tests: `tests/gpui/window_chrome.rs`
+    `a_window_has_egui_s_title_band_with_its_title_centred_and_close`,
+    `a_windows_close_is_drawn_in_egui_s_active_stroke_while_pressed`, `update_notice.rs`
+    `the_notice_heads_with_its_title_centred_in_egui_s_title_band`; the × of About, Import,
+    a Collection, Customize toolbar and Report a problem is clicked in `about.rs`,
+    `import.rs`, `library.rs`, `chrome.rs` and `report_problem.rs`.
+    Intended difference: every window's band is tinted. egui tints only the window on top
+    (`on_top`, the top `Order::Middle` layer), which shows only with two windows open at once
+    (the appearance windows and Copy verses); GPUI draws those in a fixed order, with no
+    click to bring one to the front, so which is on top would have to be worked out from that
+    order in every window's code.
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.
@@ -996,7 +1040,10 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     header's box too little room on the first (the Tab header's Intended differences), where
     egui moves it into the ⋯ menu; the Interlinear toggle is always "Interlinear" (egui
     shortens it to "Int." when narrow);
-  - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
+  - the selection toolbar's buttons are text only (the egui ones have icons); the right-click
+    menu's actions have egui's icons since #479 (`context_menu::action_icon`, egui's
+    `with_icon`: Note, Copy, Search, the Dictionary's, Word Study, the Guides, Text
+    Comparison, the Lexicon, Pin; none for Highlight styles, as egui's);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
 - **Not yet:**
   - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
@@ -1107,7 +1154,14 @@ data.
 
 - **The menu bar** (`menu_bar.rs`, `menus.rs`): the wordmark, the engine's `MENUS` (File · Edit
   · View · Go · Tools · Window · Help), the toolbar's Launchers when it is at the Top, then Home,
-  Today's reading, the Command box and Quit.
+  Today's reading and the Command box, as egui's (`Shell::menu_bar`): no Quit button and no
+  search icon before the box (#480).
+  - **macOS's application menu** (`app_menu.rs`): winit's default one, which egui's window
+    has: Services, Hide (Cmd+H), Hide Others (Cmd+Option+H), Show All and Quit (Cmd+Q). Quit
+    saves a Note being written first, or the app stays (#395), as closing the main window does.
+    Windows and Linux have none, as in egui (Alt+F4 is the window manager's). Intended
+    difference: winit's About item (macOS's standard About panel) is left out; Help → About is
+    the app's own.
   - **Today's reading (#147):** with a Reading plan, the first plan with something to read
     today (or missed): "Today: Gen 1-3" opens it in the plan's Bible with one click
     (Ctrl/Cmd-click: in a new split); once read, "Today's reading" with a check opens Reading
@@ -1117,6 +1171,35 @@ data.
     (its tooltip and accessible description). A command that needs a Tab runs on the focused one.
     Choices (Theme, Page tone…), Reading layout, Notebooks in text, Recently closed and Go to
     Panel are submenus that open beside their item.
+  - **As egui's menus (#479):** a menu is on the window fill (the field colour, egui's
+    `Frame::menu`) inside egui's menu margin (`inset::POPOVER`), its rows a control tall
+    (`size::ROW`) and egui's item spacing (`space::S`) apart (`components::menu`), a
+    separator a row of that spacing with the rule across it; a row is padded `space::XXS`
+    across inside its focus ring's room (egui's `menu_style`, `components::menu_row_padding`).
+    A command's row (`menus::row_button_with_icon`) has its icon (`icons::for_command`, egui's
+    map: Library, Import…, Get Resources…, the Guides, the Tools, Copy verses, Home), a
+    toggle's check, or a blank of the icon's room, in the muted colour at `size::ICON` (egui's
+    `icons::with_icon`, `icons::blank`), then its label `space::XS` after it (egui's
+    `icon_spacing`), and its shortcut at the right in the label's size, muted (egui's
+    `shortcut_text`), at least `space::M` after the label. A submenu's row ends in egui's ▸
+    (`components::submenu_arrow`, egui's `SubMenuButton::arrow_atom`: a filled triangle
+    pointing right, 0.35 × 0.55 of egui's 14-point `icon_width`, in the ink), not a ›
+    chevron. Every menu made with `components::menu` and `menu_item` (the Tab's ⋯, the
+    right-click menus, the Link set menu…) has the fill, margin, spacing, padding and
+    shortcut size too; the right-click menu's actions their egui icons
+    (`components::menu_item_with_icon`), both its columns egui's item spacing between rows
+    (egui's `ui.vertical`s) and egui's separators after Highlight styles and after the Verse
+    Guides. A separator in any of them is `components::menu_separator`. A menu bar menu is as tall as
+    its rows up to the window's height under the menu bar (egui keeps a menu on screen), then
+    scrolls; a row keeps its height in a menu taller than its room (`flex_none`; until #479 the
+    rows of the View menu and the + menu were squeezed to fit). egui's own long menus (the +
+    menu with a full library) run off the window's bottom instead, so an intended difference:
+    GPUI's scroll. Test: `tests/gpui/menu_look.rs`
+    `menus_have_egui_s_icons_spacing_and_submenu_arrows`; the + menu tests (`overlays.rs`
+    `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `floating_windows.rs`
+    `a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel`) wheel the menu
+    to Cross-references; `overlays.rs` `every_menu_closes_on_a_press_outside` presses near the
+    KJV pane's bottom left corner, since the View and Go menus now reach past its middle.
   - Each menu is a `gpui-base` `Popover`: a click, Enter or Space on its trigger opens it and
     the keyboard goes in; ↑ and ↓ (and Tab) move through its items; Enter or Space runs one;
     ← and → close the menu and open the one beside it, wrapping at the ends; Escape, or a press
@@ -1151,7 +1234,21 @@ data.
     the state it is in) flips the column between icons only and each Launcher's icon, label
     and detail line (its shortcut, the Library's updates): `view.toolbar_expanded`.
   - **Overflow:** Launchers the window has no room for go into the » button's menu ("More
-    launchers"), which opens their panes.
+    launchers"), which opens their panes. As egui's `menu_bar` (#480), the room is what the
+    menu bar's right side (Home, Today's reading, the Command box) leaves after the menus, as
+    laid out in the last frame (`Shell::launcher_room`, less egui's three `space::XS` item
+    spacings: one after its menus, two in its `reserve`; an estimate before the first layout),
+    and each Launcher's length is its padding, focus ring, icon and label as the Interface font
+    lays it out (egui's `launcher_size`); the » its padding, focus ring and icon as laid out
+    (36 points; egui's is 34), so the Launchers shown and » stay that clear of Home. At
+    the gallery's 1400 points all four show; with the bundled fonts the Layouts Launcher goes
+    into » below 1286 points (measured on Linux, and the same on macOS's test platform with
+    them), so the 1280-point goldens show Library, Guides, Tools and ». Tests: `chrome.rs`
+    `the_menu_bar_has_room_for_every_launcher_at_1400_points`,
+    `a_launcher_goes_into_the_more_button_only_without_room_for_it`. macOS's test platform
+    lays text out wider than the bundled fonts (Linux's lays it out with them), so there the
+    overlay and tour tests, which click the Library and Guides Launchers (and »), draw at the
+    gallery's 1400 points; elsewhere at 1280.
   - **Customize toolbar…** (`view.toolbar_customize`): a dialog that shows or hides each
     Launcher, moves it up or down, picks icons and labels, icons only or labels only, and
     resets the toolbar. Escape or Done closes it and the keyboard goes back.
@@ -1160,7 +1257,8 @@ data.
     `toolbar.toggle`). Customize toolbar… closes the open pane first. When Customize closes,
     the keyboard goes back where it was if that is still drawn (not the pane it closed), else
     to the window.
-- **The Command box** (`command_box.rs`, #139): on the menu bar's right. Its dropdown opens
+- **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
+  (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most
   60 % of it tall, inside the window. `command_box.focus`
   (Ctrl+L) puts the keyboard in it with its text selected. The engine ranks the suggestions
@@ -1239,7 +1337,6 @@ data.
 - **Not yet:**
   - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
     item does not open the submenu (Enter does), it moves to the next menu;
-  - menu items have no icons (egui shows each command's icon beside its label);
   - the Launchers' panes are menus of the Launcher's items, not the egui panes: the
     Library's search field and its Recent and Preferred rows, the Guides' reference box, the
     Layouts' thumbnails with Rename and Delete, the Tools' Filter tools field; so
@@ -2022,6 +2119,17 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - Every row is an AccessKit `ListItem` named by its abbreviation and title, selected when
     it is, in a `List` named "Resources in the Library" (`library::ROWS_LIST`); chips are
     buttons, selected when on; the type headings are `Heading`s.
+  - **As egui's `library_body` (#476):** the page is on the page white (egui's
+    `components::page_frame`, the field colour, inset `inset::PAGE`), under the Panel ground
+    egui leaves between every Tab's header and its body (`tab_body` lays the body out after
+    the header, its `item_spacing.y`, `space::S`: `TabView` draws that strip for every Tab).
+    The language chips (`Button::selectable`) are a control tall (`size::CONTROL`, egui's
+    `interact_size.y`) with egui's button padding (`space::M`), and their row and the
+    Collections row (`horizontal_wrapped`) are each a control tall, `space::M` between their
+    items and `space::S` between the rows; the list starts `space::S` and `space::XS` under
+    the Collections row (egui's `add_space(space::XS)`). Its header has the Filter box alone,
+    no ← → (#489). Test: `tests/gpui/library_page.rs`
+    `the_library_is_on_the_page_white_with_egui_s_spacing`.
 - **The Shell's Library dialogs** (`LibraryUi`): the New Collection… / Edit… window (Name,
   Rules with what they match now or why they do not parse, the Resources chosen by hand, a
   Resource chosen before it left the library kept until unticked, Save, Cancel, Esc) and the

@@ -124,6 +124,34 @@ icons! {
     LibrarySearch => "text-search",
 }
 
+/// The icon a command shows beside its label in a menu (egui's `icons::for_command`), if any.
+pub fn for_command(id: &str) -> Option<Icon> {
+    Some(match id {
+        "library.open" => Icon::Library,
+        "library.import" => Icon::Import,
+        "library.get_resources" | "library.get_bibles" => Icon::Download,
+        "library.starter" => Icon::Starter,
+        "guide.passage_guide" => Icon::PassageGuide,
+        "guide.exegetical_guide" => Icon::ExegeticalGuide,
+        "guide.word_study" => Icon::WordStudy,
+        "guide.factbook" => Icon::Factbook,
+        "guide.topic_guide" => Icon::TopicGuide,
+        "tool.search" => Icon::Search,
+        "tool.text_comparison" => Icon::TextComparison,
+        "tool.notes" => Icon::Notes,
+        "tool.word_info" => Icon::WordInfo,
+        "tool.cross_references" => Icon::CrossReferences,
+        "tool.favorites" => Icon::Star,
+        "tool.history" => Icon::History,
+        "tool.reading_plans" => Icon::ReadingPlans,
+        "tool.atlas" => Icon::Atlas,
+        "tool.timeline" => Icon::Timeline,
+        "tool.copy_verses" => Icon::Copy,
+        "home.open" => Icon::Home,
+        _ => return None,
+    })
+}
+
 impl Icon {
     /// The asset path GPUI loads it from.
     pub fn path(self) -> SharedString {

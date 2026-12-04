@@ -2701,17 +2701,11 @@ impl NotesView {
         if sub.is_none() {
             self.menu.set_len(n);
         }
-        let ch = look.chrome;
         let mut m = components::menu(NOTE_MENU, look);
         let mut i = 0;
         for item in items {
             let Some((label, act, enabled)) = item else {
-                m = m.child(
-                    div()
-                        .my(px(look.pt(space::XXS)))
-                        .h(px(stroke::HAIR))
-                        .bg(rgba(ch.rule)),
-                );
+                m = m.child(components::menu_separator(look));
                 continue;
             };
             let mut b = components::menu_item(

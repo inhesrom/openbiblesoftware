@@ -486,6 +486,26 @@ fn the_library_tabs_menu_offers_import(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
+/// The Import window's × in its title band (egui's `Window::open`, #477) closes it.
+#[gpui_kit::test]
+fn the_import_windows_close_button_closes_it(cx: &mut TestAppContext) {
+    let (root, _) = fixture("chooser-close");
+    let o = open(cx, root, &[]);
+    run(cx, &o, "library.open", json!({}));
+    settle(cx, &o);
+    click_in(cx, &o, "More for Library", "more");
+    click_in(cx, &o, "Import…", "import");
+    assert!(labelled(cx, &o, CHOOSER_TITLE));
+    click_in(
+        cx,
+        &o,
+        &format!("Close {CHOOSER_TITLE}"),
+        "import-chooser-close",
+    );
+    assert!(!labelled(cx, &o, CHOOSER_TITLE));
+    close(cx, o);
+}
+
 /// Port of shell_tests `a_picked_sword_conf_imports_through_the_report_tab_and_opens`: the
 /// path the picker would hand back is given to `import.start` (GPUI's TestPlatform has no
 /// picker to answer).

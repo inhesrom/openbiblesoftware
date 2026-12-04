@@ -22,6 +22,15 @@ struct O {
     lab: support::Lab,
 }
 
+/// The window: wide enough for the Library and Guides Launchers beside egui's menu bar
+/// (#480) and narrow enough to put a Launcher into » ("More launchers"): 1280 points with the
+/// bundled fonts (as Linux's test platform lays text out); macOS's test platform lays text out
+/// wider, so there it is the egui gallery's 1400.
+#[cfg(target_os = "macos")]
+const WINDOW_WIDTH: f32 = 1400.0;
+#[cfg(not(target_os = "macos"))]
+const WINDOW_WIDTH: f32 = obs_ui_gpui::tokens::WINDOW_WIDTH;
+
 fn launch(cx: &mut TestAppContext, name: &str) -> O {
     let (mut session, lab) = support::session(name);
     session.appearance.reduce_motion = true;
@@ -30,7 +39,7 @@ fn launch(cx: &mut TestAppContext, name: &str) -> O {
         let bounds = gpui_kit::Bounds {
             origin: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
             size: gpui_kit::size(
-                gpui_kit::px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                gpui_kit::px(WINDOW_WIDTH),
                 gpui_kit::px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
             ),
         };
@@ -865,7 +874,9 @@ fn a_dialog_opened_from_the_menu_bar_gives_the_keyboard_back_to_its_menu(cx: &mu
 }
 
 /// #432: a press outside a menu or pop-up closes it, as egui's popups close on a click
-/// elsewhere (here a click in the KJV's text).
+/// elsewhere (here a click in the KJV's pane, near its bottom left corner: clear of the
+/// menus, which are as tall as egui's since #479, so the View and Go menus reach down past the
+/// pane's middle).
 #[gpui_kit::test]
 fn every_menu_closes_on_a_press_outside(cx: &mut TestAppContext) {
     let o = launch(cx, "overlays-outside");
@@ -877,7 +888,13 @@ fn every_menu_closes_on_a_press_outside(cx: &mut TestAppContext) {
             failures.push(format!("{}: did not open", ov.name));
             continue;
         }
-        into_kjv_text(cx, &o);
+        let tab = kjv(cx, &o);
+        let pane = cx.update(|cx| o.shell.read(cx).pane(tab).unwrap().read(cx).bounds());
+        let corner = gpui_kit::point(
+            pane.left() + gpui_kit::px(40.0),
+            pane.bottom() - gpui_kit::px(40.0),
+        );
+        click_at(cx, &o, corner, MouseButton::Left);
         if (ov.shown)(cx, &o) {
             failures.push(format!("{}: a press outside left it open", ov.name));
             press(cx, &o, "escape");
@@ -909,10 +926,7 @@ fn a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes(cx: &mut TestAp
         .find(|e| e.role() == Some(Role::Status) && e.label() == Some("Saved"))
         .expect("the toast is shown");
     let b = toast.bounds();
-    let (w, h) = (
-        obs_ui_gpui::tokens::WINDOW_WIDTH,
-        obs_ui_gpui::tokens::WINDOW_HEIGHT,
-    );
+    let (w, h) = (WINDOW_WIDTH, obs_ui_gpui::tokens::WINDOW_HEIGHT);
     assert!((b.center().x.as_f32() - w / 2.0).abs() < 1.0, "{b:?}");
     let rise = obs_ui_gpui::tokens::size::TOAST_RISE;
     assert!((h - b.bottom().as_f32() - rise).abs() < 1.0, "{b:?}");
@@ -973,6 +987,29 @@ fn the_plus_menu_opens_under_its_panels_plus_and_runs_there(cx: &mut TestAppCont
         "the menu opens at its +: {first:?}, the + at {plus:?}"
     );
     assert!(shows(cx, &o, "KJV — KJV (test)"), "{:#?}", labels(cx, &o));
+    // The menu is taller than the window: its rows keep egui's height and it scrolls (#479).
+    for _ in 0..20 {
+        if shows(cx, &o, "Cross-references") {
+            break;
+        }
+        cx.update_window(o.handle, |_, w, cx| {
+            let at = first.center();
+            w.pointer_move(at, cx);
+            w.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.0), px(-120.0))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: gpui_kit::TouchPhase::Moved,
+                    source: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        settle(cx, &o);
+    }
     click(cx, &o, "Cross-references");
     let opened = cx.update(|cx| o.shell.read(cx).session().workspace.focused().unwrap());
     assert_eq!(

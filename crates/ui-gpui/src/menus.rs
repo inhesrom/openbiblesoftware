@@ -22,7 +22,7 @@ use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::icons::Icon;
 use crate::theme::Look;
-use crate::tokens::{rgba, size, space, stroke, text};
+use crate::tokens::{rgba, size, space, text};
 
 /// One row of a menu, as drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -501,8 +501,8 @@ pub fn popover(
 ) -> Popover {
     let name: SharedString = name.into();
     let look = look.clone();
-    popover_with(id, trigger, anchor, host, move |host, _, _| {
-        menu_column(name, entries, host, &look)
+    popover_with(id, trigger, anchor, host, move |host, window, _| {
+        menu_column(name, entries, host, &look, window)
     })
 }
 
@@ -592,28 +592,30 @@ pub fn arrow_keys(e: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// A menu's frame and rows.
+/// A menu's frame and rows: as tall as its rows, up to the window's height under the menu
+/// bar (egui keeps a menu on screen; its rows are egui's item spacing apart, #479), then it
+/// scrolls.
 pub fn menu_column(
     name: SharedString,
     entries: Vec<Entry>,
     host: &Host,
     look: &Look,
+    window: &Window,
 ) -> AnyElement {
     let ch = look.chrome;
+    let room = window.viewport_size().height.as_f32()
+        - crate::menu_bar::menu_bar_height(look)
+        - look.pt(space::M);
     let mut menu = components::menu(name.clone(), look)
         .on_key_down(arrow_keys)
-        .max_h(px(look.pt(crate::tokens::size::PROSE) * 1.4))
+        .max_h(px(room.max(look.pt(crate::tokens::size::PROSE))))
         .overflow_y_scroll();
     for (i, e) in entries.into_iter().enumerate() {
         menu = match e {
-            Entry::Separator => menu.child(
-                div()
-                    .my(px(look.pt(space::XS)))
-                    .h(px(stroke::HAIR))
-                    .bg(rgba(ch.rule)),
-            ),
+            Entry::Separator => menu.child(components::menu_separator(look)),
             Entry::Heading(t) => menu.child(
                 div()
+                    .flex_none()
                     .px(px(look.pt(space::M)))
                     .py(px(look.pt(space::XXS)))
                     .text_size(px(look.pt(text::SMALL)))
@@ -666,11 +668,12 @@ fn item_row(item: Item, host: &Host, look: &Look) -> Button {
         command,
         params,
     } = item;
-    let b = row_button(
+    let b = row_button_with_icon(
         ElementId::Name(format!("item-{key}").into()),
         &label,
         shortcut.as_deref(),
         checked,
+        crate::icons::for_command(command),
         false,
         look,
     )
@@ -712,12 +715,28 @@ impl IntoElement for MenuTrigger {
     }
 }
 
-/// A menu row's button: `checked` draws a check (or leaves its room), `submenu` a chevron.
+/// A menu row's button: `checked` draws a check (or leaves its room), `submenu` egui's ▸.
 pub fn row_button(
     id: ElementId,
     label: &str,
     shortcut: Option<&str>,
     checked: Option<bool>,
+    submenu: bool,
+    look: &Look,
+) -> Button {
+    row_button_with_icon(id, label, shortcut, checked, None, submenu, look)
+}
+
+/// [`row_button`] as egui's menu items (`Shell::menu_item`, #479): a toggle's check, else the
+/// command's `icon` (egui's `icons::for_command`), else a blank of its room, in the muted
+/// colour at `size::ICON`; the label `space::XS` (egui's `icon_spacing`) after it; the
+/// shortcut in the label's size, muted, at the right; a submenu's ▸ in the ink at the right.
+pub fn row_button_with_icon(
+    id: ElementId,
+    label: &str,
+    shortcut: Option<&str>,
+    checked: Option<bool>,
+    icon: Option<Icon>,
     submenu: bool,
     look: &Look,
 ) -> Button {
@@ -733,9 +752,13 @@ pub fn row_button(
         })
         .accessibility_label(label.clone())
         .justify_between()
-        .gap(px(look.pt(space::XL)))
+        // egui's button: its atoms `space::XS` apart, a grow between the label and what is at
+        // the right.
+        .gap(px(look.pt(space::M)))
+        // A control tall, however long the menu (a menu taller than its room scrolls).
         .h(px(look.pt(size::ROW)))
-        .px(px(look.pt(space::S)))
+        .flex_none()
+        .px(px(components::menu_row_padding(look)))
         .rounded(px(look.pt(crate::tokens::radius::S)))
         .text_size(px(look.pt(text::BODY)))
         .text_color(ink)
@@ -751,18 +774,21 @@ pub fn row_button(
         b = b.aria_keyshortcuts(s.to_string());
     }
     let icon_room = look.pt(size::ICON);
+    let shown = match checked {
+        Some(true) => Some(Icon::Check),
+        Some(false) => None,
+        None => icon,
+    };
     b.child(
         div()
             .flex()
             .items_center()
-            .gap(px(look.pt(space::S)))
+            .gap(px(look.pt(space::XS)))
             .child(
                 div()
                     .size(px(icon_room))
                     .flex_none()
-                    .when(checked == Some(true), |d| {
-                        d.child(Icon::Check.element(icon_room, ink))
-                    }),
+                    .children(shown.map(|i| i.element(icon_room, rgba(ch.muted)))),
             )
             .child(div().child(label.clone()).test_text(label)),
     )
@@ -770,11 +796,10 @@ pub fn row_button(
         let s: SharedString = s.to_string().into();
         div()
             .text_color(rgba(ch.muted))
-            .text_size(px(look.pt(text::SMALL)))
             .child(s.clone())
             .test_text(s)
     }))
     .when(submenu, |b| {
-        b.child(Icon::ChevronRight.element(look.pt(size::ICON_SMALL), rgba(ch.muted)))
+        b.child(components::submenu_arrow(ch.ink, look))
     })
 }

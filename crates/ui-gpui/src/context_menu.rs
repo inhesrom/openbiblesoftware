@@ -343,6 +343,28 @@ pub enum MenuAction {
     CopyMorphology,
 }
 
+/// The icon egui's right-click menu shows before an action (`with_icon`, #479); Highlight
+/// styles has none, and a Highlight style its swatch.
+fn action_icon(action: MenuAction) -> Option<crate::icons::Icon> {
+    use crate::icons::Icon;
+    Some(match action {
+        MenuAction::Highlight(_) | MenuAction::HighlightStyles => return None,
+        MenuAction::Note | MenuAction::NoteOnVerse => Icon::Note,
+        MenuAction::Copy | MenuAction::CopyVerse | MenuAction::CopyMorphology => Icon::Copy,
+        MenuAction::SearchThis | MenuAction::SearchLemma | MenuAction::SearchStrongs => {
+            Icon::Search
+        }
+        MenuAction::LookUp => Icon::Articles,
+        MenuAction::ChooseWord | MenuAction::WordStudy => Icon::WordStudy,
+        MenuAction::PassageGuide => Icon::PassageGuide,
+        MenuAction::ExegeticalGuide => Icon::ExegeticalGuide,
+        MenuAction::CrossReferences => Icon::CrossReferences,
+        MenuAction::TextComparison => Icon::TextComparison,
+        MenuAction::OpenLexicon => Icon::Lexicon,
+        MenuAction::PinWordInfo => Icon::Pin,
+    })
+}
+
 /// An open right-click menu.
 pub struct ContextMenu {
     pub tab: TabId,
@@ -795,10 +817,11 @@ impl Shell {
         let m = menu.targets.clone();
         let tab = menu.tab;
         let ch = look.chrome;
+        // Both columns are egui `ui.vertical`s: egui's item spacing (`space::S`) between rows.
         let mut left = div()
             .flex()
             .flex_col()
-            .gap(px(look.pt(space::XXS)))
+            .gap(px(look.pt(space::S)))
             .min_w(px(look.pt(tokens::size::LABEL_COLUMN_WIDE)));
         for (i, target) in m.targets().into_iter().enumerate() {
             let value = m.value(target);
@@ -834,7 +857,7 @@ impl Shell {
                 })),
             );
         }
-        let mut right = div().flex().flex_col();
+        let mut right = div().flex().flex_col().gap(px(look.pt(space::S)));
         for (i, (action, label, enabled)) in m.actions().into_iter().enumerate() {
             let id = SharedString::from(format!("menu-action-{i}"));
             let item = match action {
@@ -852,9 +875,9 @@ impl Shell {
                 // Note… with its Selection key, as egui's (#395).
                 MenuAction::Note => {
                     let key = (!m.note_key.is_empty()).then_some(m.note_key.as_str());
-                    components::menu_item(id, label, key, look)
+                    components::menu_item_with_icon(id, label, key, action_icon(action), look)
                 }
-                _ => components::menu_item(id, label, None, look),
+                _ => components::menu_item_with_icon(id, label, None, action_icon(action), look),
             };
             right = right.child(
                 item.disabled(!enabled)
@@ -867,6 +890,14 @@ impl Shell {
                         }
                     })),
             );
+            // egui's separators: after Highlight styles and after the Verse Guides
+            // (egui `context_menu.rs` `actions_ui`).
+            if matches!(
+                action,
+                MenuAction::HighlightStyles | MenuAction::TextComparison
+            ) {
+                right = right.child(components::menu_separator(look));
+            }
         }
         let at = menu.at;
         let focus = menu.focus.clone();

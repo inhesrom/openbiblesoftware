@@ -13,8 +13,9 @@ use gpui_kit::base::input::{
 use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    Hsla, Path, Point, Render, Role, SharedString, Stateful, Window, canvas, div, point, px,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable,
+    FontWeight, Hsla, Path, PathBuilder, Point, Render, Role, SharedString, Stateful, Window,
+    canvas, div, point, px,
 };
 
 use crate::icons::Icon;
@@ -125,6 +126,31 @@ fn combo_triangle(color: obs_engine::Rgb, look: &Look) -> Div {
                 let mut path = Path::new(point(left, top));
                 path.push_triangle(
                     (point(left, top), point(right, top), point(c.x, bottom)),
+                    SOLID,
+                );
+                window.paint_path(path, fill);
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// egui's submenu arrow (`SubMenuButton::arrow_atom`, #479): in a square of egui's
+/// `icon_width` ([`COMBO_ICON`]), a filled triangle pointing right, 0.35 of it wide and 0.55
+/// tall (egui's `arrow_shape`, 0.55 × 0.35 turned a quarter), in `color`.
+pub fn submenu_arrow(color: obs_engine::Rgb, look: &Look) -> Div {
+    let fill = hsla(color);
+    div().flex_none().size(px(look.pt(COMBO_ICON))).child(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let (w, h) = (b.size.width * 0.35, b.size.height * 0.55);
+                let c = b.center();
+                let (left, right) = (c.x - w / 2.0, c.x + w / 2.0);
+                let (top, bottom) = (c.y - h / 2.0, c.y + h / 2.0);
+                let mut path = Path::new(point(left, top));
+                path.push_triangle(
+                    (point(left, top), point(left, bottom), point(right, c.y)),
                     SOLID,
                 );
                 window.paint_path(path, fill);
@@ -705,11 +731,33 @@ pub fn popover_frame(name: impl Into<SharedString>, look: &Look) -> Stateful<Div
         .gap(px(look.pt(space::S)))
 }
 
-/// A menu: a column of items.
+/// A menu: a column of items, as egui's (`Frame::menu`, #479): on the window fill (the field
+/// colour) inside egui's menu margin (`inset::POPOVER`), its items egui's item spacing
+/// (`space::S`) apart.
 pub fn menu(name: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
     semantic(floating(look), Role::Menu, &name.into())
         .min_w(px(look.pt(size::MENU_COLUMN)))
-        .p(px(look.pt(space::XS)))
+        .bg(hsla(look.chrome.field))
+        .gap(px(look.pt(space::S)))
+}
+
+/// A menu's separator as egui's (`ui.separator()` in a menu, #479): a row of egui's item
+/// spacing (`space::S`) with the rule across its middle; the menu's own spacing is on either
+/// side of it.
+pub fn menu_separator(look: &Look) -> Div {
+    div()
+        .flex_none()
+        .h(px(look.pt(space::S)))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .child(div().h(px(stroke::HAIR)).bg(hsla(look.chrome.rule)))
+}
+
+/// The padding across a menu row inside its focus ring's room: egui's menu buttons are padded
+/// `space::XXS` across (`menu_style`, #479).
+pub fn menu_row_padding(look: &Look) -> f32 {
+    (look.pt(space::XXS) - look.focus_width()).max(0.0)
 }
 
 /// One item of a menu, with its keyboard shortcut after it.
@@ -717,6 +765,18 @@ pub fn menu_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     shortcut: Option<&str>,
+    look: &Look,
+) -> Button {
+    menu_item_with_icon(id, label, shortcut, None, look)
+}
+
+/// [`menu_item`] with `icon` before its label, as egui's `icons::with_icon` (#479): in the
+/// muted colour at `size::ICON`, the label `space::XS` (egui's `icon_spacing`) after it.
+pub fn menu_item_with_icon(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shortcut: Option<&str>,
+    icon: Option<Icon>,
     look: &Look,
 ) -> Button {
     let ch = look.chrome;
@@ -727,9 +787,13 @@ pub fn menu_item(
         .role(Role::MenuItem)
         .accessibility_label(label.clone())
         .justify_between()
-        .gap(px(look.pt(space::XL)))
+        // egui's button: its atoms `space::XS` apart, a grow between the label and the
+        // shortcut (#479).
+        .gap(px(look.pt(space::M)))
+        // A control tall, however long the menu (a menu taller than its room scrolls).
         .h(px(look.pt(size::ROW)))
-        .px(px(look.pt(space::M)))
+        .flex_none()
+        .px(px(menu_row_padding(look)))
         .rounded(px(look.pt(radius::S)))
         .text_size(px(look.pt(text::BODY)))
         .text_color(hsla(ch.ink))
@@ -738,11 +802,20 @@ pub fn menu_item(
         .border_color(gpui_kit::transparent_black())
         .hover(move |s| s.bg(hsla(ch.hover)))
         .focus_visible(move |s| s.bg(hsla(ch.selection)).border_color(ring))
-        .child(label)
+        .child(match icon {
+            Some(icon) => div()
+                .flex()
+                .items_center()
+                .gap(px(look.pt(space::XS)))
+                .child(icon.element(look.pt(size::ICON), hsla(ch.muted)))
+                .child(label)
+                .into_any_element(),
+            None => label.into_any_element(),
+        })
+        // egui's `shortcut_text`: the label's size, weak (muted).
         .children(shortcut.map(|s| {
             div()
                 .text_color(hsla(ch.muted))
-                .text_size(px(look.pt(text::SMALL)))
                 .child(SharedString::from(s.to_string()))
         }))
 }
@@ -796,28 +869,152 @@ pub fn toast(message: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .child(m)
 }
 
-/// A dialog's window: a title, its content and its buttons, with the window elevation.
+/// The heading face's row in ems: Gentium Plus's ascent less its descent over its units per
+/// em, (2250 + 750) / 2048, as egui lays out a line of `TextStyle::Heading`.
+const DISPLAY_ROW_EMS: f32 = 3000.0 / 2048.0;
+
+/// The height of egui's window title row: a line of its heading face (`text::TITLE`).
+pub fn window_title_row(look: &Look) -> f32 {
+    look.pt(text::TITLE * DISPLAY_ROW_EMS)
+}
+
+/// A dialog's window as egui's `Window` draws one (#477): its title band, then its content and
+/// its buttons, `space::L` apart, inside egui's window margin, on the window fill (the field
+/// colour) with the window elevation. See [`dialog_with_close`] for a window with Close.
 pub fn dialog(title_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
+    window_dialog(title_.into(), None, look)
+}
+
+/// [`dialog`] with egui's Close at the right of its title band (`Window::open`): `close` is
+/// [`window_close_button`], given what it does.
+pub fn dialog_with_close(
+    title_: impl Into<SharedString>,
+    close: Button,
+    look: &Look,
+) -> Stateful<Div> {
+    window_dialog(title_.into(), Some(close), look)
+}
+
+/// egui's window chrome: the title bar (`title_ui`) is the window's frame round the title row,
+/// with egui's margin (`inset::WINDOW`) all round, on the open widget's fill (the selection
+/// colour, as egui fills it while the window is on top), its bottom edge the rule under it;
+/// the title in the heading face (the display face, bold, at `text::TITLE`, in the ink, cut
+/// short with "…") centred between the margin and Close (or the margin), which sits in a
+/// square of the title row at the right, `space::M` (egui's item spacing) after it.
+fn window_dialog(t: SharedString, close: Option<Button>, look: &Look) -> Stateful<Div> {
     let ch = look.chrome;
-    let t: SharedString = title_.into();
+    let margin = look.pt(inset::WINDOW.0);
+    let row = window_title_row(look);
+    let band = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        // Across the window, over its side margins.
+        .mx(px(-margin))
+        .p(px(margin))
+        .gap(px(look.pt(space::M)))
+        .rounded_t(px(look.pt(radius::XL) - stroke::HAIR))
+        .bg(hsla(ch.selection))
+        .border_b(px(stroke::HAIR))
+        .border_color(hsla(ch.rule))
+        .child(div().flex_1())
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(DISPLAY_FAMILY)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(look.pt(text::TITLE)))
+                .line_height(px(row))
+                .text_color(hsla(ch.ink))
+                .child(t.clone())
+                .test_text(t.clone()),
+        )
+        .child(div().flex_1())
+        .children(close.map(|c| {
+            div()
+                .flex_none()
+                .size(px(row))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(c)
+        }));
     semantic(div(), Role::Dialog, &t)
         .flex()
         .flex_col()
         .gap(px(look.pt(space::L)))
         .w(px(look.pt(size::DIALOG_WIDTH)))
-        .p(px(look.pt(inset::WINDOW.0)))
+        .px(px(margin))
+        .pb(px(look.pt(inset::WINDOW.1)))
         .rounded(px(look.pt(radius::XL)))
         .border(px(stroke::HAIR))
         .border_color(hsla(ch.rule))
-        .bg(hsla(ch.surface))
+        .bg(hsla(ch.field))
         .text_color(hsla(ch.ink))
         .shadow(tokens::shadow(tokens::elevation::WINDOW, ch.dark))
-        .child(
-            div()
-                .text_size(px(look.pt(text::SUBTITLE)))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t),
-        )
+        .child(band)
+}
+
+/// egui's window Close (`close_button`): a square of egui's `icon_width` ([`COMBO_ICON`])
+/// with no fill, an × drawn across it less `space::XXS` each side in the widget's foreground
+/// stroke: a hairline in the ink resting or hovered, egui's active one (`stroke::MEDIUM` in
+/// lapis) pressed or with the keyboard (egui's `has_focus` is active too), named `label`; the
+/// keyboard's focus ring still goes round it. The state reaches the × as the button's text
+/// colour.
+pub fn window_close_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let ch = look.chrome;
+    let ring = hsla(ch.lapis);
+    let side = look.pt(COMBO_ICON);
+    let hair = look.pt(stroke::HAIR);
+    let medium = look.pt(stroke::MEDIUM);
+    let inset = look.pt(space::XXS);
+    let ink = hsla(ch.ink);
+    let cross = canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let active = window.text_style().color == ring;
+            let (colour, width) = if active { (ring, medium) } else { (ink, hair) };
+            let b = Bounds {
+                origin: point(b.origin.x + px(inset), b.origin.y + px(inset)),
+                size: gpui_kit::size(
+                    b.size.width - px(2.0 * inset),
+                    b.size.height - px(2.0 * inset),
+                ),
+            };
+            for (from, to) in [
+                (b.origin, b.bottom_right()),
+                (b.top_right(), b.bottom_left()),
+            ] {
+                let mut path = PathBuilder::stroke(px(width));
+                path.move_to(from);
+                path.line_to(to);
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, colour);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full();
+    Button::new(id)
+        .accessibility_label(label.into())
+        .relative()
+        .size(px(side))
+        .flex_none()
+        .border(px(look.focus_width()))
+        .border_color(gpui_kit::transparent_black())
+        .text_color(ink)
+        .active(move |s| s.text_color(ring))
+        .focus_visible(move |s| s.border_color(ring).text_color(ring))
+        .child(cross)
 }
 
 /// The room between an empty state's text and its Button: egui's item spacing (`space::S`)

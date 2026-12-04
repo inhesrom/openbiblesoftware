@@ -1700,6 +1700,18 @@ impl TabView {
         } = state;
         // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
         let follows_hover = header_box == HeaderBox::FollowsHover;
+        // egui's `header` (#489): ← → only before a Key box (`history_buttons`), and no box
+        // for a Tab with no Key (`header_box`, `HeaderBox::Keyless`: Home, Search, About…).
+        let has_history = matches!(
+            header_box,
+            HeaderBox::Reference
+                | HeaderBox::Lexicon
+                | HeaderBox::Headword
+                | HeaderBox::Word
+                | HeaderBox::Name
+                | HeaderBox::Topic
+        );
+        let has_box = !follows_hover && header_box != HeaderBox::Keyless;
         // The box shows the location while it is not being typed in; a Filter box keeps what
         // is typed (#389).
         let focused = self.reference.read(cx).focus_handle(cx).is_focused(window);
@@ -1797,7 +1809,7 @@ impl TabView {
             .when(follows_hover, |row| {
                 row.child(follows_hover_chip(tab, pinned, look, cx))
             })
-            .when(!follows_hover, |row| {
+            .when(has_history, |row| {
                 row.child(
                     components::frameless_icon_button(
                         ("back", tab.0),
@@ -1929,7 +1941,7 @@ impl TabView {
             .flex_row()
             .items_center()
             .gap(px(look.pt(space::XS)))
-            .when(!follows_hover, |row| {
+            .when(has_box, |row| {
                 // The box keeps its width; its place gives way only when the header has no
                 // room even for it (egui's box runs under the controls then).
                 row.child(div().w(px(box_width)).min_w(px(0.0)).child(
@@ -2269,7 +2281,6 @@ impl TabView {
                 window_item(tab, label, command, focus, look, cx)
             })
             .collect();
-        let ch = look.chrome;
         let guide_part = guide_items.is_some();
         components::menu("Tab menu", look)
             .absolute()
@@ -2346,12 +2357,7 @@ impl TabView {
                     }),
             )
             .when(guide_part, |menu| {
-                menu.child(
-                    div()
-                        .my(px(look.pt(space::XS)))
-                        .h(px(stroke::HAIR))
-                        .bg(rgba(ch.rule)),
-                )
+                menu.child(components::menu_separator(look))
             })
             .when(favorite, |menu| {
                 menu.child(
@@ -2465,6 +2471,14 @@ impl Render for TabView {
                     .child(header)
                     .children(find_row)
                     .child(bar),
+            )
+            // egui's `tab_body` starts the body its `item_spacing.y` under the header, on the
+            // Panel ground (#476).
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(look.pt(space::S)))
+                    .bg(rgba(look.chrome.shell)),
             )
             .child(content)
             .children(self.header_menu(&look, window, cx))
@@ -2833,7 +2847,6 @@ fn plus_menu(
                 return div().into_any_element();
             };
             let (panel, rows) = shell.read(cx).plus_menu_rows(window, node);
-            let ch = look.chrome;
             let mut menu = components::menu(PLUS_NAME, look)
                 .on_key_down(crate::menus::arrow_keys)
                 .max_h(px(look.pt(size::PROSE) * 1.4))
@@ -2842,12 +2855,7 @@ fn plus_menu(
             for (i, (label, command, params)) in rows.into_iter().enumerate() {
                 // After the Resources, even when there are none, as egui's `ui.separator()`.
                 if i == resources {
-                    menu = menu.child(
-                        div()
-                            .my(px(look.pt(space::XS)))
-                            .h(px(stroke::HAIR))
-                            .bg(rgba(ch.rule)),
-                    );
+                    menu = menu.child(components::menu_separator(look));
                 }
                 let host = host.clone();
                 menu = menu.child(

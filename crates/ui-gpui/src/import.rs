@@ -546,7 +546,17 @@ impl Shell {
             components::button(id, label, look)
                 .on_click(cx.listener(move |s, _, _, cx| s.pick_import_source(pick, cx)))
         };
-        let dialog = components::dialog(CHOOSER_TITLE, look)
+        // egui's window has Close in its title band (`Window::open`).
+        let close = components::window_close_button(
+            "import-chooser-close",
+            format!("Close {CHOOSER_TITLE}"),
+            look,
+        )
+        .on_click(cx.listener(|s, _, _, cx| {
+            s.library.pick_import = false;
+            cx.notify();
+        }));
+        let dialog = components::dialog_with_close(CHOOSER_TITLE, close, look)
             .track_focus(&focus)
             .occlude()
             .on_key_down(cx.listener(|s, ev: &KeyDownEvent, _, cx| {

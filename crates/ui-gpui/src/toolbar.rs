@@ -142,14 +142,21 @@ fn pointed_at(
     zone.contains(&at) || shown.is_some_and(|b| b.dilate(px(KEEP)).contains(&at))
 }
 
-/// How long a Launcher button is along the toolbar, in points before the Interface size (an
-/// estimate from its label: the button is laid out after the toolbar is fitted).
-fn launcher_length(which: Launcher, settings: &ToolbarSettings, vertical: bool) -> f32 {
+/// How long a Launcher button is along the toolbar, in points before the Interface size: its
+/// padding, focus ring, icon and label as the Interface font lays the label out.
+fn launcher_length(
+    which: Launcher,
+    settings: &ToolbarSettings,
+    vertical: bool,
+    window: &Window,
+    look: &Look,
+) -> f32 {
     if vertical {
         return size::LAUNCHER;
     }
+    // Its label as laid out (egui's `launcher_size` measures the button, #480).
     let label = if settings.shows_labels() {
-        which.title().chars().count() as f32 * 8.5
+        crate::library::text_width(window, look, which.title(), text::BODY)
     } else {
         0.0
     };
@@ -395,7 +402,7 @@ impl Shell {
         &mut self,
         room: f32,
         look: &Look,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let settings = self.session.toolbar.clone();
@@ -404,19 +411,21 @@ impl Shell {
         let shown = settings.shown();
         let lengths: Vec<f32> = shown
             .iter()
-            .map(|w| look.pt(launcher_length(*w, &settings, vertical)))
+            .map(|w| look.pt(launcher_length(*w, &settings, vertical, window, look)))
             .collect();
         let pop_out = if vertical {
             look.pt(space::XS + size::LAUNCHER)
         } else {
             0.0
         };
-        let fitting = fit(
-            &lengths,
-            look.pt(size::CONTROL) + pop_out,
-            look.pt(size::LAUNCHER),
-            room,
-        );
+        // Along a top or bottom toolbar, the » button as laid out (its padding, focus ring
+        // and icon), so the strip stays in its room.
+        let overflow = if vertical {
+            look.pt(size::LAUNCHER)
+        } else {
+            look.pt(2.0 * space::M + size::ICON) + 2.0 * look.focus_width()
+        };
+        let fitting = fit(&lengths, look.pt(size::CONTROL) + pop_out, overflow, room);
         // Panes open beside a side toolbar, above a bottom one, under a top one.
         let anchor = match position {
             ToolbarPosition::Top => Anchor::TopLeft,
@@ -602,11 +611,11 @@ impl Shell {
             trigger,
             anchor,
             self.host(cx),
-            move |host, _, cx| {
+            move |host, window, cx| {
                 let entries = (host.shell.upgrade())
                     .map(|shell| shell.update(cx, |s, _| s.launcher_entries(which)))
                     .unwrap_or_default();
-                menus::menu_column(which.title().into(), entries, host, &pane_look)
+                menus::menu_column(which.title().into(), entries, host, &pane_look, window)
             },
         )
         .open(open)
@@ -829,7 +838,14 @@ impl Shell {
             ));
         }
         let focus = self.customize_focus(cx);
-        let dialog = components::dialog(CUSTOMIZE_TITLE, look)
+        // egui's window has Close in its title band (`Window::open`).
+        let close = components::window_close_button(
+            "toolbar-customize-close",
+            format!("Close {CUSTOMIZE_TITLE}"),
+            look,
+        )
+        .on_click(cx.listener(|s, _, window, cx| s.close_customize(window, cx)));
+        let dialog = components::dialog_with_close(CUSTOMIZE_TITLE, close, look)
             .track_focus(&focus)
             .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {

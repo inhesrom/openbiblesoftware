@@ -835,6 +835,177 @@ fn a_small_window_puts_the_launchers_it_has_no_room_for_in_a_more_button(cx: &mu
     close(cx, handle, shell, lab);
 }
 
+/// The labelled buttons in view in `o`'s window, with their bounds.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn buttons_in_view(
+    cx: &mut gpui_kit::HeadlessAppContext,
+    o: &crate::page_tone::Open,
+) -> Vec<(String, Bounds<f32>)> {
+    cx.update_window(o.handle, |_, w, cx| {
+        w.frame(cx);
+        (w.elements().into_iter())
+            .filter(|e| e.visible() && e.role() == Some(Role::Button))
+            .filter_map(|e| {
+                let b = e.bounds();
+                let b = Bounds::new(
+                    point(f32::from(b.origin.x), f32::from(b.origin.y)),
+                    size(f32::from(b.size.width), f32::from(b.size.height)),
+                );
+                Some((e.label()?.to_string(), b))
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The main window `width` points wide with the bundled fonts (the gallery's), its menu bar
+/// laid out as on Linux and Windows (no traffic lights before it).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn menu_bar_at(
+    cx: &mut gpui_kit::HeadlessAppContext,
+    name: &str,
+    width: f32,
+) -> crate::page_tone::Open {
+    let o = crate::page_tone::launch_with(cx, name, width, &[]);
+    cx.update(|cx| o.shell.update(cx, |s, _| s.set_unified_title_bar(false)));
+    crate::page_tone::settle(cx, &o);
+    o
+}
+
+/// egui's menu bar at the gallery's 1400 points (#480): every Launcher in view and no »,
+/// since egui's right side is only Home, Today's reading and the Command box (no Quit button,
+/// no search icon before the box, which is `size::FIELD_WIDE` wide), and the Launchers have
+/// the room it leaves as measured in the last frame (egui's `menu_bar`, `reserve`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_menu_bar_has_room_for_every_launcher_at_1400_points() {
+    let mut cx = support::paint::context();
+    let o = menu_bar_at(&mut cx, "chrome-menu-bar-room", 1400.0);
+    let buttons = buttons_in_view(&mut cx, &o);
+    let has = |label: &str| buttons.iter().any(|(l, _)| l == label);
+    assert!(!has(MORE_LABEL), "no » at 1400 points: {buttons:?}");
+    for launcher in ["Library", "Guides", "Tools", "Layouts"] {
+        assert!(has(launcher), "{launcher} in the menu bar: {buttons:?}");
+    }
+    assert!(
+        !buttons.iter().any(|(l, _)| l.starts_with("Quit")),
+        "egui's menu bar has no Quit: {buttons:?}"
+    );
+    let text = cx
+        .update_window(o.handle, |_, w, cx| {
+            w.frame(cx);
+            w.find_by_label(BOX_LABEL).bounds()
+        })
+        .unwrap();
+    // The box's frame: the smallest fill painted round its text.
+    let frame = crate::page_tone::painted(&mut cx, &o);
+    let at = point(f32::from(text.center().x), f32::from(text.center().y));
+    let field = (frame.fills.iter())
+        .filter(|f| f.bounds.contains(&at))
+        .min_by(|a, b| a.bounds.size.width.total_cmp(&b.bounds.size.width))
+        .expect("the box's frame");
+    assert!(
+        (field.bounds.size.width - obs_ui_gpui::tokens::size::FIELD_WIDE).abs() < 0.5,
+        "the Command box is egui's {} wide: {field:?}",
+        obs_ui_gpui::tokens::size::FIELD_WIDE
+    );
+    // Nothing before it but the gap from Home (no search icon).
+    let home = (buttons.iter())
+        .find(|(l, _)| l == "Home")
+        .map(|(_, b)| *b)
+        .expect("Home");
+    assert!(
+        field.bounds.left() - home.right() <= obs_ui_gpui::tokens::space::M + 0.5,
+        "the box follows Home: {field:?} {home:?}"
+    );
+    crate::page_tone::close(&mut cx, o);
+}
+
+/// egui's Launchers take the room the menu bar's right side leaves, measured in the last
+/// frame (egui's `menu_bar`: `available_width - reserve`, #480): at every window width, a
+/// Launcher is in the » menu only when the room between the toolbar and Home could not hold
+/// it, and those shown stay clear of Home by egui's gaps. egui's room is the width between
+/// the menus and Home less `space::M` on each side and three of its `space::XS` item spacings
+/// (one after the menus, two in `reserve`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
+    use obs_ui_gpui::tokens::space;
+    let mut cx = support::paint::context();
+    let launchers = ["Library", "Guides", "Tools", "Layouts"];
+    let find = |buttons: &[(String, Bounds<f32>)], label: &str| {
+        (buttons.iter()).find(|(l, _)| l == label).map(|(_, b)| *b)
+    };
+    // The nearest the toolbar's end may come to Home.
+    let clear = space::M + 3.0 * space::XS;
+    // Each Launcher's width with room for all.
+    let o = menu_bar_at(&mut cx, "chrome-launcher-room-wide", 1800.0);
+    let wide = buttons_in_view(&mut cx, &o);
+    let widths: Vec<f32> = (launchers.iter())
+        .map(|l| find(&wide, l).expect("every Launcher").size.width)
+        .collect();
+    crate::page_tone::close(&mut cx, o);
+    // The laid-out Launchers are whole points wide, a little wider than their measured labels
+    // (`toolbar::fit`): up to this much in all.
+    let rounding = 2.0;
+    // The narrowest window that holds all four, from the wide one: the right side keeps its
+    // width, so Home moves with the window's right edge. Narrower by `space::XS` (the item
+    // spacing egui's room leaves out), it holds three and ».
+    let home = find(&wide, "Home").expect("Home");
+    let layouts = find(&wide, "Layouts").expect("Layouts");
+    let narrowest = 1800.0 - (home.left() - clear - layouts.right());
+    for (width, all) in [(narrowest + 1.0, true), (narrowest - rounding - 1.0, false)] {
+        let o = menu_bar_at(&mut cx, "chrome-launcher-room-edge", width);
+        let buttons = buttons_in_view(&mut cx, &o);
+        crate::page_tone::close(&mut cx, o);
+        assert_eq!(
+            find(&buttons, MORE_LABEL).is_none(),
+            all,
+            "{width} points (all four fit from {narrowest}): {buttons:?}"
+        );
+    }
+    let mut overflowed = 0;
+    for width in (900..=1400).step_by(25) {
+        #[allow(clippy::cast_precision_loss)]
+        let o = menu_bar_at(
+            &mut cx,
+            &format!("chrome-launcher-room-{width}"),
+            width as f32,
+        );
+        let buttons = buttons_in_view(&mut cx, &o);
+        crate::page_tone::close(&mut cx, o);
+        // The toolbar's end (» or the last Launcher shown) stays clear of Home, while the room
+        // holds a Launcher (narrower, egui's grip and » still take their width and reach
+        // under Home, as GPUI's do).
+        let home = find(&buttons, "Home").expect("Home");
+        let end = (launchers.iter().chain([&MORE_LABEL]))
+            .filter_map(|l| find(&buttons, l))
+            .map(|b| b.right())
+            .fold(0.0, f32::max);
+        assert!(
+            find(&buttons, launchers[0]).is_none() || end <= home.left() - clear + rounding,
+            "{width} points: the toolbar ends at {end}, {clear} clear of Home {home:?} {buttons:?}"
+        );
+        let Some(more) = find(&buttons, MORE_LABEL) else {
+            continue;
+        };
+        overflowed += 1;
+        let shown = (launchers.iter())
+            .take_while(|l| find(&buttons, l).is_some())
+            .count();
+        // The room left after », and the gap the next Launcher would add.
+        let free = home.left() - more.right();
+        let next = widths[shown];
+        assert!(
+            free < next + 2.0 * obs_ui_gpui::tokens::space::M + more.size.width,
+            "{width} points: {} in », with {free} points free between » {more:?} and Home \
+             {home:?}",
+            launchers[shown]
+        );
+    }
+    assert!(overflowed > 0, "a narrow window overflows");
+}
+
 /// Port of toolbar_position_tests `customize_hides_reorders_and_picks_icons_or_labels`:
 /// Customize toolbar… hides a Launcher, moves one, and Escape closes it.
 #[gpui_kit::test]
@@ -866,6 +1037,23 @@ fn customize_hides_and_reorders_launchers(cx: &mut TestAppContext) {
     });
     assert_eq!(order[2], Launcher::Layouts, "{order:?}");
     press(cx, handle, "escape");
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
+    close(cx, handle, shell, lab);
+}
+
+/// Customize toolbar's × in its title band (egui's `Window::open`, #477) closes it.
+#[gpui_kit::test]
+fn customize_closes_from_its_close_button(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "chrome-customize-close");
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_some()));
+    let at = with_window(cx, handle, |w, _| {
+        (w.find_by_label(&format!("Close {CUSTOMIZE_TITLE}"))
+            .bounds())
+        .center()
+    });
+    click_at(cx, handle, at);
     assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
     close(cx, handle, shell, lab);
 }

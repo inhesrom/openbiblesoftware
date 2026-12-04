@@ -22,6 +22,7 @@ use serde_json::Value;
 
 pub mod about;
 pub mod annotate;
+pub mod app_menu;
 pub mod atlas;
 pub mod backups;
 pub mod catalogue;
@@ -97,9 +98,6 @@ pub mod workspace;
 /// Window title until the product is named (the egui app's `APP_TITLE`).
 pub const APP_TITLE: &str = "Open Bible Software";
 
-/// The accessible name of the title bar's Quit button.
-pub const QUIT_LABEL: &str = "Quit Open Bible Software";
-
 /// How long a smoke run ([`Options::smoke`]) waits for the first frame before it fails.
 pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -140,10 +138,11 @@ pub fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
 }
 
 /// Set up GPUI for the app (or a test context), once, before any window opens: GPUI Kit's
-/// layers and the bundled fonts. The icon set's assets are the application's
-/// ([`icons::Assets`]).
+/// layers, macOS's application menu ([`app_menu`]) and the bundled fonts. The icon set's
+/// assets are the application's ([`icons::Assets`]).
 pub fn install(cx: &mut App) {
     gpui_kit::init(cx);
+    app_menu::install(cx);
     if let Err(e) = cx.text_system().add_fonts(bundled_fonts()) {
         log::warn!("bundled fonts: {e}");
     }
@@ -159,8 +158,11 @@ pub struct Shell {
     catalogue: Option<Entity<catalogue::Catalogue>>,
     /// The Look the Session last asked for, so a change of appearance is made current once.
     look_asked: Option<theme::Look>,
-    /// The Quit button was pressed (the app quits; the test platform's quit does nothing).
+    /// Quit was asked for (macOS's Cmd+Q, [`app_menu`]) and the app quits (the test platform's
+    /// quit does nothing).
     pub(crate) quit_requested: bool,
+    /// The width the menu bar left its Launchers and empty space in the last frame (#480).
+    pub(crate) launcher_room: Rc<Cell<f32>>,
     /// Set when a frame has finished painting (a smoke run waits for it).
     painted: Rc<Cell<Option<Instant>>>,
     /// Tests: colours drawn instead of the theme's (the gallery's seeded change, #379).
@@ -300,6 +302,7 @@ impl Shell {
             parked: std::collections::BTreeMap::new(),
             look_asked: None,
             quit_requested: false,
+            launcher_room: Rc::new(Cell::new(0.0)),
             painted: Rc::new(Cell::new(None)),
             #[cfg(feature = "test-support")]
             chrome_override: None,
@@ -608,7 +611,7 @@ impl Shell {
         }
     }
 
-    /// Whether the Quit button has been pressed.
+    /// Whether Quit has been asked for ([`app_menu`]).
     pub fn quit_requested(&self) -> bool {
         self.quit_requested
     }
@@ -913,8 +916,8 @@ fn open_shell(
             // elsewhere never reaches it (#215).
             // Back in front (a click, Alt-Tab), its Tab is the focused one again (#388).
             // Quitting writes the Last session (as egui saves it on close): a floating window
-            // moved just before is saved where it is (#388). Cmd+Q quits with the main window
-            // open; closing the main window (the usual quit) releases the Shell first, before
+            // moved just before is saved where it is (#388). macOS's Quit (Cmd+Q, `app_menu`)
+            // quits with the main window open; closing the main window (the usual quit) releases the Shell first, before
             // the quit's shutdown, so its release writes it too.
             // A Note being written is saved first (#395); quitting cannot wait for one the
             // database refuses.
@@ -932,6 +935,8 @@ fn open_shell(
             // Closing the main window saves a Note being written, as if the keyboard had left
             // it; one that cannot be saved keeps the window open, its card shown (#395).
             let weak = cx.weak_entity();
+            // macOS's Quit (Cmd+Q) asks the same of it, then quits.
+            app_menu::quit_with(weak.clone(), cx);
             window.on_window_should_close(cx, move |_, cx| {
                 weak.update(cx, |s, cx| s.may_close(cx)).unwrap_or(true)
             });
