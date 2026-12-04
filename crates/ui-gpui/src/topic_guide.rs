@@ -9,7 +9,7 @@
 
 use gpui_kit::base::{Button, TestTextExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use obs_engine::topic_guide::display_topic;
 use obs_engine::{
     CitedPassage, DictionaryArticle, Guide, GuideSection, TabId, TopicChooser, TopicalEntry,
@@ -208,9 +208,8 @@ impl Shell {
         for (i, c) in chooser.choices.iter().enumerate() {
             let topic = c.topic.clone();
             let id = SharedString::from(format!("topic-choice-{}-{i}", tab.0));
-            let mut line = wrapped(look).child(
-                label(c.topic.clone(), ch.lapis, look.pt(text::BODY)).font_weight(FontWeight::BOLD),
-            );
+            let mut line =
+                wrapped(look).child(label(c.topic.clone(), ch.lapis, look.pt(text::BODY)));
             if !c.see.is_empty() {
                 line = line.child(
                     label(
@@ -289,8 +288,7 @@ impl Shell {
                     .child(labelled(
                         SharedString::from(format!("topic-entry-title-{}-{e}", tab.0)),
                         entry.article.title.clone(),
-                        label(entry.article.title.clone(), ch.ink, look.pt(text::BODY))
-                            .font_weight(FontWeight::BOLD),
+                        label(entry.article.title.clone(), ch.ink, look.pt(text::BODY)),
                     ))
                     .child(self.article_link(tab, aid, &entry.article, look, cx)),
             );
@@ -327,15 +325,12 @@ impl Shell {
                     row = row.child(scroll.keep(id, toggle, cx));
                 }
                 if !sub.label.is_empty() {
-                    let l = label(sub.label.clone(), ch.ink, look.pt(text::BODY));
+                    // egui strengthens a first-level label: `.strong()` with its ink, which
+                    // keeps the colour and the regular weight (#452).
                     row = row.child(labelled(
                         SharedString::from(format!("subtopic-label-{rid}")),
                         sub.label.clone(),
-                        if sub.level == 1 {
-                            l.font_weight(FontWeight::BOLD)
-                        } else {
-                            l
-                        },
+                        label(sub.label.clone(), ch.ink, look.pt(text::BODY)),
                     ));
                 }
                 for (j, p) in sub.passages.iter().enumerate() {
@@ -441,8 +436,7 @@ impl Shell {
                     .child(labelled(
                         SharedString::from(format!("article-title-{}-{i}", tab.0)),
                         a.article.title.clone(),
-                        label(a.article.title.clone(), ch.ink, look.pt(text::BODY))
-                            .font_weight(FontWeight::BOLD),
+                        label(a.article.title.clone(), ch.ink, look.pt(text::BODY)),
                     ))
                     .child(self.article_link(tab, aid, &a.article, look, cx)),
             );

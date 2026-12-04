@@ -541,7 +541,7 @@ pub fn filters_label(shown: usize) -> String {
 impl crate::workspace::TabView {
     /// A Resource Tab's Filters button (#211), as the egui Shell's `filters_menu`: it reads how
     /// many filters the Tab shows, and opens [`Self::filters_menu`] under it. In a narrow Panel
-    /// it wraps to the header's second line with the other controls (#303).
+    /// it goes to the header's second line with the other controls, as egui's (#303).
     pub(crate) fn filters_button(
         &mut self,
         look: &crate::theme::Look,

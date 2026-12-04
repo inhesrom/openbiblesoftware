@@ -805,6 +805,12 @@ pub const HIDE_DETAILS: &str = "Hide details";
 /// What a Tab header strip shows, read from the Session before drawing.
 pub struct HeaderState {
     pub title: String,
+    /// The title the header shows, as egui's `title`: a Resource Tab's Resource's own title
+    /// ("KJV (test)", not the Tab's "KJV"), another Tab's title.
+    pub shown_title: String,
+    /// The Tab is the focused one: egui draws its header on the field colour, its Link-set
+    /// bar wider.
+    pub focused: bool,
     pub link: Option<char>,
     pub has_chip: bool,
     pub header_box: HeaderBox,
@@ -951,8 +957,17 @@ fn window_item(
 impl HeaderState {
     pub fn of(shell: &Shell, tab: TabId) -> Option<Self> {
         let t = shell.session().workspace.tab(tab)?;
+        let session = shell.session();
+        let shown_title = match &t.kind {
+            TabKind::Resource(id) => (session.library.get(id))
+                .map(|e| e.manifest.title.clone())
+                .unwrap_or_default(),
+            _ => t.title.clone(),
+        };
         Some(Self {
             title: t.title.clone(),
+            shown_title,
+            focused: session.workspace.focused() == Some(tab),
             link: t.link,
             has_chip: t.kind.has_link_chip(),
             header_box: t.header_box(),
@@ -1127,6 +1142,17 @@ pub struct TabView {
     find_field: Option<Entity<InputState>>,
     /// The Add to Favorites folder menu's New folder field (#155), in its window.
     pub(crate) new_folder: Option<(gpui_kit::AnyWindowHandle, Entity<InputState>)>,
+    /// The header's width and the room its title had, as laid out in the last frame: egui
+    /// shows the title only in a header `size::HEADER_NARROW` wide or more, with
+    /// `size::HEADER_TITLE_MIN` of room for it (#475).
+    header_width: Rc<std::cell::Cell<f32>>,
+    title_room: Rc<std::cell::Cell<f32>>,
+    /// As laid out in the last frame, for egui's `second_line` and box width (#303): the
+    /// header's first line from its box on, its Aa, ★ and ⋯, and its Resource's controls
+    /// (egui's `header_controls` and `header_resource_controls`).
+    header_rest: Rc<std::cell::Cell<f32>>,
+    header_controls: Rc<std::cell::Cell<f32>>,
+    header_resource_controls: Rc<std::cell::Cell<f32>>,
 }
 
 impl TabView {
@@ -1180,6 +1206,11 @@ impl TabView {
             tab_button: cx.focus_handle(),
             find_field: None,
             new_folder: None,
+            header_width: Rc::default(),
+            title_room: Rc::default(),
+            header_rest: Rc::default(),
+            header_controls: Rc::default(),
+            header_resource_controls: Rc::default(),
         }
     }
 
@@ -1653,6 +1684,8 @@ impl TabView {
         let tab = self.tab;
         let HeaderState {
             title,
+            shown_title,
+            focused: tab_focused,
             link,
             has_chip,
             header_box,
@@ -1682,21 +1715,68 @@ impl TabView {
             None => format!("Not linked: {title}").into(),
         };
         let chip_text: SharedString = link.map_or("–".to_string(), |c| c.to_string()).into();
-        div()
-            .id(("tab-header", tab.0))
+        let resource_controls = parallel.is_some();
+        let (width, room) = (self.header_width.get(), self.title_room.get());
+        // egui's `narrow` is the room inside `inset::BAR` (`space::M` each side); the header
+        // is measured across its padding.
+        let narrow = width > 0.0 && width - look.pt(2.0 * space::M) < look.pt(size::HEADER_NARROW);
+        let shows_title = width == 0.0 || (!narrow && room >= look.pt(size::HEADER_TITLE_MIN));
+        // egui's `header`: from the widths of the last frame, the room the box leaves for the
+        // controls after it (Aa, ★, ⋯), and whether the Resource's controls go to a second line
+        // (#303): they do before the box is too short for a whole reference. The box is as wide
+        // as the room left, up to `size::HEADER_BOX`, at least `size::FIELD_NUMBER`.
+        let gap = look.pt(space::XS);
+        let full_box = look.pt(if narrow {
+            size::HEADER_BOX_NARROW
+        } else {
+            size::HEADER_BOX
+        });
+        let (rest, controls, resource) = (
+            self.header_rest.get(),
+            self.header_controls.get(),
+            self.header_resource_controls.get(),
+        );
+        let (second_line, box_width) = if rest > 0.0 {
+            let room = rest - controls - 2.0 * gap;
+            let second_line = resource_controls
+                && resource > 0.0
+                && room - resource - gap < look.pt(size::HEADER_BOX_NARROW);
+            let room = if second_line {
+                room
+            } else {
+                room - resource - gap
+            };
+            let width = room.min(full_box).max(look.pt(size::FIELD_NUMBER));
+            (second_line, width)
+        } else {
+            (false, full_box)
+        };
+        // In egui's order on screen (its right-to-left `resource_controls`): the parallel
+        // resources, a Bible Tab's Interlinear controls, a Resource Tab's Filters (#382).
+        let resource_group = resource_controls.then(|| {
+            div()
+                .relative()
+                .child(measure(&self.header_resource_controls))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(look.pt(space::XS)))
+                .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
+                .children(self.interlinear_controls(look, cx))
+                .children(self.filters_button(look, cx))
+        });
+        let (first_line_resource, second_line_resource) = if second_line {
+            (None, resource_group)
+        } else {
+            (resource_group, None)
+        };
+        let left = div()
             .flex()
             .flex_row()
-            // In a narrow Panel the controls that do not fit go on a second line, as in egui
-            // (#303), so every one stays reachable.
-            .flex_wrap()
-            .items_center()
             .flex_none()
+            .items_center()
             .gap(px(look.pt(space::XS)))
-            .px(px(look.pt(space::S)))
-            .py(px(look.pt(space::XS)))
-            .bg(rgba(ch.surface))
-            .border_b_1()
-            .border_color(rgba(ch.rule))
             .when(has_chip, |row| {
                 row.child(
                     components::link_chip(("link-chip", tab.0), chip_text, link, look)
@@ -1719,7 +1799,7 @@ impl TabView {
             })
             .when(!follows_hover, |row| {
                 row.child(
-                    components::icon_button(
+                    components::frameless_icon_button(
                         ("back", tab.0),
                         Icon::Back,
                         format!("Back in {title}"),
@@ -1731,7 +1811,7 @@ impl TabView {
                     })),
                 )
                 .child(
-                    components::icon_button(
+                    components::frameless_icon_button(
                         ("forward", tab.0),
                         Icon::Forward,
                         format!("Forward in {title}"),
@@ -1742,31 +1822,16 @@ impl TabView {
                         this.run(cx, "tab.forward", json!({ "tab": tab.0 }));
                     })),
                 )
-                .child(components::text_field(
-                    ("reference", tab.0),
-                    &self.reference,
-                    box_label,
-                    look,
-                    window,
-                    cx,
-                ))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(rgba(ch.muted))
-                    .text_size(px(look.pt(text::SMALL)))
-                    .child(SharedString::from(title.clone())),
-            )
-            // In egui's order on screen (its right-to-left `resource_controls`): the parallel
-            // resources, a Bible Tab's Interlinear controls, a Resource Tab's Filters (#382).
-            .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
-            .children(self.interlinear_controls(look, cx))
-            .children(self.filters_button(look, cx))
+            });
+        // Aa, ★ and ⋯, measured as egui's `header_controls`.
+        let own_controls = div()
+            .relative()
+            .child(measure(&self.header_controls))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
             // Aa opens the Text size row on its own, when the Tab has a Text size Resource
             // (#292); it stays open while it is used.
             .children(text_size.map(|(name, size)| {
@@ -1815,7 +1880,104 @@ impl TabView {
                     let opener = this.more_button.clone();
                     this.toggle_menu(HeaderMenu::More, opener, window, cx);
                 })),
+            );
+        // egui lays the controls after the box out right to left from the header's right edge:
+        // ⋯ stays there, and without room they run over the box rather than out of the header.
+        let right_to_left = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .justify_end()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
+            // The title, cut short with "…", right before the controls after it: egui lays them
+            // and then the title out right to left (#475). As wide as the room left: shown with
+            // room for more than a few letters, in a header that is not narrow (as laid out in
+            // the last frame; the first shows it).
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(measure(&self.title_room))
+                    .when(shows_title, |room| {
+                        room.child(
+                            div()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(rgba(ch.muted))
+                                .text_size(px(look.pt(text::SMALL)))
+                                .child(SharedString::from(shown_title)),
+                        )
+                    }),
             )
+            .children(first_line_resource)
+            .child(own_controls);
+        // From the box to ⋯: the room egui's box starts at (`ui.available_width()` there).
+        let rest_of_line = div()
+            .relative()
+            .child(measure(&self.header_rest))
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
+            .when(!follows_hover, |row| {
+                // The box keeps its width; its place gives way only when the header has no
+                // room even for it (egui's box runs under the controls then).
+                row.child(div().w(px(box_width)).min_w(px(0.0)).child(
+                    div().w(px(box_width)).child(components::text_field_filling(
+                        ("reference", tab.0),
+                        &self.reference,
+                        box_label,
+                        look,
+                        window,
+                        cx,
+                    )),
+                ))
+            })
+            .child(right_to_left);
+        div()
+            .id(("tab-header", tab.0))
+            .relative()
+            .child(measure(&self.header_width))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(look.pt(space::S)))
+            // egui's `inset::BAR` and the `space::XS` it adds before the link chip, clear of
+            // the Link-set bar (`link_set_bar`).
+            .pl(px(look.pt(space::M + space::XS)))
+            .pr(px(look.pt(space::M)))
+            .py(px(look.pt(space::XS)))
+            .bg(rgba(if tab_focused { ch.field } else { ch.surface }))
+            .border_b_1()
+            .border_color(rgba(ch.rule))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(look.pt(space::XS)))
+                    .child(left)
+                    .child(rest_of_line),
+            )
+            // egui's second line: the Resource's controls alone, at the right.
+            .children(second_line_resource.map(|controls| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .items_center()
+                    .child(controls)
+            }))
     }
 
     /// The Parallel resources switcher (#151): ◀, the dropdown, ▶; disabled when the library
@@ -1845,19 +2007,29 @@ impl TabView {
                 if others { previous } else { none.clone() },
                 cx,
             ))
+            // egui's ComboBox (`parallel_resources`): at least 72 points, the abbreviation
+            // small and whole, ▾.
             .child(
-                components::button(("parallel", tab.0), p.shown(), look)
-                    .accessibility_label(if others { choose } else { none.clone() })
-                    .disabled(!others)
-                    .when(!others, |b| b.opacity(0.4))
-                    .track_focus(&self.parallel_button)
-                    .capture_any_mouse_down(cx.listener(|this, _, _, _| {
-                        this.pressed_opener = Some(HeaderMenu::Parallel);
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let opener = this.parallel_button.clone();
-                        this.toggle_menu(HeaderMenu::Parallel, opener, window, cx);
-                    })),
+                components::combo_box(
+                    ("parallel", tab.0),
+                    p.shown(),
+                    self.menu == Some(HeaderMenu::Parallel),
+                    look,
+                )
+                .min_w(px(look.pt(size::HEADER_CHOOSER)))
+                .flex_none()
+                .text_size(px(look.pt(text::SMALL)))
+                .accessibility_label(if others { choose } else { none.clone() })
+                .disabled(!others)
+                .when(!others, |b| b.opacity(0.4))
+                .track_focus(&self.parallel_button)
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                    this.pressed_opener = Some(HeaderMenu::Parallel);
+                }))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let opener = this.parallel_button.clone();
+                    this.toggle_menu(HeaderMenu::Parallel, opener, window, cx);
+                })),
             )
             .child(step(
                 "tab.parallel_next",
@@ -2252,6 +2424,7 @@ impl Render for TabView {
         if state.header_box == HeaderBox::Filter {
             sync_filter_box(&shell, self.tab, &self.reference, window, cx);
         }
+        let bar = link_set_bar(state.link, state.focused, &look);
         let header = self.header(state, chip_mark, &look, window, cx);
         let pane = shell.read(cx).pane(self.tab).cloned();
         let comparison = shell.read(cx).comparison(self.tab).cloned();
@@ -2281,12 +2454,51 @@ impl Render for TabView {
                     }
                 }),
             )
-            .child(header)
-            .children(find_row)
+            // The header and its Find bar, the Link-set bar down their left edge, as in egui's
+            // header frame.
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .children(find_row)
+                    .child(bar),
+            )
             .child(content)
             .children(self.header_menu(&look, window, cx))
             .into_any_element()
     }
+}
+
+/// A box of no height across the top of its parent that keeps the width its parent was laid
+/// out at in `cell` (asking for another frame when it changed).
+fn measure(cell: &Rc<std::cell::Cell<f32>>) -> impl IntoElement {
+    let cell = cell.clone();
+    gpui_kit::canvas(
+        move |bounds, window, _| crate::user_guide::measured_width(&cell, bounds, window),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w_full()
+    .h(px(0.0))
+}
+
+/// The Link set's colour down a Tab header's left edge (egui's `header`, #475): `space::XS`
+/// wide on the focused Tab, `space::XXS` on the others; the unlinked grey for a Tab in no
+/// Link set.
+fn link_set_bar(link: Option<char>, focused: bool, look: &Look) -> Div {
+    let width = if focused { space::XS } else { space::XXS };
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(px(look.pt(width)))
+        .bg(rgba(components::link_colour(link, look)))
 }
 
 /// The dock's appearance: the Workspace's tab bars and Panel frames in the current Look.

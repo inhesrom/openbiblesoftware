@@ -264,9 +264,10 @@ impl crate::Shell {
                 .bg(crate::reading::role_color(&palette, ColorRole::Ink).opacity(0.06))
         };
         for (i, part) in p.parts.iter().enumerate() {
+            // egui's `ui.strong`: the strong text colour, lapis, in the regular weight (#452).
             body = body.child(
                 div()
-                    .font_weight(gpui_kit::FontWeight::BOLD)
+                    .text_color(tokens::rgba(ch.lapis))
                     .child(part.label.clone())
                     .test_text(part.label.clone()),
             );

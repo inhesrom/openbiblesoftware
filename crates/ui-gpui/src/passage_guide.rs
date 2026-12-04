@@ -29,8 +29,7 @@ use std::rc::Rc;
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Pixels, Point, Role, SharedString, Window, canvas, div,
-    point, px,
+    AnyElement, Context, Div, Pixels, Point, Role, SharedString, Window, canvas, div, point, px,
 };
 use obs_engine::cross_references::{ReferenceGroup, TOP_REFERENCES};
 use obs_engine::{
@@ -43,7 +42,7 @@ use obs_scripture::{Passage, RefStyle, Standard, StrongsNumber, format_passage};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components::{self, WithTip as _};
+use crate::components::{self, TipLine, WithTip as _};
 use crate::guide::{
     Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, link_inset,
     new_tab, placeholder_line, small_button, wrapped,
@@ -478,10 +477,7 @@ impl Shell {
             .cursor_pointer()
             .child(
                 wrapped(look)
-                    .child(
-                        label(row.title.clone(), ch.lapis, look.pt(text::BODY))
-                            .font_weight(FontWeight::BOLD),
-                    )
+                    .child(label(row.title.clone(), ch.lapis, look.pt(text::BODY)))
                     .child(label(reference.clone(), ch.muted, look.pt(text::BODY))),
             )
             .children(texts)
@@ -496,14 +492,11 @@ impl Shell {
                 .w(px(look.pt(size::POPOVER)))
                 .p(px(look.pt(space::M)))
                 .bg(rgba(crate::reading::palette_for(&self.session, look).page))
-                .child(
-                    label(
-                        format!("{} · {reference}", row.abbreviation),
-                        ch.lapis,
-                        look.pt(text::BODY),
-                    )
-                    .font_weight(FontWeight::BOLD),
-                );
+                .child(label(
+                    format!("{} · {reference}", row.abbreviation),
+                    ch.lapis,
+                    look.pt(text::BODY),
+                ));
             if let Some(h) = &row.heading {
                 let sid = SharedString::from(format!("commentary-popup-heading-{}-{rid}", tab.0));
                 body = body.child(self.guide_snippet(
@@ -561,11 +554,11 @@ impl Shell {
         for group in groups {
             let v = group.verse;
             let heading = short(Passage::verse(v));
-            // The egui `ui.strong`: the strong text colour, lapis.
+            // The egui `ui.strong`: the strong text colour, lapis, in the regular weight (#452).
             out = out.child(labelled(
                 SharedString::from(format!("xref-group-{}-{v}", tab.0)),
                 heading.clone(),
-                label(heading, ch.lapis, look.pt(text::BODY)).font_weight(FontWeight::BOLD),
+                label(heading, ch.lapis, look.pt(text::BODY)),
             ));
             let expanded = expanded_all.contains(&v);
             let count = if expanded {
@@ -635,8 +628,7 @@ impl Shell {
         // With several parts, a line naming every parallel in all comes first: 2 Samuel 24 is
         // parallel to "1 Chr 21" across four sections.
         if found.groups.len() > 1 {
-            let mut row = wrapped(look)
-                .child(label("In all:", ch.ink, look.pt(text::BODY)).font_weight(FontWeight::BOLD));
+            let mut row = wrapped(look).child(label("In all:", ch.ink, look.pt(text::BODY)));
             for (i, p) in found.all.iter().enumerate() {
                 if i > 0 {
                     row = row.child(label("·", ch.muted, look.pt(text::BODY)));
@@ -777,9 +769,13 @@ impl Shell {
             if let Some(p) = w.part_of_speech {
                 head.push_str(&format!(" · {p}"));
             }
-            let mut tip = vec![head];
-            tip.extend(w.gloss.clone());
-            tip.push("Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into());
+            // egui's tooltip: the heading `.strong()`, the Gloss, the hint (`hint_text`).
+            let mut tip = vec![(TipLine::Strong, SharedString::from(head))];
+            tip.extend(w.gloss.clone().map(|g| (TipLine::Plain, g.into())));
+            tip.push((
+                TipLine::Hint,
+                "Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into(),
+            ));
             let id = SharedString::from(format!("key-word-{}-{n}", tab.0));
             let row = Button::new(id.clone())
                 .role(Role::Link)
@@ -794,7 +790,7 @@ impl Shell {
                 .hover(move |s| s.border_color(rgba(ch.hover_rule)))
                 .focus_visible(move |s| s.border_color(ring))
                 .cursor_pointer()
-                .with_tip(tip.join("\n"))
+                .with_tip_lines(tip)
                 .child(
                     div()
                         .w(px(lemma_w))
@@ -867,7 +863,6 @@ impl Shell {
             let id = SharedString::from(format!("person-{}-{r}", tab.0));
             let name = link(id.clone(), row.name.clone(), look)
                 .accessibility_label(format!("Factbook: {usual}"))
-                .font_weight(FontWeight::BOLD)
                 .with_tip(format!(
                     "Open the Factbook on {usual} · Ctrl/Cmd-click opens a new Tab"
                 ))

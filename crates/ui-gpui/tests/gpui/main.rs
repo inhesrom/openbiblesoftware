@@ -59,6 +59,8 @@ mod resources;
 mod search;
 mod selection;
 mod settings;
+mod strong_text;
+mod tab_header;
 mod text_comparison;
 mod text_jumps;
 mod theme_editor;

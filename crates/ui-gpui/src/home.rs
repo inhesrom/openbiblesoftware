@@ -324,14 +324,14 @@ fn todays_reading(s: &Session, tab: TabId, this: &WeakEntity<Shell>, look: &Look
     }
     let plans = s.home_plans();
     if plans.is_empty() {
-        return out.child(muted("No Reading plan yet.", look)).child(link(
-            "home-start-plan",
-            "Start a Reading plan…",
-            ("tool.reading_plans", json!({})),
-            tab,
-            this,
-            look,
-        ));
+        // egui's `components::empty_state` (#486): the message, then a Button under it.
+        let this = this.clone();
+        let start = components::button("home-start-plan", "Start a Reading plan…", look).on_click(
+            move |_, _, cx| {
+                run_later(&this, tab, ("tool.reading_plans", json!({})), cx);
+            },
+        );
+        return out.child(components::empty_state("No Reading plan yet.", start, look));
     }
     let mut out = out;
     for plan in &plans {

@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use obs_engine::{
     Chooser, Effect, Forms, Guide, GuideSection, LexiconEntry, OCCURRENCE_ROWS, OccurrenceList,
     OccurrenceVerse, TabId, TabKind, TranslatedAs, WordStatus, WordStudyHeader,
@@ -362,10 +362,10 @@ impl Shell {
                 .cursor_pointer()
                 .with_tip("Click to study this word · Ctrl/Cmd-click opens a new Tab")
                 .child(
-                    div().w(px(look.pt(size::LABEL_COLUMN))).flex_none().child(
-                        label(n.to_string(), ch.lapis, look.pt(text::BODY))
-                            .font_weight(FontWeight::BOLD),
-                    ),
+                    div()
+                        .w(px(look.pt(size::LABEL_COLUMN)))
+                        .flex_none()
+                        .child(label(n.to_string(), ch.lapis, look.pt(text::BODY))),
                 )
                 .child(div().w(px(LEMMA_WIDTH)).flex_none().child(lemma))
                 .child(label(
@@ -458,7 +458,6 @@ impl Shell {
                     .child(label(e.key.to_string(), ch.muted, look.pt(text::BODY)))
                     .child(
                         label(e.title.clone(), ch.lapis, look.pt(text::BODY))
-                            .font_weight(FontWeight::BOLD)
                             .min_w(px(0.0))
                             .overflow_hidden()
                             .whitespace_nowrap()
@@ -650,7 +649,7 @@ impl Shell {
                 row.child(labelled(
                     ("occurrences-form", tab.0),
                     t.clone(),
-                    label(t, ch.ink, look.pt(text::BODY)).font_weight(FontWeight::BOLD),
+                    label(t, ch.ink, look.pt(text::BODY)),
                 ))
                 .child(clear)
             });
@@ -742,10 +741,7 @@ impl Shell {
                 .flex_row()
                 .items_center()
                 .gap(px(look.pt(space::S)))
-                .child(
-                    label(reference.clone(), ch.lapis, look.pt(text::BODY))
-                        .font_weight(FontWeight::BOLD),
-                )
+                .child(label(reference.clone(), ch.lapis, look.pt(text::BODY)))
                 .when(row.forms.len() > 1, |l| {
                     l.child(hint(format!("×{}", row.forms.len()), look))
                 });
@@ -930,10 +926,12 @@ impl Shell {
                 .hover(move |s| s.bg(rgba(ch.hover)))
                 .focus_visible(move |s| s.border_color(ring))
                 .with_tip(tip)
-                .child(
-                    label(t, if on { ch.ink } else { ch.lapis }, look.pt(text::BODY))
-                        .when(on, |l| l.font_weight(FontWeight::BOLD)),
-                )
+                // egui's chosen form is `.strong()` in the ink: the colour, not bold (#452).
+                .child(label(
+                    t,
+                    if on { ch.ink } else { ch.lapis },
+                    look.pt(text::BODY),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let action = Action::FilterForm(picked.clone());
                     this.guide_act(tab, Guide::WordStudy, action, cx);

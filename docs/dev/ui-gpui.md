@@ -47,9 +47,62 @@ transport and the OS language.
   title, the Parallel resources switcher, Interlinear and its lines menu, Filters, Aa (only with a
   Text size Resource, #396, below; egui's order on screen, so Tab follows it), ⋯ with the Text
   size row and Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
-  narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
+  narrow Panel a Resource Tab's own controls go to a second line, as egui's) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
+  - **As egui's `header` (#475):** the title is egui's `title` (a Resource Tab's Resource's
+    own title, "KJV (test)", not the Tab's "KJV"), muted and small, cut short with "…", and
+    sits right before the controls after it (egui lays them, then the title, out right to
+    left): before the Parallel resources' ‹ in a Resource Tab, before Aa, ★ or ⋯ in another.
+    As egui's, it shows only with `size::HEADER_TITLE_MIN` (72 points) of room and in a header
+    with `size::HEADER_NARROW` (430 points) or more inside its `inset::BAR` (`space::M` each
+    side, so a header 446 points wide or more): the header's width and the title's room
+    are those of the last frame's layout (`measure`, which asks for a frame when one
+    changes; the first frame shows it).
+    The Parallel resources dropdown is egui's ComboBox (`components::combo_box`): at least 72
+    points (`size::HEADER_CHOOSER`, egui's `ComboBox::width`, a least width: a longer
+    abbreviation widens it and shows whole, with no "…"), the abbreviation small, egui's filled
+    triangle at its right
+    (`paint_default_icon`, 0.7 × 0.45 of egui's 14-point icon width) in the ink, and while
+    its list is open egui's open widget (the selection fill, a lapis edge, lapis text and
+    triangle); an AccessKit ComboBox, expanded while open. The Link set's colour runs down
+    the header's left edge and its Find bar's (`link_set_bar`, egui's `link_color`, the
+    unlinked grey for none), `space::XS` wide on the focused Tab and `space::XXS` on the
+    others, and the focused Tab's header is on the field colour, the others' on the surface,
+    as egui's. The strip is inset as egui's (`inset::BAR` and the `space::XS` before the link
+    chip), and laid out as egui's from the widths of the last frame (`measure`): Aa, ★ and ⋯
+    (egui's `header_controls`), a Resource Tab's own controls (the Parallel resources,
+    Interlinear, Filters; egui's `header_resource_controls`) and the room from the box on. A
+    Resource Tab's controls go to a second line, alone and at the right, when they would leave
+    the box less than `size::HEADER_BOX_NARROW` (egui's `second_line`, #303); Aa, ★ and ⋯ stay
+    on the first. The box (a reference, a Key, a filter) is the room the controls after it
+    leave, at most `size::HEADER_BOX` (140 points; `size::HEADER_BOX_NARROW`, 110, in a narrow
+    header) and at least `size::FIELD_NUMBER` (48), and the controls after it are laid out
+    from the header's right edge, as egui's right-to-left layout: without room they run over
+    the box, and ⋯ stays at the right. Nothing wraps. ← → are egui's frameless buttons
+    (`history_buttons`, `frame(false)`: `components::frameless_icon_button`),
+    `size::CONTROL_COMPACT` (22 points) wide with no fill or edge, hovered or not; the
+    keyboard's focus ring still goes round them. ⋯ stays a framed `components::icon_button`:
+    egui's is a framed `MenuButton`.
+    Tests: `tests/gpui/tab_header.rs`
+    (`the_resource_title_sits_right_before_the_parallel_controls`,
+    `the_parallel_chooser_is_a_combo_box_with_its_triangle`,
+    `the_parallel_chooser_grows_to_a_long_abbreviation`,
+    `the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab`,
+    `the_title_gives_way_without_room_for_it`,
+    `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
+    `the_resource_controls_go_to_a_second_line_as_egui_s`,
+    `the_history_buttons_are_egui_s_frameless_buttons`).
+  - **Intended differences:** egui's narrow header with a Resource's controls on its first
+    line (the chooser 52 points, `size::HEADER_CHOOSER_NARROW`, "Int.", and Filters in ⋯'s
+    Visual filters submenu) is not drawn: Filters stays in the header (⋯ has no submenu here),
+    and with it a Resource's controls (187 points or more for every Resource of the test
+    library) never leave a narrow header's box `size::HEADER_BOX_NARROW` (its room is about
+    238 points at most), so they go to the second line, which egui draws full size too.
+    Filters in ⋯ and the compact first line: #489.
+  - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
+    Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
+    Key (Home, Search, About, Get Resources, Reading plans…): #489.
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text
@@ -109,8 +162,9 @@ transport and the OS language.
     when they open; Up and Down move in them, and Esc or a click outside closes them with the
     keyboard back on the control that opened them. The current item is the selected one, for
     screen readers too.
-- **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown of the Resources of
-  the Tab's Resource type in Preferred order (`obs_engine::parallel_resources`), and ▶. They
+- **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown (egui's ComboBox,
+  #475, above) of the Resources of the Tab's Resource type in Preferred order
+  (`obs_engine::parallel_resources`), and ▶. They
   run `tab.parallel_previous`, `tab.parallel` and `tab.parallel_next` on the Tab, made the
   focused one first; the other Resource opens in the same Tab and Link set, at the same place
   in its own numbering. With no other Resource of the type, the three are disabled and say so.
@@ -661,7 +715,8 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
     centred, `space::XXXL` lower; every user of it is drawn at the top left in egui (the
     Guides with no Key, the Factbook's, a Resource with nothing to read, the Contents pane, the
-    Library, Favorites and History, the Notes Tool, the Search Tool), so all moved; the Tools'
+    Library, Favorites and History, the Notes Tool, the Search Tool, Home's Today's reading
+    with no Reading plan since #486), so all moved; the Tools'
     hint (`atlas::tool_hint`) shares the gap
     (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
   - Get Resources' two (the SWORD catalog not loaded with Load catalog, and Nothing matches
@@ -936,9 +991,11 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     `master` it is only in `obs-ui-egui`; it moves to `obs-reading` with #376 (PR #438), and
     this copy then gives way to `obs_reading::filters`. Its pane asks for frames while matches
     are pending instead of being woken by the worker;
-  - the Filters button stays in the header in a narrow Panel (wrapped to its second line with
-    the other controls, #303), where egui moves it into the ⋯ menu; the Interlinear toggle is
-    always "Interlinear" (egui shortens it to "Int." when narrow);
+  - the Filters button stays in the header in a narrow Panel, on the second line with the
+    Resource's other controls (#303): with Filters among them they would leave a narrow
+    header's box too little room on the first (the Tab header's Intended differences), where
+    egui moves it into the ⋯ menu; the Interlinear toggle is always "Interlinear" (egui
+    shortens it to "Int." when narrow);
   - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
 - **Not yet:**
@@ -1130,7 +1187,10 @@ data.
   columns. Each card's header moves it up or down or hides it; the line under the title turns
   Open Home at launch on or off, resets the cards and shows hidden ones again. The menu bar's
   Home button opens it. A row opens its place with one click, a Ctrl/Cmd-click in a new split
-  (as its tooltip says); "Behind by N days" is in the warning colour.
+  (as its tooltip says); "Behind by N days" is in the warning colour. With no Reading plan,
+  Today's reading is egui's empty state (`home_tab.rs` calls `components::empty_state`):
+  "No Reading plan yet." with a Start a Reading plan… Button under it (#486; before it, a muted
+  line over a link; `chrome.rs` `todays_reading_without_a_plan_is_an_empty_state`).
 - **The Update notice** (`notices.rs`, #276): the launch Update check starts
   `LAUNCH_CHECK_DELAY_SECS` after the first frame (`Shell::arm_launch_update_check`, which
   `run` calls), on a worker. The notice sits at the window's bottom right and does not block:
@@ -1426,8 +1486,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   popover, not a second tooltip beside it; the subtopic toggle is a compact icon button named for
   what it does (egui's small button has the chevron only); transliterations and "see" are upright
   (no italic face); a row's hover is its outline; the Collection chooser's list is a menu under
-  its button (egui's ComboBox popup); Abram's name is a lapis bold link (egui's a lapis label
-  that senses clicks).
+  its button (egui's ComboBox popup); Abram's name is a lapis link (egui's a lapis `.strong()`
+  label that senses clicks; regular, as egui's, since #452).
   - **Keyboard-follow.** egui's shortcuts act on the focused Tab wherever its widget focus is;
     GPUI's act on the Tab the keyboard is in (#386). So that Ctrl+W, Ctrl+Tab and the rest reach
     the Tab egui's would, a control pressed from the keyboard (Enter, Space) that focuses another
@@ -1672,9 +1732,25 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
 - **Matches egui (not a difference):** egui's "strong" text is lapis in its regular weight
   (`RichText::strong` only sets `strong_text_color`, egui's `widgets.active` lapis; egui bolds
   nothing), and so it is here: a chooser row's title, a place's name in the list, the
-  Timeline's list titles. #390's and #391's pages (the Topic Guide, the Passage Guide, the Word
-  Study, the Exegetical Guide, Word Info) draw some of their egui `.strong()` texts bold: that
-  is the mismatch, left for a follow-up (#452) as it moves their scenes.
+  Timeline's list titles. Since #452 #390's and #391's pages draw theirs so too, where they
+  were bold: the Topic Guide's chooser rows, article titles and first-level subtopic labels;
+  the Passage Guide's Commentary titles and popovers, cross-reference headings, "In all:" and
+  people's names; the Word Study's chooser numbers, Lexicon titles, "Form: …", Occurrences'
+  Verses and the chosen form; the Exegetical Guide's Verses and grammar terms; Word Info's
+  Strong's numbers and PARTS; and a reference popover's part names (egui's `ui.strong`, lapis;
+  the Guides' links and the reading pane share it). The bundled interface face (Ubuntu Light)
+  has no bold, so a bold weight asked of it drew the same face: the difference showed with an
+  interface font that has one (#138). `tests/gpui/strong_text.rs` draws the Guides, a
+  popover and Word Info in Gentium Plus and finds no bold glyph but the titles'.
+  The Passage Guide's Key-word and the Exegetical Guide's word tooltips are egui's
+  `on_hover_ui` lines (`components::TipLine`, `WithTip::with_tip_lines`): the Strong's number
+  heading them `.strong()`, lapis; the Gloss or Morphology in the ink, both in egui's Body
+  size (`text::BODY`); "Code: …" and the click hint muted and small (`hint_text`,
+  `text::SMALL`); egui's item spacing (`space::S`) between the lines
+  (`word_tooltips_head_with_egui_strong_text`). A one-line tooltip (`components::tooltip`) is
+  still small throughout, where egui's `on_hover_text` is in the Body size: outside #452.
+  Other surfaces' egui `.strong()` texts (the Library, Get Resources, Settings, the Notes
+  Tool…) are outside #452.
 - **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the
   keys but show no scroll bar (egui's do).
 - **Tests** (`tests/gpui/atlas.rs`, `tests/gpui/timeline.rs`, `tests/gpui/guides.rs`,
@@ -1843,9 +1919,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
 - **Per-Tab state:** a Workspace rebuilt (a Layout or the Last session restored) starts the
   Tool's page afresh (Show all), as egui's `rebuild` makes each `TabUi` again; a Resource
   replaced keeps it, as egui's; the groups are read again when the library changes.
-- **Intended differences:** the source Verse's reference is drawn bold, as the Passage Guide's
-  is (the Tool shares its drawing): egui's `.strong()` is lapis in its regular weight, the
-  mismatch #452 follows up for the Guides; the popover's "<set> · N votes" is its first line,
+- **Intended differences:** the popover's "<set> · N votes" is its first line,
   as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
   faint bar where egui's leaves the line blank until the text comes.
 - **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'

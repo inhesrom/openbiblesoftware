@@ -127,6 +127,27 @@ fn measurements_equal_the_egui_ones() {
         ),
         ("size::ROW", g::size::ROW, e::size::ROW),
         ("size::TAB_BAR", g::size::TAB_BAR, e::size::TAB_BAR),
+        (
+            "size::HEADER_NARROW",
+            g::size::HEADER_NARROW,
+            e::size::HEADER_NARROW,
+        ),
+        ("size::HEADER_BOX", g::size::HEADER_BOX, e::size::HEADER_BOX),
+        (
+            "size::HEADER_BOX_NARROW",
+            g::size::HEADER_BOX_NARROW,
+            e::size::HEADER_BOX_NARROW,
+        ),
+        (
+            "size::HEADER_CHOOSER",
+            g::size::HEADER_CHOOSER,
+            e::size::HEADER_CHOOSER,
+        ),
+        (
+            "size::HEADER_TITLE_MIN",
+            g::size::HEADER_TITLE_MIN,
+            e::size::HEADER_TITLE_MIN,
+        ),
         ("size::SCROLLBAR", g::size::SCROLLBAR, e::size::SCROLLBAR),
         ("size::THUMB_MIN", g::size::THUMB_MIN, e::size::THUMB_MIN),
         ("size::HANDLE", g::size::HANDLE, e::size::HANDLE),

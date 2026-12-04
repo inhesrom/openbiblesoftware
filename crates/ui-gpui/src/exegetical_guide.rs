@@ -12,14 +12,14 @@ use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, canvas, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, canvas, div, px};
 use obs_engine::{GrammarNote, GuideSection, LexiconSummary, TabId, WordByWord};
 use obs_layout::ColorRole;
 use obs_model::{Direction, MorphLanguage};
 use obs_scripture::Passage;
 
 use crate::Shell;
-use crate::components::WithTip as _;
+use crate::components::{TipLine, WithTip as _};
 use crate::guide::{Action, label, label_for, labelled, link, new_tab, wrapped};
 use crate::passage_guide::{ROWS_SHOWN, short};
 use crate::theme::Look;
@@ -71,7 +71,7 @@ impl Shell {
             let mut head = wrapped(look).child(labelled(
                 SharedString::from(format!("exegetical-verse-{}-{vi}", tab.0)),
                 reference.clone(),
-                label(reference, ch.lapis, look.pt(text::BODY)).font_weight(FontWeight::BOLD),
+                label(reference, ch.lapis, look.pt(text::BODY)),
             ));
             if verse.renumbered() {
                 let standard = short(Passage::verse(verse.standard));
@@ -189,10 +189,18 @@ impl Shell {
                     grammar.push_str(" · ");
                     grammar.push_str(m);
                 }
-                let mut tip = vec![n.to_string()];
-                tip.extend(word.morphology.clone());
-                tip.extend(word.morph_code.as_ref().map(|c| format!("Code: {c}")));
-                tip.push("Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into());
+                // egui's tooltip: the Strong's number `.strong()`, the Morphology, then hints
+                // (`hint_text`).
+                let mut tip = vec![(TipLine::Strong, SharedString::from(n.to_string()))];
+                tip.extend(word.morphology.clone().map(|m| (TipLine::Plain, m.into())));
+                tip.extend(
+                    (word.morph_code.as_ref())
+                        .map(|c| (TipLine::Hint, format!("Code: {c}").into())),
+                );
+                tip.push((
+                    TipLine::Hint,
+                    "Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into(),
+                ));
                 let line = |d: gpui_kit::Div| {
                     d.flex()
                         .flex_row()
@@ -216,7 +224,7 @@ impl Shell {
                     .hover(move |s| s.border_color(rgba(ch.hover_rule)))
                     .focus_visible(move |s| s.border_color(ring))
                     .cursor_pointer()
-                    .with_tip(tip.join("\n"))
+                    .with_tip_lines(tip)
                     .child(
                         line(div())
                             .child(
@@ -431,8 +439,7 @@ impl Shell {
                             .child(labelled(
                                 SharedString::from(format!("grammar-term-{nid}")),
                                 note.term.name,
-                                label(note.term.name, ch.ink, look.pt(text::BODY))
-                                    .font_weight(FontWeight::BOLD),
+                                label(note.term.name, ch.ink, look.pt(text::BODY)),
                             ))
                             .child(label_for(
                                 SharedString::from(format!("grammar-kind-{nid}")),

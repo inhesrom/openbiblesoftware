@@ -14,7 +14,7 @@ use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextE
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    Hsla, Render, Role, SharedString, Stateful, Window, div, point, px,
+    Hsla, Path, Point, Render, Role, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::icons::Icon;
@@ -58,6 +58,80 @@ fn control_frame<E: Styled + InteractiveElement>(e: E, look: &Look) -> E {
 /// A button's frame, for a button with more than a text label (an icon and a label, #390).
 pub fn button_frame(b: Button, look: &Look) -> Button {
     control_frame(b, look)
+}
+
+/// The square egui's ComboBox draws its icon in: egui's `Spacing::icon_width`, which the app
+/// leaves at egui's default.
+const COMBO_ICON: f32 = 14.0;
+
+/// The texture coordinates of a solid triangle in a GPUI path.
+const SOLID: (Point<f32>, Point<f32>, Point<f32>) = (
+    Point { x: 0.0, y: 1.0 },
+    Point { x: 0.0, y: 1.0 },
+    Point { x: 0.0, y: 1.0 },
+);
+
+/// A drop-down's button as egui's `ComboBox` draws it (#475): `shown` whole (egui's
+/// `ComboBox::width` is a least width, which the caller sets with `min_w`: the button widens
+/// to its text), then egui's icon at the right (`paint_default_icon`: a filled triangle pointing down, 0.7 ×
+/// 0.45 of [`COMBO_ICON`]) in the ink; while its list is `open`, egui's open widget
+/// (`widgets.open`): the selection fill, a lapis edge, and the text and triangle lapis. Named a
+/// combo box, expanded while open.
+pub fn combo_box(
+    id: impl Into<ElementId>,
+    shown: impl Into<SharedString>,
+    open: bool,
+    look: &Look,
+) -> Button {
+    let ch = look.chrome;
+    let ink = if open { ch.lapis } else { ch.ink };
+    let (selection, lapis) = (hsla(ch.selection), hsla(ch.lapis));
+    control_frame(Button::new(id), look)
+        .role(Role::ComboBox)
+        .aria_expanded(open)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(look.pt(space::XS)))
+        .text_color(hsla(ink))
+        .when(open, |b| {
+            b.bg(selection)
+                .border_color(lapis)
+                .hover(move |s| s.bg(selection).border_color(lapis))
+        })
+        // Its own width, growing to fill a wider button so the triangle stays at the right
+        // (egui's icon atom grows and sits right).
+        .child(
+            div()
+                .flex_grow(1.0)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(shown.into()),
+        )
+        .child(combo_triangle(ink, look))
+}
+
+/// egui's ComboBox icon (`paint_default_icon`) in `color`: a triangle pointing down, filled.
+fn combo_triangle(color: obs_engine::Rgb, look: &Look) -> Div {
+    let fill = hsla(color);
+    div().flex_none().size(px(look.pt(COMBO_ICON))).child(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let (w, h) = (b.size.width * 0.7, b.size.height * 0.45);
+                let c = b.center();
+                let (left, right) = (c.x - w / 2.0, c.x + w / 2.0);
+                let (top, bottom) = (c.y - h / 2.0, c.y + h / 2.0);
+                let mut path = Path::new(point(left, top));
+                path.push_triangle(
+                    (point(left, top), point(right, top), point(c.x, bottom)),
+                    SOLID,
+                );
+                window.paint_path(path, fill);
+            },
+        )
+        .size_full(),
+    )
 }
 
 /// A button with a text label.
@@ -165,14 +239,33 @@ pub fn link_chip(
         })
 }
 
-/// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look.
-struct Tip(SharedString);
+/// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look, or
+/// [`tooltip_lines`].
+enum Tip {
+    Text(SharedString),
+    Lines(Vec<(TipLine, SharedString)>),
+}
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = crate::theme::look(cx);
         // Observed, so headless tests find it by its name as they find the controls.
-        tooltip(self.0.clone(), &crate::theme::look(cx)).test_support()
+        match self {
+            Tip::Text(t) => tooltip(t.clone(), &look).test_support(),
+            Tip::Lines(lines) => tooltip_lines(lines, &look).test_support(),
+        }
     }
+}
+
+/// How a line of a tooltip of several is drawn, as egui's labels in an `on_hover_ui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipLine {
+    /// `RichText::strong()`: lapis (#452), in egui's Body size.
+    Strong,
+    /// A plain label, in the ink, in egui's Body size.
+    Plain,
+    /// `components::hint_text`: muted and small.
+    Hint,
 }
 
 /// A button showing an icon only; `name` is what a screen reader says and the tooltip shows.
@@ -205,22 +298,49 @@ pub fn icon_button_with_tip(
         .with_tip(tip)
 }
 
+/// [`icon_button`] as egui's frameless button (`frame(false)`, a Tab header's ← →): egui 0.37
+/// draws it with `Frame::new()`, so no fill and no edge, hovered or not, and no padding: it is
+/// `size::CONTROL_COMPACT` wide. The keyboard's focus ring is kept.
+pub fn frameless_icon_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    name: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let none = gpui_kit::transparent_black();
+    icon_button(id, icon, name, look)
+        .w(px(look.pt(size::CONTROL_COMPACT)))
+        .bg(none)
+        .border_color(none)
+        .hover(move |s| s.bg(none).border_color(none))
+}
+
 /// A tooltip on a control, shown while the pointer rests on it.
 pub trait WithTip {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self;
+    /// A tooltip of several lines, each drawn as its [`TipLine`] says.
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self;
 }
 
 impl WithTip for Button {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
-        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())
+    }
+
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Lines(lines.clone())).into())
     }
 }
 
 impl WithTip for Stateful<Div> {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
-        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())
+    }
+
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Lines(lines.clone())).into())
     }
 }
 
@@ -323,7 +443,7 @@ pub fn text_field_filling(
 /// A tooltip view for any element's `.tooltip(…)`: [`tooltip`] in the current Look.
 pub fn tip_view(text_: impl Into<SharedString>, cx: &mut App) -> gpui_kit::AnyView {
     let t = text_.into();
-    cx.new(|_| Tip(t)).into()
+    cx.new(|_| Tip::Text(t)).into()
 }
 
 /// A search field: a text field with the search icon before it.
@@ -636,6 +756,34 @@ pub fn tooltip(text_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .rounded(px(look.pt(radius::S)))
         .text_size(px(look.pt(text::SMALL)))
         .child(t)
+}
+
+/// [`tooltip`] of several lines, as egui's labels in an `on_hover_ui`: each in its
+/// [`TipLine`]'s colour and size, egui's item spacing (`space::S`) between them; named by them
+/// all, a line each.
+pub fn tooltip_lines(lines: &[(TipLine, SharedString)], look: &Look) -> Stateful<Div> {
+    let ch = look.chrome;
+    let name: SharedString = (lines.iter())
+        .map(|(_, t)| t.as_ref())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into();
+    semantic(floating(look), Role::Tooltip, &name)
+        .px(px(look.pt(space::S)))
+        .py(px(look.pt(space::XS)))
+        .rounded(px(look.pt(radius::S)))
+        .gap(px(look.pt(space::S)))
+        .children(lines.iter().map(|(line, t)| {
+            let (colour, size) = match line {
+                TipLine::Strong => (ch.lapis, text::BODY),
+                TipLine::Plain => (ch.ink, text::BODY),
+                TipLine::Hint => (ch.muted, text::SMALL),
+            };
+            div()
+                .text_color(hsla(colour))
+                .text_size(px(look.pt(size)))
+                .child(t.clone())
+        }))
 }
 
 /// A toast: a short message floating near the window's bottom, in lapis (the egui toast's
