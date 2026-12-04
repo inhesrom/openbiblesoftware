@@ -272,5 +272,66 @@ fn menus_have_egui_s_icons_spacing_and_submenu_arrows() {
         none.is_empty(),
         "Highlight styles has none, as egui's: {none:?}"
     );
+    // Its rows egui's item spacing apart (`ui.vertical`), and egui's separator after Highlight
+    // styles (egui `context_menu.rs` `actions_ui`).
+    let note = item(&elements, "Note…");
+    let search = item(&elements, "Search this");
+    assert!(
+        (search.top() - copy.bottom() - space::S).abs() < 0.5,
+        "right-click rows {} apart: {copy:?} {search:?}",
+        space::S
+    );
+    assert!(
+        (note.top() - styles.bottom() - 3.0 * space::S).abs() < 0.5,
+        "a separator: {} between {styles:?} and {note:?}",
+        3.0 * space::S
+    );
+    // The targets' column too: a target's kind, then its value, egui's item spacing apart.
+    let targets: Vec<Bounds<f32>> = (elements.iter())
+        .filter(|e| {
+            e.visible()
+                && e.role() == Some(Role::MenuItem)
+                && e.label().is_some_and(|l| l.contains(": "))
+        })
+        .map(|e| logical(e.bounds()))
+        .collect();
+    assert!(targets.len() >= 2, "two targets at least: {elements:?}");
+    let kind = text::SMALL;
+    let between = targets[1].top() - targets[0].bottom();
+    assert!(
+        between >= 2.0 * space::S + kind - 0.5,
+        "targets {between} apart: S, the next one's kind ({kind} points of text or more), S"
+    );
+    // The Verse's actions: egui's separator after the Verse Guides.
+    let verse = (elements.iter())
+        .find(|e| e.visible() && e.label().is_some_and(|l| l.starts_with("Verse: ")))
+        .map(|e| e.bounds().center())
+        .unwrap_or_else(|| panic!("the Verse target: {elements:?}"));
+    cx.update_window(o.handle, |_, w, cx| {
+        w.pointer_move(verse, cx);
+        w.frame(cx);
+    })
+    .unwrap();
+    settle(&mut cx, &o);
+    let elements = cx
+        .update_window(o.handle, |_, w, cx| {
+            w.frame(cx);
+            w.elements()
+        })
+        .unwrap();
+    let comparison = item(&elements, "Text Comparison");
+    let copy_verse = item(&elements, "Copy with reference");
+    let guide = item(&elements, "Passage Guide");
+    let exegetical = item(&elements, "Exegetical Guide");
+    assert!(
+        (exegetical.top() - guide.bottom() - space::S).abs() < 0.5,
+        "rows {} apart: {guide:?} {exegetical:?}",
+        space::S
+    );
+    assert!(
+        (copy_verse.top() - comparison.bottom() - 3.0 * space::S).abs() < 0.5,
+        "a separator: {} between {comparison:?} and {copy_verse:?}",
+        3.0 * space::S
+    );
     close(&mut cx, o);
 }

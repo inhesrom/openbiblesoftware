@@ -1178,7 +1178,9 @@ data.
     chevron. Every menu made with `components::menu` and `menu_item` (the Tab's ⋯, the
     right-click menus, the Link set menu…) has the fill, margin, spacing, padding and
     shortcut size too; the right-click menu's actions their egui icons
-    (`components::menu_item_with_icon`). A separator in any of them is `components::menu_separator`. A menu bar menu is as tall as
+    (`components::menu_item_with_icon`), both its columns egui's item spacing between rows
+    (egui's `ui.vertical`s) and egui's separators after Highlight styles and after the Verse
+    Guides. A separator in any of them is `components::menu_separator`. A menu bar menu is as tall as
     its rows up to the window's height under the menu bar (egui keeps a menu on screen), then
     scrolls; a row keeps its height in a menu taller than its room (`flex_none`; until #479 the
     rows of the View menu and the + menu were squeezed to fit). egui's own long menus (the +

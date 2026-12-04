@@ -817,10 +817,11 @@ impl Shell {
         let m = menu.targets.clone();
         let tab = menu.tab;
         let ch = look.chrome;
+        // Both columns are egui `ui.vertical`s: egui's item spacing (`space::S`) between rows.
         let mut left = div()
             .flex()
             .flex_col()
-            .gap(px(look.pt(space::XXS)))
+            .gap(px(look.pt(space::S)))
             .min_w(px(look.pt(tokens::size::LABEL_COLUMN_WIDE)));
         for (i, target) in m.targets().into_iter().enumerate() {
             let value = m.value(target);
@@ -856,7 +857,7 @@ impl Shell {
                 })),
             );
         }
-        let mut right = div().flex().flex_col();
+        let mut right = div().flex().flex_col().gap(px(look.pt(space::S)));
         for (i, (action, label, enabled)) in m.actions().into_iter().enumerate() {
             let id = SharedString::from(format!("menu-action-{i}"));
             let item = match action {
@@ -889,6 +890,14 @@ impl Shell {
                         }
                     })),
             );
+            // egui's separators: after Highlight styles and after the Verse Guides
+            // (egui `context_menu.rs` `actions_ui`).
+            if matches!(
+                action,
+                MenuAction::HighlightStyles | MenuAction::TextComparison
+            ) {
+                right = right.child(components::menu_separator(look));
+            }
         }
         let at = menu.at;
         let focus = menu.focus.clone();
