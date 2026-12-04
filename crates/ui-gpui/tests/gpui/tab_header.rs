@@ -248,6 +248,54 @@ fn the_parallel_chooser_is_a_combo_box_with_its_triangle() {
     close(&mut cx, o);
 }
 
+/// egui's `ComboBox::width` is the chooser's least width (`min_size`): its selected text is not
+/// cut short to it, so a long abbreviation widens the chooser and shows whole, with no "…".
+#[test]
+fn the_parallel_chooser_grows_to_a_long_abbreviation() {
+    let mut cx = support::paint::context();
+    let mut long = obs_engine::testing::bibles::bsb_john_1();
+    long.manifest.resource_id = "long-abbreviation".into();
+    long.manifest.title = "Long abbreviation (test)".into();
+    long.manifest.abbreviation = "BSBLONGERNAME".into();
+    let o = launch_with(
+        &mut cx,
+        "tab-header-chooser-long",
+        obs_ui_gpui::tokens::WINDOW_WIDTH,
+        &[long],
+    );
+    let tabs: Vec<TabId> = cx.update(|cx| {
+        let ws = &o.shell.read(cx).session().workspace;
+        ws.tabs().map(|t| t.id).collect()
+    });
+    for tab in tabs {
+        run(&mut cx, &o, "tab.close", json!({ "tab": tab.0 }));
+    }
+    let out = run(
+        &mut cx,
+        &o,
+        "resource.open",
+        json!({ "id": "long-abbreviation" }),
+    );
+    let tab = TabId(out.expect("resource.open")["tab"].as_u64().unwrap());
+    settle(&mut cx, &o);
+    let chooser = logical(labelled(&mut cx, &o, tab, &parallel_labels("Bibles")[1]).bounds());
+    assert!(
+        chooser.size.width > size::HEADER_CHOOSER + 0.5,
+        "wider than 72 points: {chooser:?}"
+    );
+    let frame = painted(&mut cx, &o);
+    let mut glyphs: Vec<_> = (frame.glyphs.iter())
+        .filter(|g| g.ch.is_some() && chooser.contains(&g.bounds.center()))
+        .collect();
+    glyphs.sort_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
+    let shown: String = glyphs.iter().filter_map(|g| g.ch).collect();
+    assert_eq!(
+        shown, "BSBLONGERNAME",
+        "the whole abbreviation in {chooser:?}"
+    );
+    close(&mut cx, o);
+}
+
 /// egui's `header` paints the Tab's Link set colour (`theme::link_color`) down the header's
 /// left edge, `space::XS` wide on the focused Tab and `space::XXS` on the others, over a header
 /// on the field colour when its Tab is focused and the surface colour when not.

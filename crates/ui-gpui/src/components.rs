@@ -71,8 +71,9 @@ const SOLID: (Point<f32>, Point<f32>, Point<f32>) = (
     Point { x: 0.0, y: 1.0 },
 );
 
-/// A drop-down's button as egui's `ComboBox` draws it (#475): `shown`, cut short with "…",
-/// then egui's icon at the right (`paint_default_icon`: a filled triangle pointing down, 0.7 ×
+/// A drop-down's button as egui's `ComboBox` draws it (#475): `shown` whole (egui's
+/// `ComboBox::width` is a least width, which the caller sets with `min_w`: the button widens
+/// to its text), then egui's icon at the right (`paint_default_icon`: a filled triangle pointing down, 0.7 ×
 /// 0.45 of [`COMBO_ICON`]) in the ink; while its list is `open`, egui's open widget
 /// (`widgets.open`): the selection fill, a lapis edge, and the text and triangle lapis. Named a
 /// combo box, expanded while open.
@@ -98,13 +99,13 @@ pub fn combo_box(
                 .border_color(lapis)
                 .hover(move |s| s.bg(selection).border_color(lapis))
         })
+        // Its own width, growing to fill a wider button so the triangle stays at the right
+        // (egui's icon atom grows and sits right).
         .child(
             div()
-                .flex_1()
-                .min_w(px(0.0))
-                .overflow_hidden()
+                .flex_grow(1.0)
+                .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_ellipsis()
                 .child(shown.into()),
         )
         .child(combo_triangle(ink, look))

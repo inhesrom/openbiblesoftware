@@ -59,8 +59,10 @@ transport and the OS language.
     side, so a header 446 points wide or more): the header's width and the title's room
     are those of the last frame's layout (`measure`, which asks for a frame when one
     changes; the first frame shows it).
-    The Parallel resources dropdown is egui's ComboBox (`components::combo_box`): 72 points
-    (`size::HEADER_CHOOSER`), the abbreviation small, egui's filled triangle at its right
+    The Parallel resources dropdown is egui's ComboBox (`components::combo_box`): at least 72
+    points (`size::HEADER_CHOOSER`, egui's `ComboBox::width`, a least width: a longer
+    abbreviation widens it and shows whole, with no "…"), the abbreviation small, egui's filled
+    triangle at its right
     (`paint_default_icon`, 0.7 × 0.45 of egui's 14-point icon width) in the ink, and while
     its list is open egui's open widget (the selection fill, a lapis edge, lapis text and
     triangle); an AccessKit ComboBox, expanded while open. The Link set's colour runs down
@@ -74,6 +76,7 @@ transport and the OS language.
     them to a second line. Tests: `tests/gpui/tab_header.rs`
     (`the_resource_title_sits_right_before_the_parallel_controls`,
     `the_parallel_chooser_is_a_combo_box_with_its_triangle`,
+    `the_parallel_chooser_grows_to_a_long_abbreviation`,
     `the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab`,
     `the_title_gives_way_without_room_for_it`,
     `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`).

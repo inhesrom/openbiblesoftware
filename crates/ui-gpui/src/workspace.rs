@@ -1914,7 +1914,8 @@ impl TabView {
                 if others { previous } else { none.clone() },
                 cx,
             ))
-            // egui's ComboBox (`parallel_resources`): 72 points, the abbreviation small, ▾.
+            // egui's ComboBox (`parallel_resources`): at least 72 points, the abbreviation
+            // small and whole, ▾.
             .child(
                 components::combo_box(
                     ("parallel", tab.0),
@@ -1922,7 +1923,8 @@ impl TabView {
                     self.menu == Some(HeaderMenu::Parallel),
                     look,
                 )
-                .w(px(look.pt(size::HEADER_CHOOSER)))
+                .min_w(px(look.pt(size::HEADER_CHOOSER)))
+                .flex_none()
                 .text_size(px(look.pt(text::SMALL)))
                 .accessibility_label(if others { choose } else { none.clone() })
                 .disabled(!others)
