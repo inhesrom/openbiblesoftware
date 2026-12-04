@@ -657,6 +657,14 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     Library, Get Resources, Favorites and History, the Notes Tool, the Search Tool), so all
     moved; the Tools' hint (`atlas::tool_hint`) shares the gap
     (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
+  - What egui puts around an `empty_state` call, GPUI puts around its user too: the Notes
+    Tool's `space::XXXL` above it (`notes_tab.rs` `add_space`, the #485 review's B1), the
+    Search Tool's band with `space::M` above (`search.rs` `results_state`, `no_matches`), the
+    Contents pane's `space::XXS` under the filter (its frame's gap), and the Tab page
+    (`components::page`, egui's `page_frame`) of the Library, Favorites, History, the Guides
+    with no Key and a Resource with nothing to read. The other egui callers (the Atlas and
+    Cross-references hints, a Guide section's Collection filter, the Library's filter) add
+    nothing.
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.
@@ -2658,7 +2666,7 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
   selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
   Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every
-  Notebook, Clear the filter. A restore or its undo forgets a rename or new name half typed and
+  Notebook, Clear the filter, `space::XXXL` under the header, as egui's. A restore or its undo forgets a rename or new name half typed and
   the Delete Notebook dialog, as egui (`Shell::forget_notes_drafts`; the view forgets its own
   when next drawn).
 - **Editing a card in place:** a click on a Note's text (or Enter on it) makes the Note editor

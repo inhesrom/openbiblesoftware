@@ -1821,7 +1821,12 @@ impl NotesView {
                     }
                 },
             ));
-            return out.child(components::empty_state(message, b, look));
+            // `space::XXXL` above it, as egui's `notes_tab.rs` adds before its empty state.
+            return out.child(
+                div()
+                    .pt(px(look.pt(space::XXXL)))
+                    .child(components::empty_state(message, b, look)),
+            );
         }
         let width = self.width.clone();
         // The list lays its cards out after `render` (in its layout), so a card whose lines

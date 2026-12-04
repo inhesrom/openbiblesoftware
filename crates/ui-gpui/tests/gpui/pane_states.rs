@@ -371,7 +371,8 @@ mod people_states {
     /// Empty states sit at the top left of their Tab's page, the Button under the text at its
     /// left, as egui's `components::empty_state` lays them out in its page (#472; before, GPUI
     /// centred them, lower): the Guides with no Key, a Resource with nothing to read and the
-    /// empty Notes Tool.
+    /// empty Notes Tool, which egui puts `space::XXXL` below its header (`notes_tab.rs`
+    /// `add_space(space::XXXL)` before the empty state).
     #[gpui_kit::test]
     fn empty_states_sit_at_the_top_left_of_their_page(cx: &mut TestAppContext) {
         use obs_ui_gpui::{factbook, passage_guide, topic_guide, word_study};
@@ -432,7 +433,7 @@ mod people_states {
             open_unkeyed(cx, guide, title);
             let tab = focused(cx, &o).unwrap();
             cases.push((title.into(), tab, message.into(), button.into()));
-            check_top_left(cx, &o, cases.last().unwrap());
+            check_top_left(cx, &o, cases.last().unwrap(), 0.0);
         }
         reset(cx);
         open_split(cx, &o, "resource.open", json!({ "id": "tipnr" }));
@@ -449,6 +450,7 @@ mod people_states {
                     .into(),
                 "Show Abraham".into(),
             ),
+            0.0,
         );
         reset(cx);
         open_split(cx, &o, "tool.notes", json!({}));
@@ -465,26 +467,35 @@ mod people_states {
                     .into(),
                 "Open the Library".into(),
             ),
+            obs_ui_gpui::tokens::space::XXXL,
         );
         close(cx, o);
     }
 
     /// The empty state `(what, tab, message, button)`: the message at the top of Tab `tab`'s
-    /// page, the Button under it at its left.
+    /// page, `space_above` points (at zoom 1) under its header, the Button under it at its
+    /// left.
     fn check_top_left(
         cx: &mut TestAppContext,
         o: &Open,
         (what, tab, message, button): &(String, TabId, String, String),
+        space_above: f32,
     ) {
         let text = control_in(cx, o, *tab, message)
             .unwrap_or_else(|| panic!("{what}: no {message:?}: {:?}", texts(cx, o)));
         let action =
             control_in(cx, o, *tab, button).unwrap_or_else(|| panic!("{what}: no {button:?}"));
-        // The header's lowest control above the message: the Tab's page starts under it.
+        // The header's lowest control above the message (not one in a column beside it, as
+        // the Notes Tool's Notebooks): the Tab's page starts under it.
         let mine = format!("\"tab-view\", {})", tab.0);
         let header = controls(cx, o)
             .into_iter()
-            .filter(|(_, b, path)| path.contains(&mine) && b.bottom() <= text.top())
+            .filter(|(_, b, path)| {
+                path.contains(&mine)
+                    && b.bottom() <= text.top()
+                    && b.right() > text.left()
+                    && b.left() < text.right()
+            })
             .map(|(_, b, _)| b.bottom())
             .fold(gpui_kit::px(0.0), |a, b| if b > a { b } else { a });
         assert!(
@@ -492,9 +503,11 @@ mod people_states {
             "{what}: the Button is not at the text's left: {action:?} {text:?}"
         );
         assert!(action.top() >= text.bottom(), "{what}: {action:?} {text:?}");
+        let above = gpui_kit::px(space_above);
         assert!(
-            text.top() < header + gpui_kit::px(32.0),
-            "{what}: the text is not at the top: {text:?}, the header ends at {header:?}"
+            text.top() >= header + above && text.top() < header + above + gpui_kit::px(32.0),
+            "{what}: the text is not {space_above}pt under the header: {text:?}, the header ends \
+             at {header:?}"
         );
     }
 
