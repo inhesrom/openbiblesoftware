@@ -48,6 +48,7 @@ mod notes;
 mod notes_keyboard;
 mod overlays;
 mod page_tone;
+mod page_tone_hint;
 mod pane_states;
 mod parallel_resources;
 mod reading;

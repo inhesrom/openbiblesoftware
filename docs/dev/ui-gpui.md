@@ -2311,6 +2311,32 @@ its list at most `share::DIALOG` of the window's height, as egui's (`Align2::CEN
 The installed families are listed once, kept on `FontsUi` (egui's `fonts_ui`), not each time
 the window opens.
 
+### The Page tone hint (#240, #482)
+
+`page_tone.rs`: the egui `shell/page_tone.rs` on GPUI. A light Page tone the user chose (Paper
+or Sepia) is kept in a dark theme, so the first time the chrome turns dark with one (Theme →
+Dark, or Follow system with the OS turning dark), a hint offers Auto: "Page tone is set to
+Paper. Use Auto to follow the theme?", with Use Auto (runs View → Page tone → Auto) and Keep
+Paper (closes it).
+- Each frame of the main window, once its Look is known, compares the chrome's darkness with
+  the last frame's; the turn to dark asks `Session::page_tone_hint_due`, which says yes once per
+  User database and remembers it there (preference `page-tone-hint`), so it appears neither on
+  the next switch nor after a restart. A Page tone changed elsewhere closes it.
+- It stays until answered, back in a light theme too, over the bottom of the main window in its
+  middle, `2 × size::TOAST_RISE` above the edge (above a toast), in a popover frame named by its
+  question (an AccessKit Dialog); at most `share::DIALOG` of the window wide. It asks for no
+  frames.
+- **Intended differences:** it shows at once (egui's Area fades in); like egui's, Escape does
+  not close it (its buttons do).
+- **Tests** (`tests/gpui/page_tone.rs`): the egui `page_tone_tests` hint tests by the same names,
+  `an_explicit_paper_choice_is_kept_and_the_hint_appears_once` (Keep Paper, not again on the
+  next switch nor after a restart over the same User database) and
+  `the_page_tone_hint_use_auto_follows_the_theme` (the BSB's page from Sepia to Dark); and
+  `the_page_tone_hint_sits_above_a_toast_until_answered` (its place, no frames asked for, closed
+  by a Page tone changed from the View menu).
+- **Scene:** `page-tone-hint-light-2x`, as the egui gallery's: the gallery's Workspace, Paper
+  chosen, the theme turned dark and back to Light, the hint unanswered.
+
 ## Favorites, History, Reading plans, the User guide, Back up & restore and Report a problem (#397)
 
 The egui app's `shell/favorites_tab.rs`, `shell/reading_plans_tab.rs`,
@@ -2866,8 +2892,6 @@ audited against egui; those already right were left alone.
     whose middle is nearest the pointer;
   - menus opened from the keyboard put it on their first item (#386), where egui's leave it on
     the control.
-- **Not done here:** the Page tone hint (egui's `page_tone.rs`) has no GPUI port yet; it is
-  not a #432 surface.
 - **Tests:**
   - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
     opens 42 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
@@ -2914,8 +2938,9 @@ audited against egui; those already right were left alone.
       chooser (`guides.rs`, Escape), Interlinear lines (shown only while a Bible's lines are
       on; `interlinear.rs`, Escape) and Delete Notebook (`notes.rs`, which gives the keyboard
       back itself);
-    - shown only at launch or from outside: the First-run tour (`tour.rs`) and the Update
-      notice (`update_notice.rs`; egui's closes with its buttons, not Escape);
+    - shown only at launch or from outside: the First-run tour (`tour.rs`), the Update
+      notice (`update_notice.rs`; egui's closes with its buttons, not Escape) and the Page tone
+      hint (`page_tone.rs`, #482; egui's too);
 
     `a11y_audit.rs` `every_pane_menu_and_window_names_its_interactive_nodes` keeps its own
     list of 16 overlays (#398, egui's names test): it checks their names, where

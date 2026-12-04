@@ -3819,7 +3819,8 @@ impl Shell {
         (panel, rows)
     }
 
-    /// The Layout-name prompt, the Tab switcher and the toast, over the Workspace.
+    /// The Layout-name prompt, the Tab switcher, the toast and the Page tone hint, over the
+    /// Workspace.
     pub(crate) fn overlays(
         &mut self,
         look: &Look,
@@ -3888,6 +3889,8 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        // The Page tone hint (#240), above a toast.
+        out.extend(self.page_tone_hint_overlay(look, window, cx));
         out
     }
 }
