@@ -988,9 +988,11 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     `master` it is only in `obs-ui-egui`; it moves to `obs-reading` with #376 (PR #438), and
     this copy then gives way to `obs_reading::filters`. Its pane asks for frames while matches
     are pending instead of being woken by the worker;
-  - the Filters button stays in the header in a narrow Panel (on its first line, or on its
-    second with the other controls, #303), where egui moves it into the ⋯ menu; the Interlinear toggle is
-    always "Interlinear" (egui shortens it to "Int." when narrow);
+  - the Filters button stays in the header in a narrow Panel, on the second line with the
+    Resource's other controls (#303): with Filters among them they would leave a narrow
+    header's box too little room on the first (the Tab header's Intended differences), where
+    egui moves it into the ⋯ menu; the Interlinear toggle is always "Interlinear" (egui
+    shortens it to "Int." when narrow);
   - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
 - **Not yet:**
