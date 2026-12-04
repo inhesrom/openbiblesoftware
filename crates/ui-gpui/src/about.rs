@@ -875,7 +875,14 @@ impl Shell {
         self.dialog_keyboard
             .take("text-window", None, &focus, window, cx);
         let body: SharedString = body.into();
-        let dialog = components::dialog(title, look)
+        // egui's window has Close in its title band (`Window::open`) and no other button.
+        let close =
+            components::window_close_button("text-window-close", format!("Close {title}"), look)
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.library.window = None;
+                    cx.notify();
+                }));
+        let dialog = components::dialog_with_close(title, close, look)
             .track_focus(&focus)
             .occlude()
             .on_key_down(cx.listener(|s, ev: &KeyDownEvent, _, cx| {
@@ -891,14 +898,6 @@ impl Shell {
                     .child(body.clone())
                     .test_text(body),
             )
-            .child(div().flex().child(
-                components::button("text-window-close", "Close", look).on_click(cx.listener(
-                    |s, _, _, cx| {
-                        s.library.window = None;
-                        cx.notify();
-                    },
-                )),
-            ))
             .test_support()
             .focus_trap("text-window-trap", &focus);
         Some(

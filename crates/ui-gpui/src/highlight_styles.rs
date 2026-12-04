@@ -1179,7 +1179,13 @@ pub fn window_frame<V: 'static>(
     let close_label: SharedString = format!("Close {title}").into();
     let (s1, s2) = (shell.clone(), shell.clone());
     let _ = focus;
-    components::dialog(title, look)
+    let close = components::window_close_button(
+        ElementId::Name(format!("close-{title}").into()),
+        close_label,
+        look,
+    )
+    .on_click(move |_, window, cx| close_window(&s2, title, window, cx));
+    components::dialog_with_close(title, close, look)
         .occlude()
         .relative()
         .on_key_down(
@@ -1189,21 +1195,6 @@ pub fn window_frame<V: 'static>(
                     cx.stop_propagation();
                 }
             }),
-        )
-        .child(
-            div()
-                .absolute()
-                .top(px(look.pt(space::M)))
-                .right(px(look.pt(space::M)))
-                .child(
-                    components::icon_button(
-                        ElementId::Name(format!("close-{title}").into()),
-                        Icon::Close,
-                        close_label,
-                        look,
-                    )
-                    .on_click(move |_, window, cx| close_window(&s2, title, window, cx)),
-                ),
         )
 }
 

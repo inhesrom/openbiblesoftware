@@ -73,6 +73,7 @@ mod update_notice;
 mod user_guide;
 mod visual_filters;
 mod visual_filters_window;
+mod window_chrome;
 mod word_info_tab;
 mod word_study;
 mod workspace;

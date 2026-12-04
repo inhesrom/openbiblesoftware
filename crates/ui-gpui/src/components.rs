@@ -13,8 +13,9 @@ use gpui_kit::base::input::{
 use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    Hsla, Path, Point, Render, Role, SharedString, Stateful, Window, canvas, div, point, px,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable,
+    FontWeight, Hsla, Path, PathBuilder, Point, Render, Role, SharedString, Stateful, Window,
+    canvas, div, point, px,
 };
 
 use crate::icons::Icon;
@@ -796,28 +797,147 @@ pub fn toast(message: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .child(m)
 }
 
-/// A dialog's window: a title, its content and its buttons, with the window elevation.
+/// The heading face's row in ems: Gentium Plus's ascent less its descent over its units per
+/// em, (2250 + 750) / 2048, as egui lays out a line of `TextStyle::Heading`.
+const DISPLAY_ROW_EMS: f32 = 3000.0 / 2048.0;
+
+/// The height of egui's window title row: a line of its heading face (`text::TITLE`).
+pub fn window_title_row(look: &Look) -> f32 {
+    look.pt(text::TITLE * DISPLAY_ROW_EMS)
+}
+
+/// A dialog's window as egui's `Window` draws one (#477): its title band, then its content and
+/// its buttons, `space::L` apart, inside egui's window margin, on the window fill (the field
+/// colour) with the window elevation. See [`dialog_with_close`] for a window with Close.
 pub fn dialog(title_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
+    window_dialog(title_.into(), None, look)
+}
+
+/// [`dialog`] with egui's Close at the right of its title band (`Window::open`): `close` is
+/// [`window_close_button`], given what it does.
+pub fn dialog_with_close(
+    title_: impl Into<SharedString>,
+    close: Button,
+    look: &Look,
+) -> Stateful<Div> {
+    window_dialog(title_.into(), Some(close), look)
+}
+
+/// egui's window chrome: the title bar (`title_ui`) is the window's frame round the title row,
+/// with egui's margin (`inset::WINDOW`) all round, on the open widget's fill (the selection
+/// colour, as egui fills it while the window is on top), its bottom edge the rule under it;
+/// the title in the heading face (the display face, bold, at `text::TITLE`, in the ink, cut
+/// short with "…") centred between the margin and Close (or the margin), which sits in a
+/// square of the title row at the right, `space::M` (egui's item spacing) after it.
+fn window_dialog(t: SharedString, close: Option<Button>, look: &Look) -> Stateful<Div> {
     let ch = look.chrome;
-    let t: SharedString = title_.into();
+    let margin = look.pt(inset::WINDOW.0);
+    let row = window_title_row(look);
+    let band = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        // Across the window, over its side margins.
+        .mx(px(-margin))
+        .p(px(margin))
+        .gap(px(look.pt(space::M)))
+        .rounded_t(px(look.pt(radius::XL) - stroke::HAIR))
+        .bg(hsla(ch.selection))
+        .border_b(px(stroke::HAIR))
+        .border_color(hsla(ch.rule))
+        .child(div().flex_1())
+        .child(
+            div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(DISPLAY_FAMILY)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(look.pt(text::TITLE)))
+                .line_height(px(row))
+                .text_color(hsla(ch.ink))
+                .child(t.clone())
+                .test_text(t.clone()),
+        )
+        .child(div().flex_1())
+        .children(close.map(|c| {
+            div()
+                .flex_none()
+                .size(px(row))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(c)
+        }));
     semantic(div(), Role::Dialog, &t)
         .flex()
         .flex_col()
         .gap(px(look.pt(space::L)))
         .w(px(look.pt(size::DIALOG_WIDTH)))
-        .p(px(look.pt(inset::WINDOW.0)))
+        .px(px(margin))
+        .pb(px(look.pt(inset::WINDOW.1)))
         .rounded(px(look.pt(radius::XL)))
         .border(px(stroke::HAIR))
         .border_color(hsla(ch.rule))
-        .bg(hsla(ch.surface))
+        .bg(hsla(ch.field))
         .text_color(hsla(ch.ink))
         .shadow(tokens::shadow(tokens::elevation::WINDOW, ch.dark))
-        .child(
-            div()
-                .text_size(px(look.pt(text::SUBTITLE)))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(t),
+        .child(band)
+}
+
+/// egui's window Close (`close_button`): a square of egui's `icon_width` ([`COMBO_ICON`])
+/// with no fill, an × drawn across it less `space::XXS` each side in the widget's foreground
+/// stroke (a hairline in the ink, resting or hovered), named `label`; the keyboard's focus
+/// ring still goes round it.
+pub fn window_close_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let ch = look.chrome;
+    let ring = hsla(ch.lapis);
+    let side = look.pt(COMBO_ICON);
+    let hair = look.pt(stroke::HAIR);
+    let inset = look.pt(space::XXS);
+    let ink = hsla(ch.ink);
+    let cross = move |colour: Hsla, width: f32| {
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let b = Bounds {
+                    origin: point(b.origin.x + px(inset), b.origin.y + px(inset)),
+                    size: gpui_kit::size(
+                        b.size.width - px(2.0 * inset),
+                        b.size.height - px(2.0 * inset),
+                    ),
+                };
+                for (from, to) in [
+                    (b.origin, b.bottom_right()),
+                    (b.top_right(), b.bottom_left()),
+                ] {
+                    let mut path = PathBuilder::stroke(px(width));
+                    path.move_to(from);
+                    path.line_to(to);
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, colour);
+                    }
+                }
+            },
         )
+        .absolute()
+        .size_full()
+    };
+    Button::new(id)
+        .accessibility_label(label.into())
+        .relative()
+        .size(px(side))
+        .flex_none()
+        .border(px(look.focus_width()))
+        .border_color(gpui_kit::transparent_black())
+        .focus_visible(move |s| s.border_color(ring))
+        .child(cross(ink, hair))
 }
 
 /// The room between an empty state's text and its Button: egui's item spacing (`space::S`)

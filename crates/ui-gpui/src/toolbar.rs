@@ -836,7 +836,14 @@ impl Shell {
             ));
         }
         let focus = self.customize_focus(cx);
-        let dialog = components::dialog(CUSTOMIZE_TITLE, look)
+        // egui's window has Close in its title band (`Window::open`).
+        let close = components::window_close_button(
+            "toolbar-customize-close",
+            format!("Close {CUSTOMIZE_TITLE}"),
+            look,
+        )
+        .on_click(cx.listener(|s, _, window, cx| s.close_customize(window, cx)));
+        let dialog = components::dialog_with_close(CUSTOMIZE_TITLE, close, look)
             .track_focus(&focus)
             .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {

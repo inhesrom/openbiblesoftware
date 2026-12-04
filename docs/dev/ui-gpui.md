@@ -751,6 +751,24 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     with no Key and a Resource with nothing to read. The other egui callers (the Atlas and
     Cross-references hints, a Guide section's Collection filter, the Library's filter) add
     nothing.
+  - **Windows and dialogs (#477)** are egui's `Window` (`components::dialog`,
+    `dialog_with_close`): a title band across the top on egui's open widget fill
+    (`widgets.open.weak_bg_fill`, the selection colour, as egui fills it while the window is
+    on top), `inset::WINDOW` round the title row (a line of the heading face, Gentium Plus Bold
+    at `text::TITLE`: its row is (2250 + 750) / 2048 of the size, egui's `row_height`), the
+    title in the ink centred in it (cut short with "…"), the window's rule under it, then the
+    body on the window fill (the field colour, egui's `window_fill`), `space::L` apart, inside
+    the window margin. A window egui gives Close (`Window::open`: Highlight styles, Visual
+    filters, Fonts, the Theme editor, Copy verses, Customize toolbar, a Collection's window,
+    Import's chooser, Report a problem, Help → About) has egui's × at the band's right
+    (`components::window_close_button`, egui's `close_button`: an `icon_width` square, 14
+    points, centred in a square of the title row `space::M` after the title, its × drawn
+    `space::XXS` in from its corners in a hairline of the ink), which does what Esc does;
+    the others (the Update notice and its first-run note, the Layout name, Move Note, Delete
+    Notebook, Remove…) have none, as egui's. Help → About's window has only the ×, as egui's
+    (its Close button went). Tests: `tests/gpui/window_chrome.rs`
+    `a_window_has_egui_s_title_band_with_its_title_centred_and_close`, `update_notice.rs`
+    `the_notice_heads_with_its_title_centred_in_egui_s_title_band`.
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.

@@ -2013,7 +2013,14 @@ impl Shell {
             }
             (Ok(_), None) => None,
         };
-        let dialog = components::dialog(title, look)
+        // egui's window has Close in its title band (`Window::open`).
+        let close =
+            components::window_close_button("collection-close", format!("Close {title}"), look)
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.library.editor = None;
+                    cx.notify();
+                }));
+        let dialog = components::dialog_with_close(title, close, look)
             .track_focus(&focus)
             .occlude()
             .on_key_down(cx.listener(|s, ev: &KeyDownEvent, _, cx| {
