@@ -1659,35 +1659,6 @@ const SEPARATOR: &str = "Resize Panels";
 // ---------------------------------------------------------------------------------------
 // Contrast: every theme × Page tone.
 
-/// The headless context the contrast audit draws in: the platform's text system (on Linux,
-/// the bundled fonts only, as `tests/rendering.rs` draws), read through
-/// [`support::paint::RecordingTextSystem`], the app's icons (#432, as the goldens draw them:
-/// SVG sprites with no glyph, which the recorder does not read) and the recording renderer.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn painting_context() -> gpui_kit::HeadlessAppContext {
-    use std::sync::Arc;
-    #[cfg(target_os = "linux")]
-    let platform: Arc<dyn gpui_kit::PlatformTextSystem> =
-        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-            obs_ui_gpui::theme::DEFAULT_INTERFACE_FAMILY,
-        ));
-    #[cfg(target_os = "macos")]
-    let platform: Arc<dyn gpui_kit::PlatformTextSystem> =
-        Arc::new(gpui_apple::AppleTextSystem::new());
-    let text = Arc::new(support::paint::RecordingTextSystem::new(platform));
-    let mut cx = gpui_kit::HeadlessAppContext::with_platform(
-        text.clone(),
-        Arc::new(obs_ui_gpui::icons::Assets),
-        support::paint::renderer(text, PAINT_SCALE),
-    );
-    cx.update(obs_ui_gpui::install);
-    cx
-}
-
-/// The scale GPUI's headless windows are drawn at.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const PAINT_SCALE: f32 = 2.0;
-
 /// What the window painted in its last frame.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn painted(cx: &mut gpui_kit::HeadlessAppContext, a: &A) -> support::paint::PaintedFrame {
@@ -1787,10 +1758,14 @@ fn each_theme_and_tone(
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone() {
-    let mut cx = painting_context();
+    let mut cx = support::paint::context();
     let a = launch(&mut cx, "a11y-contrast", false);
     let scale = cx.win(a.handle, |w, _| w.scale_factor());
-    assert_eq!(scale, PAINT_SCALE, "the recording renderer's scale");
+    assert_eq!(
+        scale,
+        support::paint::SCALE,
+        "the recording renderer's scale"
+    );
     let mut failures = std::collections::BTreeMap::<String, Vec<String>>::new();
     let mut checked = 0;
     let mut silent = Vec::new();

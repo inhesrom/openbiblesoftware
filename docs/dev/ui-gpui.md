@@ -232,7 +232,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   surface by keyboard alone with its focus ring, the chrome's colours, and every text painted
   in each Look × Page tone at WCAG AA, AAA in High contrast). The contrast test draws in a
   headless context through `tests/support/paint.rs`, a renderer that records each frame's
-  glyphs and fills. `accessibility.md` has what it covers and how to run it.
+  glyphs and fills (`support::paint::context`). `accessibility.md` has what it covers and how
+  to run it. The Guides' Page tone test (`tests/gpui/page_tone.rs`, #453) reads its frames the
+  same way.
 - **Component tests** (`tests/gpui/components.rs`, #378): the shared components and the
   catalogue, on the same driver and TestPlatform. The IME is driven through the field's own
   `ElementInputHandler`.
@@ -1457,6 +1459,19 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   - **Not ported:** `the_cross_references_tool_offers_the_starter_library_and_refreshes` (the
     Cross-references Tool's, ported with it in #468); the tests' screenshot steps (`UPDATE_PREVIEWS`) are
     the scenes. The Factbook and Atlas tests listed here before are #392's (below).
+  - **The Page tone (#453):** `page_tone_tests.rs::every_guide_is_on_the_page_tone_its_snippets_are_on`
+    is in `tests/gpui/page_tone.rs`, by that name, for every Guide (the Word Study, the
+    Passage, Exegetical and Topic Guides and the Factbook), each opened in a Panel of its own
+    after Reset Layout, in Light with Page tone Auto (Paper), Dark with Auto (Dark) and Light
+    with Sepia, as egui's: the largest fill in the Guide's Panel (its page, `guide_frame`) is
+    the tone's page, no other tone's page is painted on it (the Resource snippets' pages are
+    the Guide's), and the Passage and Exegetical Guides' Resource text is in the tone's ink. It
+    reads what the frame painted as the contrast audit does (`support::paint`: a headless
+    context with a recording renderer, Linux and macOS), and the Panel's bounds from
+    `PanelMotion::drawn` (egui's tile rect). Its screenshot step (`UPDATE_PREVIEWS`) is not
+    ported. `page_tone_tests.rs`' other two Guide tests,
+    `a_guide_keeps_the_field_when_the_page_tone_is_not_the_themes` and
+    `the_chrome_text_reads_on_the_page_tones_of_its_own_ground`, are not ported yet.
 - **Scenes** (`tests/rendering.rs`, `GUIDES`, beside the gallery's frames of the same names):
   `tab-passage-guide`, `passage-guide-empty`, `-loading`, `-error`, `tab-exegetical-guide`,
   `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
@@ -1669,12 +1684,13 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     the summary and the axis's labels (egui cuts both, `toolbar_summary` and
     `components::elided`); in the Atlas the summary only, the one text egui's Atlas cuts.
   - **Not ported:** `comma_list_puts_each_comma_right_after_its_item` (egui's painter; the
-    comma here is a text right after its name in one row item); the Factbook part of
-    `page_tone_tests.rs::every_guide_is_on_the_page_tone_its_snippets_are_on` (no GPUI port of
-    that test yet for any Guide, a cross-Guide follow-up, #453: the Factbook is on the Guides'
-    shared `guide_frame`); the tests' screenshot steps (`UPDATE_PREVIEWS`) are the scenes. The
+    comma here is a text right after its name in one row item); the tests' screenshot steps
+    (`UPDATE_PREVIEWS`) are the scenes. The
     egui context-menu, text-size
     and other narrow-Panel tests have no Factbook, Atlas or Timeline part.
+  - **The Page tone (#453):** the Factbook part of
+    `page_tone_tests.rs::every_guide_is_on_the_page_tone_its_snippets_are_on` is in
+    `tests/gpui/page_tone.rs`, with every Guide's (#391's section).
   - **New:** `the_factbook_chooser_goes_back_with_cancel_or_esc`;
     `the_atlas_asks_for_no_frames_once_idle_after_zoom_and_pan` and
     `the_timeline_asks_for_no_frames_once_idle_after_zoom_and_pan` (only the frames GPUI
@@ -2282,8 +2298,9 @@ editor (`ShowThemeEditor`) and Settings' row.
 - **Tests** (`tests/gpui/theme_editor.rs`): the egui `theme_editor_tests.rs` (3) by the same names,
   from the keyboard alone as they are; `page_tone_tests::settings_shows_the_page_tone_in_effect`
   is in `tests/gpui/settings.rs`. The other `page_tone_tests` are the reading surfaces' (#380,
-  #383, Guides); the Text Comparison surface of `every_reading_surface_follows_the_theme_…` is
-  in `tests/gpui/text_comparison.rs` (#393).
+  #383) and the Guides'; the Text Comparison surface of `every_reading_surface_follows_the_theme_…` is
+  in `tests/gpui/text_comparison.rs` (#393), `every_guide_is_on_the_page_tone_…` in
+  `tests/gpui/page_tone.rs` (#453).
 - **Scene:** `theme-editor-light-2x`.
 - **Not yet:** egui's colour picker beside each hex field (here the colour is a swatch, and the
   hex field changes it).
@@ -2824,7 +2841,7 @@ audited against egui; those already right were left alone.
   dark.
 - **Headless frames have icons:** the rendering harness's context has the app's asset source
   (`icons::Assets`), so every golden moved and was blessed again on Linux; so does the
-  accessibility audit's contrast test (`a11y_audit.rs` `painting_context`), so it reads the
+  accessibility audit's contrast test (`support::paint::context`, since #453), so it reads the
   frames the goldens show. The icons are SVG sprites with no glyph behind them, which its
   recorder does not read (`accessibility.md`): it reads the same 444,716 text runs with them
   as without (macOS). GPUI's TestPlatform

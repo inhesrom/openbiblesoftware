@@ -184,6 +184,33 @@ pub fn last_frame() -> PaintedFrame {
         .expect("no frame captured with the recording renderer")
 }
 
+/// The headless context a test draws in to read what was painted (the contrast audit, #398;
+/// the Guides' Page tone, #453): the platform's text system (on Linux, the bundled fonts only,
+/// as `tests/rendering.rs` draws), read through [`RecordingTextSystem`], the app's icons (#432,
+/// as the goldens draw them: SVG sprites with no glyph, which the recorder does not read) and
+/// the recording renderer.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn context() -> gpui_kit::HeadlessAppContext {
+    #[cfg(target_os = "linux")]
+    let platform: Arc<dyn PlatformTextSystem> =
+        Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            obs_ui_gpui::theme::DEFAULT_INTERFACE_FAMILY,
+        ));
+    #[cfg(target_os = "macos")]
+    let platform: Arc<dyn PlatformTextSystem> = Arc::new(gpui_apple::AppleTextSystem::new());
+    let text = Arc::new(RecordingTextSystem::new(platform));
+    let mut cx = gpui_kit::HeadlessAppContext::with_platform(
+        text.clone(),
+        Arc::new(obs_ui_gpui::icons::Assets),
+        renderer(text, SCALE),
+    );
+    cx.update(obs_ui_gpui::install);
+    cx
+}
+
+/// The scale GPUI's headless windows are drawn at.
+pub const SCALE: f32 = 2.0;
+
 /// What a glyph tile holds, by its texture and tile.
 type TileKey = (u32, u32);
 

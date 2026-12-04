@@ -73,9 +73,9 @@ egui.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui-pre-wgpu = "=0.3.12"
 
-# The accessibility audit's text system on macOS (tests/gpui/a11y_audit.rs, #398): CoreText,
-# made off the main thread (the Mac platform must be made on it). Already in the build through
-# gpui-pre-macos, with its font-kit feature.
+# The recording text system on macOS (tests/support/paint.rs: the accessibility audit, #398,
+# and the Guides' Page tone, #453): CoreText, made off the main thread (the Mac platform must be
+# made on it). Already in the build through gpui-pre-macos, with its font-kit feature.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui-pre-apple = { version = "=0.3.12", features = ["font-kit"] }
 
