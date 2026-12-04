@@ -936,8 +936,8 @@ fn open_shell(
                 weak.update(cx, |s, cx| s.may_close(cx)).unwrap_or(true)
             });
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
-                if !window.is_window_active() && s.switcher.take().is_some() {
-                    cx.notify();
+                if !window.is_window_active() {
+                    s.tab_switcher_window_left(None, cx);
                 }
                 if window.is_window_active() {
                     s.window_gained_keyboard(None, window, cx);

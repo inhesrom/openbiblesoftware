@@ -1428,9 +1428,9 @@ impl Shell {
         d.built = true;
     }
 
-    /// The overlays floating window `id` draws over its dock: its + menu, and the right-click
-    /// menu, reference preview, Footnote popover, selection toolbar and Note preview of one of
-    /// its Tabs. `root` is the window's own focus.
+    /// The overlays floating window `id` draws over its dock: its + menu, the Tab switcher
+    /// opened in it, and the right-click menu, reference preview, Footnote popover, selection
+    /// toolbar and Note preview of one of its Tabs. `root` is the window's own focus.
     fn floating_overlays(
         &mut self,
         id: WindowId,
@@ -1458,6 +1458,8 @@ impl Shell {
         {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
+        // The Tab switcher opened here, over its Panel (#215, #481).
+        out.extend(self.tab_switcher_overlay(Some(id), look, window, cx));
         // The selection toolbar and the Note preview of its Tabs (#382).
         out.extend(self.annotation_overlays(Some(id), look, cx));
         // Its Tabs' popup Note editor and Move Note box (#395).
@@ -1598,6 +1600,9 @@ impl FloatingView {
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active() {
                 let _ = s.update(cx, |s, cx| s.window_gained_keyboard(Some(id), window, cx));
+            } else {
+                // The Tab switcher opened here closes as the window loses the keyboard (#215).
+                let _ = s.update(cx, |s, cx| s.tab_switcher_window_left(Some(id), cx));
             }
         })
         .detach();

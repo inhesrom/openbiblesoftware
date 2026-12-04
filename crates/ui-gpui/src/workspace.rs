@@ -3841,34 +3841,7 @@ impl Shell {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
         out.extend(self.layout_prompt_dialog(look, window, cx));
-        if let Some(sw) = &self.switcher {
-            let ws = &self.session.workspace;
-            let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
-                .min_w(px(look.pt(size::MENU_COLUMN) * 1.5))
-                .child(components::hint(crate::keyboard::SWITCHER_TITLE, look));
-            for (i, t) in sw.order.iter().enumerate() {
-                let title = ws.tab(*t).map(|t| t.title.clone()).unwrap_or_default();
-                let picked = i == sw.at;
-                list = list.child(
-                    components::menu_item(("switcher", t.0), title, None, look)
-                        .when(picked, |b| b.bg(rgba(look.chrome.selection)))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.tab_switcher_pick(Some(i));
-                            cx.notify();
-                        })),
-                );
-            }
-            out.push(
-                div()
-                    .absolute()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(list.occlude().test_support())
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.tab_switcher_overlay(None, look, window, cx));
         // The toast: at the window's bottom, in the middle, `size::TOAST_RISE` above its edge,
         // at most three quarters of the window wide (the egui Shell's `overlays`).
         if let Some(m) = &self.toast {
@@ -3892,6 +3865,79 @@ impl Shell {
         // The Page tone hint (#240), above a toast.
         out.extend(self.page_tone_hint_overlay(look, window, cx));
         out
+    }
+}
+
+impl Shell {
+    /// The window Panel `panel` is drawn in (none: the main one) and where its slot was laid
+    /// out there, as of the last frame (the egui Shell's `panel_rect`).
+    pub fn panel_bounds(&self, panel: PanelId) -> Option<(Option<WindowId>, Bounds<Pixels>)> {
+        let node =
+            |map: &DockMap| (map.groups.iter()).find_map(|(n, p)| (*p == panel).then_some(*n));
+        if let Some(n) = node(&self.map) {
+            return Some((None, self.separators.slot(None, n)?));
+        }
+        self.windows.docks.iter().find_map(|d| {
+            let window = Some(d.id);
+            Some((window, self.separators.slot(window, node(&d.map)?)?))
+        })
+    }
+
+    /// The Tab switcher (#215), when it is up in window `in_window` (none: the main one): over
+    /// its Panel, centred on it as egui's (`tab_switcher_ui`), kept inside the window; over
+    /// the window's middle before its Panel has been laid out.
+    pub(crate) fn tab_switcher_overlay(
+        &self,
+        in_window: Option<WindowId>,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sw = self.switcher.as_ref().filter(|s| s.window == in_window)?;
+        let ws = &self.session.workspace;
+        let narrowest = look.pt(size::MENU_COLUMN) * 1.5;
+        let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
+            .min_w(px(narrowest))
+            .child(components::hint(crate::keyboard::SWITCHER_TITLE, look));
+        for (i, t) in sw.order.iter().enumerate() {
+            let title = ws.tab(*t).map(|t| t.title.clone()).unwrap_or_default();
+            let picked = i == sw.at;
+            list = list.child(
+                components::menu_item(("switcher", t.0), title, None, look)
+                    .when(picked, |b| b.bg(rgba(look.chrome.selection)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.tab_switcher_pick(Some(i));
+                        cx.notify();
+                    })),
+            );
+        }
+        let viewport = window.viewport_size();
+        let over = (sw.order.first())
+            .and_then(|t| ws.panel_of(*t))
+            .and_then(|p| self.panel_bounds(p))
+            .filter(|(w, _)| *w == in_window)
+            .map_or_else(
+                || Bounds::new(gpui_kit::point(px(0.), px(0.)), viewport),
+                |(_, b)| b,
+            );
+        // At least as wide as the list, and inside the window (egui's Area is kept on screen).
+        let width = over.size.width.max(px(narrowest)).min(viewport.width);
+        let left = (over.center().x - width / 2.)
+            .max(px(0.))
+            .min(viewport.width - width);
+        Some(
+            div()
+                .absolute()
+                .left(left)
+                .top(over.origin.y)
+                .w(width)
+                .h(over.size.height)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(list.occlude().test_support())
+                .into_any_element(),
+        )
     }
 }
 

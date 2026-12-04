@@ -130,7 +130,15 @@ transport and the OS language.
     Alt+← and Alt+→, Ctrl+Alt+Plus, Minus and 0), AltGr (Ctrl+Alt typing a character, as
     Windows reports it) and, on macOS, Option typing a character run no shortcut.
   - The Tab switcher: Ctrl+Tab and Ctrl+Shift+Tab list the Panel's Tabs, last used first,
-    while Ctrl is held; letting go shows the pick, Esc leaves things as they were.
+    while Ctrl is held; letting go shows the pick, Esc leaves things as they were. It shows in
+    the window it was opened in, centred on its Panel as egui's (`tab_switcher_ui` pivots it on
+    the Panel's middle; #481, before which it was in the middle of the main window whatever
+    the Panel): `Shell::panel_bounds` reads where the last frame laid the Panel out (the
+    separators' record, #398), and the list is kept inside the window, as egui keeps its Area
+    on screen. A floating window that loses the keyboard closes the switcher opened in it, as
+    the main window does (`keyboard_navigation.rs` `the_tab_switcher_shows_over_its_panel`,
+    `floating_windows.rs` `the_tab_switcher_shows_over_its_panel_in_a_floating_window`; scene
+    `tab-switcher-light-2x`, as the egui gallery's).
   - Ctrl+1…9, the switcher and F6 put the keyboard on the Tab's tab in its Panel's tab bar
     (`Effect::KeyboardToTab`), where its focus ring shows. F6 and Shift+F6 go round the Panels
     in screen order (`Effect::NextArea`).
@@ -597,8 +605,8 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 - **Not yet:**
   - on macOS a floating window keeps the system title bar (egui makes its top tab bars the
     title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
-  - the Tab switcher, toasts, the Layout-name prompt, Customize toolbar and the Update notice
-    show in the main window only;
+  - toasts, the Layout-name prompt, Customize toolbar and the Update notice show in the main
+    window only (the Tab switcher shows in the window it was opened in since #481);
   - a Resource dragged out of a floating Library (#389) and the Keyboard shortcuts Tab's
     recording come with their surfaces (the egui
     `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`,

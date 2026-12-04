@@ -121,6 +121,12 @@ impl Separators {
         .into_any_element()
     }
 
+    /// Where dock node `node` of window `window` (none: the main one) was laid out in the last
+    /// frame: a Panel's slot, its frame with the frame's margin and border.
+    pub(crate) fn slot(&self, window: Option<WindowId>, node: NodeId) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().get(&(window, node)).copied()
+    }
+
     /// Forget window `window`'s dock nodes that are gone: `nodes`, each node its dock has now,
     /// and `splits`, each split (a separator past its last child is gone too).
     fn prune(&mut self, window: Option<WindowId>, nodes: &[NodeId], splits: &[Split]) {

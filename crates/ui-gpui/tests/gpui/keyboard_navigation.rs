@@ -919,3 +919,45 @@ fn the_tab_switcher_closes_when_the_window_loses_the_keyboard(cx: &mut TestAppCo
     );
     close(cx, handle, shell, lab);
 }
+
+/// The Tab switcher is drawn over its Panel, centred on it, as egui's (`tab_switcher_ui`
+/// pivots it on the Panel's centre), not over the window's middle (#481).
+#[gpui_kit::test]
+fn the_tab_switcher_shows_over_its_panel(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-switcher-place");
+    let (_, tabs) = two_panels(cx, handle, &shell);
+    let history = tabs[3];
+    keyboard_to(cx, handle, &shell, history);
+    modifiers(cx, handle, ctrl());
+    press(cx, handle, "ctrl-tab");
+    let panel = cx.update(|cx| {
+        let s = shell.read(cx);
+        let panel = s.session().workspace.panel_of(history).unwrap();
+        s.panel_bounds(panel)
+    });
+    let (window, panel) = panel.expect("the right Panel was laid out");
+    assert_eq!(window, None, "in the main window");
+    let (switcher, divider, width) = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            let divider = (window.elements().into_iter())
+                .find(|e| e.label() == Some(obs_ui_gpui::separators::SEPARATOR))
+                .map(|e| e.bounds().center().x);
+            let switcher = window.find_by_label(SWITCHER_TITLE);
+            assert!(switcher.visible());
+            (switcher.bounds(), divider, window.viewport_size().width)
+        })
+        .unwrap();
+    // The right Panel: right of the divider between the two, its middle right of the window's.
+    let divider = divider.expect("the divider between the Panels");
+    assert!(panel.origin.x >= divider - px(8.), "{panel:?} {divider:?}");
+    assert!(panel.center().x > width / 2. + px(100.), "{panel:?}");
+    let (s, p) = (switcher.center(), panel.center());
+    assert!(
+        (s.x - p.x).abs() < px(1.) && (s.y - p.y).abs() < px(1.),
+        "the switcher {switcher:?} is not centred on its Panel {panel:?}"
+    );
+    modifiers(cx, handle, Modifiers::default());
+    settle(cx, handle);
+    close(cx, handle, shell, lab);
+}

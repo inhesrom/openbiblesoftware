@@ -65,9 +65,12 @@ pub fn typing(window: &Window) -> bool {
 pub const SWITCHER_TITLE: &str = "Tabs in this Panel, last used first";
 
 /// The Tab switcher (#215): a Panel's Tabs, the focused one first, then the others most
-/// recently used first. Up while a modifier of the key that opened it is held.
+/// recently used first. Up while a modifier of the key that opened it is held, over its Panel
+/// in the window it was opened in.
 #[derive(Debug, Clone)]
 pub struct TabSwitcher {
+    /// The window it was opened in (none: the main one).
+    pub window: Option<obs_engine::WindowId>,
     pub order: Vec<TabId>,
     /// Which of `order` is picked.
     pub at: usize,
@@ -215,7 +218,11 @@ impl Shell {
         if ev.keystroke.key != "escape" {
             return;
         }
-        if self.switcher.is_some() {
+        if self
+            .switcher
+            .as_ref()
+            .is_some_and(|s| s.window == in_window)
+        {
             self.switcher = None;
             cx.stop_propagation();
             cx.notify();
@@ -292,7 +299,9 @@ impl Shell {
             self.session.workspace.user_focused(t);
         }
         match (SWITCHER_COMMANDS.iter().position(|c| *c == id), focused) {
-            (Some(i), Some(tab)) => self.tab_switcher_step(tab, i == 0, &ev.keystroke.modifiers),
+            (Some(i), Some(tab)) => {
+                self.tab_switcher_step(in_window, tab, i == 0, &ev.keystroke.modifiers);
+            }
             (Some(_), None) => {}
             (None, _) => {
                 let params = match (needs_tab, focused) {
@@ -317,20 +326,28 @@ impl Shell {
         }
     }
 
-    /// A switcher key was pressed on `focused`: open the switcher (or move its pick down, or up
-    /// without `forward`). A key that cannot be held switches at once.
-    fn tab_switcher_step(&mut self, focused: TabId, forward: bool, modifiers: &Modifiers) {
+    /// A switcher key was pressed in window `window` (none: the main one) on `focused`: open
+    /// the switcher there (or move its pick down, or up without `forward`). A key that cannot
+    /// be held switches at once.
+    fn tab_switcher_step(
+        &mut self,
+        window: Option<obs_engine::WindowId>,
+        focused: TabId,
+        forward: bool,
+        modifiers: &Modifiers,
+    ) {
         let id = SWITCHER_COMMANDS[usize::from(!forward)];
         if !can_hold(modifiers) {
             self.run(id, &json!({ "tab": focused.0 }));
             return;
         }
-        if self.switcher.is_none() {
+        if self.switcher.as_ref().is_none_or(|s| s.window != window) {
             let order = self.session.workspace.tab_switcher_order(focused);
             if order.len() < 2 {
                 return;
             }
             self.switcher = Some(TabSwitcher {
+                window,
                 order,
                 at: 0,
                 hold: *modifiers,
@@ -362,6 +379,19 @@ impl Shell {
                 SWITCHER_COMMANDS[0],
                 &json!({ "tab": from.0, "steps": steps }),
             );
+        }
+    }
+
+    /// Window `window` (none: the main one) lost the keyboard: the Tab switcher up there closes,
+    /// as Ctrl let go of elsewhere never reaches it.
+    pub(crate) fn tab_switcher_window_left(
+        &mut self,
+        window: Option<obs_engine::WindowId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.switcher.as_ref().is_some_and(|s| s.window == window) {
+            self.switcher = None;
+            cx.notify();
         }
     }
 
