@@ -853,6 +853,8 @@ impl Shell {
                 components::button(ElementId::Name(format!("up-{id}").into()), "Move up", look)
                     .accessibility_label(format!("Move {title} up"))
                     .with_tip(format!("Move {title} earlier"))
+                    // egui greys a button it cannot run.
+                    .styles(move |st| st.disabled(move |st| st.text_color(rgba(ch.muted))))
                     .disabled(i == 0)
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.run_in(
@@ -868,6 +870,7 @@ impl Shell {
             )
             .accessibility_label(format!("Move {title} down"))
             .with_tip(format!("Move {title} later"))
+            .styles(move |st| st.disabled(move |st| st.text_color(rgba(ch.muted))))
             .disabled(i == last)
             .on_click(cx.listener(move |s, _, _, cx| {
                 s.run_in(
