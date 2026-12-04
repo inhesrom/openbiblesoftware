@@ -123,9 +123,11 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
 
 - **The test:** `gallery` in `crates/ui-gpui/tests/rendering.rs` (the GPUI rendering harness
   lists two tests, `rendering` and `gallery`; `tests/rendering/gallery.rs`). `cargo xtask ci`
-  runs it in its `test` gate on Linux, macOS and Windows, as it runs the egui gallery, so the
-  gallery is green on all three systems when CI is. `OBS_GPUI_GALLERY=slug,slug` draws only
-  those surfaces.
+  runs it in its `test` gate on Linux, macOS and Windows, as it runs the egui gallery. "Green
+  on all three" means CI green on all three, each checking what it can (ADR 0019 as amended by
+  #374): Linux compares every image with its golden, macOS checks that every image is drawn and
+  not blank, and Windows skips (GPUI has no headless renderer there). `OBS_GPUI_GALLERY=slug,slug`
+  draws only those surfaces.
 - **Every egui surface, in each Look at 1× and 2×:** `surfaces()` lists every surface of
   `docs/previews/gallery.md` in its order (the test fails when the egui gallery has one it does
   not list), with how GPUI draws it: a scene of the rendering test, by its golden's name; the
@@ -139,7 +141,13 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   Genesis 1, Nave's topical index and the Theographic events, the mock SWORD repositories and
   Starter release, the clock fixed at the gallery's time. The steps start from the default
   layout, the pointer in the window's bottom-right corner, as egui's do. A scene of the
-  rendering test keeps its own start; where that differs from egui's, the list's note says so.
+  rendering test keeps its own start and fixtures. Where those make its image differ from
+  egui's, the surface carries a note, shown in the list and on the page. Ten surfaces have one:
+  three drawn from a different scenario (`reference-preview`, `parallel-resources-chooser`,
+  `library-search-in-a-side-panel`), the six front page images drawn over the rendering test's
+  fixtures rather than egui's `front_page::library`, and `library-rows-larger-interface-size`,
+  which is a different size. An image whose surface has no note must be the egui image's size;
+  otherwise the test fails, on Linux and macOS alike.
 - **1× and 2×:** each scene is drawn at 2× (GPUI's headless windows are), then the window's
   display scale is set to 1 and it is drawn again. gpui-pre 0.3.12 cannot change a headless
   window's scale, so the workspace carries gpui-pre with one added method,
@@ -153,11 +161,52 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   the test says so and passes. A scene of the gallery's own is drawn twice in Light and the two
   must be identical; the rendering test checks its scenes three times. Frames go to
   `ui-gpui-frames/gallery/` in the target folder, with `*-actual.png` for one off its golden.
-- **Not drawn yet:** the Cross-references Tool's four surfaces (#468, not on master yet) and the
-  surfaces whose egui fixtures are not ported (the list says which and why). The surfaces of
+- **Not drawn yet (8 of 202):** five front page images and `reference-preview-shortened`, whose
+  egui fixtures are not ported (#483); `library-pane-searching` (the Library Launcher's pane is a
+  menu, #478); `page-tone-hint` (not ported, #482). The list says why for each. The surfaces of
   the pull requests open at the freeze (Books and printed pages #351/#352, the historic-Book
   collections #365/#366/#368, the Christian Open Library #363, Sync conflicts #402) are in
   neither gallery yet: #414 ports them, and each adds its surfaces to both.
+
+### Differences seen side by side (#399)
+
+ADR 0025 rule 11 asks a port to list how it differs from egui. Comparing the two galleries
+side by side found these differences. Each is either intended, or Not yet with the issue that
+ports it:
+
+- **Tab header:** GPUI puts the Resource's abbreviation after the reference box, where egui puts
+  its title ("KJV (test)") before ‹ chooser ▾ ›. GPUI's chooser has no ▾, and it has no
+  Link-set-coloured bar at the header's left. Not yet: #475.
+- **Library Tab:** GPUI draws the body on the Panel ground (egui: the page's white), its rows
+  start higher and sit tighter, and it shows ← →. Not yet: #476.
+- **Window chrome:** egui's windows (Highlight styles, Theme editor, …) have a tinted title band
+  with a centred title and ×, and the Update notice has a tinted heading band; GPUI's are plain.
+  Not yet: #477.
+- **Launcher panes and Customize toolbar:** GPUI's Launcher panes are menus (no search field,
+  no Recent or Preferred, no thumbnails), so `library-pane-searching` is not drawn. The
+  Customize toolbar is a different dialog, with switches and arrows and no Position, Expanded
+  or Auto-hide sections. Not yet: #478.
+- **Menus:** no item icons, › where egui has ▸, and different item spacing. Not yet: #479.
+- **Menu bar:** GPUI adds a search icon before the Command box and a Quit button (for screen
+  readers). At 1400 pt they push the Layouts Launcher into », where egui shows all four
+  Launchers. Not yet: #480.
+- **Tab switcher:** centred in the window; egui places it over its Panel. Not yet: #481.
+- **Panel widths:** a Tab opened beside another halves that Panel in GPUI's dock; egui adds a
+  Panel to the row, so e.g. `tab-cross-references` has three Panels of other widths. Not yet:
+  #455.
+- **Page tone hint:** not ported, so `page-tone-hint` is not drawn. Not yet: #482.
+- **Front page and aliased scenes:** five front page images and `reference-preview-shortened`
+  are not drawn. Six front page images are drawn over the rendering test's fixtures, and three
+  surfaces use a different scenario (see the notes above). Not yet: #483.
+- **Search's Word forms:** a switch in GPUI, a checkbox in egui. Intended (docs/dev/ui-gpui.md,
+  Search).
+- **Larger Interface size:** egui's gallery enlarges its window (a 1750 × 1125 image for
+  `library-rows-larger-interface-size`); GPUI scales inside the same 1400 × 900 window, as the
+  app does. Intended (the surface's note).
+
+Three differences the comparison found were fixed in #484 rather than listed: Reset Layout
+shows the Library, the link chip is a pill in its Link set's colour, and a long Attribution on
+an About page is drawn.
 
 ### The owner's side-by-side review (ADR 0020)
 
@@ -178,7 +227,8 @@ surface, which the command adds new surfaces to and otherwise leaves as it is:
     - [ ] `find-bar` Find bar → the match count is cut at 1×
 
 1. Tick a surface whose GPUI images are approved; for one that is not, leave it unticked and
-   write after its arrow what must change.
+   write after its arrow what must change. A note on a line whose arrow was deleted is kept,
+   and the command puts the arrow back.
 2. Run the command again to see the verdicts on the page, and commit the checklist.
 3. Each note becomes a fix (or an issue) before the cutover (#401); its pull request ticks the
    surface once the owner has seen the new images.
