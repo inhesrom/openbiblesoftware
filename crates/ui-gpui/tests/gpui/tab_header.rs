@@ -8,7 +8,7 @@
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use crate::page_tone::{Open, close, launch, painted, run, settle};
+use crate::page_tone::{Open, close, launch_with, painted, run, settle};
 use crate::support;
 
 use gpui_base::test_support::ElementSnapshot;
@@ -34,7 +34,17 @@ fn chrome(cx: &mut HeadlessAppContext) -> Chrome {
 /// A fresh window with no Tab, then each of `ids` opened in a Panel of its own, left to
 /// right (the last one's Tab the focused one); their Tabs.
 fn bibles(cx: &mut HeadlessAppContext, name: &str, ids: &[&str]) -> (Open, Vec<TabId>) {
-    let o = launch(cx, name);
+    bibles_in(cx, name, obs_ui_gpui::tokens::WINDOW_WIDTH, ids)
+}
+
+/// [`bibles`] in a window `width` points wide.
+fn bibles_in(
+    cx: &mut HeadlessAppContext,
+    name: &str,
+    width: f32,
+    ids: &[&str],
+) -> (Open, Vec<TabId>) {
+    let o = launch_with(cx, name, width, &[]);
     let tabs: Vec<TabId> = cx.update(|cx| {
         let ws = &o.shell.read(cx).session().workspace;
         ws.tabs().map(|t| t.id).collect()
@@ -298,32 +308,60 @@ fn the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab() {
     close(&mut cx, o);
 }
 
+/// A window whose one Panel's header is narrow as egui measures it, though wider than
+/// `size::HEADER_NARROW`: egui's `narrow` is the room inside `inset::BAR` (`space::M` each
+/// side) under `size::HEADER_NARROW`. The dock's margins (7 points each side) aside, the header
+/// is `size::HEADER_NARROW + space::M` wide.
+const HEADER_INSET_WIDE: f32 = size::HEADER_NARROW + space::M + 2.0 * 7.0;
+
+/// The KJV alone in a window [`HEADER_INSET_WIDE`] wide: its header is narrow inside egui's
+/// `inset::BAR` though wider than `size::HEADER_NARROW`.
+fn assert_narrow_inside_the_inset(panel: &Bounds<f32>) {
+    assert!(
+        panel.size.width >= size::HEADER_NARROW
+            && panel.size.width - 2.0 * space::M < size::HEADER_NARROW,
+        "the header is wider than HEADER_NARROW, narrower inside its inset: {panel:?}"
+    );
+}
+
 /// egui shows the title only with room for more than a few letters (`size::HEADER_TITLE_MIN`)
-/// and not in a narrow header (`size::HEADER_NARROW`): two Bibles side by side leave the
-/// KJV's title too little room, three make its header narrow; neither draws the title or a
-/// lone "…" (as egui's, from the frame after the room was measured).
+/// and not in a narrow header (`size::HEADER_NARROW`, measured inside `inset::BAR`): two
+/// Bibles side by side leave the KJV's title too little room, three make its header narrow, and
+/// so does a window [`HEADER_INSET_WIDE`] wide; none draws the title or a lone "…" (as egui's,
+/// from the frame after the room was measured).
 #[test]
 fn the_title_gives_way_without_room_for_it() {
     let mut cx = support::paint::context();
-    for (name, ids) in [
-        ("tab-header-title-room", &["bsb", "kjv-strongs"][..]),
+    let wide = obs_ui_gpui::tokens::WINDOW_WIDTH;
+    for (name, width, ids) in [
+        ("tab-header-title-room", wide, &["bsb", "kjv-strongs"][..]),
         (
             "tab-header-title-narrow",
+            wide,
             &["bsb", "tagnt-grace", "kjv-strongs"][..],
         ),
+        (
+            "tab-header-title-inset",
+            HEADER_INSET_WIDE,
+            &["kjv-strongs"][..],
+        ),
     ] {
-        let (o, tabs) = bibles(&mut cx, name, ids);
+        let (o, tabs) = bibles_in(&mut cx, name, width, ids);
         let kjv = *tabs.last().unwrap();
         let title = cx.update(|cx| {
             let s = o.shell.read(cx).session();
             s.library.get("kjv-strongs").unwrap().manifest.title.clone()
         });
         let panel = panel_of(&mut cx, &o, kjv);
-        assert_eq!(
-            panel.size.width < size::HEADER_NARROW,
-            ids.len() == 3,
-            "{name}: a narrow header with three Panels only: {panel:?}"
-        );
+        if ids.len() == 1 {
+            assert_narrow_inside_the_inset(&panel);
+        } else {
+            assert_eq!(
+                panel.size.width < size::HEADER_NARROW,
+                ids.len() == 3,
+                "{name}: a narrow header with three Panels only: {panel:?}"
+            );
+        }
         let page_top = cx.update(|cx| {
             let pane = o.shell.read(cx).pane(kjv).expect("the KJV's pane").read(cx);
             f32::from(pane.bounds().top())
@@ -354,20 +392,37 @@ fn the_title_gives_way_without_room_for_it() {
 }
 
 /// egui's header box (a reference, a Key, a filter) is `size::HEADER_BOX` wide, and
-/// `size::HEADER_BOX_NARROW` in a narrow header (`size::HEADER_NARROW`).
+/// `size::HEADER_BOX_NARROW` in a narrow header (`size::HEADER_NARROW`, measured inside
+/// `inset::BAR`).
 #[test]
 fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
     let mut cx = support::paint::context();
-    for (name, ids, width) in [
-        ("tab-header-box", &["kjv-strongs"][..], size::HEADER_BOX),
+    let wide = obs_ui_gpui::tokens::WINDOW_WIDTH;
+    for (name, window, ids, width) in [
+        (
+            "tab-header-box",
+            wide,
+            &["kjv-strongs"][..],
+            size::HEADER_BOX,
+        ),
         (
             "tab-header-box-narrow",
+            wide,
             &["bsb", "tagnt-grace", "kjv-strongs"][..],
             size::HEADER_BOX_NARROW,
         ),
+        (
+            "tab-header-box-inset",
+            HEADER_INSET_WIDE,
+            &["kjv-strongs"][..],
+            size::HEADER_BOX_NARROW,
+        ),
     ] {
-        let (o, tabs) = bibles(&mut cx, name, ids);
+        let (o, tabs) = bibles_in(&mut cx, name, window, ids);
         let kjv = *tabs.last().unwrap();
+        if window < wide {
+            assert_narrow_inside_the_inset(&panel_of(&mut cx, &o, kjv));
+        }
         let abbreviation =
             cx.update(|cx| (o.shell.read(cx).session().workspace.tab(kjv).unwrap().title).clone());
         let field = logical(

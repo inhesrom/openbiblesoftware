@@ -55,7 +55,8 @@ transport and the OS language.
     sits right before the controls after it (egui lays them, then the title, out right to
     left): before the Parallel resources' ‹ in a Resource Tab, before Aa, ★ or ⋯ in another.
     As egui's, it shows only with `size::HEADER_TITLE_MIN` (72 points) of room and in a header
-    `size::HEADER_NARROW` (430 points) wide or more: the header's width and the title's room
+    with `size::HEADER_NARROW` (430 points) or more inside its `inset::BAR` (`space::M` each
+    side, so a header 446 points wide or more): the header's width and the title's room
     are those of the last frame's layout (`measure`, which asks for a frame when one
     changes; the first frame shows it).
     The Parallel resources dropdown is egui's ComboBox (`components::combo_box`): 72 points

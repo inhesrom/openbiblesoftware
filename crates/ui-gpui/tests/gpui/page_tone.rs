@@ -29,19 +29,32 @@ pub(crate) struct Open {
 /// The egui `harness`: the Starter subset and the BSB's Genesis 1, with a topical index and
 /// Easton's topics for the Topic Guide (the accessibility audit's launch), motion reduced.
 pub(crate) fn launch(cx: &mut HeadlessAppContext, name: &str) -> Open {
+    launch_with(cx, name, obs_ui_gpui::tokens::WINDOW_WIDTH, &[])
+}
+
+/// [`launch`] in a window `width` points wide, with `more` Resources in the library too.
+pub(crate) fn launch_with(
+    cx: &mut HeadlessAppContext,
+    name: &str,
+    width: f32,
+    more: &[obs_model::Resource],
+) -> Open {
     let (mut session, lab) = support::session(name);
     for r in [
         obs_engine::testing::topical_index("nave"),
         obs_engine::testing::easton_topics(),
-    ] {
-        support::add_resource(&mut session, &lab, &r);
+    ]
+    .iter()
+    .chain(more)
+    {
+        support::add_resource(&mut session, &lab, r);
     }
     session.appearance.reduce_motion = true;
     let (handle, shell) = cx.update(|cx| {
         let bounds = Bounds {
             origin: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
             size: gpui_kit::size(
-                gpui_kit::px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                gpui_kit::px(width),
                 gpui_kit::px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
             ),
         };

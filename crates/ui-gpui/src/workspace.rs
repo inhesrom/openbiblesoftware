@@ -1708,7 +1708,9 @@ impl TabView {
         let chip_text: SharedString = link.map_or("–".to_string(), |c| c.to_string()).into();
         let resource_controls = parallel.is_some();
         let (width, room) = (self.header_width.get(), self.title_room.get());
-        let narrow = width > 0.0 && width < look.pt(size::HEADER_NARROW);
+        // egui's `narrow` is the room inside `inset::BAR` (`space::M` each side); the header
+        // is measured across its padding.
+        let narrow = width > 0.0 && width - look.pt(2.0 * space::M) < look.pt(size::HEADER_NARROW);
         let shows_title = width == 0.0 || (!narrow && room >= look.pt(size::HEADER_TITLE_MIN));
         div()
             .id(("tab-header", tab.0))
