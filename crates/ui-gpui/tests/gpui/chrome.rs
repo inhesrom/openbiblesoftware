@@ -908,6 +908,48 @@ fn home_cards_move_and_hide_from_their_headers(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// #486: with no Reading plan, Today's reading is egui's empty state (`home_tab.rs`
+/// `todays_reading_card` calls `components::empty_state`): "No Reading plan yet." as a Label,
+/// and "Start a Reading plan…" a Button of a control's height under it at its left,
+/// `EMPTY_STATE_GAP` below it (egui's item spacing and the `space::XS` its `empty_state` adds),
+/// not a muted line over a link. The Button opens Reading plans.
+#[gpui_kit::test]
+fn todays_reading_without_a_plan_is_an_empty_state(cx: &mut TestAppContext) {
+    use obs_ui_gpui::components::EMPTY_STATE_GAP;
+    let (handle, shell, lab) = open(cx, "chrome-home-no-plan");
+    run(cx, &shell, "home.open", json!({}));
+    settle(cx, handle);
+    assert!(cx.update(|cx| shell.read(cx).session().home_plans().is_empty()));
+    let (text, start) = with_window(cx, handle, |w, _| {
+        (
+            w.find_by_label("No Reading plan yet."),
+            w.find_by_label("Start a Reading plan…"),
+        )
+    });
+    assert_eq!(text.role(), Some(Role::Label), "{text:?}");
+    assert_eq!(start.role(), Some(Role::Button), "{start:?}");
+    let (text, start) = (text.bounds(), start.bounds());
+    assert!(
+        (start.left() - text.left()).abs() < px(0.5),
+        "the Button is at the text's left: {start:?} {text:?}"
+    );
+    assert!(
+        (start.top() - text.bottom() - px(EMPTY_STATE_GAP)).abs() < px(0.5),
+        "the Button is EMPTY_STATE_GAP under the text: {start:?} {text:?}"
+    );
+    assert!(
+        (start.size.height - px(obs_ui_gpui::tokens::size::CONTROL)).abs() < px(0.5),
+        "the Button is a control's height: {start:?}"
+    );
+    click_at(cx, handle, start.center());
+    let focused = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.focused().and_then(|t| ws.tab(t)).map(|t| t.kind.clone())
+    });
+    assert_eq!(focused, Some(TabKind::Tool(obs_engine::Tool::ReadingPlans)));
+    close(cx, handle, shell, lab);
+}
+
 /// The Home button on the menu bar opens Home (home_tests `click_home_button`).
 #[gpui_kit::test]
 fn the_home_button_opens_home(cx: &mut TestAppContext) {

@@ -658,7 +658,8 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
     centred, `space::XXXL` lower; every user of it is drawn at the top left in egui (the
     Guides with no Key, the Factbook's, a Resource with nothing to read, the Contents pane, the
-    Library, Favorites and History, the Notes Tool, the Search Tool), so all moved; the Tools'
+    Library, Favorites and History, the Notes Tool, the Search Tool, Home's Today's reading
+    with no Reading plan since #486), so all moved; the Tools'
     hint (`atlas::tool_hint`) shares the gap
     (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
   - Get Resources' two (the SWORD catalog not loaded with Load catalog, and Nothing matches
@@ -1127,7 +1128,10 @@ data.
   columns. Each card's header moves it up or down or hides it; the line under the title turns
   Open Home at launch on or off, resets the cards and shows hidden ones again. The menu bar's
   Home button opens it. A row opens its place with one click, a Ctrl/Cmd-click in a new split
-  (as its tooltip says); "Behind by N days" is in the warning colour.
+  (as its tooltip says); "Behind by N days" is in the warning colour. With no Reading plan,
+  Today's reading is egui's empty state (`home_tab.rs` calls `components::empty_state`):
+  "No Reading plan yet." with a Start a Reading plan… Button under it (#486; before it, a muted
+  line over a link; `chrome.rs` `todays_reading_without_a_plan_is_an_empty_state`).
 - **The Update notice** (`notices.rs`, #276): the launch Update check starts
   `LAUNCH_CHECK_DELAY_SECS` after the first frame (`Shell::arm_launch_update_check`, which
   `run` calls), on a worker. The notice sits at the window's bottom right and does not block:
