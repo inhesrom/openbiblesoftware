@@ -2688,6 +2688,46 @@ fn the_atlas_without_a_people_and_places_index_offers_the_starter_library(cx: &m
     close(cx, o);
 }
 
+/// Ports `missing_resource_tests.rs::the_cross_references_tool_offers_the_starter_library_and_refreshes`
+/// (#468): the Cross-references Tool with no Cross-reference set offers the Starter library's
+/// (and Import a file…), then fills in on its own once one joins the Library.
+#[gpui_kit::test]
+fn the_cross_references_tool_offers_the_starter_library_and_refreshes(cx: &mut TestAppContext) {
+    let o = setup_missing(cx, "missing-xrefs-tool", &[]);
+    let out = run(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16", "split": true }),
+    );
+    let tool = TabId(out["tab"].as_u64().unwrap());
+    let hint = "None in your library. Add a Cross-reference set to see related Passages.";
+    until(cx, &o, "the Tool's hint", |s| {
+        s.iter().any(|t| t.text == hint && t.in_tab(tool))
+    });
+    assert!(
+        labels_in(cx, &o, tool).iter().any(|l| l == IMPORT),
+        "{:?}",
+        labels_in(cx, &o, tool)
+    );
+    click_in(cx, &o, &format!("missing-{}-", tool.0), ADD_STARTER);
+    settle(cx, &o);
+    expect_starter_library(cx, &o);
+    // A Cross-reference set joins the Library (as the Starter library would add it).
+    let path = o.lab.root.join("library").join("openbible.obr");
+    obs_store::write_obr(&references(), &path).unwrap();
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().library.add_file(&path).unwrap();
+        cx.notify();
+    });
+    until(cx, &o, "the Cross-references", |s| {
+        !s.iter().any(|t| t.text == hint && t.in_tab(tool))
+            && s.iter()
+                .any(|t| t.text == "John 11:25-26" && t.in_tab(tool))
+    });
+    close(cx, o);
+}
+
 // ---------------------------------------------------------------------------------------
 // From the keyboard alone (the egui `a11y_audit_tests.rs` tests of the Guides).
 

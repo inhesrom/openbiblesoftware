@@ -29,7 +29,7 @@ use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, px,
+    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, point, px,
 };
 use obs_engine::{
     ArticleLink, CommentaryRow, Guide, GuideSection, MissingResource, SectionData, SectionStatus,
@@ -103,13 +103,13 @@ pub struct TabPage {
     /// The Cross-reference groups showing every target, by source Verse (the egui
     /// `expanded_references`).
     pub(crate) expanded_references: BTreeSet<Verse>,
+    /// The Cross-references Tool's list's place by Passage.
+    pub(crate) passage_scroll: PassageScroll,
     /// The Topic Guide's subtopics whose Passages show inline (the egui `topic_previews`).
     pub(crate) topic_previews: BTreeSet<crate::topic_guide::SubtopicId>,
     /// The control the pointer is on whose hover popup shows (a Commentary row, a Passage
     /// link), and where the pointer came onto it.
     pub(crate) hover: Option<(SharedString, Point<Pixels>)>,
-    /// The Passage preview read for that popup, by the control's id.
-    pub(crate) hover_preview: Option<(SharedString, crate::references::ReferencePreview)>,
     /// The filterable section whose Collection chooser is open (#153).
     pub(crate) collection_menu: Option<GuideSection>,
     /// The open chooser's items' focus handles.
@@ -128,6 +128,54 @@ pub struct TabPage {
     pub(crate) map: crate::map::SharedMap,
 }
 
+/// A list's scroll place by the Passage it shows: egui salts the list's scroll area with the
+/// Passage (the Cross-references Tool's `("cross-references", tab, passage)`, the Atlas's
+/// `("atlas-places", tab, passage)`), so each Passage keeps its place for the session. Leaving
+/// a Passage keeps where its list was; back there, it is there again; another starts at its
+/// top. Kept with the Tab's state, so a Workspace rebuilt forgets it.
+#[derive(Default)]
+pub(crate) struct PassageScroll {
+    offsets: HashMap<Passage, Point<Pixels>>,
+    /// The place being given back, while the list is still shorter than it (its rows'
+    /// previews still being read and laid out), and whether it has been laid out since.
+    restoring: Option<(Point<Pixels>, bool)>,
+}
+
+impl PassageScroll {
+    /// The list of `handle` shows `shown` now, `left` before.
+    pub(crate) fn shows(&mut self, left: Option<Passage>, shown: Passage, handle: &ScrollHandle) {
+        if let Some(left) = left {
+            let at = (self.restoring.take()).map_or_else(|| handle.offset(), |(at, _)| at);
+            self.offsets.insert(left, at);
+        }
+        let at = self.offsets.get(&shown).copied();
+        self.restoring = at.filter(|at| at.y < px(0.0)).map(|at| (at, false));
+        handle.set_offset(at.unwrap_or(point(px(0.0), px(0.0))));
+    }
+
+    /// Each frame the list is drawn: give it back its place ([`Self::shows`]) once the last
+    /// frame's rows reach it; until then it stays at their end, unless scrolled from there.
+    /// The first frame only asks for it: the scroll's size is still the last Passage's.
+    pub(crate) fn restore(&mut self, handle: &ScrollHandle) {
+        let Some((at, laid)) = self.restoring else {
+            return;
+        };
+        let (offset, max) = (handle.offset().y, handle.max_offset().y);
+        if !laid {
+            handle.set_offset(at);
+            self.restoring = Some((at, true));
+        } else if max >= -at.y {
+            // The last frame's rows reached the place, so that frame laid the list out there;
+            // the offset now is that or the user's scroll since, which stays.
+            self.restoring = None;
+        } else if offset > -max + px(0.5) {
+            self.restoring = None;
+        } else {
+            handle.set_offset(at);
+        }
+    }
+}
+
 impl TabPage {
     /// Start the per-Key state again when the page shows another Key.
     pub(crate) fn show_key(&mut self, key: &Key) {
@@ -137,7 +185,6 @@ impl TabPage {
             self.expanded_references.clear();
             self.topic_previews.clear();
             self.hover = None;
-            self.hover_preview = None;
             self.collection_menu = None;
             self.word_rows.borrow_mut().clear();
             self.preview_tops.borrow_mut().clear();
@@ -622,6 +669,12 @@ pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &
         .child(div().child(t.clone()).test_text(t))
 }
 
+/// How far a [`link`]'s text is inside its box: its padding and its focus ring's room. egui's
+/// link has neither, so a link meant to be flush with the text above it is drawn this far left.
+pub(crate) fn link_inset(look: &Look) -> f32 {
+    look.pt(space::XXS) + look.focus_width()
+}
+
 /// A small button (the egui `small_button`): a button a little lower and tighter.
 pub(crate) fn small_button(
     id: impl Into<ElementId>,
@@ -678,7 +731,8 @@ fn loading_text(section: GuideSection) -> String {
 impl Shell {
     /// The page of a Tab whose content the Shell draws with its Session at hand: Word Info and
     /// the Word Study (#390), the Passage, Exegetical and Topic Guides (#391), the Factbook,
-    /// the Atlas and the Timeline (#392). `None` for every other kind of Tab. The jobs they ask for are
+    /// the Atlas and the Timeline (#392), the Cross-references Tool (#468). `None` for every
+    /// other kind of Tab. The jobs they ask for are
     /// applied, and their frames asked for, by the one poll a tick ([`Shell::poll_jobs`] in a
     /// main window frame, else a floating window's deferred poll): a second poll before the
     /// Tabs ask again would cancel them.
@@ -708,6 +762,9 @@ impl Shell {
             TabKind::Guide(Guide::Factbook) => Some(self.factbook_content(tab, look, window, cx)),
             TabKind::Tool(Tool::Atlas) => Some(self.atlas_content(tab, look, window, cx)),
             TabKind::Tool(Tool::Timeline) => Some(self.timeline_content(tab, look, window, cx)),
+            TabKind::Tool(Tool::CrossReferences) => {
+                Some(self.cross_references_content(tab, look, window, cx))
+            }
             _ => None,
         }
     }
@@ -1727,5 +1784,72 @@ mod tests {
                 assert!(!text_reads_on_page(&palette, &look), "{what} unread");
             }
         }
+    }
+
+    /// A list of `rows` rows 50 points tall in a scroll area 200 points tall, its place kept
+    /// by Passage, as the Cross-references Tool's.
+    struct ScrolledList {
+        rows: Rc<Cell<usize>>,
+        handle: ScrollHandle,
+        scroll: Rc<RefCell<PassageScroll>>,
+    }
+
+    impl Render for ScrolledList {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.scroll.borrow_mut().restore(&self.handle);
+            div().size_full().child(
+                div()
+                    .id("list")
+                    .h(px(200.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.handle)
+                    .children((0..self.rows.get()).map(|_| div().h(px(50.0)))),
+            )
+        }
+    }
+
+    /// The #468 fix review's P2: once a Passage's list has its place back, the user's next
+    /// scroll is kept. The rows reach the place in the last frame drawn (nothing asks for
+    /// another); the user scrolls with no frame between, and the frame that scroll draws does
+    /// not set the list back to the place given back.
+    #[gpui_kit::test]
+    fn a_scroll_right_after_the_place_is_given_back_is_kept(cx: &mut gpui_kit::TestAppContext) {
+        let john = Passage::verse(Verse::new(obs_scripture::Book::John, 3, 16));
+        let genesis = Passage::verse(Verse::new(obs_scripture::Book::Genesis, 1, 1));
+        let rows = Rc::new(Cell::new(20));
+        let handle = ScrollHandle::new();
+        let scroll = Rc::new(RefCell::new(PassageScroll::default()));
+        let (list, cx) = cx.add_window_view(|_, _| ScrolledList {
+            rows: Rc::clone(&rows),
+            handle: handle.clone(),
+            scroll: Rc::clone(&scroll),
+        });
+        let draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|_, cx| list.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+        };
+        draw(cx);
+        // John 3:16's list scrolled 600 points down, then Genesis 1:1's shown.
+        scroll.borrow_mut().shows(None, john, &handle);
+        handle.set_offset(point(px(0.0), px(-600.0)));
+        draw(cx);
+        scroll.borrow_mut().shows(Some(john), genesis, &handle);
+        draw(cx);
+        // Back at John 3:16, its rows first shorter than its place (their previews not laid
+        // out yet), then all of them.
+        rows.set(5);
+        scroll.borrow_mut().shows(Some(genesis), john, &handle);
+        draw(cx);
+        rows.set(20);
+        draw(cx);
+        assert_eq!(
+            handle.offset().y,
+            px(-600.0),
+            "the place was not given back"
+        );
+        // The user scrolls up 40 points (the wheel writes the scroll's offset).
+        handle.set_offset(point(px(0.0), px(-560.0)));
+        draw(cx);
+        assert_eq!(handle.offset().y, px(-560.0), "the scroll was undone");
     }
 }

@@ -13,9 +13,14 @@ use obs_model::SpanKind;
 use obs_reading::ReadingDoc;
 use obs_scripture::{Passage, PassageList, RefStyle, Standard, Verse, format_passage};
 
-/// The line under a preview that leaves text out. (The egui app adds "click the reference to
-/// read": a click on a reference does not go there in the GPUI pane yet.)
+/// The line under a reference's preview in a Resource's text that leaves text out. (The egui
+/// app adds "click the reference to read": a click on a reference in the GPUI pane does not go
+/// there yet.)
 pub const PREVIEW_SHORTENED: &str = "Preview shortened";
+
+/// The line under a Guide's or the Cross-references Tool's link popover that leaves text out:
+/// the egui app's whole line, as a click on such a link goes there.
+pub const LINK_PREVIEW_SHORTENED: &str = "Preview shortened — click the reference to read";
 
 /// The most written targets a preview shows.
 const PREVIEW_TARGETS: usize = 3;
@@ -101,9 +106,22 @@ pub struct ReferencePreview {
     pub shortened: bool,
     /// The reference has no Standard equivalent.
     pub unmapped: bool,
+    /// The ★ Bible's text is still being read on a worker (a Guide's or Tool's Passage link,
+    /// [`crate::Shell::passage_link_preview`]): a faint bar shows where it goes.
+    pub pending: bool,
 }
 
+/// The span of a Guide's or the Cross-references Tool's Passage link's preview
+/// ([`crate::Shell::passage_link_preview`]): no reading pane's reference has it.
+const PASSAGE_LINK_SPAN: (usize, usize) = (usize::MAX, usize::MAX);
+
 impl ReferencePreview {
+    /// Whether it is a Guide's or the Cross-references Tool's Passage link's preview, whose
+    /// click goes there.
+    pub fn is_passage_link(&self) -> bool {
+        self.span == PASSAGE_LINK_SPAN
+    }
+
     /// The preview of reference `span` of `doc`, read from the ★ Bible of `library`.
     pub fn read(
         tab: TabId,
@@ -148,6 +166,7 @@ impl ReferencePreview {
             parts,
             shortened,
             unmapped,
+            pending: false,
         }
     }
 }
@@ -199,7 +218,7 @@ impl crate::Shell {
         window: &mut gpui_kit::Window,
         cx: &gpui_kit::App,
     ) -> gpui_kit::AnyElement {
-        use gpui_kit::base::TestSupportExt;
+        use gpui_kit::base::{TestSupportExt, TestTextExt};
         use gpui_kit::prelude::*;
         use gpui_kit::{div, px};
         use obs_layout::ColorRole;
@@ -217,15 +236,29 @@ impl crate::Shell {
             .bg(tokens::rgba(palette.page))
             .test_support();
         if let Some(lead) = lead {
-            body = body.child(crate::components::hint(lead.to_string(), look));
+            body = body
+                .child(crate::components::hint(lead.to_string(), look).test_text(lead.to_string()));
         }
         let mut pending = false;
-        for part in &p.parts {
+        // Where the text goes until it is read and laid out.
+        let bar = || {
+            div()
+                .w(px(width))
+                .h(px(settings.size * settings.line_spacing))
+                .bg(crate::reading::role_color(&palette, ColorRole::Ink).opacity(0.06))
+        };
+        for (i, part) in p.parts.iter().enumerate() {
             body = body.child(
                 div()
                     .font_weight(gpui_kit::FontWeight::BOLD)
-                    .child(part.label.clone()),
+                    .child(part.label.clone())
+                    .test_text(part.label.clone()),
             );
+            if p.pending {
+                pending = true;
+                body = body.child(bar());
+                continue;
+            }
             body = match &part.preview {
                 Ok(preview) => {
                     let text = format!("{} ({})", preview.text, preview.abbreviation);
@@ -243,17 +276,11 @@ impl crate::Shell {
                         }
                         None => {
                             pending = true;
-                            body.child(
-                                div()
-                                    .w(px(width))
-                                    .h(px(settings.size * settings.line_spacing))
-                                    .bg(crate::reading::role_color(&palette, ColorRole::Ink)
-                                        .opacity(0.06)),
-                            )
+                            body.child(bar())
                         }
                     }
                 }
-                Err(e) => body.child(div().text_color(tokens::rgba(ch.muted)).child(e.clone())),
+                Err(e) => body.child(self.preview_failed(i, e, look)),
             };
         }
         if pending {
@@ -263,36 +290,89 @@ impl crate::Shell {
             body = body.child("No Standard equivalent");
         }
         if p.shortened {
+            let shortened = if p.is_passage_link() {
+                LINK_PREVIEW_SHORTENED
+            } else {
+                PREVIEW_SHORTENED
+            };
             body = body.child(
                 div()
                     .id("preview-shortened")
                     .role(gpui_kit::Role::Label)
-                    .aria_label(PREVIEW_SHORTENED)
+                    .aria_label(shortened)
                     .test_support()
                     .text_size(px(look.pt(text::SMALL)))
                     .text_color(tokens::rgba(ch.muted))
-                    .child(PREVIEW_SHORTENED),
+                    .child(shortened),
             );
         }
         body.into_any_element()
     }
 
-    /// A Passage's preview for a Guide's link (a Cross-reference, a Parallel passage, a
-    /// topic's Passage), read from the ★ Bible as a reference in the text is.
+    /// A popover's part whose text could not be read, `e` why (the egui `preview_body`'s
+    /// `Some(Err(e))` arm, as a Guide row's [`crate::Shell::one_line_preview`]): with no Bible
+    /// in the library, to add one; else the plain message in the warn colour, the error itself
+    /// on hover (#223).
+    fn preview_failed(
+        &self,
+        part: usize,
+        e: &str,
+        look: &crate::theme::Look,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::base::TestSupportExt;
+        use gpui_kit::div;
+        use gpui_kit::prelude::*;
+
+        use crate::components::WithTip;
+        use crate::passage_guide::{NO_BIBLE_PREVIEW, PREVIEW_FAILED};
+        use crate::tokens::text;
+        let no_bible = (self.session.library.of_type(obs_model::ResourceType::Bible))
+            .next()
+            .is_none();
+        if no_bible {
+            return crate::guide::hint(NO_BIBLE_PREVIEW, look).into_any_element();
+        }
+        div()
+            .id(("preview-failed", part))
+            .role(gpui_kit::Role::Label)
+            .aria_label(PREVIEW_FAILED)
+            .aria_description(e.to_string())
+            .child(crate::guide::label(
+                PREVIEW_FAILED,
+                look.chrome.warn,
+                look.pt(text::SMALL),
+            ))
+            .with_tip(e.to_string())
+            .test_support()
+            .into_any_element()
+    }
+
+    /// A Passage's preview for a Guide's or the Cross-references Tool's link (a
+    /// Cross-reference, a Parallel passage, a topic's Passage): the ★ Bible's text of it, read
+    /// on a worker as the rows' one-line previews are ([`PassagePreviews`], the egui
+    /// `reference_popup`'s `preview_body`), so no frame reads a Resource; `pending` until it is.
     pub(crate) fn passage_link_preview(
         &mut self,
         tab: TabId,
         passage: Passage,
         at: Point<Pixels>,
     ) -> ReferencePreview {
-        ReferencePreview::of_targets(
+        let threaded = self.session.jobs().is_threaded();
+        let got = (self.passage_previews).get(&self.session.library, passage, threaded);
+        let pending = got.is_none();
+        let preview = got.map_or_else(|| Err(String::new()), |r| r.map(|p| (*p).clone()));
+        ReferencePreview {
             tab,
-            (usize::MAX, usize::MAX),
+            span: PASSAGE_LINK_SPAN,
             at,
-            &[vec![passage].into()],
-            &self.session.library,
-            &mut self.preview_cache,
-        )
+            shortened: preview.as_ref().is_ok_and(|p| p.truncated),
+            parts: vec![PreviewPart {
+                label: format_passage(passage, &Standard, RefStyle::Short),
+                preview,
+            }],
+            unmapped: false,
+            pending,
+        }
     }
 }
 
@@ -303,10 +383,11 @@ impl crate::Shell {
     }
 }
 
-/// The one-line previews of a Guide's rows (a Cross-reference, a Parallel passage, a Key
-/// Passage): the ★ Bible's text of a Passage, read on a worker (the egui `References::previews`
-/// query cache): a cache miss only submits the read, so no frame reads a Resource. Results are
-/// kept until the library changes.
+/// The one-line previews of a Guide's or the Cross-references Tool's rows (a Cross-reference,
+/// a Parallel passage, a Key Passage), and their links' popovers: the ★ Bible's text of a
+/// Passage, read on a worker (the egui `References::previews` query cache): a cache miss only
+/// submits the read, so no frame reads a Resource. Results are kept until the library
+/// changes.
 #[derive(Default)]
 pub struct PassagePreviews {
     jobs: Option<obs_engine::JobQueue>,
@@ -314,8 +395,8 @@ pub struct PassagePreviews {
     ready: std::collections::HashMap<Passage, Result<std::sync::Arc<BiblePreview>, String>>,
     /// The Bibles' text read so far, shared with the reads.
     text: std::sync::Arc<std::sync::Mutex<BiblePreviewCache>>,
-    /// The library the results were read from: each Resource's id, revision and content.
-    library_key: Vec<(String, u32, String)>,
+    /// The library the results were read from.
+    library_key: crate::tool_queries::LibraryKey,
     /// Tests and the gallery: reads wait, so a preview stays loading.
     pub hold: bool,
     /// How many reads were submitted.
@@ -419,24 +500,9 @@ impl PassagePreviews {
 
     /// Start again when the library changed (a Resource added, removed or updated).
     fn refresh(&mut self, library: &obs_engine::Library) {
-        let same = self.library_key.len() == library.entries().len()
-            && (self.library_key.iter().zip(library.entries())).all(|(k, e)| {
-                k.0 == e.manifest.resource_id
-                    && k.1 == e.manifest.revision
-                    && k.2 == e.manifest.content_hash
-            });
-        if same {
+        if !self.library_key.changed(library) {
             return;
         }
-        self.library_key = (library.entries().iter())
-            .map(|e| {
-                (
-                    e.manifest.resource_id.clone(),
-                    e.manifest.revision,
-                    e.manifest.content_hash.clone(),
-                )
-            })
-            .collect();
         if let Some(jobs) = &self.jobs {
             for id in self.pending.keys() {
                 jobs.cancel(*id);

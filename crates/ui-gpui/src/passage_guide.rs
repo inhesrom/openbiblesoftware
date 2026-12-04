@@ -45,8 +45,8 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, new_tab,
-    placeholder_line, small_button, wrapped,
+    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, link_inset,
+    new_tab, placeholder_line, small_button, wrapped,
 };
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, stroke, text};
@@ -190,11 +190,9 @@ impl Shell {
             let mine = page.hover.as_ref().is_some_and(|(h, _)| *h == id);
             if *on && !mine {
                 page.hover = Some((id.clone(), window.mouse_position()));
-                page.hover_preview = None;
                 cx.notify();
             } else if !*on && mine {
                 page.hover = None;
-                page.hover_preview = None;
                 cx.notify();
             }
         }))
@@ -232,13 +230,10 @@ impl Shell {
             }));
         let button = self.hoverable(tab, id.clone(), button, cx);
         let popup = self.hovered_at(tab, &id).map(|at| {
-            let page = self.tab_page(tab);
-            let mut preview = match page.hover_preview.take() {
-                Some((h, p)) if h == id => p,
-                _ => self.passage_link_preview(tab, passage, at),
-            };
+            // Asked each frame: the read is kept (`PassagePreviews`) until the library
+            // changes, then read again, as egui's `refresh` clears its previews.
+            let mut preview = self.passage_link_preview(tab, passage, at);
             let body = self.preview_popover(&mut preview, lead.as_deref(), look, window, cx);
-            self.tab_page(tab).hover_preview = Some((id.clone(), preview));
             popup_at(at, look, body)
         });
         scroll.keep(id, button, cx).children(popup)
@@ -602,7 +597,9 @@ impl Shell {
                     window,
                     cx,
                 );
-                out = out.child(div().flex().child(link)).child(preview);
+                // Flush with the heading, as egui's link is.
+                let link = div().flex().ml(px(-link_inset(look))).child(link);
+                out = out.child(link).child(preview);
             }
             if group.rows.len() > TOP_REFERENCES {
                 let id = SharedString::from(format!("xref-all-{}-{v}", tab.0));

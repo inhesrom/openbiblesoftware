@@ -2134,7 +2134,8 @@ mod rendering {
         });
     }
 
-    /// The Atlas's and the Timeline's reads held (a loading state).
+    /// The Atlas's, the Timeline's and the Cross-references Tool's reads held (a loading
+    /// state).
     fn hold_tool_queries(cx: &mut HeadlessAppContext, shell: &Entity<Shell>) {
         cx.update(|cx| shell.update(cx, |s, _| s.tool_queries_mut().hold(true)));
     }
@@ -2648,6 +2649,84 @@ mod rendering {
         let image = frame(&mut cx, handle);
         close(cx, shell, lab);
         image
+    }
+
+    /// The Cross-references Tool drawn (#468), beside the egui gallery's frames of the same
+    /// names (`docs/previews/gallery/<name>`), and in the Dark and High contrast Looks: golden
+    /// name, the window's size (the default when `None`) and what is done first, over the
+    /// Factbook's Library (the gallery's: the fixtures, Nave's and Theographic's events).
+    const CROSS_REFERENCES: [StudySurface; 6] = [
+        (
+            "tab-cross-references-light-2x",
+            None,
+            cross_references_jn_3_16,
+        ),
+        (
+            "tab-cross-references-dark-2x",
+            None,
+            cross_references_jn_3_16,
+        ),
+        (
+            "tab-cross-references-high-contrast-2x",
+            None,
+            cross_references_jn_3_16,
+        ),
+        (
+            "cross-references-empty-light-2x",
+            None,
+            cross_references_unkeyed,
+        ),
+        (
+            "cross-references-loading-light-2x",
+            None,
+            cross_references_held,
+        ),
+        (
+            "cross-references-error-light-2x",
+            None,
+            cross_references_failed,
+        ),
+    ];
+
+    /// The Cross-references Tool at John 3:16 beside the default layout's Bible (the egui
+    /// gallery's `cross-references`).
+    fn cross_references_jn_3_16(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let params = json!({ "passage": "Jn 3:16" });
+        guide_beside(cx, handle, shell, "tool.cross_references", params);
+        true
+    }
+
+    fn cross_references_unkeyed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        let kind = obs_engine::TabKind::Tool(obs_engine::Tool::CrossReferences);
+        open_unkeyed(cx, handle, shell, kind, "Cross-references");
+        true
+    }
+
+    fn cross_references_held(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        hold_tool_queries(cx, shell);
+        cross_references_jn_3_16(cx, handle, shell)
+    }
+
+    fn cross_references_failed(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        cross_references_held(cx, handle, shell);
+        fail_tool_queries(cx, handle, shell);
+        true
     }
 
     /// The Library's surfaces drawn (#389), beside the egui gallery's: golden name and what is
@@ -5057,6 +5136,11 @@ mod rendering {
         }
         // The Factbook, the Atlas and the Timeline (#392).
         for (name, window, setup) in PEOPLE {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_people(name, window, setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Cross-references Tool (#468).
+        for (name, window, setup) in CROSS_REFERENCES {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_people(name, window, setup)).collect();
             check_surface(name, &shots, &mut failures);
         }
