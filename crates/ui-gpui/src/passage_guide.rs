@@ -42,7 +42,7 @@ use obs_scripture::{Passage, RefStyle, Standard, StrongsNumber, format_passage};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components::{self, WithTip as _};
+use crate::components::{self, TipLine, WithTip as _};
 use crate::guide::{
     Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, link_inset,
     new_tab, placeholder_line, small_button, wrapped,
@@ -769,9 +769,13 @@ impl Shell {
             if let Some(p) = w.part_of_speech {
                 head.push_str(&format!(" · {p}"));
             }
-            let mut tip = vec![head];
-            tip.extend(w.gloss.clone());
-            tip.push("Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into());
+            // egui's tooltip: the heading `.strong()`, the Gloss, the hint (`hint_text`).
+            let mut tip = vec![(TipLine::Strong, SharedString::from(head))];
+            tip.extend(w.gloss.clone().map(|g| (TipLine::Plain, g.into())));
+            tip.push((
+                TipLine::Hint,
+                "Click for a Word Study · Ctrl/Cmd-click opens a new Tab".into(),
+            ));
             let id = SharedString::from(format!("key-word-{}-{n}", tab.0));
             let row = Button::new(id.clone())
                 .role(Role::Link)
@@ -786,7 +790,7 @@ impl Shell {
                 .hover(move |s| s.border_color(rgba(ch.hover_rule)))
                 .focus_visible(move |s| s.border_color(ring))
                 .cursor_pointer()
-                .with_tip(tip.join("\n"))
+                .with_tip_lines(tip)
                 .child(
                     div()
                         .w(px(lemma_w))

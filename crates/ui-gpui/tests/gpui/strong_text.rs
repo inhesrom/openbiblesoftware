@@ -236,3 +236,122 @@ fn word_info_draws_egui_strong_text_in_the_regular_weight() {
     assert!(bold.is_empty(), "Word Info: bold {bold:?}");
     close(&mut cx, o);
 }
+
+/// The lines of the tooltip shown while the pointer rests on the first element of `guide`'s
+/// page whose id starts with `id`, top to bottom, each with its glyphs' colours.
+fn tooltip_lines(
+    cx: &mut HeadlessAppContext,
+    o: &Open,
+    guide: Guide,
+    id: &str,
+) -> Vec<(String, Vec<Hsla>)> {
+    open_guide(cx, o, guide);
+    let at = cx
+        .update_window(o.handle, |_, w, cx| {
+            w.frame(cx);
+            (w.elements().into_iter())
+                .filter(|e| e.visible())
+                .find(|e| (e.path().last()).is_some_and(|last| format!("{last:?}").contains(id)))
+                .unwrap_or_else(|| panic!("{id}… on the {}'s page", guide.title()))
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    cx.update_window(o.handle, |_, w, cx| w.pointer_move(at, cx))
+        .unwrap();
+    cx.advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, o);
+    let tip = cx
+        .update_window(o.handle, |_, w, cx| {
+            w.frame(cx);
+            let tips = w.find_all_by_role(gpui_kit::Role::Tooltip);
+            assert_eq!(tips.len(), 1, "one tooltip: {tips:?}");
+            let b = tips[0].bounds();
+            Bounds::new(
+                gpui_kit::point(f32::from(b.origin.x), f32::from(b.origin.y)),
+                gpui_kit::size(f32::from(b.size.width), f32::from(b.size.height)),
+            )
+        })
+        .unwrap();
+    let frame = painted(cx, o);
+    // Over the page: what is painted after the tooltip's own fill.
+    let fill = (frame.fills.iter())
+        .filter(|f| {
+            (f.bounds.size.width - tip.size.width).abs() < 2.0 && f.bounds.contains(&tip.center())
+        })
+        .map(|f| f.order)
+        .max()
+        .expect("the tooltip's fill");
+    let mut glyphs = chrome_glyphs(&frame, &tip);
+    // Spaces (a glyph on macOS, none on Linux) aside.
+    glyphs.retain(|g| g.order > fill && g.ch != Some(' '));
+    // A line: the glyphs whose ink centres are within half the text size of its first one's.
+    glyphs.sort_by(|a, b| a.bounds.center().y.total_cmp(&b.bounds.center().y));
+    let half = obs_ui_gpui::tokens::text::SMALL / 2.0;
+    let mut lines: Vec<(f32, Vec<&PaintedGlyph>)> = Vec::new();
+    for g in glyphs {
+        let y = g.bounds.center().y;
+        match lines.last_mut() {
+            Some((at, line)) if y - *at < half => line.push(g),
+            _ => lines.push((y, vec![g])),
+        }
+    }
+    (lines.into_iter())
+        .map(|(_, mut line)| {
+            line.sort_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
+            (
+                line.iter().filter_map(|g| g.ch).collect(),
+                line.iter().map(|g| g.color).collect(),
+            )
+        })
+        .collect()
+}
+
+/// egui's Key-word and Exegetical-word tooltips (`guide_words`, `exegetical_guide`): the
+/// Strong's number heading them is `.strong()` (lapis), the hints after it (`hint_text`) muted,
+/// the lines between in the tooltip's ink.
+#[test]
+fn word_tooltips_head_with_egui_strong_text() {
+    let mut cx = support::paint::context();
+    // John 3:16 in Bibles with Strong's numbers, for the Passage Guide's Key words.
+    let o = crate::page_tone::launch_with(
+        &mut cx,
+        "strong-text-tooltips",
+        obs_ui_gpui::tokens::WINDOW_WIDTH,
+        &[
+            obs_engine::testing::kjv_john(),
+            obs_engine::testing::tagnt_john_3_16(),
+        ],
+    );
+    let (lapis, muted) = (role(&mut cx, |c| c.lapis), role(&mut cx, |c| c.muted));
+    for (guide, id) in [
+        (Guide::PassageGuide, "key-word-"),
+        (Guide::ExegeticalGuide, "exegetical-word-"),
+    ] {
+        run(&mut cx, &o, "layout.reset", json!({}));
+        if guide == Guide::PassageGuide {
+            // Key words first, in view.
+            let section = obs_engine::GuideSection::KeyWords.id();
+            let to_top = json!({ "guide": "passage_guide", "section": section, "to": 0 });
+            run(&mut cx, &o, "guide.move_section", to_top);
+        }
+        let lines = tooltip_lines(&mut cx, &o, guide, id);
+        assert!(lines.len() >= 3, "{}: {lines:?}", guide.title());
+        let (head, colours) = &lines[0];
+        assert!(
+            colours.iter().all(|c| *c == lapis),
+            "{}: the heading {head:?} lapis: {colours:?}",
+            guide.title()
+        );
+        for (text, colours) in &lines[1..] {
+            let hint = text.starts_with("Click") || text.starts_with("Code:");
+            assert!(
+                colours.iter().all(|c| (*c == muted) == hint && *c != lapis),
+                "{}: {text:?} {}: {colours:?}",
+                guide.title(),
+                if hint { "muted" } else { "in the ink" }
+            );
+        }
+    }
+    close(&mut cx, o);
+}

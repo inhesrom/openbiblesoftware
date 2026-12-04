@@ -239,14 +239,33 @@ pub fn link_chip(
         })
 }
 
-/// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look.
-struct Tip(SharedString);
+/// A tooltip shown while the pointer rests on a control: [`tooltip`] in the current Look, or
+/// [`tooltip_lines`].
+enum Tip {
+    Text(SharedString),
+    Lines(Vec<(TipLine, SharedString)>),
+}
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = crate::theme::look(cx);
         // Observed, so headless tests find it by its name as they find the controls.
-        tooltip(self.0.clone(), &crate::theme::look(cx)).test_support()
+        match self {
+            Tip::Text(t) => tooltip(t.clone(), &look).test_support(),
+            Tip::Lines(lines) => tooltip_lines(lines, &look).test_support(),
+        }
     }
+}
+
+/// How a line of a tooltip of several is drawn, as egui's labels in an `on_hover_ui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipLine {
+    /// `RichText::strong()`: lapis (#452).
+    Strong,
+    /// A plain label, in the ink.
+    Plain,
+    /// `components::hint_text`: muted.
+    Hint,
 }
 
 /// A button showing an icon only; `name` is what a screen reader says and the tooltip shows.
@@ -282,19 +301,29 @@ pub fn icon_button_with_tip(
 /// A tooltip on a control, shown while the pointer rests on it.
 pub trait WithTip {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self;
+    /// A tooltip of several lines, each drawn as its [`TipLine`] says.
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self;
 }
 
 impl WithTip for Button {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
-        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())
+    }
+
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Lines(lines.clone())).into())
     }
 }
 
 impl WithTip for Stateful<Div> {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
-        self.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())
+    }
+
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Lines(lines.clone())).into())
     }
 }
 
@@ -397,7 +426,7 @@ pub fn text_field_filling(
 /// A tooltip view for any element's `.tooltip(…)`: [`tooltip`] in the current Look.
 pub fn tip_view(text_: impl Into<SharedString>, cx: &mut App) -> gpui_kit::AnyView {
     let t = text_.into();
-    cx.new(|_| Tip(t)).into()
+    cx.new(|_| Tip::Text(t)).into()
 }
 
 /// A search field: a text field with the search icon before it.
@@ -710,6 +739,30 @@ pub fn tooltip(text_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .rounded(px(look.pt(radius::S)))
         .text_size(px(look.pt(text::SMALL)))
         .child(t)
+}
+
+/// [`tooltip`] of several lines, each in its [`TipLine`]'s colour; named by them all, a line
+/// each.
+pub fn tooltip_lines(lines: &[(TipLine, SharedString)], look: &Look) -> Stateful<Div> {
+    let ch = look.chrome;
+    let name: SharedString = (lines.iter())
+        .map(|(_, t)| t.as_ref())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into();
+    semantic(floating(look), Role::Tooltip, &name)
+        .px(px(look.pt(space::S)))
+        .py(px(look.pt(space::XS)))
+        .rounded(px(look.pt(radius::S)))
+        .text_size(px(look.pt(text::SMALL)))
+        .children(lines.iter().map(|(line, t)| {
+            let colour = match line {
+                TipLine::Strong => ch.lapis,
+                TipLine::Plain => ch.ink,
+                TipLine::Hint => ch.muted,
+            };
+            div().text_color(hsla(colour)).child(t.clone())
+        }))
 }
 
 /// A toast: a short message floating near the window's bottom, in lapis (the egui toast's

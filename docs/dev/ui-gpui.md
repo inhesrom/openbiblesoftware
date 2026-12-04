@@ -1731,6 +1731,10 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   has no bold, so a bold weight asked of it drew the same face: the difference showed with an
   interface font that has one (#138). `tests/gpui/strong_text.rs` draws the Guides, a
   popover and Word Info in Gentium Plus and finds no bold glyph but the titles'.
+  The Passage Guide's Key-word and the Exegetical Guide's word tooltips are egui's
+  `on_hover_ui` lines (`components::TipLine`, `WithTip::with_tip_lines`): the Strong's number
+  heading them `.strong()`, lapis; the Gloss or Morphology in the ink; "Code: …" and the click
+  hint muted (`hint_text`) (`word_tooltips_head_with_egui_strong_text`).
   Other surfaces' egui `.strong()` texts (the Library, Get Resources, Settings, the Notes
   Tool…) are outside #452.
 - **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the
