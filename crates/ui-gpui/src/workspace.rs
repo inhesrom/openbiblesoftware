@@ -2695,6 +2695,11 @@ impl PanelMotion {
     pub fn settling(&self) -> HashMap<PanelId, Settling> {
         self.state.borrow().settling.clone()
     }
+
+    /// Where the dock laid `panel` out in the last frame of the main window.
+    pub fn drawn(&self, panel: PanelId) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().get(&panel).copied()
+    }
 }
 
 /// A Panel settling: its outline's start and end (a new Panel has none: it fades in), and when

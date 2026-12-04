@@ -47,6 +47,7 @@ mod missing;
 mod notes;
 mod notes_keyboard;
 mod overlays;
+mod page_tone;
 mod pane_states;
 mod parallel_resources;
 mod reading;
