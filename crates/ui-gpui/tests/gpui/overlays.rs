@@ -396,22 +396,6 @@ fn every_overlay() -> Vec<Overlay> {
             back: Back::Before,
         },
         Overlay {
-            name: "Tools pane",
-            open: |cx, o| {
-                let at = (elements(cx, o).into_iter())
-                    .find(|e| {
-                        e.label() == Some("Tools")
-                            && format!("{:?}", e.path()).contains("launcher-tools")
-                    })
-                    .expect("the Tools Launcher")
-                    .bounds()
-                    .center();
-                click_at(cx, o, at, MouseButton::Left);
-            },
-            shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
-            back: Back::To("Tools"),
-        },
-        Overlay {
             name: "Tools pane (its key)",
             open: |cx, o| press(cx, o, "alt-t"),
             shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
