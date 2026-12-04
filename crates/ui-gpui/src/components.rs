@@ -260,11 +260,11 @@ impl Render for Tip {
 /// How a line of a tooltip of several is drawn, as egui's labels in an `on_hover_ui`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TipLine {
-    /// `RichText::strong()`: lapis (#452).
+    /// `RichText::strong()`: lapis (#452), in egui's Body size.
     Strong,
-    /// A plain label, in the ink.
+    /// A plain label, in the ink, in egui's Body size.
     Plain,
-    /// `components::hint_text`: muted.
+    /// `components::hint_text`: muted and small.
     Hint,
 }
 
@@ -758,8 +758,9 @@ pub fn tooltip(text_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         .child(t)
 }
 
-/// [`tooltip`] of several lines, each in its [`TipLine`]'s colour; named by them all, a line
-/// each.
+/// [`tooltip`] of several lines, as egui's labels in an `on_hover_ui`: each in its
+/// [`TipLine`]'s colour and size, egui's item spacing (`space::S`) between them; named by them
+/// all, a line each.
 pub fn tooltip_lines(lines: &[(TipLine, SharedString)], look: &Look) -> Stateful<Div> {
     let ch = look.chrome;
     let name: SharedString = (lines.iter())
@@ -771,14 +772,17 @@ pub fn tooltip_lines(lines: &[(TipLine, SharedString)], look: &Look) -> Stateful
         .px(px(look.pt(space::S)))
         .py(px(look.pt(space::XS)))
         .rounded(px(look.pt(radius::S)))
-        .text_size(px(look.pt(text::SMALL)))
+        .gap(px(look.pt(space::S)))
         .children(lines.iter().map(|(line, t)| {
-            let colour = match line {
-                TipLine::Strong => ch.lapis,
-                TipLine::Plain => ch.ink,
-                TipLine::Hint => ch.muted,
+            let (colour, size) = match line {
+                TipLine::Strong => (ch.lapis, text::BODY),
+                TipLine::Plain => (ch.ink, text::BODY),
+                TipLine::Hint => (ch.muted, text::SMALL),
             };
-            div().text_color(hsla(colour)).child(t.clone())
+            div()
+                .text_color(hsla(colour))
+                .text_size(px(look.pt(size)))
+                .child(t.clone())
         }))
 }
 

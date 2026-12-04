@@ -1739,8 +1739,11 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   popover and Word Info in Gentium Plus and finds no bold glyph but the titles'.
   The Passage Guide's Key-word and the Exegetical Guide's word tooltips are egui's
   `on_hover_ui` lines (`components::TipLine`, `WithTip::with_tip_lines`): the Strong's number
-  heading them `.strong()`, lapis; the Gloss or Morphology in the ink; "Code: …" and the click
-  hint muted (`hint_text`) (`word_tooltips_head_with_egui_strong_text`).
+  heading them `.strong()`, lapis; the Gloss or Morphology in the ink, both in egui's Body
+  size (`text::BODY`); "Code: …" and the click hint muted and small (`hint_text`,
+  `text::SMALL`); egui's item spacing (`space::S`) between the lines
+  (`word_tooltips_head_with_egui_strong_text`). A one-line tooltip (`components::tooltip`) is
+  still small throughout, where egui's `on_hover_text` is in the Body size: outside #452.
   Other surfaces' egui `.strong()` texts (the Library, Get Resources, Settings, the Notes
   Tool…) are outside #452.
 - **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the

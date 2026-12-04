@@ -237,14 +237,16 @@ fn word_info_draws_egui_strong_text_in_the_regular_weight() {
     close(&mut cx, o);
 }
 
-/// The lines of the tooltip shown while the pointer rests on the first element of `guide`'s
-/// page whose id starts with `id`, top to bottom, each with its glyphs' colours.
-fn tooltip_lines(
-    cx: &mut HeadlessAppContext,
-    o: &Open,
-    guide: Guide,
-    id: &str,
-) -> Vec<(String, Vec<Hsla>)> {
+/// One painted line of a tooltip: its characters, and each glyph's colour and size.
+struct TipRow {
+    text: String,
+    colours: Vec<Hsla>,
+    sizes: Vec<f32>,
+}
+
+/// The painted lines of the tooltip shown while the pointer rests on the first element of
+/// `guide`'s page whose id starts with `id`, top to bottom (a line that wraps is two).
+fn tooltip_lines(cx: &mut HeadlessAppContext, o: &Open, guide: Guide, id: &str) -> Vec<TipRow> {
     open_guide(cx, o, guide);
     let at = cx
         .update_window(o.handle, |_, w, cx| {
@@ -285,31 +287,35 @@ fn tooltip_lines(
     let mut glyphs = chrome_glyphs(&frame, &tip);
     // Spaces (a glyph on macOS, none on Linux) aside.
     glyphs.retain(|g| g.order > fill && g.ch != Some(' '));
-    // A line: the glyphs whose ink centres are within half the text size of its first one's.
-    glyphs.sort_by(|a, b| a.bounds.center().y.total_cmp(&b.bounds.center().y));
-    let half = obs_ui_gpui::tokens::text::SMALL / 2.0;
+    // A line: the glyphs whose ink overlaps the ink above it, top to bottom (a comma, low on
+    // its line, is still on it; the next line's ink starts below its descenders).
+    glyphs.sort_by(|a, b| a.bounds.top().total_cmp(&b.bounds.top()));
     let mut lines: Vec<(f32, Vec<&PaintedGlyph>)> = Vec::new();
     for g in glyphs {
-        let y = g.bounds.center().y;
         match lines.last_mut() {
-            Some((at, line)) if y - *at < half => line.push(g),
-            _ => lines.push((y, vec![g])),
+            Some((bottom, line)) if g.bounds.top() < *bottom => {
+                *bottom = bottom.max(g.bounds.bottom());
+                line.push(g);
+            }
+            _ => lines.push((g.bounds.bottom(), vec![g])),
         }
     }
     (lines.into_iter())
         .map(|(_, mut line)| {
             line.sort_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
-            (
-                line.iter().filter_map(|g| g.ch).collect(),
-                line.iter().map(|g| g.color).collect(),
-            )
+            TipRow {
+                text: line.iter().filter_map(|g| g.ch).collect(),
+                colours: line.iter().map(|g| g.color).collect(),
+                sizes: line.iter().map(|g| g.size).collect(),
+            }
         })
         .collect()
 }
 
-/// egui's Key-word and Exegetical-word tooltips (`guide_words`, `exegetical_guide`): the
-/// Strong's number heading them is `.strong()` (lapis), the hints after it (`hint_text`) muted,
-/// the lines between in the tooltip's ink.
+/// egui's Key-word and Exegetical-word tooltips (`guide_words`, `exegetical_guide`), labels
+/// in an `on_hover_ui`: the Strong's number heading them is `.strong()` (lapis), the lines after
+/// it plain labels in the tooltip's ink, both in egui's Body size (`text::BODY`), then the hints
+/// (`hint_text`) muted and small (`text::SMALL`). A line that wraps is read as two of its kind.
 #[test]
 fn word_tooltips_head_with_egui_strong_text() {
     let mut cx = support::paint::context();
@@ -323,7 +329,19 @@ fn word_tooltips_head_with_egui_strong_text() {
             obs_engine::testing::tagnt_john_3_16(),
         ],
     );
-    let (lapis, muted) = (role(&mut cx, |c| c.lapis), role(&mut cx, |c| c.muted));
+    let lapis = role(&mut cx, |c| c.lapis);
+    let ink = role(&mut cx, |c| c.ink);
+    let muted = role(&mut cx, |c| c.muted);
+    let (body, small) = (
+        obs_ui_gpui::tokens::text::BODY,
+        obs_ui_gpui::tokens::text::SMALL,
+    );
+    // egui's order: the heading, the plain lines, the hints.
+    let kinds = [
+        ("strong", lapis, body),
+        ("plain", ink, body),
+        ("hint", muted, small),
+    ];
     for (guide, id) in [
         (Guide::PassageGuide, "key-word-"),
         (Guide::ExegeticalGuide, "exegetical-word-"),
@@ -335,23 +353,40 @@ fn word_tooltips_head_with_egui_strong_text() {
             let to_top = json!({ "guide": "passage_guide", "section": section, "to": 0 });
             run(&mut cx, &o, "guide.move_section", to_top);
         }
-        let lines = tooltip_lines(&mut cx, &o, guide, id);
-        assert!(lines.len() >= 3, "{}: {lines:?}", guide.title());
-        let (head, colours) = &lines[0];
+        let rows = tooltip_lines(&mut cx, &o, guide, id);
+        let mut seen = Vec::new();
+        for row in &rows {
+            let kind = (kinds.iter().position(|(_, colour, size)| {
+                (row.colours.iter()).all(|c| c == colour)
+                    && (row.sizes.iter()).all(|s| (s - size).abs() < 0.5)
+            }))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: {:?} is none of the heading (lapis, {body}), a plain line (ink, \
+                     {body}) or a hint (muted, {small}): {:?} {:?}",
+                    guide.title(),
+                    row.text,
+                    row.colours,
+                    row.sizes
+                )
+            });
+            seen.push(kind);
+        }
+        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
         assert!(
-            colours.iter().all(|c| *c == lapis),
-            "{}: the heading {head:?} lapis: {colours:?}",
+            seen.first() == Some(&0) && seen.is_sorted() && seen.contains(&1),
+            "{}: the heading, plain lines, then hints: {texts:?} as {seen:?}",
             guide.title()
         );
-        for (text, colours) in &lines[1..] {
-            let hint = text.starts_with("Click") || text.starts_with("Code:");
-            assert!(
-                colours.iter().all(|c| (*c == muted) == hint && *c != lapis),
-                "{}: {text:?} {}: {colours:?}",
-                guide.title(),
-                if hint { "muted" } else { "in the ink" }
-            );
-        }
+        let hints: String = (rows.iter().zip(&seen))
+            .filter(|(_, kind)| **kind == 2)
+            .map(|(r, _)| r.text.as_str())
+            .collect();
+        assert!(
+            hints.contains("Click"),
+            "{}: the click hint muted and small: {texts:?}",
+            guide.title()
+        );
     }
     close(&mut cx, o);
 }
