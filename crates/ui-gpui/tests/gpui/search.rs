@@ -141,7 +141,10 @@ fn frames(cx: &mut TestAppContext, h: &H, n: usize) {
 
 /// Run queued engine jobs (Inline mode) and draw until nothing is pending: `h`'s window and
 /// every floating window, as a Search Tool's list collects its finished layouts only when its
-/// own window draws (the layout workers may finish after that window's last frame).
+/// own window draws (the layout workers may finish after that window's last frame). The
+/// Shell's own snippets (Word Info's card) are not watched: [`scheduled_frames`] waits for
+/// those (it cannot end a settle, as a Bible Tab's jump flash asks for frames until the test
+/// clock moves).
 fn settle(cx: &mut TestAppContext, h: &H) {
     for _ in 0..2000 {
         cx.update(|cx| {
@@ -2133,7 +2136,16 @@ fn word_info_search_this_word_searches_its_bible(cx: &mut TestAppContext) {
     });
     run(cx, &h, "tool.word_info", json!({}));
     settle(cx, &h);
+    // The card's word and Lemma lay out off-thread (the Shell's snippets, which `settle` does
+    // not see), and the buttons move down when they come in: click once the window stops
+    // asking for frames, as egui's test waits for `snippets.has_pending()` to clear.
+    scheduled_frames(cx, &h);
     click(cx, &h, "Search this word");
+    assert!(
+        has_search_tab(cx, &h),
+        "the click missed: {:?}",
+        labels(cx, &h)
+    );
     settle(cx, &h);
     for text in ["2 verses · TAHOT 2", "Genesis 1:1", "Genesis 1:27"] {
         assert_shows(cx, &h, text);
