@@ -782,7 +782,7 @@ impl Shell {
         {
             let preview = ReferencePreview::of_targets(
                 tab,
-                (usize::MAX, i),
+                crate::references::footnote_link_span(i),
                 at,
                 targets,
                 &self.session.library,

@@ -649,6 +649,14 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
 - `components.rs`: buttons, icon buttons, text and search fields, switches, radios, chips,
   section headers, the Tab page, cards, notices, menus and menu items, popovers, tooltips,
   toasts, dialogs, the empty, loading and error states, and scroll bars.
+  - The empty state (`components::empty_state`, #223) is egui's: the text at the top left of
+    where it is put, then its Button under it at its left, `EMPTY_STATE_GAP` (egui's item
+    spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
+    centred, `space::XXXL` lower; every user of it is drawn at the top left in egui (the
+    Guides with no Key, the Factbook's, a Resource with nothing to read, the Contents pane, the
+    Library, Get Resources, Favorites and History, the Notes Tool, the Search Tool), so all
+    moved; the Tools' hint (`atlas::tool_hint`) shares the gap
+    (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.
@@ -821,9 +829,10 @@ menu do, on the same reading core:
     `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
-    shortened" (the egui app adds "click the reference to read"). A Guide's or the
-    Cross-references Tool's link, whose click does go there, says egui's whole line,
-    "Preview shortened — click the reference to read" (#468).
+    shortened" (the egui app adds "click the reference to read"). A Guide's, the
+    Cross-references Tool's (#468) or a Footnote popover's link (#472), whose click does go
+    there, says egui's whole line, "Preview shortened — click the reference to read"
+    (`ReferencePreview::opens_on_click`).
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 
@@ -938,7 +947,8 @@ its pane's flash:
     keyboard on it previews it (as a reference in the text does), and a click, Enter or Space
     goes there (the Tab's Link set follows, else a Bible opens there) and closes the popover;
     with Ctrl held, or Cmd on macOS (`command_held`, egui's `command || ctrl`), a new Tab
-    opens there.
+    opens there. A link's preview cut short says egui's whole line, "Preview shortened —
+    click the reference to read" (#472; `a_shortened_reference_preview_says_so_once`).
     Pinned from the keyboard, the keyboard goes to its first link (its ×, with none) once the
     note is laid out.
   - **Esc** on a popover on screen closes it before anything else bound to Esc (Word Info's
@@ -1746,7 +1756,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   or put this Tool in a Bible's Link set to follow it." and Show John 3:16 (`tab.go` Jn 3:16),
   at the top left of its body, the Button under the text at its left, as egui's
   `components::empty_state` (`atlas::tool_hint`, the Atlas's too; since the #468 review's N4,
-  before which it was centred and lower, as GPUI's other empty states);
+  before which it was centred and lower, as GPUI's other empty states were until #472);
   while the groups are read, Loading Cross-references…; their error, "Cross-references could
   not be loaded." with Retry and Details (#223); none for the Passage, the missing-resource
   state of the Cross-references section (`Session::guide_empty_state`, #135: "None in your

@@ -18,8 +18,8 @@ use obs_scripture::{Passage, PassageList, RefStyle, Standard, Verse, format_pass
 /// there yet.)
 pub const PREVIEW_SHORTENED: &str = "Preview shortened";
 
-/// The line under a Guide's or the Cross-references Tool's link popover that leaves text out:
-/// the egui app's whole line, as a click on such a link goes there.
+/// The line under a link's preview that leaves text out, a link whose click goes there (a
+/// Guide's, the Cross-references Tool's or a Footnote popover's): the egui app's whole line.
 pub const LINK_PREVIEW_SHORTENED: &str = "Preview shortened — click the reference to read";
 
 /// The most written targets a preview shows.
@@ -115,11 +115,17 @@ pub struct ReferencePreview {
 /// ([`crate::Shell::passage_link_preview`]): no reading pane's reference has it.
 const PASSAGE_LINK_SPAN: (usize, usize) = (usize::MAX, usize::MAX);
 
+/// The span of the preview of a Footnote popover's link `i`: no reading pane's reference has
+/// it either.
+pub(crate) fn footnote_link_span(i: usize) -> (usize, usize) {
+    (usize::MAX, i)
+}
+
 impl ReferencePreview {
-    /// Whether it is a Guide's or the Cross-references Tool's Passage link's preview, whose
-    /// click goes there.
-    pub fn is_passage_link(&self) -> bool {
-        self.span == PASSAGE_LINK_SPAN
+    /// Whether it previews a link whose click goes there: a Guide's, the Cross-references
+    /// Tool's or a Footnote popover's (not a reference in a reading pane's text).
+    pub fn opens_on_click(&self) -> bool {
+        self.span.0 == usize::MAX
     }
 
     /// The preview of reference `span` of `doc`, read from the ★ Bible of `library`.
@@ -290,7 +296,7 @@ impl crate::Shell {
             body = body.child("No Standard equivalent");
         }
         if p.shortened {
-            let shortened = if p.is_passage_link() {
+            let shortened = if p.opens_on_click() {
                 LINK_PREVIEW_SHORTENED
             } else {
                 PREVIEW_SHORTENED

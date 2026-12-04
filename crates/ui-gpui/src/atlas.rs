@@ -186,7 +186,7 @@ pub(crate) fn onward(
 
 /// An empty Tool: what to do, and a Button that shows an example (#223), at the top left of
 /// its body, the Button under the text at its left, as egui's `components::empty_state` lays
-/// them out (not centred as [`components::empty_state`] does elsewhere).
+/// them out (as [`components::empty_state`] does, with the hint's own Label).
 pub(crate) fn tool_hint(
     tab: TabId,
     text_: &str,
@@ -212,7 +212,7 @@ pub(crate) fn tool_hint(
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap(px(look.pt(space::XS)))
+                .gap(px(look.pt(components::EMPTY_STATE_GAP)))
                 .text_color(rgba(look.chrome.muted))
                 .child(crate::guide::labelled(
                     SharedString::from(format!("hint-text-{}", tab.0)),

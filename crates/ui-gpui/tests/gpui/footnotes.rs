@@ -1929,7 +1929,8 @@ fn long_psalm_119() -> obs_model::Resource {
 }
 
 /// SEARCH-7 (#308): a reference preview cut both at 20 Verses and at the popup's height says
-/// "Preview shortened" once, not once for each cut.
+/// "Preview shortened" once, not once for each cut. A Footnote's link goes there on a click,
+/// so it says egui's whole line, "Preview shortened — click the reference to read" (#472).
 #[gpui_kit::test]
 fn a_shortened_reference_preview_says_so_once(cx: &mut TestAppContext) {
     let o = library(cx, "shortened", &[long_psalm_119()], "Ps 119:1");
@@ -1961,10 +1962,14 @@ fn a_shortened_reference_preview_says_so_once(cx: &mut TestAppContext) {
             && !t.contains("Verse 21:")),
         "the preview is drawn: {shown:?}"
     );
-    let notices = pane::labels(cx, &o)
-        .iter()
-        .filter(|l| *l == obs_ui_gpui::references::PREVIEW_SHORTENED)
+    let labels = pane::labels(cx, &o);
+    let notices = (labels.iter())
+        .filter(|l| *l == obs_ui_gpui::references::LINK_PREVIEW_SHORTENED)
         .count();
-    assert_eq!(notices, 1, "{:?}", pane::labels(cx, &o));
+    assert_eq!(notices, 1, "{labels:?}");
+    assert!(
+        !labels.contains(&obs_ui_gpui::references::PREVIEW_SHORTENED.to_string()),
+        "{labels:?}"
+    );
     pane::close(cx, o);
 }

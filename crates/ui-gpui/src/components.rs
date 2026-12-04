@@ -672,15 +672,20 @@ pub fn dialog(title_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         )
 }
 
-/// The empty state (#223): what is not here yet, and the action that fills it.
+/// The room between an empty state's text and its Button: egui's item spacing (`space::S`)
+/// and the `space::XS` its `components::empty_state` adds.
+pub const EMPTY_STATE_GAP: f32 = space::S + space::XS;
+
+/// The empty state (#223): what is not here yet, and the action that fills it, at the top left
+/// of where it is put, the Button under the text at its left, as egui's
+/// `components::empty_state` lays them out ([`EMPTY_STATE_GAP`] between them).
 pub fn empty_state(message: impl Into<SharedString>, action: Button, look: &Look) -> Div {
     let m = message.into();
     div()
         .flex()
         .flex_col()
-        .items_center()
-        .gap(px(look.pt(space::M)))
-        .py(px(look.pt(space::XXXL)))
+        .items_start()
+        .gap(px(look.pt(EMPTY_STATE_GAP)))
         .text_color(hsla(look.chrome.muted))
         .child(
             semantic(div(), Role::Label, &m)
