@@ -376,7 +376,8 @@ fn assert_narrow_inside_the_inset(panel: &Bounds<f32>) {
 /// and not in a narrow header (`size::HEADER_NARROW`, measured inside `inset::BAR`): two
 /// Bibles side by side leave the KJV's title too little room, three make its header narrow, and
 /// so does a window [`HEADER_INSET_WIDE`] wide; none draws the title or a lone "…" (as egui's,
-/// from the frame after the room was measured).
+/// from the frame after the room was measured), and beside another Panel the room the KJV's
+/// header has between its box and ‹ is left empty.
 #[test]
 fn the_title_gives_way_without_room_for_it() {
     let mut cx = support::paint::context();
@@ -435,6 +436,34 @@ fn the_title_gives_way_without_room_for_it() {
             "{name}: the header {:?} wide shows {shown:?}",
             panel.size.width
         );
+        if ids.len() == 2 {
+            // Room for a few letters between the box and ‹, left empty: not the abbreviation
+            // or the title squeezed in (as before #475), the title given way.
+            let field = logical(labelled(&mut cx, &o, kjv, "Go to a reference in KJV").bounds());
+            let field_right = field.right() + space::M + obs_ui_gpui::tokens::stroke::HAIR;
+            let previous =
+                logical(labelled(&mut cx, &o, kjv, &parallel_labels("Bibles")[0]).bounds());
+            let room = previous.left() - field_right - 2.0 * space::XS;
+            assert!(
+                (previous.center().y - field.center().y).abs() < 1.0
+                    && room > space::L
+                    && room < size::HEADER_TITLE_MIN,
+                "{name}: under {} points of room between the box {field:?} and ‹ {previous:?}",
+                size::HEADER_TITLE_MIN
+            );
+            let between = Bounds::new(
+                gpui_kit::point(field_right, previous.top()),
+                gpui_kit::size(previous.left() - field_right, previous.size.height),
+            );
+            let drawn: String = (frame.glyphs.iter())
+                .filter(|g| between.contains(&g.bounds.center()))
+                .filter_map(|g| g.ch)
+                .collect();
+            assert!(
+                drawn.is_empty(),
+                "{name}: nothing between the box and ‹: {drawn:?}"
+            );
+        }
         close(&mut cx, o);
     }
 }
