@@ -161,9 +161,9 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   the test says so and passes. A scene of the gallery's own is drawn twice in Light and the two
   must be identical; the rendering test checks its scenes three times. Frames go to
   `ui-gpui-frames/gallery/` in the target folder, with `*-actual.png` for one off its golden.
-- **Not drawn yet (8 of 202):** five front page images and `reference-preview-shortened`, whose
+- **Not drawn yet (7 of 202):** five front page images and `reference-preview-shortened`, whose
   egui fixtures are not ported (#483); `library-pane-searching` (the Library Launcher's pane is a
-  menu, #478); `page-tone-hint` (not ported, #482). The list says why for each. The surfaces of
+  menu, #478). The list says why for each. The surfaces of
   the pull requests open at the freeze (Books and printed pages #351/#352, the historic-Book
   collections #365/#366/#368, the Christian Open Library #363, Sync conflicts #402) are in
   neither gallery yet: #414 ports them, and each adds its surfaces to both.
@@ -190,11 +190,9 @@ ports it:
 - **Menu bar:** GPUI adds a search icon before the Command box and a Quit button (for screen
   readers). At 1400 pt they push the Layouts Launcher into », where egui shows all four
   Launchers. Not yet: #480.
-- **Tab switcher:** centred in the window; egui places it over its Panel. Not yet: #481.
 - **Panel widths:** a Tab opened beside another halves that Panel in GPUI's dock; egui adds a
   Panel to the row, so e.g. `tab-cross-references` has three Panels of other widths. Not yet:
   #455.
-- **Page tone hint:** not ported, so `page-tone-hint` is not drawn. Not yet: #482.
 - **Front page and aliased scenes:** five front page images and `reference-preview-shortened`
   are not drawn. Six front page images are drawn over the rendering test's fixtures, and three
   surfaces use a different scenario (see the notes above). Not yet: #483.
@@ -206,7 +204,10 @@ ports it:
 
 Three differences the comparison found were fixed in #484 rather than listed: Reset Layout
 shows the Library, the link chip is a pill in its Link set's colour, and a long Attribution on
-an About page is drawn.
+an About page is drawn. Three more were fixed in #485: the Tab switcher is over its Panel
+(#481), empty states are at the top left with their Button under the text, or on its row in
+Get Resources (#472), and the Page tone hint is ported, so `page-tone-hint` is drawn (#482; its
+width cap is an intended difference, docs/dev/ui-gpui.md, The Page tone hint).
 
 ### The owner's side-by-side review (ADR 0020)
 
