@@ -266,8 +266,8 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
     that are missing or off. Review the diff. Without it, a missing golden fails.
   - **Review copies:** frames, including `*-actual.png` for a mismatch or a missing golden,
     are written to `ui-gpui-frames/` in `CARGO_TARGET_DIR`, or in the workspace's `target/`.
-  - **Test runners:** the harness lists itself as one test, `rendering`, so
-    `cargo nextest run` (and `cargo xtask ci`) runs it, and it honours a test-name filter,
+  - **Test runners:** the harness lists two tests, `rendering` and `gallery` (#399), so
+    `cargo nextest run` (and `cargo xtask ci`) runs them, and it honours a test-name filter,
     `--exact` and `--skip` as `cargo test` does.
   - **The seeded change:** a test-only override (`Shell::override_chrome`, under the crate's
     `test-support` feature) changes the surface colour by 4 levels. The comparison must then
@@ -491,18 +491,18 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   asked for by its Light weight, so an installed Ubuntu Regular is not drawn instead) and its
   wordmark in Gentium Plus. Both are bundled, so frames are the same on every computer.
 
-**Only 2× for now.** gpui-pre 0.3.12's headless windows are fixed at 2×. 1× needs
-`HeadlessAppContext::simulate_window_scale_factor_change`: a 19-line patch, on the branch
-`prototype/374-gpui-headless` in `prototype/gpui-headless/patches/`, that forwards to the test
-window's existing scale change. A `[patch]` can only be set in the workspace's `Cargo.toml`, so
-it is not carried yet. Until it is merged upstream, it goes in as:
+**1× and 2×.** gpui-pre 0.3.12's headless windows are fixed at 2×. The workspace carries
+gpui-pre 0.3.12 with one added method, `HeadlessAppContext::simulate_window_scale_factor_change`
+(`vendor/gpui-pre-0.3.12`, put in place by `[patch.crates-io]` in the root `Cargo.toml`; ADR 0019
+as amended by #374, rule 4; `vendor/README.md`), so the Screenshot gallery drawn by GPUI (#399)
+draws each surface at 1× as well. The rendering test's own goldens stay 2×.
 
-```toml
-[patch.crates-io]
-gpui-pre = { path = "vendor/gpui-pre-0.3.12" }   # gpui-pre 0.3.12 plus the headless-scale patch
-```
-
-Then the rendering test can draw 1× frames too.
+**The Screenshot gallery drawn by GPUI (#399):** the harness's second test, `gallery`
+(`tests/rendering/gallery.rs`): every surface of the egui gallery, drawn by these scenes (or by
+the gallery's own steps from the egui gallery's launch) in Light, Dark and Sepia at 1× and 2×,
+against `crates/ui-gpui/goldens/gallery/` on Linux. `cargo xtask gallery --gpui [--bless]` runs
+it; `cargo xtask gallery --side-by-side` writes the owner's egui | GPUI review page.
+docs/dev/screenshot-gallery.md has the details.
 
 ## Floating windows (#388)
 
@@ -1978,9 +1978,10 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
     search to a Collection) came with #395 (`tests/gpui/library.rs`); their Passage Guide half is
     in `tests/gpui/guides.rs` (#391);
-  - the narrow-Panel scenes (`library-rows-narrow-panel`, `library-rows-filter-match-in-a-cut-
-    title`): the rendering harness draws one window size; `tests/gpui/library.rs` checks both
-    behaviours at a 690-point window.
+  - the Library Tab's ground, row spacing and ← → as egui's (#476).
+- **Narrow Panels:** the gallery (#399) draws `library-rows-narrow-panel` and
+  `library-rows-filter-match-in-a-cut-title` in egui's 690-point window, and
+  `tests/gpui/library.rs` checks both behaviours at that width.
 
 ### Get Resources and the Starter library (#389)
 

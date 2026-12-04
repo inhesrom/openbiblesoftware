@@ -4,6 +4,7 @@ mod assets;
 mod atlas_basemap;
 mod bench;
 mod gallery;
+mod gallery_review;
 mod language_names;
 mod layers;
 mod licenses;
@@ -34,7 +35,8 @@ tasks:
 
 screenshots:
   gallery  every surface in Light, Dark and Sepia at 1× and 2× against its golden image
-           (`--bless` accepts the new ones; docs/dev/screenshot-gallery.md)
+           (`--bless` accepts the new ones; `--gpui`: the gallery drawn by GPUI;
+           `--side-by-side`: the owner's egui | GPUI review page; docs/dev/screenshot-gallery.md)
 
 performance:
   bench    headless reading-pane and feature benchmark; fails past the thresholds in xtask/bench.toml
