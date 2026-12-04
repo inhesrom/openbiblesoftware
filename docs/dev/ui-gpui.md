@@ -654,9 +654,17 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
     centred, `space::XXXL` lower; every user of it is drawn at the top left in egui (the
     Guides with no Key, the Factbook's, a Resource with nothing to read, the Contents pane, the
-    Library, Get Resources, Favorites and History, the Notes Tool, the Search Tool), so all
-    moved; the Tools' hint (`atlas::tool_hint`) shares the gap
+    Library, Favorites and History, the Notes Tool, the Search Tool), so all moved; the Tools'
+    hint (`atlas::tool_hint`) shares the gap
     (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
+  - Get Resources' two (the SWORD catalog not loaded with Load catalog, and Nothing matches
+    with Show everything) are a row in egui (`get_bibles_tab.rs` puts `empty_state` in a
+    `ui.horizontal`), so GPUI draws them with `components::empty_state_row`: the text, then
+    the Button to its right, centred on the text's lines, `EMPTY_STATE_ROW_GAP` (egui's
+    item spacing across, `space::M`, and the `space::XS`) between them (`resources.rs`
+    `get_resources_empty_states_put_the_button_beside_the_text`). Intended difference: the
+    text wraps to leave the Button its width, where egui's wrapping label takes the row's
+    width and pushes the Button past the Panel's edge in a narrow Panel.
   - What egui puts around an `empty_state` call, GPUI puts around its user too: the Notes
     Tool's `space::XXXL` above it (`notes_tab.rs` `add_space`, the #485 review's B1), the
     Search Tool's band with `space::M` above (`search.rs` `results_state`, `no_matches`), the
@@ -1971,7 +1979,7 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
 
 - **Get Resources** (`GetResources`, one for the app, kept when its Tab closes as egui keeps
   its search): the catalog's state (loading; offline, with Retry and Details; not loaded,
-  with Load catalog), the updates line with Update all, the type filter, the licence filter
+  with Load catalog on its right, `components::empty_state_row`), the updates line with Update all, the type filter, the licence filter
   (each a row of chips, selected when on), the search field and the language filter (a
   button opening a searchable list of language names with how many Resources each has; Enter
   takes the first match, Esc closes it), Refresh, then the Featured sections, the Open

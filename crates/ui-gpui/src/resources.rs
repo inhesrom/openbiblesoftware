@@ -839,7 +839,7 @@ impl Render for GetResources {
         }
         top_part = top_part.children(self.updates_line(&seen, &look, cx));
         if seen.not_loaded {
-            top_part = top_part.child(components::empty_state(
+            top_part = top_part.child(components::empty_state_row(
                 "The SWORD repositories' catalog has not been loaded.",
                 components::button("get-resources-load", "Load catalog", &look)
                     .on_click(cx.listener(|t, _, _, cx| t.run(cx, "getbibles.refresh", json!({})))),
@@ -922,7 +922,7 @@ impl Render for GetResources {
                 )
             });
         let nothing = seen.nothing.then(|| {
-            components::empty_state(
+            components::empty_state_row(
                 NOTHING_MATCHES,
                 components::button("get-resources-show-everything", SHOW_EVERYTHING, &look)
                     .with_tip("Clear the search and language, and show every type and licence")

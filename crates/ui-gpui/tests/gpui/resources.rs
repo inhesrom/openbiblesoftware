@@ -2086,3 +2086,61 @@ fn keyboard_only_collections(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| o.shell.read(cx).library_ui().editor.is_none()));
     close(cx, o);
 }
+
+/// Get Resources' two empty states put their Button to the right of the text, on its line, as
+/// egui's `get_bibles_tab.rs` draws them (`ui.horizontal` around `components::empty_state`), with
+/// egui's item spacing and the `space::XS` its `empty_state` adds between them (#485 review B2).
+#[gpui_kit::test]
+fn get_resources_empty_states_put_the_button_beside_the_text(cx: &mut TestAppContext) {
+    use obs_ui_gpui::tokens::space;
+    let beside = |cx: &mut TestAppContext, o: &Open, message: &str, button: &str| {
+        let (text, action) = with_window(cx, o.handle, |w, _| {
+            (
+                w.find_by_label(message).bounds(),
+                w.find_by_label(button).bounds(),
+            )
+        });
+        let gap = f32::from(action.left() - text.right());
+        assert!(
+            (gap - (space::M + space::XS)).abs() < 1.0,
+            "{button:?} is {gap} points right of the text: {action:?} {text:?}"
+        );
+        assert!(
+            action.top() < text.bottom() && action.bottom() > text.top(),
+            "{button:?} is not on the text's line: {action:?} {text:?}"
+        );
+    };
+    // Opened as a restored Layout opens it, before any refresh: the catalog is not loaded.
+    let root = scratch("empty-row-unloaded");
+    let o = open_window(cx, session_in(&root), root);
+    o.shell.update(cx, |s, cx| {
+        let request = obs_engine::OpenRequest {
+            panel: None,
+            split: false,
+        };
+        let ws = &mut s.session_mut().workspace;
+        ws.open(
+            obs_engine::TabKind::GetBibles,
+            "Get Resources".into(),
+            request,
+        );
+        cx.notify();
+    });
+    settle(cx, &o);
+    beside(
+        cx,
+        &o,
+        "The SWORD repositories' catalog has not been loaded.",
+        "Load catalog",
+    );
+    close(cx, o);
+    let (o, _repos) = open_get_resources(cx, "empty-row-nothing");
+    search(cx, &o, "nothing like this");
+    beside(
+        cx,
+        &o,
+        NOTHING_MATCHES,
+        obs_ui_gpui::resources::SHOW_EVERYTHING,
+    );
+    close(cx, o);
+}
