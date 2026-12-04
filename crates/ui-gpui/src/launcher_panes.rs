@@ -122,6 +122,8 @@ pub struct Panes {
     /// Where the keyboard was when the pane opened from the keyboard, for it to go back to
     /// when a row runs (Escape and a press outside are the popover's).
     came_from: Option<FocusHandle>,
+    /// The hint the shared field shows now (the Library's, the Tools' or the Layouts').
+    query_hint: &'static str,
     /// The pane's frame: the keyboard on any of its rows is in it.
     frame_focus: Option<FocusHandle>,
     /// Where each Launcher's pane drops from, as laid out (its button, the » button or the
@@ -252,6 +254,7 @@ impl Shell {
         let (state, made) =
             crate::favorites::field_in(&mut self.toolbar.panes.query, "", window, cx);
         if made {
+            self.toolbar.panes.query_hint = "";
             cx.subscribe(&state, |s, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::Change) {
                     let p = &mut s.toolbar.panes;
@@ -334,6 +337,17 @@ impl Shell {
         let query = self.pane_query(window, cx);
         if std::mem::take(&mut self.toolbar.panes.fresh) && !query.read(cx).value().is_empty() {
             query.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        // The Library's, Tools' and Layouts' panes share one field: its hint is set when it
+        // changes (setting it redraws the field).
+        let hint = match which {
+            Launcher::Library => SEARCH_HINT,
+            Launcher::Tools => TOOLS_HINT,
+            Launcher::Layouts | Launcher::Guides => LAYOUTS_HINT,
+        };
+        if which != Launcher::Guides && self.toolbar.panes.query_hint != hint {
+            self.toolbar.panes.query_hint = hint;
+            query.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
         }
         if which == Launcher::Layouts && self.toolbar.panes.cards.is_none() {
             menus::count_user_read();
@@ -1403,7 +1417,6 @@ fn pane_field(
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
-    state.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
     div().flex_none().child(components::text_field_filling(
         id, state, hint, look, window, cx,
     ))

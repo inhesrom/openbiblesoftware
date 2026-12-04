@@ -1342,6 +1342,9 @@ data.
       from where the Panels are drawn (the engine's Panel order is not the screen's). The
       `previews` are the scenes. `overlays.rs` has the panes opened by their buttons and keys,
       searching and with a Guide's box picked (Escape, a press outside, the keyboard back).
+      New: `an_open_pane_redraws_nothing_while_nothing_happens` (where a pane drops from is
+      noted as it is laid out, `anchor_probe`, and redraws the Shell only when that moved
+      while the pane is open; the shared field's hint is set only when it changes).
     - **Scenes** (`tests/rendering.rs`, `LAUNCHER_PANES`, beside the gallery's frames of the
       same names, each `-light-2x`): `library-pane`, `library-pane-searching`, `guides-pane`,
       `tools-pane`, `layouts-pane` (no saved Layout, as the gallery's) and

@@ -941,3 +941,44 @@ fn many_saved_layouts_scroll_and_the_footer_stays_in_the_window(cx: &mut TestApp
     assert_eq!(panels(cx, &o), [vec!["KJV".to_string()]]);
     close(cx, o);
 }
+
+/// An open pane draws, then the Shell is not drawn again while nothing happens ("frames
+/// only while busy"): each pane by its key, the Library's while searching. (The field's caret
+/// blinks in the field's own frames, as the Command box's does.)
+#[gpui_kit::test]
+fn an_open_pane_redraws_nothing_while_nothing_happens(cx: &mut TestAppContext) {
+    let o = launch(cx, "toolbar-idle", 800.0);
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = notified.clone();
+    cx.update(|cx| {
+        cx.observe(&o.shell, move |_, _| count.set(count.get() + 1))
+            .detach()
+    });
+    for (key, typed) in [
+        ("alt-l", ""),
+        ("alt-l", "kjv"),
+        ("alt-g", ""),
+        ("alt-t", ""),
+        ("alt-y", ""),
+    ] {
+        press(cx, &o, key);
+        if !typed.is_empty() {
+            type_text(cx, &o, typed);
+        }
+        assert!(open(cx, &o).is_some(), "{key} opened no pane");
+        let idle = |cx: &mut TestAppContext| {
+            for _ in 0..5 {
+                cx.run_until_parked();
+                cx.update_window(o.handle, |_, w, cx| w.simulate_next_frame(cx))
+                    .unwrap();
+            }
+        };
+        // What the launch or the opening left to do, then nothing.
+        idle(cx);
+        notified.set(0);
+        idle(cx);
+        assert_eq!(notified.get(), 0, "{key} {typed:?}: the Shell redrawn");
+        press(cx, &o, "escape");
+    }
+    close(cx, o);
+}
