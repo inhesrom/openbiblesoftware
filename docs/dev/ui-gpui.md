@@ -2363,7 +2363,9 @@ Paper (closes it).
   question (an AccessKit Dialog); at most `share::DIALOG` of the window wide. It asks for no
   frames.
 - **Intended differences:** it shows at once (egui's Area fades in); like egui's, Escape does
-  not close it (its buttons do).
+  not close it (its buttons do); it is at most `share::DIALOG` of the window wide,
+  where egui's Area has no width cap and is only kept on screen (popover_frame's
+  `size::POPOVER` cap would wrap the row at normal widths; at those the two look the same).
 - **Tests** (`tests/gpui/page_tone.rs`): the egui `page_tone_tests` hint tests by the same names,
   `an_explicit_paper_choice_is_kept_and_the_hint_appears_once` (Keep Paper, not again on the
   next switch nor after a restart over the same User database) and
