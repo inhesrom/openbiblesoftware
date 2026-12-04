@@ -2034,6 +2034,17 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - Every row is an AccessKit `ListItem` named by its abbreviation and title, selected when
     it is, in a `List` named "Resources in the Library" (`library::ROWS_LIST`); chips are
     buttons, selected when on; the type headings are `Heading`s.
+  - **As egui's `library_body` (#476):** the page is on the page white (egui's
+    `components::page_frame`, the field colour, inset `inset::PAGE`), under the Panel ground
+    egui leaves between every Tab's header and its body (`tab_body` lays the body out after
+    the header, its `item_spacing.y`, `space::S`: `TabView` draws that strip for every Tab).
+    The language chips (`Button::selectable`) are a control tall (`size::CONTROL`, egui's
+    `interact_size.y`) with egui's button padding (`space::M`), and their row and the
+    Collections row (`horizontal_wrapped`) are each a control tall, `space::M` between their
+    items and `space::S` between the rows; the list starts `space::S` and `space::XS` under
+    the Collections row (egui's `add_space(space::XS)`). Its header has the Filter box alone,
+    no ← → (#489). Test: `tests/gpui/library_page.rs`
+    `the_library_is_on_the_page_white_with_egui_s_spacing`.
 - **The Shell's Library dialogs** (`LibraryUi`): the New Collection… / Edit… window (Name,
   Rules with what they match now or why they do not parse, the Resources chosen by hand, a
   Resource chosen before it left the library kept until unticked, Save, Cancel, Esc) and the

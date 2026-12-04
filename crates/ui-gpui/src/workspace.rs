@@ -2478,6 +2478,14 @@ impl Render for TabView {
                     .children(find_row)
                     .child(bar),
             )
+            // egui's `tab_body` starts the body its `item_spacing.y` under the header, on the
+            // Panel ground (#476).
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(look.pt(space::S)))
+                    .bg(rgba(look.chrome.shell)),
+            )
             .child(content)
             .children(self.header_menu(&look, window, cx))
             .into_any_element()

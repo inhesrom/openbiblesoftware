@@ -42,6 +42,7 @@ mod interlinear;
 mod keyboard_navigation;
 mod keyboard_shortcuts;
 mod library;
+mod library_page;
 mod link_sets;
 mod missing;
 mod notes;

@@ -857,6 +857,7 @@ impl Render for LibraryTab {
             return components::page(&look)
                 .id(("library", self.tab.0))
                 .size_full()
+                .bg(rgba(ch.field))
                 .child(components::empty_state(EMPTY_LIBRARY, starter, &look))
                 .into_any_element();
         }
@@ -968,16 +969,28 @@ impl Render for LibraryTab {
             .size_full()
         });
         let menu = self.row_menu(&look, cx);
+        // egui's `library_body`: on the page white (`components::page_frame`, the field), the
+        // chips and the Collections row egui's item spacing apart, `space::XS` more before the
+        // list (#476).
         components::page(&look)
             .id(("library", self.tab.0))
             .track_focus(&self.focus)
             .relative()
             .size_full()
-            .gap(px(look.pt(space::XS)))
+            .bg(rgba(ch.field))
+            .gap(px(look.pt(space::S)))
             .on_key_down(cx.listener(Self::key_down))
             .child(chips)
             .child(bar)
-            .child(list)
+            .child(
+                div()
+                    .mt(px(look.pt(space::XS)))
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(list),
+            )
             .children(drag)
             .children(menu)
             .into_any_element()
@@ -993,17 +1006,19 @@ impl LibraryTab {
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // egui's `horizontal_wrapped`: a control tall, its item spacing (`space::M`) apart.
         let mut row = div()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(look.pt(space::XS)));
+            .min_h(px(look.pt(size::CONTROL)))
+            .gap(px(look.pt(space::M)));
         for lang in languages {
             let on = self.languages.contains(lang);
             let l = lang.clone();
             row = row.child(
-                selectable_chip(
+                library_chip(
                     SharedString::from(format!("library-language-{lang}")),
                     lang.clone(),
                     on,
@@ -1052,11 +1067,12 @@ impl LibraryTab {
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(look.pt(space::XS)))
+            .min_h(px(look.pt(size::CONTROL)))
+            .gap(px(look.pt(space::M)))
             .child(components::hint("Collections", look).test_text("Collections"));
         if !collections.is_empty() {
             row = row.child(
-                selectable_chip(
+                library_chip(
                     "library-collection-all",
                     ALL_RESOURCES,
                     self.collection.is_none(),
@@ -1074,7 +1090,7 @@ impl LibraryTab {
             let on = self.collection.as_deref() == Some(name.as_str());
             let n = name.clone();
             row = row.child(
-                selectable_chip(
+                library_chip(
                     SharedString::from(format!("library-collection-{name}")),
                     name.clone(),
                     on,
@@ -1636,6 +1652,19 @@ pub fn selectable_chip(
         .when(!on, |b| b.hover(move |s| s.bg(rgba(ch.hover))))
         .focus_visible(move |s| s.border_color(ring))
         .child(div().child(label.clone()).test_text(label))
+}
+
+/// A Library chip (a language, a Collection): egui's `Button::selectable` there is a control
+/// tall (egui's `interact_size.y`) with egui's button padding (#476).
+fn library_chip(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    look: &Look,
+) -> Button {
+    selectable_chip(id, label, on, look)
+        .h(px(look.pt(size::CONTROL)))
+        .px(px(look.pt(space::M)))
 }
 
 /// A small button (the egui `small_button`): a compact control.
