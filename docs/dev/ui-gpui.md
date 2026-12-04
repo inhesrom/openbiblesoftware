@@ -87,9 +87,13 @@ transport and the OS language.
     `the_title_gives_way_without_room_for_it`,
     `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
     `the_resource_controls_go_to_a_second_line_as_egui_s`).
-  - **Intended differences:** in a narrow header that has room for them on one line, egui
-    narrows the chooser to 52 points and moves Filters into ⋯, where here the chooser is 72
-    points in every header.
+  - **Intended differences:** egui's narrow header with a Resource's controls on its first
+    line (the chooser 52 points, `size::HEADER_CHOOSER_NARROW`, "Int.", and Filters in ⋯'s
+    Visual filters submenu) is not drawn: Filters stays in the header (⋯ has no submenu here),
+    and with it a Resource's controls (187 points or more for every Resource of the test
+    library) never leave a narrow header's box `size::HEADER_BOX_NARROW` (its room is about
+    226 points at most), so they go to the second line, which egui draws full size too.
+    Filters in ⋯ and the compact first line: #489.
   - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
     Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
     Key (Home, Search, About, Get Resources, Reading plans…): #489.
