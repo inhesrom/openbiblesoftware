@@ -714,3 +714,72 @@ fn the_history_buttons_are_egui_s_frameless_buttons() {
     );
     close(&mut cx, o);
 }
+
+/// egui's `header` draws ← → only before a Key box (`history_buttons`, after a Reference,
+/// Lexicon, Headword, Word, Name or Topic box) and no box at all for a Tab with no Key
+/// (`header_box`, `HeaderBox::Keyless`, #489): a Filter Tab (the Library) has its box alone;
+/// a Keyless one (Home, Search, About) neither; a Bible both.
+#[test]
+fn history_and_the_box_show_only_for_a_tab_with_a_key() {
+    let mut cx = support::paint::context();
+    let (o, kjv) = the_kjv(&mut cx, "tab-header-keyless");
+    let title_of = |cx: &mut HeadlessAppContext, tab: TabId| {
+        cx.update(|cx| (o.shell.read(cx).session().workspace.tab(tab).unwrap().title).clone())
+    };
+    let labels = |cx: &mut HeadlessAppContext, tab: TabId| -> Vec<String> {
+        (in_tab(cx, &o, tab).into_iter())
+            .filter_map(|e| e.label().map(str::to_string))
+            .collect()
+    };
+    let kjv_title = title_of(&mut cx, kjv);
+    let kjv_labels = labels(&mut cx, kjv);
+    for label in [
+        format!("Back in {kjv_title}"),
+        format!("Forward in {kjv_title}"),
+        obs_ui_gpui::workspace::box_label(obs_engine::HeaderBox::Reference, &kjv_title),
+    ] {
+        assert!(kjv_labels.contains(&label), "{label:?} in {kjv_labels:?}");
+    }
+    for (command, kind, has_box) in [
+        ("library.open", obs_engine::TabKind::Library, true),
+        ("home.open", obs_engine::TabKind::Home, false),
+        (
+            "tool.search",
+            obs_engine::TabKind::Tool(obs_engine::Tool::Search),
+            false,
+        ),
+        (
+            "resource.about",
+            obs_engine::TabKind::About("kjv-strongs".into()),
+            false,
+        ),
+    ] {
+        let params = match kind {
+            obs_engine::TabKind::About(_) => json!({ "id": "kjv-strongs" }),
+            _ => json!({}),
+        };
+        let out = run(&mut cx, &o, command, params);
+        assert!(out.is_some(), "{command} ran");
+        let tab = cx.update(|cx| {
+            let ws = &o.shell.read(cx).session().workspace;
+            (ws.tabs().find(|t| t.kind == kind).map(|t| t.id))
+                .unwrap_or_else(|| panic!("{command} opened {kind:?}"))
+        });
+        let title = title_of(&mut cx, tab);
+        let seen = labels(&mut cx, tab);
+        assert!(
+            seen.iter().any(|l| l == &format!("More for {title}")),
+            "{title}'s header is drawn: {seen:?}"
+        );
+        for history in [format!("Back in {title}"), format!("Forward in {title}")] {
+            assert!(!seen.contains(&history), "no {history:?}: {seen:?}");
+        }
+        let filter = format!("Filter {title}");
+        assert_eq!(
+            seen.contains(&filter),
+            has_box,
+            "{title}: {filter:?} {has_box}: {seen:?}"
+        );
+    }
+    close(&mut cx, o);
+}

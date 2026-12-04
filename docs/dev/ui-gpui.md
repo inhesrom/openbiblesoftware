@@ -93,16 +93,28 @@ transport and the OS language.
     `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
     `the_resource_controls_go_to_a_second_line_as_egui_s`,
     `the_history_buttons_are_egui_s_frameless_buttons`).
+  - **← → and the box only with a Key (#489):** as egui's `header`, ← → show only before a
+    Key box (`history_buttons` after a reference, a Lexicon's or Dictionary's entry, a word,
+    a name or a topic: `HeaderBox::Reference`, `Lexicon`, `Headword`, `Word`, `Name`,
+    `Topic`), a Filter Tab (the Library, Notes, Favorites, History, Settings, Keyboard
+    shortcuts, the User guide) has its Filter box alone, and a Tab with no Key
+    (`HeaderBox::Keyless`: Home, Search, About, Credits, Get Resources, the Starter library,
+    the Import report, Back up & restore, Reading plans) has neither, so its title and Aa ★ ⋯
+    follow the link chip. Test: `tab_header.rs`
+    `history_and_the_box_show_only_for_a_tab_with_a_key`.
   - **Intended differences:** egui's narrow header with a Resource's controls on its first
     line (the chooser 52 points, `size::HEADER_CHOOSER_NARROW`, "Int.", and Filters in ⋯'s
     Visual filters submenu) is not drawn: Filters stays in the header (⋯ has no submenu here),
     and with it a Resource's controls (187 points or more for every Resource of the test
     library) never leave a narrow header's box `size::HEADER_BOX_NARROW` (its room is about
     238 points at most), so they go to the second line, which egui draws full size too.
-    Filters in ⋯ and the compact first line: #489.
-  - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
-    Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
-    Key (Home, Search, About, Get Resources, Reading plans…): #489.
+    egui keeps that first line only while its compact controls, measured there, leave the box
+    110 points: they are at least 120 points (‹ and ›, `components::button`s 30 points wide
+    with their padding, and the 52-point chooser, `space::XS` apart; a Bible's "Int." more),
+    so it needs about 234 points of room after Aa ★ ⋯, more than a header under 430 points
+    leaves once its link chip, Contents button and ← → are laid out. Its next frame puts them
+    on the second line at full size, where they stay: the compact first line is only ever a
+    first frame in egui, so it is not ported (#489).
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text

@@ -1700,6 +1700,18 @@ impl TabView {
         } = state;
         // Word Info's header has no box and no history (#390): "Pinned" or "Follows hover".
         let follows_hover = header_box == HeaderBox::FollowsHover;
+        // egui's `header` (#489): ← → only before a Key box (`history_buttons`), and no box
+        // for a Tab with no Key (`header_box`, `HeaderBox::Keyless`: Home, Search, About…).
+        let has_history = matches!(
+            header_box,
+            HeaderBox::Reference
+                | HeaderBox::Lexicon
+                | HeaderBox::Headword
+                | HeaderBox::Word
+                | HeaderBox::Name
+                | HeaderBox::Topic
+        );
+        let has_box = !follows_hover && header_box != HeaderBox::Keyless;
         // The box shows the location while it is not being typed in; a Filter box keeps what
         // is typed (#389).
         let focused = self.reference.read(cx).focus_handle(cx).is_focused(window);
@@ -1797,7 +1809,7 @@ impl TabView {
             .when(follows_hover, |row| {
                 row.child(follows_hover_chip(tab, pinned, look, cx))
             })
-            .when(!follows_hover, |row| {
+            .when(has_history, |row| {
                 row.child(
                     components::frameless_icon_button(
                         ("back", tab.0),
@@ -1929,7 +1941,7 @@ impl TabView {
             .flex_row()
             .items_center()
             .gap(px(look.pt(space::XS)))
-            .when(!follows_hover, |row| {
+            .when(has_box, |row| {
                 // The box keeps its width; its place gives way only when the header has no
                 // room even for it (egui's box runs under the controls then).
                 row.child(div().w(px(box_width)).min_w(px(0.0)).child(

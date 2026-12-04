@@ -62,9 +62,9 @@ fn waiting(cx: &mut TestAppContext, t: &T) -> bool {
     })
 }
 
-/// A spot on the Tab's page, under its header.
+/// A spot on the Tab's page, under its header (its ⋯: a Tab with no Key has no box, #489).
 fn page_spot(cx: &mut TestAppContext, t: &T) -> gpui_kit::Point<gpui_kit::Pixels> {
-    let header = lowest(cx, t, "Filter Back up & restore").bounds();
+    let header = lowest(cx, t, "More for Back up & restore").bounds();
     gpui_kit::point(header.center().x, header.origin.y + gpui_kit::px(200.0))
 }
 
