@@ -539,9 +539,8 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   used in a floating window (#388), and a Reading plans field typed in the main window, the
   Tab floated and the field typed into again there. On master's surfaces: the egui
   `a11y_audit_tests` `keyboard_only_favorites`, `keyboard_only_reading_plans` and
-  `keyboard_only_toolbar_pane_and_history` by the same names (the last adapted: the GPUI
-  Tools pane is a menu, so Down reaches History where egui types `history` into the pane's
-  filter); `tests/gpui/user_guide.rs`
+  `keyboard_only_toolbar_pane_and_history` by the same names (the last with egui's steps
+  since #478: `history` typed into Filter tools); `tests/gpui/user_guide.rs`
   `the_guide_search_typed_in_then_floated_keeps_its_text_and_searches_in_its_window` (the
   one Filter-box mechanism, #389/#396, in a floating window and docked back);
   `favorites.rs` `the_tab_menu_has_add_to_favorites_folder_in_egui_order`; and
@@ -1249,14 +1248,109 @@ data.
     lays text out wider than the bundled fonts (Linux's lays it out with them), so there the
     overlay and tour tests, which click the Library and Guides Launchers (and »), draw at the
     gallery's 1400 points; elsewhere at 1280.
-  - **Customize toolbar…** (`view.toolbar_customize`): a dialog that shows or hides each
-    Launcher, moves it up or down, picks icons and labels, icons only or labels only, and
-    resets the toolbar. Escape or Done closes it and the keyboard goes back.
+  - **Customize toolbar…** (`view.toolbar_customize`, #478): egui's window and sections, 320
+    points wide inside the window margin (egui's window is not resizable and keeps `Resize`'s
+    default width): **Launchers** (each shown or hidden, Move up, Move down; "A hidden Launcher
+    still opens from its shortcut and the Command box."), **Buttons show** (Icons and labels,
+    Icons only, Labels only), **At the left or right** (Collapsed, Expanded, and egui's note),
+    **Position** (Top, Bottom, Left, Right), the **Auto-hide** switch (its label wrapping in
+    the window), then **Reset** and **Done**. A section's title is egui's `.strong()` label (the
+    lapis, regular); its rows egui's item spacing (`space::S`) apart, `space::S` more before
+    each title and `space::M` before the buttons. Escape, Done or its × closes it and the
+    keyboard goes back. Tests: `chrome.rs` `customize_hides_reorders_and_picks_icons_or_labels`
+    (egui's steps; it opens again by its command, the View menu's item being past this
+    window's bottom where the menu scrolls) and
+    `customize_toolbar_s_sections_set_expanded_the_position_and_auto_hide` (the Customize part
+    of egui's `right_click_customize_the_command_box_and_the_shortcut_expand_and_collapse_it`,
+    and Position and Auto-hide). Intended differences: the switches are `components::toggle`'s
+    (egui's check boxes, as every egui toggle on GPUI); Move up and Move down are named "Move
+    Library up" (egui's buttons are named by their label alone; their tooltips "Move Library
+    earlier" are egui's).
   - A Launcher's command (Alt+L …, the Command box) opens its pane from its button, or from
     the toolbar's end when it is hidden or overflowed; run again, it closes the pane (egui's
     `toolbar.toggle`). Customize toolbar… closes the open pane first. When Customize closes,
     the keyboard goes back where it was if that is still drawn (not the pane it closed), else
     to the window.
+  - **The Launchers' panes** (`launcher_panes.rs`, #478): egui's panes (`shell/toolbar.rs`,
+    `toolbar_look.rs`), each a `gpui-base` `Popover` under its button (`space::S` from it,
+    egui's gap; above it at the Bottom, beside it at a side), on egui's popover frame (the
+    field colour, a hairline, `inset::POPOVER`, the popup elevation). Rows are a Launcher tall
+    (`size::LAUNCHER`) and egui's item spacing apart; the picked row has the selection fill and
+    egui's lapis bar at its left, a row under the pointer the hover colour.
+    - **Library:** the search field ("Find a Resource: title, abbreviation, type, language"),
+      then Recent, Favorites (the first four, nothing typed) and each type's first Preferred
+      rows, or Best matches while searching ("No Resource matches “…”" when none), under egui's
+      small capital headings; each row the abbreviation in a 58-point chip (a Favorite's star),
+      the title, and the type and language (the language alone under a type) at the right. The
+      list scrolls past 460 points or the room to the window's edge, less egui's room for the
+      footer; under it a rule and the footer links (Open full Library, Import…, Get
+      Resources… with its count of updates, Get Bibles…, Starter library), which egui's pane
+      lets run past its 480-point list, as here. A click or Enter opens a Resource in the
+      focused Panel (`toolbar.open_resource`), Ctrl/Cmd in a new split. A row dragged onto a
+      Panel opens it there, onto a Panel's right edge in a new Panel beside it: the row's drag
+      is the dock's host drag (`DockEvent::DragDrop`, egui's ghost under the pointer, the
+      dock's drop preview), its centre into the Panel, its right edge beside it, and its other
+      edges into the Panel (egui's pane knows the Panel and its right edge only).
+    - **Guides:** each Guide's icon and name (180 points, a button that opens it as its menu
+      item did) and its box (egui's hint, named "Passage Guide: Passage, e.g. Jn 3:16"), a row
+      `size::LAUNCHER` + `space::M` tall, then "Enter opens the Guide at what you typed". The
+      keyboard starts in the first box; ↑ ↓ move it to the box above or below; a box getting
+      the keyboard (Tab) picks its row. Enter opens the Guide at what was typed (Word Study
+      reads it as the Command box reads `ws …`), and the box empties.
+    - **Tools:** "Filter tools", then the Tools Launcher's commands, each with its icon (in the
+      lapis) and, at the right, the key the user has for it now (#177), "No tool matches" when
+      none; Ctrl/Cmd-click or Ctrl/Cmd+Enter runs a Tool that takes a split in a new split.
+    - **Layouts:** "Filter layouts", then Saved layouts ("None yet: Save Layout as… keeps the
+      Workspace as it is now", or "No saved layout matches") and Built-in, as 150 × 122-point
+      cards four across: a thumbnail of the Layout's Panels (each its active Tab's title, a
+      Link set's colour along its top; a Built-in this library cannot make greyed, its reason
+      under its name and in its tooltip, and a click on it says why), and the name. A saved
+      card hovered or picked has Rename and Delete; F2 renames the picked one in place (its
+      box holds the name; Enter keeps the name typed, Escape only stops renaming), Delete with
+      the filter empty deletes it (typed or pasted text goes into the filter first). The cards
+      scroll and the footer (Save Layout as…, Reset Layout) stays in the window; the cards
+      are read from the User database once while the pane is open.
+    - **Keyboard:** the pane's field has the keyboard as it opens (the popover gives it there);
+      typing filters, ↑ ↓ pick a row (in the Layouts' cards, with the filter empty, the card
+      above or below as drawn, and ← →), Enter runs the picked row as the list is after what
+      was typed, Escape or a press outside closes the pane and the keyboard goes back to where
+      it was (its button, when clicked open). A row that runs gives the keyboard back first
+      (to where it was when the pane opened from the keyboard, else to the window), as a menu
+      gives it back as its item runs; the command then puts it where it goes. The fields are
+      made with the window that shows them (`favorites::field_in`).
+    - **Screen readers:** each row is a button named for what it opens ("KJV — KJV (test)",
+      "Search" with its key as `aria-keyshortcuts`, "Layout Reading only"), the footer links
+      are links, the fields text inputs named by their hints, the pane a group named for its
+      Launcher.
+    - **Tests** (`tests/gpui/toolbar.rs`, egui's `toolbar_tests.rs` under their names):
+      `opening_any_resource_takes_two_interactions_library_then_type_and_enter`,
+      `the_library_pane_lists_recent_and_preferred_rows_and_its_links_work_from_the_keyboard`,
+      `a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped`,
+      `the_guides_pane_opens_each_guide_at_what_is_typed`,
+      `the_tools_pane_filters_as_you_type_and_runs_from_the_keyboard`,
+      `the_tools_pane_shows_a_rebound_or_cleared_key`,
+      `the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click`,
+      `layout_cards_load_rename_and_delete_from_the_keyboard`,
+      `typing_or_pasting_then_delete_in_one_frame_keeps_the_picked_saved_layout`,
+      `typing_and_enter_in_one_frame_run_the_row_for_what_was_typed`,
+      `arrows_reach_every_layout_card_and_footer_link_filtered_or_not`,
+      `many_saved_layouts_scroll_and_the_footer_stays_in_the_window`; egui's
+      `each_launcher_is_a_named_button_with_a_shortcut` is `chrome.rs`
+      `each_launcher_is_a_named_button_and_its_command_opens_its_pane`. Adapted to the GPUI
+      fixtures (the Starter subset): its Resources (MHC, BDB, a Greek search), Gen 1 for Gen
+      31, and the drops' Panels found from the KJV's pane; egui's "between the two" is read
+      from where the Panels are drawn (the engine's Panel order is not the screen's). The
+      `previews` are the scenes. `overlays.rs` has the panes opened by their buttons and keys,
+      searching and with a Guide's box picked (Escape, a press outside, the keyboard back).
+    - **Scenes** (`tests/rendering.rs`, `LAUNCHER_PANES`, beside the gallery's frames of the
+      same names, each `-light-2x`): `library-pane`, `library-pane-searching`, `guides-pane`,
+      `tools-pane`, `layouts-pane` (no saved Layout, as the gallery's) and
+      `customize-toolbar`, over the gallery's Workspace. At 1280 points the Layouts Launcher is
+      in », so its pane hangs from the toolbar's end.
+    - **Intended differences:** at the Left or Right a pane is centred on its button's height
+      (`Anchor::LeftCenter`; GPUI's anchors have no top corner beside a button), where egui's
+      top is level with the button's; the drop preview is the dock's (its edge zones), egui's
+      a Panel or its right quarter.
 - **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
   (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most
@@ -1337,11 +1431,6 @@ data.
 - **Not yet:**
   - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
     item does not open the submenu (Enter does), it moves to the next menu;
-  - the Launchers' panes are menus of the Launcher's items, not the egui panes: the
-    Library's search field and its Recent and Preferred rows, the Guides' reference box, the
-    Layouts' thumbnails with Rename and Delete, the Tools' Filter tools field; so
-    `toolbar_tests`' pane tests are not ported (`keyboard_only_toolbar_pane_and_history` presses
-    Down to History where egui types `history` into Filter tools);
   - the Command box's suggestions have no icons and the Search preview's snippets are plain
     text (Resource text through our pipeline comes with #381);
   - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
@@ -1677,7 +1766,7 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
   `-loading`, `-error`, `guide-collection-chooser`, `front-page-exegetical-guide` and
   `passage-guide-in-a-side-panel`, each `-light-2x` (`text-comparison-beside-a-passage-guide`
-  is the Text Comparison's, #393). Not yet: `guides-pane` (#387's Launcher pane),
+  is the Text Comparison's, #393). `guides-pane` is the chrome's (#478). Not yet:
   `front-page-bible-commentary-and-word-study`.
   - **New:** `the_topic_chooser_goes_back_with_cancel_or_esc`,
     `a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window`,
@@ -1890,9 +1979,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     `error_states_hide_the_error_until_details_and_retry_asks_again`,
     `empty_states_offer_a_button_that_fills_the_tab` ("Atlas: empty") and
     `no_tab_is_blank_in_an_empty_library` (`tests/gpui/pane_states.rs`, `people_states`).
-  - **Adapted:** `keyboard_only_factbook` (in the audit): the GPUI Guides pane is a menu (The
-    chrome, Not yet), so Down to Factbook and Enter open it, and the name goes into its own
-    box, which egui's pane field fills in; the rest is egui's (Terah's link, Ctrl+W). The map tests read
+  - **Adapted:** `keyboard_only_factbook` (in the audit) has egui's steps since #478 (Tab to
+    the Guides pane's Factbook box, the name, Enter; Terah's link, Ctrl+W). The map tests read
     the labels and markers the map drew (`MapDrawn`) where egui's read its painted shapes. The
     narrow-Panel ones look for any text drawn past the Panel's edge (`spills`: past the map
     and list, or the axis, which fill it) as egui's `check` does, and for text cut with "…"
