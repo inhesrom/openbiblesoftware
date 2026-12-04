@@ -2370,8 +2370,8 @@ Paper (closes it).
   `an_explicit_paper_choice_is_kept_and_the_hint_appears_once` (Keep Paper, not again on the
   next switch nor after a restart over the same User database) and
   `the_page_tone_hint_use_auto_follows_the_theme` (the BSB's page from Sepia to Dark); and
-  `the_page_tone_hint_sits_above_a_toast_until_answered` (its place, no frames asked for, closed
-  by a Page tone changed from the View menu).
+  `the_page_tone_hint_sits_above_a_toast_until_answered` (its place, above a toast on screen,
+  no frame asked for once idle, closed by a Page tone changed from the View menu).
 - **Scene:** `page-tone-hint-light-2x`, as the egui gallery's: the gallery's Workspace, Paper
   chosen, the theme turned dark and back to Light, the hint unanswered.
 

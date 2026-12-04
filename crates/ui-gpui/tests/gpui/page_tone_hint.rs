@@ -8,7 +8,7 @@
 
 use crate::support;
 
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext, px};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px};
 use obs_engine::{PageTone, TabId, Theme};
 use obs_reading::TonePalette;
 use obs_ui_gpui::Shell;
@@ -123,8 +123,8 @@ fn the_page_tone_hint_use_auto_follows_the_theme(cx: &mut TestAppContext) {
 
 /// The hint sits as egui's: over the bottom of the window in its middle, two toast rises
 /// (`size::TOAST_RISE`) above its edge, so above a toast; it stays open, back in a light
-/// theme, until answered, and closes when the Page tone is changed elsewhere. It asks for no
-/// frames of its own.
+/// theme, until answered, over a toast on screen, and closes when the Page tone is changed
+/// elsewhere. It asks for no frames of its own.
 #[gpui_kit::test]
 fn the_page_tone_hint_sits_above_a_toast_until_answered(cx: &mut TestAppContext) {
     let o = open_bsb(cx, "place");
@@ -158,7 +158,39 @@ fn the_page_tone_hint_sits_above_a_toast_until_answered(cx: &mut TestAppContext)
         (window.height - frame.bottom() - px(rise)).abs() < px(1.0),
         "{frame:?} in {window:?}, {rise} above the edge"
     );
+    // A toast on screen too: the hint is over it, clear of it.
+    shell.update(cx, |s, cx| {
+        s.session_mut()
+            .workspace
+            .push_effect(obs_engine::Effect::Message("Saved".into()));
+        cx.notify();
+    });
+    settle(cx, handle);
+    let toast = windows::with_window(cx, handle, |w, _| {
+        w.elements()
+            .into_iter()
+            .find(|e| e.role() == Some(gpui_kit::Role::Status) && e.label() == Some("Saved"))
+            .map(|e| e.bounds())
+    })
+    .expect("the toast");
+    assert!(
+        frame.bottom() <= toast.top(),
+        "the hint {frame:?} is not above the toast {toast:?}"
+    );
+    assert!(shows(cx, handle, &question), "a toast does not close it");
+    // Once idle, drawn again with the hint (and the toast) on screen, the window asks for no
+    // frame at all.
     pane::scheduled_frames(cx, &o);
+    for _ in 0..3 {
+        shell.update(cx, |_, cx| cx.notify());
+        let asked = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                window.simulate_next_frame(cx)
+            })
+            .unwrap();
+        assert_eq!(asked, 0, "the hint asked for {asked} frames");
+    }
     assert!(shows(cx, handle, &question), "it stays until answered");
     // The Page tone changed from View → Page tone closes it.
     run(cx, &shell, "view.page_tone", json!({ "value": "sepia" }));
