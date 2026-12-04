@@ -822,7 +822,7 @@ impl Render for GuideView {
 /// Keep the width `bounds` were laid out at in `cell`. The frame was drawn for the width kept
 /// before, so a new one asks for another frame (nothing else may draw one after a split, or a
 /// Tab closed beside the guide).
-fn measured_width(cell: &Cell<f32>, bounds: Bounds<Pixels>, window: &mut Window) {
+pub(crate) fn measured_width(cell: &Cell<f32>, bounds: Bounds<Pixels>, window: &mut Window) {
     let width = f32::from(bounds.size.width);
     if cell.replace(width) != width {
         window.request_animation_frame();

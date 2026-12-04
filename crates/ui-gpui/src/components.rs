@@ -14,7 +14,7 @@ use gpui_kit::base::{Button, InputBase, Radio, Switch, TestSupportExt, TestTextE
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, Focusable, FontWeight,
-    Hsla, Render, Role, SharedString, Stateful, Window, div, point, px,
+    Hsla, Path, Point, Render, Role, SharedString, Stateful, Window, canvas, div, point, px,
 };
 
 use crate::icons::Icon;
@@ -58,6 +58,79 @@ fn control_frame<E: Styled + InteractiveElement>(e: E, look: &Look) -> E {
 /// A button's frame, for a button with more than a text label (an icon and a label, #390).
 pub fn button_frame(b: Button, look: &Look) -> Button {
     control_frame(b, look)
+}
+
+/// The square egui's ComboBox draws its icon in: egui's `Spacing::icon_width`, which the app
+/// leaves at egui's default.
+const COMBO_ICON: f32 = 14.0;
+
+/// The texture coordinates of a solid triangle in a GPUI path.
+const SOLID: (Point<f32>, Point<f32>, Point<f32>) = (
+    Point { x: 0.0, y: 1.0 },
+    Point { x: 0.0, y: 1.0 },
+    Point { x: 0.0, y: 1.0 },
+);
+
+/// A drop-down's button as egui's `ComboBox` draws it (#475): `shown`, cut short with "…",
+/// then egui's icon at the right (`paint_default_icon`: a filled triangle pointing down, 0.7 ×
+/// 0.45 of [`COMBO_ICON`]) in the ink; while its list is `open`, egui's open widget
+/// (`widgets.open`): the selection fill, a lapis edge, and the text and triangle lapis. Named a
+/// combo box, expanded while open.
+pub fn combo_box(
+    id: impl Into<ElementId>,
+    shown: impl Into<SharedString>,
+    open: bool,
+    look: &Look,
+) -> Button {
+    let ch = look.chrome;
+    let ink = if open { ch.lapis } else { ch.ink };
+    let (selection, lapis) = (hsla(ch.selection), hsla(ch.lapis));
+    control_frame(Button::new(id), look)
+        .role(Role::ComboBox)
+        .aria_expanded(open)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(look.pt(space::XS)))
+        .text_color(hsla(ink))
+        .when(open, |b| {
+            b.bg(selection)
+                .border_color(lapis)
+                .hover(move |s| s.bg(selection).border_color(lapis))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(shown.into()),
+        )
+        .child(combo_triangle(ink, look))
+}
+
+/// egui's ComboBox icon (`paint_default_icon`) in `color`: a triangle pointing down, filled.
+fn combo_triangle(color: obs_engine::Rgb, look: &Look) -> Div {
+    let fill = hsla(color);
+    div().flex_none().size(px(look.pt(COMBO_ICON))).child(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let (w, h) = (b.size.width * 0.7, b.size.height * 0.45);
+                let c = b.center();
+                let (left, right) = (c.x - w / 2.0, c.x + w / 2.0);
+                let (top, bottom) = (c.y - h / 2.0, c.y + h / 2.0);
+                let mut path = Path::new(point(left, top));
+                path.push_triangle(
+                    (point(left, top), point(right, top), point(c.x, bottom)),
+                    SOLID,
+                );
+                window.paint_path(path, fill);
+            },
+        )
+        .size_full(),
+    )
 }
 
 /// A button with a text label.

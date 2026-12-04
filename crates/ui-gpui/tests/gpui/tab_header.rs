@@ -1,0 +1,390 @@
+//! A Tab's header as egui's `header` draws it (#475): the Resource's title right before the
+//! parallel resources' ‹ chooser ▾ ›, the chooser an egui ComboBox (72 points, its filled
+//! triangle at the right, lapis while its list is open), and the Link set's colour bar down the
+//! header's left edge, wider on the focused Tab, whose header is on the field colour.
+//!
+//! What a frame painted is read as the contrast audit reads it (`support::paint`), in the
+//! Page tone tests' window (`page_tone.rs`).
+
+#![cfg(any(target_os = "linux", target_os = "macos"))]
+
+use crate::page_tone::{Open, close, launch, painted, run, settle};
+use crate::support;
+
+use gpui_base::test_support::ElementSnapshot;
+use gpui_kit::{Bounds, HeadlessAppContext, Hsla, Pixels, Role};
+use obs_engine::TabId;
+use obs_ui_gpui::tokens::{Chrome, size, space};
+use obs_ui_gpui::workspace::parallel_labels;
+use serde_json::json;
+use support::Driver as _;
+use support::paint::{PaintedFill, PaintedFrame};
+
+/// egui's `Spacing::icon_width`, which its ComboBox's triangle is drawn in.
+const ICON_WIDTH: f32 = 14.0;
+
+fn hsla(c: obs_engine::Rgb) -> Hsla {
+    obs_ui_gpui::tokens::rgba(c).into()
+}
+
+fn chrome(cx: &mut HeadlessAppContext) -> Chrome {
+    cx.update(|cx| obs_ui_gpui::theme::look(cx).chrome)
+}
+
+/// A fresh window with no Tab, then each of `ids` opened in a Panel of its own, left to
+/// right (the last one's Tab the focused one); their Tabs.
+fn bibles(cx: &mut HeadlessAppContext, name: &str, ids: &[&str]) -> (Open, Vec<TabId>) {
+    let o = launch(cx, name);
+    let tabs: Vec<TabId> = cx.update(|cx| {
+        let ws = &o.shell.read(cx).session().workspace;
+        ws.tabs().map(|t| t.id).collect()
+    });
+    for tab in tabs {
+        run(cx, &o, "tab.close", json!({ "tab": tab.0 }));
+    }
+    let opened = (ids.iter().enumerate())
+        .map(|(i, id)| {
+            let out = run(cx, &o, "resource.open", json!({ "id": id, "split": i > 0 }));
+            TabId(out.expect("resource.open")["tab"].as_u64().unwrap())
+        })
+        .collect();
+    settle(cx, &o);
+    (o, opened)
+}
+
+/// The KJV alone in the window, so its header is on one line (#303); its Tab.
+fn the_kjv(cx: &mut HeadlessAppContext, name: &str) -> (Open, TabId) {
+    let (o, tabs) = bibles(cx, name, &["kjv-strongs"]);
+    (o, tabs[0])
+}
+
+/// The elements Tab `tab`'s view exposed in the last frame.
+fn in_tab(cx: &mut HeadlessAppContext, o: &Open, tab: TabId) -> Vec<ElementSnapshot> {
+    let mine = format!("\"tab-view\", {})", tab.0);
+    cx.update_window(o.handle, |_, w, cx| {
+        w.frame(cx);
+        (w.elements().into_iter())
+            .filter(|e| e.visible() && format!("{:?}", e.path()).contains(&mine))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The element labelled `label` in Tab `tab`'s view.
+fn labelled(cx: &mut HeadlessAppContext, o: &Open, tab: TabId, label: &str) -> ElementSnapshot {
+    let found: Vec<_> = (in_tab(cx, o, tab).into_iter())
+        .filter(|e| e.label() == Some(label))
+        .collect();
+    assert_eq!(found.len(), 1, "{label:?} in Tab {tab:?}: {found:?}");
+    found.into_iter().next().unwrap()
+}
+
+fn logical(b: Bounds<Pixels>) -> Bounds<f32> {
+    Bounds::new(
+        gpui_kit::point(f32::from(b.origin.x), f32::from(b.origin.y)),
+        gpui_kit::size(f32::from(b.size.width), f32::from(b.size.height)),
+    )
+}
+
+/// The Panel Tab `tab` is in, as the dock laid it out.
+fn panel_of(cx: &mut HeadlessAppContext, o: &Open, tab: TabId) -> Bounds<f32> {
+    cx.update(|cx| {
+        let s = o.shell.read(cx);
+        let panel = s.session().workspace.panel_of(tab).expect("its Panel");
+        logical(s.panel_motion().drawn(panel).expect("its Panel drawn"))
+    })
+}
+
+/// The ComboBox triangles painted inside `chooser`: solid paths in its right half.
+fn triangles_in(frame: &PaintedFrame, chooser: &Bounds<f32>) -> Vec<PaintedFill> {
+    (frame.paths.iter())
+        .filter(|p| {
+            chooser.contains(&p.bounds.center()) && p.bounds.center().x > chooser.center().x
+        })
+        .cloned()
+        .collect()
+}
+
+/// egui's `header` lays the title out right to left after the Resource's controls
+/// (`resource_controls`, then the title, `hint_text` cut short): it is the Resource's own
+/// title (`manifest.title`, not the Tab's abbreviation), muted and small, right before the
+/// parallel resources' ‹, an item gap (`space::XS`) from it.
+#[test]
+fn the_resource_title_sits_right_before_the_parallel_controls() {
+    let mut cx = support::paint::context();
+    let (o, kjv) = the_kjv(&mut cx, "tab-header-title");
+    let title = cx.update(|cx| {
+        let s = o.shell.read(cx).session();
+        s.library.get("kjv-strongs").unwrap().manifest.title.clone()
+    });
+    let abbreviation =
+        cx.update(|cx| (o.shell.read(cx).session().workspace.tab(kjv).unwrap().title).clone());
+    assert_ne!(
+        title, abbreviation,
+        "the fixture's title is not its abbreviation"
+    );
+    let previous = logical(labelled(&mut cx, &o, kjv, &parallel_labels("Bibles")[0]).bounds());
+    let field = logical(
+        labelled(
+            &mut cx,
+            &o,
+            kjv,
+            &format!("Go to a reference in {abbreviation}"),
+        )
+        .bounds(),
+    );
+    let muted = hsla(chrome(&mut cx).muted);
+    let frame = painted(&mut cx, &o);
+    // The glyphs on the header's row between the box and ‹, left to right.
+    let row = Bounds::new(
+        gpui_kit::point(field.right(), previous.top()),
+        gpui_kit::size(previous.left() - field.right(), previous.size.height),
+    );
+    let mut glyphs: Vec<_> = (frame.glyphs.iter())
+        .filter(|g| g.ch.is_some() && row.contains(&g.bounds.center()))
+        .collect();
+    glyphs.sort_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
+    // Spaces (a glyph on macOS, none on Linux) aside.
+    let shown: String = glyphs
+        .iter()
+        .filter_map(|g| g.ch)
+        .filter(|c| *c != ' ')
+        .collect();
+    assert_eq!(
+        shown,
+        title.replace(' ', ""),
+        "the Resource's title between the box and ‹"
+    );
+    glyphs.retain(|g| g.ch != Some(' '));
+    for g in &glyphs {
+        assert_eq!(g.color, muted, "muted: {g:?}");
+        assert!(
+            (g.size - obs_ui_gpui::tokens::text::SMALL).abs() < 0.5,
+            "small: {g:?}"
+        );
+    }
+    let right = glyphs.last().unwrap().bounds.right();
+    let left = glyphs.first().unwrap().bounds.left();
+    // The item gap, and the last glyph's ink ending short of its advance (by more on Linux).
+    let gap = previous.left() - right;
+    assert!(
+        (0.0..=space::XS + 3.0).contains(&gap),
+        "the title ends {gap} points before ‹ at {previous:?}"
+    );
+    assert!(
+        left > field.right() + space::XS + 1.0,
+        "the title is not right after the box: from {left}, the box {field:?}"
+    );
+    close(&mut cx, o);
+}
+
+/// egui's parallel resources chooser is a ComboBox (`parallel_resources`): 72 points wide
+/// (`size::HEADER_CHOOSER`), named a combo box, with egui's `paint_default_icon` at its right:
+/// a filled triangle 0.7 × 0.45 of the icon width, in the ink; while its list is open, it is
+/// drawn as egui's open widget (the selection fill, the triangle lapis).
+#[test]
+fn the_parallel_chooser_is_a_combo_box_with_its_triangle() {
+    let mut cx = support::paint::context();
+    let (o, kjv) = the_kjv(&mut cx, "tab-header-chooser");
+    let ch = chrome(&mut cx);
+    let choose = parallel_labels("Bibles")[1].clone();
+    let chooser = labelled(&mut cx, &o, kjv, &choose);
+    assert_eq!(chooser.role(), Some(Role::ComboBox), "{chooser:?}");
+    assert_eq!(chooser.expanded(), Some(false), "{chooser:?}");
+    let bounds = logical(chooser.bounds());
+    assert!(
+        (bounds.size.width - size::HEADER_CHOOSER).abs() < 0.5,
+        "72 points wide: {bounds:?}"
+    );
+    let frame = painted(&mut cx, &o);
+    let triangles = triangles_in(&frame, &bounds);
+    assert_eq!(
+        triangles.len(),
+        1,
+        "one triangle in {bounds:?}: {triangles:?}"
+    );
+    let triangle = &triangles[0];
+    assert!(
+        (triangle.bounds.size.width - 0.7 * ICON_WIDTH).abs() < 0.5
+            && (triangle.bounds.size.height - 0.45 * ICON_WIDTH).abs() < 0.5,
+        "egui's triangle: {triangle:?}"
+    );
+    assert!(
+        bounds.right() - triangle.bounds.right() < space::M + ICON_WIDTH * 0.15 + 1.5,
+        "at the chooser's right: {triangle:?} in {bounds:?}"
+    );
+    assert_eq!(triangle.color, hsla(ch.ink), "ink: {triangle:?}");
+
+    cx.update_window(o.handle, |_, w, cx| {
+        let at = bounds.center();
+        let at = gpui_kit::point(gpui_kit::px(at.x), gpui_kit::px(at.y));
+        w.pointer_move(at, cx);
+        w.pointer_down(at, cx);
+        w.pointer_up(at, cx);
+    })
+    .unwrap();
+    settle(&mut cx, &o);
+    assert_eq!(labelled(&mut cx, &o, kjv, &choose).expanded(), Some(true));
+    let frame = painted(&mut cx, &o);
+    let triangles = triangles_in(&frame, &bounds);
+    assert_eq!(triangles.len(), 1, "{triangles:?}");
+    assert_eq!(triangles[0].color, hsla(ch.lapis), "open: lapis");
+    let middle = bounds.center();
+    let fill = (frame.fills.iter())
+        .filter(|f| f.bounds.contains(&middle) && f.order < triangles[0].order)
+        .max_by_key(|f| f.order)
+        .expect("the chooser's fill");
+    assert_eq!(fill.color, hsla(ch.selection), "open: the selection fill");
+    close(&mut cx, o);
+}
+
+/// egui's `header` paints the Tab's Link set colour (`theme::link_color`) down the header's
+/// left edge, `space::XS` wide on the focused Tab and `space::XXS` on the others, over a header
+/// on the field colour when its Tab is focused and the surface colour when not.
+#[test]
+fn the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab() {
+    let mut cx = support::paint::context();
+    // The BSB, then the KJV beside it.
+    let (o, tabs) = bibles(&mut cx, "tab-header-bar", &["bsb", "kjv-strongs"]);
+    let (bsb, kjv) = (tabs[0], tabs[1]);
+    let ch = chrome(&mut cx);
+    let focused = cx.update(|cx| o.shell.read(cx).session().workspace.focused());
+    assert_eq!(focused, Some(kjv));
+    let mut places = Vec::new();
+    for tab in [kjv, bsb] {
+        let title =
+            cx.update(|cx| (o.shell.read(cx).session().workspace.tab(tab).unwrap().title).clone());
+        let more = logical(labelled(&mut cx, &o, tab, &format!("More for {title}")).bounds());
+        places.push((tab, more, panel_of(&mut cx, &o, tab)));
+    }
+    let frame = painted(&mut cx, &o);
+    for (tab, more, panel) in places {
+        let (link, is_focused) = cx.update(|cx| {
+            let ws = &o.shell.read(cx).session().workspace;
+            (ws.tab(tab).unwrap().link, ws.focused() == Some(tab))
+        });
+        let colour = cx.update(|cx| {
+            hsla(obs_ui_gpui::components::link_colour(
+                link,
+                &obs_ui_gpui::theme::look(cx),
+            ))
+        });
+        let width = if is_focused { space::XS } else { space::XXS };
+        let header_middle = gpui_kit::point(panel.left() + width / 2.0, more.center().y);
+        let bar = (frame.fills.iter())
+            .filter(|f| f.bounds.contains(&header_middle))
+            .max_by_key(|f| f.order)
+            .unwrap_or_else(|| panic!("{tab:?}: nothing at {header_middle:?}"));
+        assert_eq!(bar.color, colour, "{tab:?}: the Link set's colour {bar:?}");
+        assert!(
+            (bar.bounds.left() - panel.left()).abs() < 0.5
+                && (bar.bounds.size.width - width).abs() < 0.5,
+            "{tab:?}: {width} points wide at the Panel's left {:?}: {bar:?}",
+            panel
+        );
+        assert!(
+            bar.bounds.top() <= more.top() && bar.bounds.bottom() >= more.bottom(),
+            "{tab:?}: down the header {bar:?} (⋯ at {more:?})"
+        );
+        // Between the bar and the link chip: the header's own fill.
+        let inside = gpui_kit::point(panel.left() + space::M, more.center().y);
+        let fill = (frame.fills.iter())
+            .filter(|f| f.bounds.contains(&inside))
+            .max_by_key(|f| f.order)
+            .expect("the header's fill");
+        let expected = if is_focused { ch.field } else { ch.surface };
+        assert_eq!(fill.color, hsla(expected), "{tab:?}: the header's fill");
+    }
+    close(&mut cx, o);
+}
+
+/// egui shows the title only with room for more than a few letters (`size::HEADER_TITLE_MIN`)
+/// and not in a narrow header (`size::HEADER_NARROW`): two Bibles side by side leave the
+/// KJV's title too little room, three make its header narrow; neither draws the title or a
+/// lone "…" (as egui's, from the frame after the room was measured).
+#[test]
+fn the_title_gives_way_without_room_for_it() {
+    let mut cx = support::paint::context();
+    for (name, ids) in [
+        ("tab-header-title-room", &["bsb", "kjv-strongs"][..]),
+        (
+            "tab-header-title-narrow",
+            &["bsb", "tagnt-grace", "kjv-strongs"][..],
+        ),
+    ] {
+        let (o, tabs) = bibles(&mut cx, name, ids);
+        let kjv = *tabs.last().unwrap();
+        let title = cx.update(|cx| {
+            let s = o.shell.read(cx).session();
+            s.library.get("kjv-strongs").unwrap().manifest.title.clone()
+        });
+        let panel = panel_of(&mut cx, &o, kjv);
+        assert_eq!(
+            panel.size.width < size::HEADER_NARROW,
+            ids.len() == 3,
+            "{name}: a narrow header with three Panels only: {panel:?}"
+        );
+        let page_top = cx.update(|cx| {
+            let pane = o.shell.read(cx).pane(kjv).expect("the KJV's pane").read(cx);
+            f32::from(pane.bounds().top())
+        });
+        let frame = painted(&mut cx, &o);
+        let header = Bounds::new(
+            panel.origin,
+            gpui_kit::size(panel.size.width, page_top - panel.top()),
+        );
+        let mut glyphs: Vec<_> = (frame.glyphs.iter())
+            .filter(|g| g.ch.is_some() && header.contains(&g.bounds.center()))
+            .collect();
+        glyphs.sort_by(|a, b| {
+            (a.bounds.center().y.round(), a.bounds.left())
+                .partial_cmp(&(b.bounds.center().y.round(), b.bounds.left()))
+                .unwrap()
+        });
+        let shown: String = glyphs.iter().filter_map(|g| g.ch).collect();
+        // "KJV (test)": its abbreviation is the chooser's too.
+        let own = title.trim_start_matches("KJV").trim();
+        assert!(
+            !shown.contains(own) && !shown.contains('…'),
+            "{name}: the header {:?} wide shows {shown:?}",
+            panel.size.width
+        );
+        close(&mut cx, o);
+    }
+}
+
+/// egui's header box (a reference, a Key, a filter) is `size::HEADER_BOX` wide, and
+/// `size::HEADER_BOX_NARROW` in a narrow header (`size::HEADER_NARROW`).
+#[test]
+fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
+    let mut cx = support::paint::context();
+    for (name, ids, width) in [
+        ("tab-header-box", &["kjv-strongs"][..], size::HEADER_BOX),
+        (
+            "tab-header-box-narrow",
+            &["bsb", "tagnt-grace", "kjv-strongs"][..],
+            size::HEADER_BOX_NARROW,
+        ),
+    ] {
+        let (o, tabs) = bibles(&mut cx, name, ids);
+        let kjv = *tabs.last().unwrap();
+        let abbreviation =
+            cx.update(|cx| (o.shell.read(cx).session().workspace.tab(kjv).unwrap().title).clone());
+        let field = logical(
+            labelled(
+                &mut cx,
+                &o,
+                kjv,
+                &format!("Go to a reference in {abbreviation}"),
+            )
+            .bounds(),
+        );
+        // The text inside the box's frame: its padding and hairline edge on each side.
+        let frame_width = field.size.width + 2.0 * (space::M + obs_ui_gpui::tokens::stroke::HAIR);
+        assert!(
+            (frame_width - width).abs() < 0.5,
+            "{name}: the box {field:?} in a {width}-point frame"
+        );
+        close(&mut cx, o);
+    }
+}

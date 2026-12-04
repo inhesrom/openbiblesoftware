@@ -5,10 +5,11 @@
 //! they paint is private. So the audit draws in a headless context (as `tests/rendering.rs`
 //! does) with a real text system and a recording renderer of its own ([`renderer`]): GPUI
 //! hands it each frame's scene when the test asks for a capture, and it keeps, per glyph
-//! sprite, the colour, the place and the draw order, and per quad its solid fill and where it
-//! is clipped to. Its atlas ([`RecordingAtlas`]) remembers which glyph each tile holds (font,
-//! glyph and size), and [`RecordingTextSystem`] which character each glyph was shaped from and
-//! which fonts are bold. Nothing in the app changes: only the test's platform does.
+//! sprite, the colour, the place and the draw order, per quad its solid fill and where it is
+//! clipped to, and per solid path its bounds and colour. Its atlas ([`RecordingAtlas`])
+//! remembers which glyph each tile holds (font, glyph and size), and [`RecordingTextSystem`]
+//! which character each glyph was shaped from and which fonts are bold. Nothing in the app
+//! changes: only the test's platform does.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -77,6 +78,9 @@ pub struct PaintedFill {
 pub struct PaintedFrame {
     pub glyphs: Vec<PaintedGlyph>,
     pub fills: Vec<PaintedFill>,
+    /// The solid paths (shapes drawn with `paint_path`: a ComboBox's triangle, #475), by their
+    /// bounds.
+    pub paths: Vec<PaintedFill>,
 }
 
 /// A run of text a frame painted: neighbouring glyphs on one row in one colour on one
@@ -294,6 +298,20 @@ impl RecordingRenderer {
                 bounds: logical(clipped),
                 color,
                 order: q.order,
+            });
+        }
+        for p in &scene.paths {
+            let Some(color) = p.color.as_solid() else {
+                continue;
+            };
+            let clipped = p.bounds.intersect(&p.content_mask.bounds);
+            if color.a <= 0.0 || clipped.size.width.0 <= 0.0 || clipped.size.height.0 <= 0.0 {
+                continue;
+            }
+            frame.paths.push(PaintedFill {
+                bounds: logical(clipped),
+                color,
+                order: p.order,
             });
         }
         let mut glyph =

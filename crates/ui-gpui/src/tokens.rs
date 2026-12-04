@@ -121,6 +121,15 @@ pub mod size {
     pub const ROW_COMPACT: f32 = 24.0;
     pub const ROW: f32 = 28.0;
     pub const TAB_BAR: f32 = 31.0;
+    /// A Tab header narrower than this drops the title (#475).
+    pub const HEADER_NARROW: f32 = 430.0;
+    /// A Tab header's box (a reference, a Key, a filter), and in a narrow header (#475).
+    pub const HEADER_BOX: f32 = 140.0;
+    pub const HEADER_BOX_NARROW: f32 = 110.0;
+    /// A Tab header's Resource chooser (the parallel resources' ComboBox, #475).
+    pub const HEADER_CHOOSER: f32 = 72.0;
+    /// The least room a Tab header shows its title in (#475).
+    pub const HEADER_TITLE_MIN: f32 = 72.0;
     pub const SCROLLBAR: f32 = 10.0;
     pub const THUMB_MIN: f32 = 24.0;
     /// A Library row's drag handle, and a licence badge's height.

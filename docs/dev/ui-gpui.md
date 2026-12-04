@@ -50,6 +50,40 @@ transport and the OS language.
   narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
+  - **As egui's `header` (#475):** the title is egui's `title` (a Resource Tab's Resource's
+    own title, "KJV (test)", not the Tab's "KJV"), muted and small, cut short with "…", and
+    sits right before the controls after it (egui lays them, then the title, out right to
+    left): before the Parallel resources' ‹ in a Resource Tab, before Aa, ★ or ⋯ in another.
+    As egui's, it shows only with `size::HEADER_TITLE_MIN` (72 points) of room and in a header
+    `size::HEADER_NARROW` (430 points) wide or more: the header's width and the title's room
+    are those of the last frame's layout (`measure`, which asks for a frame when one
+    changes; the first frame shows it).
+    The Parallel resources dropdown is egui's ComboBox (`components::combo_box`): 72 points
+    (`size::HEADER_CHOOSER`), the abbreviation small, egui's filled triangle at its right
+    (`paint_default_icon`, 0.7 × 0.45 of egui's 14-point icon width) in the ink, and while
+    its list is open egui's open widget (the selection fill, a lapis edge, lapis text and
+    triangle); an AccessKit ComboBox, expanded while open. The Link set's colour runs down
+    the header's left edge and its Find bar's (`link_set_bar`, egui's `link_color`, the
+    unlinked grey for none), `space::XS` wide on the focused Tab and `space::XXS` on the
+    others, and the focused Tab's header is on the field colour, the others' on the surface,
+    as egui's. The strip is inset as egui's (`inset::BAR` and the `space::XS` before the link
+    chip), its box (a reference, a Key, a filter) `size::HEADER_BOX` wide (140 points;
+    `size::HEADER_BOX_NARROW`, 110, in a narrow header), and a Resource Tab's controls (the
+    Parallel resources, Interlinear, Filters) wrap to the next line together, as egui moves
+    them to a second line. Tests: `tests/gpui/tab_header.rs`
+    (`the_resource_title_sits_right_before_the_parallel_controls`,
+    `the_parallel_chooser_is_a_combo_box_with_its_triangle`,
+    `the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab`,
+    `the_title_gives_way_without_room_for_it`,
+    `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`).
+  - **Intended differences:** a header without room wraps its controls (#303, above): Aa, ★
+    and ⋯ go to the next line after the Resource's controls, where egui keeps them on the
+    first line and puts only the Resource's controls on the second, right-aligned; and in a
+    narrow header that has room for them on one line, egui narrows the chooser to 52 points
+    and moves Filters into ⋯, where here the chooser is 72 points in every header.
+  - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
+    Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
+    Key (Home, Search, About, Get Resources, Reading plans…): #489.
 - **A Resource Tab** has one reading pane (`workspace::ResourcePane`), made when the Tab
   opens and kept, across frames and drags, until it closes; a Layout restored makes every
   pane again, as egui does. Its Resource is read from its file once, for every Tab, Text
@@ -109,8 +143,9 @@ transport and the OS language.
     when they open; Up and Down move in them, and Esc or a click outside closes them with the
     keyboard back on the control that opened them. The current item is the selected one, for
     screen readers too.
-- **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown of the Resources of
-  the Tab's Resource type in Preferred order (`obs_engine::parallel_resources`), and ▶. They
+- **Parallel resources** (#151): a Resource Tab's header has ◀, a dropdown (egui's ComboBox,
+  #475, above) of the Resources of the Tab's Resource type in Preferred order
+  (`obs_engine::parallel_resources`), and ▶. They
   run `tab.parallel_previous`, `tab.parallel` and `tab.parallel_next` on the Tab, made the
   focused one first; the other Resource opens in the same Tab and Link set, at the same place
   in its own numbering. With no other Resource of the type, the three are disabled and say so.
