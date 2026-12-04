@@ -635,7 +635,7 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   windows are open, and when the displays are read (before a Tab floats); with none open its
   frames look nothing up. `Shell::set_screens` tells them instead (tests). A window moved or
   resized is saved to the Last session with nothing else done, at most once a second (as
-  egui saves it). Quitting saves it too: Cmd+Q through
+  egui saves it). Quitting saves it too: macOS's Quit (Cmd+Q, `app_menu.rs`) through
   `on_app_quit`, and closing the main window (the usual quit) through the Shell's release
   (`on_release`), which comes before the quit's shutdown, when `on_app_quit` could no longer
   reach the Shell.
@@ -700,8 +700,9 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 GPUI's AccessKit is on by default: a screen reader reaches the menu bar's menus, Launchers,
 Home and the Command box, and the Workspace (check them with VoiceOver on macOS, NVDA on
 Windows and Orca on Linux). The menu bar had a Quit button for G0 (#377), so a screen reader
-had something to reach; egui's menu bar has none, so #480 took it out (the app quits as
-egui's does: Cmd+Q on macOS, closing the main window elsewhere). A known upstream bug on Windows: the window's content
+had something to reach; egui's menu bar has none, so #480 took it out. The app quits as
+egui's does: on macOS from the application menu or Cmd+Q (`app_menu.rs`, winit's default menu
+that eframe's window has), elsewhere by closing the main window. A known upstream bug on Windows: the window's content
 is reachable only after focus leaves the window and comes back. The audit that runs headlessly
 and the owner's screen-reader checklist for each system are in `accessibility.md` (#398).
 
@@ -1146,6 +1147,12 @@ data.
   · View · Go · Tools · Window · Help), the toolbar's Launchers when it is at the Top, then Home,
   Today's reading and the Command box, as egui's (`Shell::menu_bar`): no Quit button and no
   search icon before the box (#480).
+  - **macOS's application menu** (`app_menu.rs`): winit's default one, which egui's window
+    has: Services, Hide (Cmd+H), Hide Others (Cmd+Option+H), Show All and Quit (Cmd+Q). Quit
+    saves a Note being written first, or the app stays (#395), as closing the main window does.
+    Windows and Linux have none, as in egui (Alt+F4 is the window manager's). Intended
+    difference: winit's About item (macOS's standard About panel) is left out; Help → About is
+    the app's own.
   - **Today's reading (#147):** with a Reading plan, the first plan with something to read
     today (or missed): "Today: Gen 1-3" opens it in the plan's Bible with one click
     (Ctrl/Cmd-click: in a new split); once read, "Today's reading" with a check opens Reading

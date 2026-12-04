@@ -185,6 +185,71 @@ fn the_keyboard_reaches_and_presses_the_home_button(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// The application menu's item names, as the platform was given them (none: no menus set).
+fn app_menu_items(cx: &mut TestAppContext) -> Vec<String> {
+    cx.update(|cx| cx.get_menus().unwrap_or_default())
+        .iter()
+        .flat_map(|m| m.items.iter())
+        .filter_map(|item| match item {
+            gpui_kit::OwnedMenuItem::Action { name, .. } => Some(name.to_string()),
+            gpui_kit::OwnedMenuItem::SystemMenu(m) => Some(m.name.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn cmd_q_quits_on_macos_as_the_app_menu_egui_gets_from_winit(cx: &mut TestAppContext) {
+    // egui on macOS has winit's default application menu, whose Quit is Cmd+Q (#480 took the
+    // menu bar's Quit button out, as egui has none).
+    cx.set_platform_info(gpui_kit::PlatformInfo {
+        os: gpui_kit::OperatingSystem::Mac,
+        target: gpui_kit::PlatformTarget::Native,
+    });
+    let (handle, shell, lab) = open(cx, "cmd-q");
+    assert_eq!(
+        app_menu_items(cx),
+        [
+            "Services",
+            "Hide Open Bible Software",
+            "Hide Others",
+            "Show All",
+            "Quit Open Bible Software",
+        ]
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        window.press("cmd-q", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        shell.read_with(cx, |s, _| s.quit_requested()),
+        "Cmd+Q asked the app to quit"
+    );
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn ctrl_q_does_not_quit_elsewhere_as_in_egui(cx: &mut TestAppContext) {
+    // On Windows and Linux egui has no application menu and no quit key: closing the main
+    // window (Alt+F4 is the window manager's) quits.
+    cx.set_platform_info(gpui_kit::PlatformInfo {
+        os: gpui_kit::OperatingSystem::Linux,
+        target: gpui_kit::PlatformTarget::Native,
+    });
+    let (handle, shell, lab) = open(cx, "ctrl-q");
+    assert!(app_menu_items(cx).is_empty(), "no application menu");
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        window.press("ctrl-q", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |s, _| s.quit_requested()));
+    close(cx, handle, shell, lab);
+}
+
 #[gpui_kit::test]
 fn the_fixed_clock_holds_in_tests(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "clock");
