@@ -163,6 +163,65 @@ fn the_default_layout_puts_the_bible_beside_the_library_and_word_info(cx: &mut T
     close(cx, handle, shell, lab);
 }
 
+/// Port of shell_tests `default_layout_has_a_bible_and_a_tools_panel`: Reset Layout (the egui
+/// `reset_layout`) puts the Bible alone in the left Panel and the Library and Word Info in the
+/// right one, the Library showing (egui's #50) and the Bible focused (#399).
+#[gpui_kit::test]
+fn reset_layout_shows_the_library_beside_the_bible_and_focuses_the_bible(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "ws-reset");
+    run(cx, &shell, "layout.reset", json!({}));
+    settle(cx, handle);
+    let groups = dock_groups(cx, &shell);
+    assert_eq!(sorted(groups.clone()), engine_groups(cx, &shell));
+    let kinds: Vec<Vec<TabKind>> = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        groups
+            .iter()
+            .map(|g| g.iter().map(|t| ws.tab(*t).unwrap().kind.clone()).collect())
+            .collect()
+    });
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert!(
+        kinds[0].len() == 1 && kinds[0][0].is_reading(),
+        "the Bible alone on the left: {kinds:?}"
+    );
+    assert_eq!(
+        kinds[1],
+        [TabKind::Library, TabKind::Tool(obs_engine::Tool::WordInfo)]
+    );
+    let bible = groups[0][0];
+    let library = groups[1][0];
+    let (focused, active, link) = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        let right = ws.panel_of(library).unwrap();
+        (
+            ws.focused(),
+            ws.active_in(right),
+            ws.tab(bible).unwrap().link,
+        )
+    });
+    assert_eq!(focused, Some(bible), "the Bible keeps the keyboard");
+    assert_eq!(link, Some('A'));
+    assert_eq!(active, Some(library), "the engine shows the Library");
+    // The dock shows it too: the right group's active Tab is the Library.
+    let shown = cx.update(|cx| {
+        let s = shell.read(cx);
+        let dock = s.dock().unwrap().read(cx);
+        let tree = dock.layout(DockPlacement::Center).unwrap();
+        groups_below(tree.root())
+            .into_iter()
+            .filter_map(|(_, panels, active_ix)| {
+                panels
+                    .get(active_ix)
+                    .and_then(|p| s.dock_map().tabs.get(p).copied())
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(shown.contains(&library), "the dock shows {shown:?}");
+    assert!(!shown.contains(&groups[1][1]), "Word Info is behind");
+    close(cx, handle, shell, lab);
+}
+
 /// Port of resource_tabs_tests `split_opens_beside_the_focused_panel`: `split` opens a new
 /// Panel to the right of the focused one; a plain open goes into the Panel it is remembered in.
 #[gpui_kit::test]

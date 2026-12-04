@@ -137,7 +137,7 @@ pub fn link_chip(
     look: &Look,
 ) -> Button {
     let fill = hsla(link_colour(link, look));
-    let inner = hsla(crate::search_views::text_on(link_colour(link, look), look));
+    let inner = hsla(crate::theme::text_on(link_colour(link, look), look));
     let outer = hsla(look.chrome.lapis);
     let ring_width = look.focus_width();
     button(id, label, look)
