@@ -192,6 +192,20 @@ fn click(cx: &mut TestAppContext, o: &O, label: &str) {
     click_at(cx, o, at, MouseButton::Left);
 }
 
+/// A click on the menu bar's menu `title` (not a Launcher of the same name: Tools).
+fn click_menu(cx: &mut TestAppContext, o: &O, title: &str) {
+    let at = (elements(cx, o).into_iter())
+        .find(|e| {
+            e.visible()
+                && e.label() == Some(title)
+                && format!("{:?}", e.path()).contains(&format!("menu-{title}"))
+        })
+        .unwrap_or_else(|| panic!("no {title} menu"))
+        .bounds()
+        .center();
+    click_at(cx, o, at, MouseButton::Left);
+}
+
 fn click_role(cx: &mut TestAppContext, o: &O, label: &str, role: Role) {
     let at = spot(cx, o, label, Some(role));
     click_at(cx, o, at, MouseButton::Left);
@@ -298,43 +312,43 @@ fn every_overlay() -> Vec<Overlay> {
     vec![
         Overlay {
             name: "File menu",
-            open: |cx, o| click(cx, o, "File"),
+            open: |cx, o| click_menu(cx, o, "File"),
             shown: |cx, o| shows(cx, o, "Save Layout as…"),
             back: Back::To("File"),
         },
         Overlay {
             name: "Edit menu",
-            open: |cx, o| click(cx, o, "Edit"),
+            open: |cx, o| click_menu(cx, o, "Edit"),
             shown: a_menu,
             back: Back::To("Edit"),
         },
         Overlay {
             name: "View menu",
-            open: |cx, o| click(cx, o, "View"),
+            open: |cx, o| click_menu(cx, o, "View"),
             shown: a_menu,
             back: Back::To("View"),
         },
         Overlay {
             name: "Go menu",
-            open: |cx, o| click(cx, o, "Go"),
+            open: |cx, o| click_menu(cx, o, "Go"),
             shown: a_menu,
             back: Back::To("Go"),
         },
         Overlay {
             name: "Tools menu",
-            open: |cx, o| click(cx, o, "Tools"),
+            open: |cx, o| click_menu(cx, o, "Tools"),
             shown: a_menu,
             back: Back::To("Tools"),
         },
         Overlay {
             name: "Window menu",
-            open: |cx, o| click(cx, o, "Window"),
+            open: |cx, o| click_menu(cx, o, "Window"),
             shown: a_menu,
             back: Back::To("Window"),
         },
         Overlay {
             name: "Help menu",
-            open: |cx, o| click(cx, o, "Help"),
+            open: |cx, o| click_menu(cx, o, "Help"),
             shown: |cx, o| shows(cx, o, "Credits"),
             back: Back::To("Help"),
         },
@@ -361,6 +375,41 @@ fn every_overlay() -> Vec<Overlay> {
             open: |cx, o| click_role(cx, o, "Guides", Role::Button),
             shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
             back: Back::To("Guides"),
+        },
+        Overlay {
+            name: "Library pane, searching (its key)",
+            open: |cx, o| {
+                press(cx, o, "alt-l");
+                type_text(cx, o, "kjv");
+            },
+            shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
+            back: Back::Before,
+        },
+        Overlay {
+            name: "Guides pane, a Guide's box picked (its key)",
+            open: |cx, o| {
+                press(cx, o, "alt-g");
+                press(cx, o, "down");
+                type_text(cx, o, "Ps 23");
+            },
+            shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
+            back: Back::Before,
+        },
+        Overlay {
+            name: "Tools pane",
+            open: |cx, o| {
+                let at = (elements(cx, o).into_iter())
+                    .find(|e| {
+                        e.label() == Some("Tools")
+                            && format!("{:?}", e.path()).contains("launcher-tools")
+                    })
+                    .expect("the Tools Launcher")
+                    .bounds()
+                    .center();
+                click_at(cx, o, at, MouseButton::Left);
+            },
+            shown: |cx, o| cx.update(|cx| o.shell.read(cx).toolbar().open.is_some()),
+            back: Back::To("Tools"),
         },
         Overlay {
             name: "Tools pane (its key)",

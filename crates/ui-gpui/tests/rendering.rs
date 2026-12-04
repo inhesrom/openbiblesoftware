@@ -3153,6 +3153,71 @@ mod rendering {
         run_all(cx, shell, &[("layout.save", json!({}))]);
     }
 
+    /// #478, beside the egui gallery's frames of the same names: each Launcher's pane over the
+    /// gallery's Workspace (the Library's while a search is typed too), and Customize toolbar.
+    const LAUNCHER_PANES: [(&str, Setup); 6] = [
+        ("library-pane-light-2x", library_pane),
+        ("library-pane-searching-light-2x", library_pane_searching),
+        ("guides-pane-light-2x", guides_pane),
+        ("tools-pane-light-2x", tools_pane),
+        ("layouts-pane-light-2x", layouts_pane),
+        ("customize-toolbar-light-2x", customize_toolbar),
+    ];
+
+    /// The gallery's Workspace, then `key` pressed (and `typed` typed), the pointer away.
+    fn pane_by_key(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        key: &str,
+        typed: &str,
+    ) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.press(key, cx);
+            if !typed.is_empty() {
+                window.type_text(typed, cx);
+            }
+            window.pointer_move(point(px(1.0), px(799.0)), cx);
+        });
+    }
+
+    fn library_pane(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        pane_by_key(cx, handle, shell, "alt-l", "");
+    }
+
+    fn library_pane_searching(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        pane_by_key(cx, handle, shell, "alt-l", "kjv");
+    }
+
+    fn guides_pane(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        pane_by_key(cx, handle, shell, "alt-g", "");
+    }
+
+    fn tools_pane(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        pane_by_key(cx, handle, shell, "alt-t", "");
+    }
+
+    /// As the egui gallery's: no saved Layout yet, the Built-in ones.
+    fn layouts_pane(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        pane_by_key(cx, handle, shell, "alt-y", "");
+    }
+
+    fn customize_toolbar(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        run_all(cx, shell, &[("view.toolbar_customize", json!({}))]);
+    }
+
     /// #482, beside the egui gallery's frame of the same name: the Page tone hint.
     const PAGE_TONE: [(&str, Setup); 1] = [("page-tone-hint-light-2x", page_tone_hint)];
 
@@ -5207,6 +5272,11 @@ mod rendering {
         }
         // The + menu and the Layout-name prompt (#432).
         for (name, setup) in CHROME_GAPS {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Launchers' panes and Customize toolbar (#478).
+        for (name, setup) in LAUNCHER_PANES {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }

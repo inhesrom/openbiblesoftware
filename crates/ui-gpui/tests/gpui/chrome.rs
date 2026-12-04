@@ -209,6 +209,17 @@ fn menu_items(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
     })
 }
 
+/// The named controls of the open Launcher pane (#478): its rows, links and fields.
+fn pane_items(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
+    with_window(cx, handle, |w, _| {
+        w.elements()
+            .into_iter()
+            .filter(|e| e.visible() && format!("{:?}", e.path()).contains("launcher-pane-frame"))
+            .filter_map(|e| e.label().map(str::to_string))
+            .collect()
+    })
+}
+
 /// Port of menu_audit_tests `the_menu_bar_is_file_edit_view_go_tools_window_help`: the menus
 /// in that order, left to right, and the Launchers after Help (the toolbar is at the Top by
 /// default).
@@ -516,10 +527,10 @@ fn each_launcher_is_a_named_button_and_its_command_opens_its_pane(cx: &mut TestA
         assert_eq!(b.role(), Some(Role::Button));
         run(cx, &shell, which.command(), json!({}));
         settle(cx, handle);
-        let items = menu_items(cx, handle);
+        let items = pane_items(cx, handle);
         assert!(!items.is_empty(), "{which:?}'s pane opens");
         press(cx, handle, "escape");
-        assert!(menu_items(cx, handle).is_empty(), "Escape closes it");
+        assert!(pane_items(cx, handle).is_empty(), "Escape closes it");
         assert_eq!(cx.update(|cx| shell.read(cx).toolbar().open), None);
     }
     // The Tools pane runs a Tool with one click.
@@ -528,7 +539,7 @@ fn each_launcher_is_a_named_button_and_its_command_opens_its_pane(cx: &mut TestA
     let at = with_window(cx, handle, |w, _| {
         labelled(w, "Search")
             .into_iter()
-            .find(|e| e.role() == Some(Role::MenuItem))
+            .find(|e| format!("{:?}", e.path()).contains("launcher-pane-frame"))
             .unwrap()
             .bounds()
             .center()
@@ -557,12 +568,12 @@ fn a_launchers_key_opens_its_pane_and_pressed_again_closes_it(cx: &mut TestAppCo
         Some(Launcher::Library)
     );
     assert!(
-        !menu_items(cx, handle).is_empty(),
+        !pane_items(cx, handle).is_empty(),
         "the Library's pane opens"
     );
     press(cx, handle, "alt-l");
     assert_eq!(cx.update(|cx| shell.read(cx).toolbar().open), None);
-    assert!(menu_items(cx, handle).is_empty(), "and closes");
+    assert!(pane_items(cx, handle).is_empty(), "and closes");
     // Its command toggles it too (the Command box's "Library launcher").
     run(cx, &shell, "toolbar.library", json!({}));
     run(cx, &shell, "toolbar.library", json!({}));
@@ -586,7 +597,7 @@ fn customize_toolbar_closes_the_open_launcher_pane_first(cx: &mut TestAppContext
     settle(cx, handle);
     assert_eq!(cx.update(|cx| shell.read(cx).toolbar().open), None);
     assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_some()));
-    assert!(menu_items(cx, handle).is_empty(), "the Guides pane closed");
+    assert!(pane_items(cx, handle).is_empty(), "the Guides pane closed");
     with_window(cx, handle, |w, _| {
         assert_eq!(w.find_by_label(CUSTOMIZE_TITLE).role(), Some(Role::Dialog))
     });
@@ -622,7 +633,7 @@ fn customize_toolbar_closed_after_a_pane_gives_the_keyboard_to_something_drawn(
     // From a Launcher's pane Customize closed, it goes to the window.
     run(cx, &shell, "toolbar.guides", json!({}));
     settle(cx, handle);
-    assert!(!menu_items(cx, handle).is_empty(), "the Guides pane opens");
+    assert!(!pane_items(cx, handle).is_empty(), "the Guides pane opens");
     run(cx, &shell, "view.toolbar_customize", json!({}));
     settle(cx, handle);
     assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_some()));
@@ -1007,36 +1018,136 @@ fn a_launcher_goes_into_the_more_button_only_without_room_for_it() {
 }
 
 /// Port of toolbar_position_tests `customize_hides_reorders_and_picks_icons_or_labels`:
-/// Customize toolbar… hides a Launcher, moves one, and Escape closes it.
+/// Customize toolbar… (egui's sections, #478) hides Guides, moves Layouts first with its Move
+/// up, picks Icons only and Labels only, and Done closes it; opened again, Reset brings the
+/// toolbar back as it was.
 #[gpui_kit::test]
-fn customize_hides_and_reorders_launchers(cx: &mut TestAppContext) {
-    let (handle, shell, lab) = open(cx, "chrome-customize");
+fn customize_hides_reorders_and_picks_icons_or_labels(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_sized(cx, "chrome-customize", 1600.0);
+    let library = |cx: &mut TestAppContext| {
+        with_window(cx, handle, |w, _| {
+            labelled_in(w, "Library", "launcher-library").bounds()
+        })
+    };
+    let library_width = library(cx).size.width;
     run(cx, &shell, "view.toolbar_customize", json!({}));
     settle(cx, handle);
     with_window(cx, handle, |w, _| {
         assert_eq!(w.find_by_label(CUSTOMIZE_TITLE).role(), Some(Role::Dialog))
     });
-    let at = with_window(cx, handle, |w, _| {
-        labelled(w, "Guides")
-            .into_iter()
-            .find(|e| e.role() == Some(Role::Switch))
-            .unwrap()
-            .bounds()
-            .center()
-    });
+    let texts = shown_texts(cx, handle);
+    for section in [
+        "Launchers",
+        "Buttons show",
+        "At the left or right",
+        "Position",
+    ] {
+        assert!(texts.iter().any(|t| t == section), "{section}: {texts:?}");
+    }
+    // Hide Guides.
+    let switch = |cx: &mut TestAppContext, label: &str| {
+        with_window(cx, handle, |w, _| {
+            labelled(w, label)
+                .into_iter()
+                .find(|e| e.role() == Some(Role::Switch))
+                .unwrap()
+                .bounds()
+                .center()
+        })
+    };
+    let at = switch(cx, "Guides");
     click_at(cx, handle, at);
     assert!(!cx.update(|cx| shell.read(cx).session().toolbar.is_shown(Launcher::Guides)));
+    // Layouts first: its Move up three times.
+    for _ in 0..3 {
+        let at = with_window(cx, handle, |w, _| {
+            w.find_by_label("Move Layouts up").bounds().center()
+        });
+        click_at(cx, handle, at);
+    }
+    let shown = cx.update(|cx| shell.read(cx).session().toolbar.shown());
+    assert_eq!(
+        shown,
+        [Launcher::Layouts, Launcher::Library, Launcher::Tools]
+    );
+    // Icons only: a narrower Library, no label; Labels only: its label again.
+    let radio = |cx: &mut TestAppContext, label: &str| {
+        with_window(cx, handle, |w, _| {
+            labelled(w, label)
+                .into_iter()
+                .find(|e| e.role() == Some(Role::RadioButton))
+                .unwrap_or_else(|| panic!("no {label} choice"))
+                .bounds()
+                .center()
+        })
+    };
+    let at = radio(cx, "Icons only");
+    click_at(cx, handle, at);
+    assert!(library(cx).size.width < library_width - px(30.0));
+    let at = radio(cx, "Labels only");
+    click_at(cx, handle, at);
+    assert!(library(cx).size.width < library_width);
+    let at = with_window(cx, handle, |w, _| w.find_by_label("Done").bounds().center());
+    click_at(cx, handle, at);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
+
+    // Reset brings everything back (View → Customize toolbar…'s command opens it again: the
+    // View menu's item is past the bottom of this window, where the menu scrolls).
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
     let at = with_window(cx, handle, |w, _| {
-        w.find_by_label("Move Layouts up").bounds().center()
+        w.find_by_label("Reset").bounds().center()
     });
     click_at(cx, handle, at);
-    let order: Vec<Launcher> = cx.update(|cx| {
-        (shell.read(cx).session().toolbar.launchers().iter())
-            .map(|(l, _)| *l)
-            .collect()
-    });
-    assert_eq!(order[2], Launcher::Layouts, "{order:?}");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).session().toolbar.clone()),
+        obs_engine::ToolbarSettings::default()
+    );
     press(cx, handle, "escape");
+    assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
+    close(cx, handle, shell, lab);
+}
+
+/// Port of toolbar_position_tests
+/// `right_click_customize_the_command_box_and_the_shortcut_expand_and_collapse_it`, its
+/// Customize toolbar… part (#478): At the left or right's Expanded and Collapsed; and the
+/// window's Position and Auto-hide, egui's other sections.
+#[gpui_kit::test]
+fn customize_toolbar_s_sections_set_expanded_the_position_and_auto_hide(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_sized(cx, "chrome-customize-sections", 1600.0);
+    run(
+        cx,
+        &shell,
+        "view.toolbar_position",
+        json!({ "value": "left" }),
+    );
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    let settings =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().toolbar.clone());
+    let choose = |cx: &mut TestAppContext, label: &str, role: Role| {
+        let at = with_window(cx, handle, |w, _| {
+            labelled(w, label)
+                .into_iter()
+                .find(|e| e.role() == Some(role))
+                .unwrap_or_else(|| panic!("no {label}"))
+                .bounds()
+                .center()
+        });
+        click_at(cx, handle, at);
+    };
+    choose(cx, "Expanded", Role::RadioButton);
+    assert!(settings(cx).is_expanded(), "Customize: Expanded");
+    choose(cx, "Collapsed", Role::RadioButton);
+    assert!(!settings(cx).is_expanded(), "Customize: Collapsed");
+    choose(cx, "Bottom", Role::RadioButton);
+    assert_eq!(settings(cx).position, ToolbarPosition::Bottom);
+    choose(cx, obs_ui_gpui::toolbar::AUTO_HIDE_LABEL, Role::Switch);
+    assert!(settings(cx).auto_hide, "Auto-hide on");
+    choose(cx, obs_ui_gpui::toolbar::AUTO_HIDE_LABEL, Role::Switch);
+    assert!(!settings(cx).auto_hide, "Auto-hide off");
+    let at = with_window(cx, handle, |w, _| w.find_by_label("Done").bounds().center());
+    click_at(cx, handle, at);
     assert!(cx.update(|cx| shell.read(cx).toolbar().customizing.is_none()));
     close(cx, handle, shell, lab);
 }
@@ -1202,7 +1313,7 @@ fn closed_menus_make_no_rows_and_the_layouts_pane_reads_its_cards_once(cx: &mut 
     );
     run(cx, &shell, "toolbar.layouts", json!({}));
     settle(cx, handle);
-    assert!(!menu_items(cx, handle).is_empty(), "the Layouts pane opens");
+    assert!(!pane_items(cx, handle).is_empty(), "the Layouts pane opens");
     for _ in 0..10 {
         cx.update(|cx| shell.update(cx, |_, cx| cx.notify()));
         settle(cx, handle);
@@ -1327,11 +1438,11 @@ fn auto_hide_shows_the_toolbar_at_its_edge_or_while_alt_is_held(cx: &mut TestApp
     let tools = with_window(cx, handle, |w, _| {
         labelled_in(w, "Tools", "launcher-tools").bounds()
     });
-    assert!(!menu_items(cx, handle).is_empty(), "its pane is open");
+    assert!(!pane_items(cx, handle).is_empty(), "its pane is open");
     let pane_left = with_window(cx, handle, |w, _| {
         labelled(w, "Search")
             .into_iter()
-            .find(|e| e.role() == Some(Role::MenuItem))
+            .find(|e| format!("{:?}", e.path()).contains("launcher-pane-frame"))
             .unwrap()
             .bounds()
             .origin
@@ -1396,12 +1507,12 @@ fn hidden_launchers_stay_reachable_by_shortcut_and_the_command_box(cx: &mut Test
             .to_string()
     });
     assert!(
-        menu_items(cx, handle).contains(&passage_guide),
+        pane_items(cx, handle).contains(&passage_guide),
         "{:?}",
-        menu_items(cx, handle)
+        pane_items(cx, handle)
     );
     press(cx, handle, "escape");
-    assert!(menu_items(cx, handle).is_empty());
+    assert!(pane_items(cx, handle).is_empty());
 
     // The Command box finds it by name.
     run(cx, &shell, "command_box.focus", json!({}));
@@ -1412,7 +1523,7 @@ fn hidden_launchers_stay_reachable_by_shortcut_and_the_command_box(cx: &mut Test
         cx.update(|cx| shell.read(cx).toolbar().open),
         Some(Launcher::Layouts)
     );
-    assert!(!menu_items(cx, handle).is_empty(), "its pane is open");
+    assert!(!pane_items(cx, handle).is_empty(), "its pane is open");
     press(cx, handle, "escape");
 
     // With Auto-hide on too, the Command box's Library opens its pane.
@@ -1420,14 +1531,12 @@ fn hidden_launchers_stay_reachable_by_shortcut_and_the_command_box(cx: &mut Test
     settle(cx, handle);
     run(cx, &shell, "toolbar.library", json!({}));
     settle(cx, handle);
-    let open_library = cx.update(|cx| {
-        let s = shell.read(cx).session();
-        s.commands().get("library.open").unwrap().label.to_string()
-    });
+    // Its footer's first link, as egui's pane names it.
+    let open_library = "Open full Library".to_string();
     assert!(
-        menu_items(cx, handle).contains(&open_library),
+        pane_items(cx, handle).contains(&open_library),
         "{:?}",
-        menu_items(cx, handle)
+        pane_items(cx, handle)
     );
     close(cx, handle, shell, lab);
 }
