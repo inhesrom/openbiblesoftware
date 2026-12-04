@@ -441,7 +441,7 @@ fn the_title_gives_way_without_room_for_it() {
 
 /// egui's header box (a reference, a Key, a filter) is `size::HEADER_BOX` wide, and
 /// `size::HEADER_BOX_NARROW` in a narrow header (`size::HEADER_NARROW`, measured inside
-/// `inset::BAR`).
+/// `inset::BAR`), in a header with room for it (the KJV's controls on a second line).
 #[test]
 fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
     let mut cx = support::paint::context();
@@ -455,8 +455,8 @@ fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
         ),
         (
             "tab-header-box-narrow",
-            wide,
-            &["bsb", "tagnt-grace", "kjv-strongs"][..],
+            420.0,
+            &["kjv-strongs"][..],
             size::HEADER_BOX_NARROW,
         ),
         (
@@ -468,7 +468,7 @@ fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
     ] {
         let (o, tabs) = bibles_in(&mut cx, name, window, ids);
         let kjv = *tabs.last().unwrap();
-        if window < wide {
+        if window == HEADER_INSET_WIDE {
             assert_narrow_inside_the_inset(&panel_of(&mut cx, &o, kjv));
         }
         let abbreviation =
@@ -490,4 +490,87 @@ fn the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header() {
         );
         close(&mut cx, o);
     }
+}
+
+/// The KJV's header box's frame (the text inside it, its padding and hairline edge on each
+/// side), its ‹, Filters and ⋯, alone in a window `width` points wide.
+fn kjv_header_in(cx: &mut HeadlessAppContext, name: &str, width: f32) -> (Open, [Bounds<f32>; 4]) {
+    let (o, tabs) = bibles_in(cx, name, width, &["kjv-strongs"]);
+    let kjv = tabs[0];
+    let field = logical(labelled(cx, &o, kjv, "Go to a reference in KJV").bounds());
+    let edge = space::M + obs_ui_gpui::tokens::stroke::HAIR;
+    let field = Bounds::new(
+        gpui_kit::point(field.left() - edge, field.top()),
+        gpui_kit::size(field.size.width + 2.0 * edge, field.size.height),
+    );
+    let previous = logical(labelled(cx, &o, kjv, &parallel_labels("Bibles")[0]).bounds());
+    let filters = logical(labelled(cx, &o, kjv, obs_ui_gpui::filters::FILTERS_IN_TAB).bounds());
+    let more = logical(labelled(cx, &o, kjv, "More for KJV").bounds());
+    (o, [field, previous, filters, more])
+}
+
+/// egui's `header` (#303): from the widths of the last frame, a Resource's controls go to a
+/// second line, alone and at the right, when they would leave the box less than
+/// `size::HEADER_BOX_NARROW`; Aa, ★ and ⋯ stay on the first line. On one line, the box is as
+/// wide as the room the controls leave (`room.min(box)`, at least `size::FIELD_NUMBER`), so
+/// the title, given none, is not drawn; ⋯ stays at the header's right edge.
+#[test]
+fn the_resource_controls_go_to_a_second_line_as_egui_s() {
+    let mut cx = support::paint::context();
+    // Two lines: the box keeps its whole width.
+    let (o, [field, previous, filters, more]) =
+        kjv_header_in(&mut cx, "tab-header-second-line", 480.0);
+    assert!(
+        previous.top() >= field.bottom(),
+        "‹ {previous:?} on the line under the box {field:?}"
+    );
+    assert!(
+        (more.center().y - field.center().y).abs() < 1.0,
+        "⋯ {more:?} on the box's line {field:?}"
+    );
+    assert!(
+        (filters.right() - more.right()).abs() < 0.5,
+        "the second line at the right: Filters {filters:?}, ⋯ {more:?}"
+    );
+    assert!(
+        (field.size.width - size::HEADER_BOX).abs() < 0.5,
+        "the whole box: {field:?}"
+    );
+    close(&mut cx, o);
+    // One line: the box gives way to the controls after it.
+    let (o, [field, previous, _, more]) = kjv_header_in(&mut cx, "tab-header-one-line", 560.0);
+    assert!(
+        (previous.center().y - field.center().y).abs() < 1.0
+            && (more.center().y - field.center().y).abs() < 1.0,
+        "one line: the box {field:?}, ‹ {previous:?}, ⋯ {more:?}"
+    );
+    assert!(
+        field.size.width < size::HEADER_BOX - 0.5
+            && field.size.width > size::HEADER_BOX_NARROW - 0.5,
+        "the box narrowed to the room left: {field:?}"
+    );
+    assert!(
+        (previous.left() - (field.right() + 2.0 * space::XS)).abs() < 0.5,
+        "‹ {previous:?} two item gaps after the box {field:?}: no room for the title"
+    );
+    close(&mut cx, o);
+    // No room even for the box: egui's least box (`size::FIELD_NUMBER`), and ⋯ still at the
+    // header's right edge, inside `inset::BAR`.
+    let (o, [field, _, _, more]) = kjv_header_in(&mut cx, "tab-header-no-room", 250.0);
+    let panel = cx.update(|cx| {
+        let tab = o.shell.read(cx).session().workspace.focused().unwrap();
+        let s = o.shell.read(cx);
+        let panel = s.session().workspace.panel_of(tab).unwrap();
+        logical(s.panel_motion().drawn(panel).unwrap())
+    });
+    assert!(
+        (field.size.width - size::FIELD_NUMBER).abs() < 0.5,
+        "the least box: {field:?}"
+    );
+    assert!(
+        (more.right() - (panel.right() - space::M)).abs() < 0.5
+            && (more.center().y - field.center().y).abs() < 1.0,
+        "⋯ {more:?} at the right of the box's line in {panel:?}"
+    );
+    close(&mut cx, o);
 }

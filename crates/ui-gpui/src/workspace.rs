@@ -1147,6 +1147,12 @@ pub struct TabView {
     /// `size::HEADER_TITLE_MIN` of room for it (#475).
     header_width: Rc<std::cell::Cell<f32>>,
     title_room: Rc<std::cell::Cell<f32>>,
+    /// As laid out in the last frame, for egui's `second_line` and box width (#303): the
+    /// header's first line from its box on, its Aa, ★ and ⋯, and its Resource's controls
+    /// (egui's `header_controls` and `header_resource_controls`).
+    header_rest: Rc<std::cell::Cell<f32>>,
+    header_controls: Rc<std::cell::Cell<f32>>,
+    header_resource_controls: Rc<std::cell::Cell<f32>>,
 }
 
 impl TabView {
@@ -1202,6 +1208,9 @@ impl TabView {
             new_folder: None,
             header_width: Rc::default(),
             title_room: Rc::default(),
+            header_rest: Rc::default(),
+            header_controls: Rc::default(),
+            header_resource_controls: Rc::default(),
         }
     }
 
@@ -1712,26 +1721,62 @@ impl TabView {
         // is measured across its padding.
         let narrow = width > 0.0 && width - look.pt(2.0 * space::M) < look.pt(size::HEADER_NARROW);
         let shows_title = width == 0.0 || (!narrow && room >= look.pt(size::HEADER_TITLE_MIN));
-        div()
-            .id(("tab-header", tab.0))
-            .relative()
-            .child(measure(&self.header_width))
+        // egui's `header`: from the widths of the last frame, the room the box leaves for the
+        // controls after it (Aa, ★, ⋯), and whether the Resource's controls go to a second line
+        // (#303): they do before the box is too short for a whole reference. The box is as wide
+        // as the room left, up to `size::HEADER_BOX`, at least `size::FIELD_NUMBER`.
+        let gap = look.pt(space::XS);
+        let full_box = look.pt(if narrow {
+            size::HEADER_BOX_NARROW
+        } else {
+            size::HEADER_BOX
+        });
+        let (rest, controls, resource) = (
+            self.header_rest.get(),
+            self.header_controls.get(),
+            self.header_resource_controls.get(),
+        );
+        let (second_line, box_width) = if rest > 0.0 {
+            let room = rest - controls - 2.0 * gap;
+            let second_line = resource_controls
+                && resource > 0.0
+                && room - resource - gap < look.pt(size::HEADER_BOX_NARROW);
+            let room = if second_line {
+                room
+            } else {
+                room - resource - gap
+            };
+            let width = room.min(full_box).max(look.pt(size::FIELD_NUMBER));
+            (second_line, width)
+        } else {
+            (false, full_box)
+        };
+        // In egui's order on screen (its right-to-left `resource_controls`): the parallel
+        // resources, a Bible Tab's Interlinear controls, a Resource Tab's Filters (#382).
+        let resource_group = resource_controls.then(|| {
+            div()
+                .relative()
+                .child(measure(&self.header_resource_controls))
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(look.pt(space::XS)))
+                .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
+                .children(self.interlinear_controls(look, cx))
+                .children(self.filters_button(look, cx))
+        });
+        let (first_line_resource, second_line_resource) = if second_line {
+            (None, resource_group)
+        } else {
+            (resource_group, None)
+        };
+        let left = div()
             .flex()
             .flex_row()
-            // In a narrow Panel the controls that do not fit go on a second line, as in egui
-            // (#303), so every one stays reachable.
-            .flex_wrap()
-            .items_center()
             .flex_none()
+            .items_center()
             .gap(px(look.pt(space::XS)))
-            // egui's `inset::BAR` and the `space::XS` it adds before the link chip, clear of
-            // the Link-set bar (`link_set_bar`).
-            .pl(px(look.pt(space::M + space::XS)))
-            .pr(px(look.pt(space::M)))
-            .py(px(look.pt(space::XS)))
-            .bg(rgba(if tab_focused { ch.field } else { ch.surface }))
-            .border_b_1()
-            .border_color(rgba(ch.rule))
             .when(has_chip, |row| {
                 row.child(
                     components::link_chip(("link-chip", tab.0), chip_text, link, look)
@@ -1777,65 +1822,16 @@ impl TabView {
                         this.run(cx, "tab.forward", json!({ "tab": tab.0 }));
                     })),
                 )
-                // egui's `size::HEADER_BOX`, narrower in a narrow header (#475).
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(look.pt(if narrow {
-                            size::HEADER_BOX_NARROW
-                        } else {
-                            size::HEADER_BOX
-                        })))
-                        .child(components::text_field_filling(
-                            ("reference", tab.0),
-                            &self.reference,
-                            box_label,
-                            look,
-                            window,
-                            cx,
-                        )),
-                )
-            })
-            // The title, cut short with "…", right before the controls after it: egui lays them
-            // and then the title out right to left (#475). As wide as the room left: shown with
-            // room for more than a few letters, in a header that is not narrow (as laid out in
-            // the last frame; the first shows it).
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_row()
-                    .justify_end()
-                    .child(measure(&self.title_room))
-                    .when(shows_title, |room| {
-                        room.child(
-                            div()
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_color(rgba(ch.muted))
-                                .text_size(px(look.pt(text::SMALL)))
-                                .child(SharedString::from(shown_title)),
-                        )
-                    }),
-            )
-            // In egui's order on screen (its right-to-left `resource_controls`): the parallel
-            // resources, a Bible Tab's Interlinear controls, a Resource Tab's Filters (#382).
-            // They wrap to the next line together, as egui moves them to a second line (#475).
-            .children(resource_controls.then(|| {
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(look.pt(space::XS)))
-                    .children(parallel.map(|p| self.parallel_controls(&p, look, cx)))
-                    .children(self.interlinear_controls(look, cx))
-                    .children(self.filters_button(look, cx))
-            }))
+            });
+        // Aa, ★ and ⋯, measured as egui's `header_controls`.
+        let own_controls = div()
+            .relative()
+            .child(measure(&self.header_controls))
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
             // Aa opens the Text size row on its own, when the Tab has a Text size Resource
             // (#292); it stays open while it is used.
             .children(text_size.map(|(name, size)| {
@@ -1884,7 +1880,104 @@ impl TabView {
                     let opener = this.more_button.clone();
                     this.toggle_menu(HeaderMenu::More, opener, window, cx);
                 })),
+            );
+        // egui lays the controls after the box out right to left from the header's right edge:
+        // ⋯ stays there, and without room they run over the box rather than out of the header.
+        let right_to_left = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .justify_end()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
+            // The title, cut short with "…", right before the controls after it: egui lays them
+            // and then the title out right to left (#475). As wide as the room left: shown with
+            // room for more than a few letters, in a header that is not narrow (as laid out in
+            // the last frame; the first shows it).
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(measure(&self.title_room))
+                    .when(shows_title, |room| {
+                        room.child(
+                            div()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(rgba(ch.muted))
+                                .text_size(px(look.pt(text::SMALL)))
+                                .child(SharedString::from(shown_title)),
+                        )
+                    }),
             )
+            .children(first_line_resource)
+            .child(own_controls);
+        // From the box to ⋯: the room egui's box starts at (`ui.available_width()` there).
+        let rest_of_line = div()
+            .relative()
+            .child(measure(&self.header_rest))
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(look.pt(space::XS)))
+            .when(!follows_hover, |row| {
+                // The box keeps its width; its place gives way only when the header has no
+                // room even for it (egui's box runs under the controls then).
+                row.child(div().w(px(box_width)).min_w(px(0.0)).child(
+                    div().w(px(box_width)).child(components::text_field_filling(
+                        ("reference", tab.0),
+                        &self.reference,
+                        box_label,
+                        look,
+                        window,
+                        cx,
+                    )),
+                ))
+            })
+            .child(right_to_left);
+        div()
+            .id(("tab-header", tab.0))
+            .relative()
+            .child(measure(&self.header_width))
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(look.pt(space::S)))
+            // egui's `inset::BAR` and the `space::XS` it adds before the link chip, clear of
+            // the Link-set bar (`link_set_bar`).
+            .pl(px(look.pt(space::M + space::XS)))
+            .pr(px(look.pt(space::M)))
+            .py(px(look.pt(space::XS)))
+            .bg(rgba(if tab_focused { ch.field } else { ch.surface }))
+            .border_b_1()
+            .border_color(rgba(ch.rule))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(look.pt(space::XS)))
+                    .child(left)
+                    .child(rest_of_line),
+            )
+            // egui's second line: the Resource's controls alone, at the right.
+            .children(second_line_resource.map(|controls| {
+                div()
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .items_center()
+                    .child(controls)
+            }))
     }
 
     /// The Parallel resources switcher (#151): ◀, the dropdown, ▶; disabled when the library

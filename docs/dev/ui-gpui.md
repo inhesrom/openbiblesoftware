@@ -47,7 +47,7 @@ transport and the OS language.
   title, the Parallel resources switcher, Interlinear and its lines menu, Filters, Aa (only with a
   Text size Resource, #396, below; egui's order on screen, so Tab follows it), ⋯ with the Text
   size row and Find… (a reading Tab), Close Tab and Reopen closed Tab; in a
-  narrow Panel the controls that do not fit wrap to a second line) over `workspace::tab_content`: the hook the
+  narrow Panel a Resource Tab's own controls go to a second line, as egui's) over `workspace::tab_content`: the hook the
   reading pane (#380) and the Tools plug into, one `match` arm per Tab kind. A Tool shows a
   placeholder until its ticket.
   - **As egui's `header` (#475):** the title is egui's `title` (a Resource Tab's Resource's
@@ -70,21 +70,26 @@ transport and the OS language.
     unlinked grey for none), `space::XS` wide on the focused Tab and `space::XXS` on the
     others, and the focused Tab's header is on the field colour, the others' on the surface,
     as egui's. The strip is inset as egui's (`inset::BAR` and the `space::XS` before the link
-    chip), its box (a reference, a Key, a filter) `size::HEADER_BOX` wide (140 points;
-    `size::HEADER_BOX_NARROW`, 110, in a narrow header), and a Resource Tab's controls (the
-    Parallel resources, Interlinear, Filters) wrap to the next line together, as egui moves
-    them to a second line. Tests: `tests/gpui/tab_header.rs`
+    chip), and laid out as egui's from the widths of the last frame (`measure`): Aa, ★ and ⋯
+    (egui's `header_controls`), a Resource Tab's own controls (the Parallel resources,
+    Interlinear, Filters; egui's `header_resource_controls`) and the room from the box on. A
+    Resource Tab's controls go to a second line, alone and at the right, when they would leave
+    the box less than `size::HEADER_BOX_NARROW` (egui's `second_line`, #303); Aa, ★ and ⋯ stay
+    on the first. The box (a reference, a Key, a filter) is the room the controls after it
+    leave, at most `size::HEADER_BOX` (140 points; `size::HEADER_BOX_NARROW`, 110, in a narrow
+    header) and at least `size::FIELD_NUMBER` (48), and the controls after it are laid out
+    from the header's right edge, as egui's right-to-left layout: without room they run over
+    the box, and ⋯ stays at the right. Nothing wraps. Tests: `tests/gpui/tab_header.rs`
     (`the_resource_title_sits_right_before_the_parallel_controls`,
     `the_parallel_chooser_is_a_combo_box_with_its_triangle`,
     `the_parallel_chooser_grows_to_a_long_abbreviation`,
     `the_link_set_bar_runs_down_each_header_wider_on_the_focused_tab`,
     `the_title_gives_way_without_room_for_it`,
-    `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`).
-  - **Intended differences:** a header without room wraps its controls (#303, above): Aa, ★
-    and ⋯ go to the next line after the Resource's controls, where egui keeps them on the
-    first line and puts only the Resource's controls on the second, right-aligned; and in a
-    narrow header that has room for them on one line, egui narrows the chooser to 52 points
-    and moves Filters into ⋯, where here the chooser is 72 points in every header.
+    `the_header_box_is_egui_s_width_and_narrower_in_a_narrow_header`,
+    `the_resource_controls_go_to_a_second_line_as_egui_s`).
+  - **Intended differences:** in a narrow header that has room for them on one line, egui
+    narrows the chooser to 52 points and moves Filters into ⋯, where here the chooser is 72
+    points in every header.
   - **Not yet:** ← → and a box show for every Tab but Word Info; egui draws ← → only before a
     Key box (a reference, a Lexicon's, a word, a name, a topic) and no box for a Tab with no
     Key (Home, Search, About, Get Resources, Reading plans…): #489.
@@ -973,8 +978,8 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     `master` it is only in `obs-ui-egui`; it moves to `obs-reading` with #376 (PR #438), and
     this copy then gives way to `obs_reading::filters`. Its pane asks for frames while matches
     are pending instead of being woken by the worker;
-  - the Filters button stays in the header in a narrow Panel (wrapped to its second line with
-    the other controls, #303), where egui moves it into the ⋯ menu; the Interlinear toggle is
+  - the Filters button stays in the header in a narrow Panel (on its first line, or on its
+    second with the other controls, #303), where egui moves it into the ⋯ menu; the Interlinear toggle is
     always "Interlinear" (egui shortens it to "Int." when narrow);
   - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
