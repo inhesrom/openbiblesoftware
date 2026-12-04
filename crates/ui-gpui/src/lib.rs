@@ -97,9 +97,6 @@ pub mod workspace;
 /// Window title until the product is named (the egui app's `APP_TITLE`).
 pub const APP_TITLE: &str = "Open Bible Software";
 
-/// The accessible name of the title bar's Quit button.
-pub const QUIT_LABEL: &str = "Quit Open Bible Software";
-
 /// How long a smoke run ([`Options::smoke`]) waits for the first frame before it fails.
 pub const SMOKE_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -159,8 +156,8 @@ pub struct Shell {
     catalogue: Option<Entity<catalogue::Catalogue>>,
     /// The Look the Session last asked for, so a change of appearance is made current once.
     look_asked: Option<theme::Look>,
-    /// The Quit button was pressed (the app quits; the test platform's quit does nothing).
-    pub(crate) quit_requested: bool,
+    /// The width the menu bar left its Launchers and empty space in the last frame (#480).
+    pub(crate) launcher_room: Rc<Cell<f32>>,
     /// Set when a frame has finished painting (a smoke run waits for it).
     painted: Rc<Cell<Option<Instant>>>,
     /// Tests: colours drawn instead of the theme's (the gallery's seeded change, #379).
@@ -299,7 +296,7 @@ impl Shell {
             panes: std::collections::BTreeMap::new(),
             parked: std::collections::BTreeMap::new(),
             look_asked: None,
-            quit_requested: false,
+            launcher_room: Rc::new(Cell::new(0.0)),
             painted: Rc::new(Cell::new(None)),
             #[cfg(feature = "test-support")]
             chrome_override: None,
@@ -606,11 +603,6 @@ impl Shell {
         {
             log::warn!("could not save the session at quit: {e}");
         }
-    }
-
-    /// Whether the Quit button has been pressed.
-    pub fn quit_requested(&self) -> bool {
-        self.quit_requested
     }
 
     /// Tests: draw with `chrome` instead of the theme's colours (`None`: the theme's again).

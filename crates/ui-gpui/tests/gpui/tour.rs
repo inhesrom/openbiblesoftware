@@ -15,7 +15,15 @@ use gpui_kit::{
 use obs_engine::{Launcher, TOUR_STEPS, TabKind, TourTarget};
 use obs_ui_gpui::Shell;
 use obs_ui_gpui::command_box::BOX_LABEL;
-use obs_ui_gpui::tokens::{WINDOW_HEIGHT, WINDOW_WIDTH};
+use obs_ui_gpui::tokens::WINDOW_HEIGHT;
+
+/// The tour's window: wide enough for the Library and Guides Launchers beside egui's menu bar
+/// (#480): 1280 points with the bundled fonts (as Linux's test platform lays text out);
+/// macOS's test platform lays text out wider, so there it is the egui gallery's 1400.
+#[cfg(target_os = "macos")]
+const WINDOW_WIDTH: f32 = 1400.0;
+#[cfg(not(target_os = "macos"))]
+const WINDOW_WIDTH: f32 = obs_ui_gpui::tokens::WINDOW_WIDTH;
 use serde_json::json;
 use support::Driver;
 

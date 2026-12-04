@@ -365,7 +365,9 @@ impl Shell {
             // the highlight to the first or last row.
             .capture_action(cx.listener(|s, _: &MoveHome, _, cx| s.highlight_end(false, cx)))
             .capture_action(cx.listener(|s, _: &MoveEnd, _, cx| s.highlight_end(true, cx)))
-            .child(components::search_field(
+            // egui's box: `size::FIELD_WIDE`, no icon before it (#480).
+            .w(px(look.pt(size::FIELD_WIDE)))
+            .child(components::text_field_filling(
                 "command-box-field",
                 &input,
                 BOX_LABEL,

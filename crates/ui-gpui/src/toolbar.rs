@@ -142,14 +142,21 @@ fn pointed_at(
     zone.contains(&at) || shown.is_some_and(|b| b.dilate(px(KEEP)).contains(&at))
 }
 
-/// How long a Launcher button is along the toolbar, in points before the Interface size (an
-/// estimate from its label: the button is laid out after the toolbar is fitted).
-fn launcher_length(which: Launcher, settings: &ToolbarSettings, vertical: bool) -> f32 {
+/// How long a Launcher button is along the toolbar, in points before the Interface size: its
+/// padding, focus ring, icon and label as the Interface font lays the label out.
+fn launcher_length(
+    which: Launcher,
+    settings: &ToolbarSettings,
+    vertical: bool,
+    window: &Window,
+    look: &Look,
+) -> f32 {
     if vertical {
         return size::LAUNCHER;
     }
+    // Its label as laid out (egui's `launcher_size` measures the button, #480).
     let label = if settings.shows_labels() {
-        which.title().chars().count() as f32 * 8.5
+        crate::library::text_width(window, look, which.title(), text::BODY)
     } else {
         0.0
     };
@@ -395,7 +402,7 @@ impl Shell {
         &mut self,
         room: f32,
         look: &Look,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let settings = self.session.toolbar.clone();
@@ -404,7 +411,7 @@ impl Shell {
         let shown = settings.shown();
         let lengths: Vec<f32> = shown
             .iter()
-            .map(|w| look.pt(launcher_length(*w, &settings, vertical)))
+            .map(|w| look.pt(launcher_length(*w, &settings, vertical, window, look)))
             .collect();
         let pop_out = if vertical {
             look.pt(space::XS + size::LAUNCHER)

@@ -655,9 +655,10 @@ fn sections_appear_as_they_finish_without_blocking_frames(cx: &mut TestAppContex
         headers(cx, &o, guide)[..2],
         ["Commentaries", "Cross-references"]
     );
-    // Menus still answer while the section is held.
-    click_label(cx, &o, "Guides");
-    assert!(has_label(cx, &o, "Word Study"), "{:?}", labels(cx, &o));
+    // Menus still answer while the section is held (the File menu: a Launcher may be in »
+    // beside egui's menu bar at this width, #480).
+    click_label(cx, &o, "File");
+    assert!(has_label(cx, &o, "Import…"), "{:?}", labels(cx, &o));
     press(cx, &o, "escape");
 
     release.send(()).unwrap();

@@ -22,6 +22,15 @@ struct O {
     lab: support::Lab,
 }
 
+/// The window: wide enough for the Library and Guides Launchers beside egui's menu bar
+/// (#480) and narrow enough to put a Launcher into » ("More launchers"): 1280 points with the
+/// bundled fonts (as Linux's test platform lays text out); macOS's test platform lays text out
+/// wider, so there it is the egui gallery's 1400.
+#[cfg(target_os = "macos")]
+const WINDOW_WIDTH: f32 = 1400.0;
+#[cfg(not(target_os = "macos"))]
+const WINDOW_WIDTH: f32 = obs_ui_gpui::tokens::WINDOW_WIDTH;
+
 fn launch(cx: &mut TestAppContext, name: &str) -> O {
     let (mut session, lab) = support::session(name);
     session.appearance.reduce_motion = true;
@@ -30,7 +39,7 @@ fn launch(cx: &mut TestAppContext, name: &str) -> O {
         let bounds = gpui_kit::Bounds {
             origin: gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(0.)),
             size: gpui_kit::size(
-                gpui_kit::px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+                gpui_kit::px(WINDOW_WIDTH),
                 gpui_kit::px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
             ),
         };
@@ -909,10 +918,7 @@ fn a_toast_shows_at_the_bottom_middle_takes_no_keyboard_and_goes(cx: &mut TestAp
         .find(|e| e.role() == Some(Role::Status) && e.label() == Some("Saved"))
         .expect("the toast is shown");
     let b = toast.bounds();
-    let (w, h) = (
-        obs_ui_gpui::tokens::WINDOW_WIDTH,
-        obs_ui_gpui::tokens::WINDOW_HEIGHT,
-    );
+    let (w, h) = (WINDOW_WIDTH, obs_ui_gpui::tokens::WINDOW_HEIGHT);
     assert!((b.center().x.as_f32() - w / 2.0).abs() < 1.0, "{b:?}");
     let rise = obs_ui_gpui::tokens::size::TOAST_RISE;
     assert!((h - b.bottom().as_f32() - rise).abs() < 1.0, "{b:?}");

@@ -18,13 +18,13 @@ use gpui_kit::{
 use obs_engine::{MENUS, PlanDate, TabKind, ToolbarPosition, TourTarget};
 use serde_json::json;
 
-use crate::components::{self, WithTip as _};
+use crate::Shell;
+use crate::components::WithTip as _;
 use crate::icons::Icon;
 use crate::menus::{self, Host};
 use crate::theme::{self, Look};
 use crate::tokens::{self, rgba, size, space, text};
 use crate::tour::Spot;
-use crate::{QUIT_LABEL, Shell};
 
 /// Whether the window's menu bar is its title bar: on macOS (#297). The main window is opened
 /// so, and the Shell draws so, unless told otherwise ([`Shell::set_unified_title_bar`]).
@@ -305,20 +305,28 @@ impl Shell {
             })
             .unwrap_or(0.0);
         let command_box = self.command_box_field(look, window, cx);
-        let width = window.viewport_size().width.as_f32();
-        let reserve = lead
-            + look.pt(2.0 * tokens::inset::MENU_BAR.0
-                + 120.0
-                + MENUS.iter().map(|m| title_width(m.title)).sum::<f32>()
-                + 90.0
-                + size::FIELD
-                + size::ICON
-                + 80.0
-                + todays_room
-                + 6.0 * space::M);
+        // egui's `menu_bar` gives the Launchers the room its right side (Home, Today's reading,
+        // the Command box) leaves, as laid out in the last frame (#480): here the width between
+        // the menus and Home, less egui's two item spacings. Before the first layout, an
+        // estimate of it.
+        let measured = self.launcher_room.get();
+        let room = if measured > 0.0 {
+            measured - look.pt(2.0 * space::XS)
+        } else {
+            let width = window.viewport_size().width.as_f32();
+            let reserve = lead
+                + look.pt(2.0 * tokens::inset::MENU_BAR.0
+                    + 120.0
+                    + MENUS.iter().map(|m| title_width(m.title)).sum::<f32>()
+                    + 90.0
+                    + size::FIELD_WIDE
+                    + todays_room
+                    + 6.0 * space::M);
+            width - reserve
+        };
         let toolbar = self
             .toolbar_at(ToolbarPosition::Top)
-            .then(|| self.toolbar_strip((width - reserve).max(0.0), look, window, cx));
+            .then(|| self.toolbar_strip(room.max(0.0), look, window, cx));
         // Empty menu bar space: on macOS the title bar's, dragging the window (not in full
         // screen, where a zoom asked for would be applied on leaving it).
         let empty = div()
@@ -361,25 +369,41 @@ impl Shell {
             )
             .child(div().w(px(look.pt(space::S))))
             .child(menus_row)
-            .children(toolbar)
-            .child(empty)
+            // The Launchers and the empty space, as wide as the bar leaves them (measured for
+            // the next frame's Launchers, whatever they take).
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(look.pt(space::M)))
+                    .child(measure_width(&self.launcher_room))
+                    .children(toolbar)
+                    .child(empty),
+            )
             .child(home)
             .children(todays_reading)
             .child(command_box)
-            // So a screen reader always has a control to reach, and the app a way out (#377).
-            .child(
-                components::button("quit", "Quit", look)
-                    .accessibility_label(QUIT_LABEL)
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        // A Note being written is saved first, or the app stays (#395).
-                        if !shell.may_close(cx) {
-                            return;
-                        }
-                        shell.quit_requested = true;
-                        cx.quit();
-                    })),
-            )
             .test_support()
             .into_any_element()
     }
+}
+
+/// A box of no height across the top of its parent that keeps the width its parent was laid
+/// out at in `cell` (asking for another frame when it changed).
+fn measure_width(cell: &std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElement {
+    let cell = cell.clone();
+    gpui_kit::canvas(
+        move |bounds, window, _| crate::user_guide::measured_width(&cell, bounds, window),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w_full()
+    .h(px(0.0))
 }

@@ -304,7 +304,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   - **Not checkable yet:** the shape of the AccessKit tree. GPUI's test windows never turn
     accessibility on, so only single nodes can be checked (#374).
 - **Interaction tests** (`tests/gpui/interaction.rs`): `#[gpui_kit::test]` on GPUI's
-  TestPlatform, on Linux, macOS and Windows alike.
+  TestPlatform, on Linux, macOS and Windows alike: the menu bar's Home button found by its
+  accessible label and clicked, and reached and pressed from the keyboard (they reached a Quit
+  button until #480 took it out, as egui's menu bar has none).
 - **The accessibility audit** (`tests/gpui/a11y_audit.rs`, #398): the egui
   `a11y_audit_tests.rs` by the same names (every Tab kind's and overlay's controls named, each
   surface by keyboard alone with its focus ring, the chrome's colours, and every text painted
@@ -695,9 +697,11 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 
 ## Screen readers
 
-GPUI's AccessKit is on by default. The title bar's **Quit** button (labelled "Quit Open Bible
-Software") is there so a screen reader has something to reach; check it with VoiceOver
-(macOS), NVDA (Windows) and Orca (Linux). A known upstream bug on Windows: the window's content
+GPUI's AccessKit is on by default: a screen reader reaches the menu bar's menus, Launchers,
+Home and the Command box, and the Workspace (check them with VoiceOver on macOS, NVDA on
+Windows and Orca on Linux). The menu bar had a Quit button for G0 (#377), so a screen reader
+had something to reach; egui's menu bar has none, so #480 took it out (the app quits as
+egui's does: Cmd+Q on macOS, closing the main window elsewhere). A known upstream bug on Windows: the window's content
 is reachable only after focus leaves the window and comes back. The audit that runs headlessly
 and the owner's screen-reader checklist for each system are in `accessibility.md` (#398).
 
@@ -1119,7 +1123,8 @@ data.
 
 - **The menu bar** (`menu_bar.rs`, `menus.rs`): the wordmark, the engine's `MENUS` (File · Edit
   · View · Go · Tools · Window · Help), the toolbar's Launchers when it is at the Top, then Home,
-  Today's reading, the Command box and Quit.
+  Today's reading and the Command box, as egui's (`Shell::menu_bar`): no Quit button and no
+  search icon before the box (#480).
   - **Today's reading (#147):** with a Reading plan, the first plan with something to read
     today (or missed): "Today: Gen 1-3" opens it in the plan's Bible with one click
     (Ctrl/Cmd-click: in a new split); once read, "Today's reading" with a check opens Reading
@@ -1163,7 +1168,18 @@ data.
     the state it is in) flips the column between icons only and each Launcher's icon, label
     and detail line (its shortcut, the Library's updates): `view.toolbar_expanded`.
   - **Overflow:** Launchers the window has no room for go into the » button's menu ("More
-    launchers"), which opens their panes.
+    launchers"), which opens their panes. As egui's `menu_bar` (#480), the room is what the
+    menu bar's right side (Home, Today's reading, the Command box) leaves after the menus, as
+    laid out in the last frame (`Shell::launcher_room`, less egui's two `space::XS` item
+    spacings; an estimate before the first layout), and each Launcher's length is its padding,
+    focus ring, icon and label as the Interface font lays it out (egui's `launcher_size`). At
+    the gallery's 1400 points all four show; with the bundled fonts the Layouts Launcher goes
+    into » below about 1300 points. Tests: `chrome.rs`
+    `the_menu_bar_has_room_for_every_launcher_at_1400_points`,
+    `a_launcher_goes_into_the_more_button_only_without_room_for_it`. macOS's test platform
+    lays text out wider than the bundled fonts (Linux's lays it out with them), so there the
+    overlay and tour tests, which click the Library and Guides Launchers (and »), draw at the
+    gallery's 1400 points; elsewhere at 1280.
   - **Customize toolbar…** (`view.toolbar_customize`): a dialog that shows or hides each
     Launcher, moves it up or down, picks icons and labels, icons only or labels only, and
     resets the toolbar. Escape or Done closes it and the keyboard goes back.
@@ -1172,7 +1188,8 @@ data.
     `toolbar.toggle`). Customize toolbar… closes the open pane first. When Customize closes,
     the keyboard goes back where it was if that is still drawn (not the pane it closed), else
     to the window.
-- **The Command box** (`command_box.rs`, #139): on the menu bar's right. Its dropdown opens
+- **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
+  (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most
   60 % of it tall, inside the window. `command_box.focus`
   (Ctrl+L) puts the keyboard in it with its text selected. The engine ranks the suggestions
