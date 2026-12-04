@@ -11,7 +11,7 @@
 
 use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use obs_engine::{LemmaCard, TabId};
 use obs_layout::TextSettings;
 use obs_scripture::StrongsLanguage;
@@ -189,7 +189,7 @@ impl Shell {
             column = column.child(div().h(px(look.pt(space::L)))).child(labelled(
                 ("word-info-parts", tab.0),
                 PARTS,
-                label(PARTS, ch.muted, look.pt(text::CAPTION)).font_weight(FontWeight::BOLD),
+                label(PARTS, ch.muted, look.pt(text::CAPTION)),
             ));
             for (i, p) in word.parts.iter().enumerate() {
                 column = column
@@ -264,8 +264,7 @@ impl Shell {
                 .child(labelled(
                     id("strongs"),
                     strongs.to_string(),
-                    label(strongs.to_string(), ch.lapis, look.pt(text::BODY))
-                        .font_weight(FontWeight::BOLD),
+                    label(strongs.to_string(), ch.lapis, look.pt(text::BODY)),
                 ))
                 .children(card.gloss.as_ref().map(|g| {
                     label_for(id("gloss"), format!("“{g}”"), ch.muted, look.pt(text::BODY))

@@ -1427,8 +1427,8 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   popover, not a second tooltip beside it; the subtopic toggle is a compact icon button named for
   what it does (egui's small button has the chevron only); transliterations and "see" are upright
   (no italic face); a row's hover is its outline; the Collection chooser's list is a menu under
-  its button (egui's ComboBox popup); Abram's name is a lapis bold link (egui's a lapis label
-  that senses clicks).
+  its button (egui's ComboBox popup); Abram's name is a lapis link (egui's a lapis `.strong()`
+  label that senses clicks; regular, as egui's, since #452).
   - **Keyboard-follow.** egui's shortcuts act on the focused Tab wherever its widget focus is;
     GPUI's act on the Tab the keyboard is in (#386). So that Ctrl+W, Ctrl+Tab and the rest reach
     the Tab egui's would, a control pressed from the keyboard (Enter, Space) that focuses another
@@ -1673,9 +1673,18 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
 - **Matches egui (not a difference):** egui's "strong" text is lapis in its regular weight
   (`RichText::strong` only sets `strong_text_color`, egui's `widgets.active` lapis; egui bolds
   nothing), and so it is here: a chooser row's title, a place's name in the list, the
-  Timeline's list titles. #390's and #391's pages (the Topic Guide, the Passage Guide, the Word
-  Study, the Exegetical Guide, Word Info) draw some of their egui `.strong()` texts bold: that
-  is the mismatch, left for a follow-up (#452) as it moves their scenes.
+  Timeline's list titles. Since #452 #390's and #391's pages draw theirs so too, where they
+  were bold: the Topic Guide's chooser rows, article titles and first-level subtopic labels;
+  the Passage Guide's Commentary titles and popovers, cross-reference headings, "In all:" and
+  people's names; the Word Study's chooser numbers, Lexicon titles, "Form: …", Occurrences'
+  Verses and the chosen form; the Exegetical Guide's Verses and grammar terms; Word Info's
+  Strong's numbers and PARTS; and a reference popover's part names (egui's `ui.strong`, lapis;
+  the Guides' links and the reading pane share it). The bundled interface face (Ubuntu Light)
+  has no bold, so a bold weight asked of it drew the same face: the difference showed with an
+  interface font that has one (#138). `tests/gpui/strong_text.rs` draws the Guides, a
+  popover and Word Info in Gentium Plus and finds no bold glyph but the titles'.
+  Other surfaces' egui `.strong()` texts (the Library, Get Resources, Settings, the Notes
+  Tool…) are outside #452.
 - **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the
   keys but show no scroll bar (egui's do).
 - **Tests** (`tests/gpui/atlas.rs`, `tests/gpui/timeline.rs`, `tests/gpui/guides.rs`,
@@ -1844,9 +1853,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
 - **Per-Tab state:** a Workspace rebuilt (a Layout or the Last session restored) starts the
   Tool's page afresh (Show all), as egui's `rebuild` makes each `TabUi` again; a Resource
   replaced keeps it, as egui's; the groups are read again when the library changes.
-- **Intended differences:** the source Verse's reference is drawn bold, as the Passage Guide's
-  is (the Tool shares its drawing): egui's `.strong()` is lapis in its regular weight, the
-  mismatch #452 follows up for the Guides; the popover's "<set> · N votes" is its first line,
+- **Intended differences:** the popover's "<set> · N votes" is its first line,
   as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
   faint bar where egui's leaves the line blank until the text comes.
 - **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'

@@ -12,7 +12,7 @@ use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use std::rc::Rc;
 
-use gpui_kit::{AnyElement, Context, FontWeight, Role, SharedString, Window, canvas, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, canvas, div, px};
 use obs_engine::{GrammarNote, GuideSection, LexiconSummary, TabId, WordByWord};
 use obs_layout::ColorRole;
 use obs_model::{Direction, MorphLanguage};
@@ -71,7 +71,7 @@ impl Shell {
             let mut head = wrapped(look).child(labelled(
                 SharedString::from(format!("exegetical-verse-{}-{vi}", tab.0)),
                 reference.clone(),
-                label(reference, ch.lapis, look.pt(text::BODY)).font_weight(FontWeight::BOLD),
+                label(reference, ch.lapis, look.pt(text::BODY)),
             ));
             if verse.renumbered() {
                 let standard = short(Passage::verse(verse.standard));
@@ -431,8 +431,7 @@ impl Shell {
                             .child(labelled(
                                 SharedString::from(format!("grammar-term-{nid}")),
                                 note.term.name,
-                                label(note.term.name, ch.ink, look.pt(text::BODY))
-                                    .font_weight(FontWeight::BOLD),
+                                label(note.term.name, ch.ink, look.pt(text::BODY)),
                             ))
                             .child(label_for(
                                 SharedString::from(format!("grammar-kind-{nid}")),

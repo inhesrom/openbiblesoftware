@@ -20,15 +20,15 @@ use serde_json::{Value, json};
 use support::Driver as _;
 use support::paint::PaintedFrame;
 
-struct Open {
-    handle: AnyWindowHandle,
-    shell: Entity<Shell>,
+pub(crate) struct Open {
+    pub(crate) handle: AnyWindowHandle,
+    pub(crate) shell: Entity<Shell>,
     _lab: support::Lab,
 }
 
 /// The egui `harness`: the Starter subset and the BSB's Genesis 1, with a topical index and
 /// Easton's topics for the Topic Guide (the accessibility audit's launch), motion reduced.
-fn launch(cx: &mut HeadlessAppContext, name: &str) -> Open {
+pub(crate) fn launch(cx: &mut HeadlessAppContext, name: &str) -> Open {
     let (mut session, lab) = support::session(name);
     for r in [
         obs_engine::testing::topical_index("nave"),
@@ -74,7 +74,7 @@ fn launch(cx: &mut HeadlessAppContext, name: &str) -> Open {
     o
 }
 
-fn close(cx: &mut HeadlessAppContext, o: Open) {
+pub(crate) fn close(cx: &mut HeadlessAppContext, o: Open) {
     let Open {
         handle,
         shell,
@@ -86,7 +86,7 @@ fn close(cx: &mut HeadlessAppContext, o: Open) {
     cx.run_until_parked();
 }
 
-fn run(cx: &mut HeadlessAppContext, o: &Open, id: &str, params: Value) -> Option<Value> {
+pub(crate) fn run(cx: &mut HeadlessAppContext, o: &Open, id: &str, params: Value) -> Option<Value> {
     let out = cx.update(|cx| {
         o.shell.update(cx, |s, cx| {
             cx.notify();
@@ -100,7 +100,7 @@ fn run(cx: &mut HeadlessAppContext, o: &Open, id: &str, params: Value) -> Option
 /// Run the engine's jobs and draw until the window asks for no more frames: the Guide's
 /// sections are in and its Resource snippets laid out by the layout workers (the egui
 /// `settle`).
-fn settle(cx: &mut HeadlessAppContext, o: &Open) {
+pub(crate) fn settle(cx: &mut HeadlessAppContext, o: &Open) {
     for _ in 0..600 {
         let ran = cx.update(|cx| o.shell.read(cx).session().jobs().pump(16));
         cx.update_window(o.handle, |_, w, cx| w.frame(cx)).unwrap();
@@ -117,7 +117,7 @@ fn settle(cx: &mut HeadlessAppContext, o: &Open) {
 }
 
 /// What the window painted in a frame drawn now.
-fn painted(cx: &mut HeadlessAppContext, o: &Open) -> PaintedFrame {
+pub(crate) fn painted(cx: &mut HeadlessAppContext, o: &Open) -> PaintedFrame {
     cx.update_window(o.handle, |_, w, cx| w.frame(cx)).unwrap();
     cx.capture_screenshot(o.handle)
         .expect("the recording renderer");
@@ -126,7 +126,7 @@ fn painted(cx: &mut HeadlessAppContext, o: &Open) -> PaintedFrame {
 
 /// Open `guide` in a Panel of its own, as the accessibility audit opens each kind of Guide
 /// (the egui `open_guide`); the Panel's bounds as the dock laid it out.
-fn open_guide(cx: &mut HeadlessAppContext, o: &Open, guide: Guide) -> Bounds<f32> {
+pub(crate) fn open_guide(cx: &mut HeadlessAppContext, o: &Open, guide: Guide) -> Bounds<f32> {
     let (command, mut params) = match guide {
         Guide::PassageGuide => ("guide.passage_guide", json!({ "passage": "Jn 3:16" })),
         Guide::ExegeticalGuide => ("guide.exegetical_guide", json!({ "passage": "Lk 1:30" })),
@@ -163,7 +163,7 @@ fn inside(outer: &Bounds<f32>, inner: &Bounds<f32>) -> bool {
 
 /// The largest solid fill painted inside `region` (a Tab's page), and its colour (the egui
 /// `page_in`).
-fn page_in(frame: &PaintedFrame, region: &Bounds<f32>) -> (Bounds<f32>, Hsla) {
+pub(crate) fn page_in(frame: &PaintedFrame, region: &Bounds<f32>) -> (Bounds<f32>, Hsla) {
     (frame.fills.iter())
         .filter(|f| inside(region, &f.bounds))
         .max_by(|a, b| {
