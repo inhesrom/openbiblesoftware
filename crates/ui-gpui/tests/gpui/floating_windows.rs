@@ -3460,3 +3460,68 @@ fn a_popup_note_half_written_moves_with_its_bible_to_a_floating_window(cx: &mut 
     );
     close(cx, handle, shell, lab);
 }
+
+/// The Tab switcher of a Panel in a floating window shows in that window, over that Panel, as
+/// egui's (`tab_switcher_ui` draws it in the window it was opened in, pivoted on its Panel's
+/// centre), not in the main window (#481); letting go of Ctrl there shows the pick.
+#[gpui_kit::test]
+fn the_tab_switcher_shows_over_its_panel_in_a_floating_window(cx: &mut TestAppContext) {
+    use obs_ui_gpui::keyboard::SWITCHER_TITLE;
+    let (handle, shell, lab, _, heb, fh) = native_heb(cx, "float-switcher");
+    let w = window_id(cx, &shell, 0);
+    let panel = cx.update(|cx| shell.read(cx).session().workspace.panel_of(heb).unwrap());
+    let hnum = open_tab(cx, &shell, json!({ "id": "heb-num", "panel": panel.0 }));
+    settle(cx, handle, &shell);
+    assert_eq!(
+        floating(cx, &shell)[0].len(),
+        2,
+        "{:?}",
+        floating(cx, &shell)
+    );
+    click_tab(cx, fh, &shell, "HNUM");
+    let focused =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().workspace.focused());
+    assert_eq!(focused(cx), Some(hnum));
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    cx.update_window(fh, |_, window, cx| {
+        window.hold(ctrl, cx);
+        window.press("ctrl-tab", cx);
+    })
+    .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(cx.update(|cx| shell.read(cx).tab_switcher().is_some()));
+    let in_main = cx
+        .update_window(handle, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter()).any(|e| e.label() == Some(SWITCHER_TITLE))
+        })
+        .unwrap();
+    assert!(!in_main, "the switcher is drawn in the main window");
+    let switcher = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            let s = window.find_by_label(SWITCHER_TITLE);
+            assert!(s.visible());
+            s.bounds()
+        })
+        .unwrap();
+    let (window, bounds) = cx
+        .update(|cx| shell.read(cx).panel_bounds(panel))
+        .expect("the floating Panel was laid out");
+    assert_eq!(window, Some(w));
+    let (s, p) = (switcher.center(), bounds.center());
+    assert!(
+        (s.x - p.x).abs() < px(1.) && (s.y - p.y).abs() < px(1.),
+        "the switcher {switcher:?} is not centred on its Panel {bounds:?}"
+    );
+    // Ctrl let go of in the floating window: HEB, the pick, shows.
+    cx.update_window(fh, |_, window, cx| window.hold(Modifiers::default(), cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    assert!(cx.update(|cx| shell.read(cx).tab_switcher().is_none()));
+    assert_eq!(focused(cx), Some(heb));
+    close(cx, handle, shell, lab);
+}

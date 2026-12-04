@@ -1563,6 +1563,50 @@ fn references_in_a_note_body_are_links_with_popups_and_cards_follow_their_anchor
     pane::close(cx, o);
 }
 
+/// A Note card's Bible reference goes there on a click, so its shortened preview says egui's
+/// whole line, "Preview shortened — click the reference to read", as a Guide's and a Footnote
+/// popover's link do (#485 review N1).
+#[gpui_kit::test]
+fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppContext) {
+    use obs_ui_gpui::references::{LINK_PREVIEW_SHORTENED, PREVIEW_SHORTENED};
+    let o = open_tb(cx, "notes-link-shortened");
+    run(
+        cx,
+        &o,
+        "library.move",
+        json!({ "id": "test-bible", "to": 0 }),
+    );
+    // More Verses than a preview shows.
+    note(cx, &o, "Gen 33:4", "Compare Gen 31:1-40 here.");
+    open_notes(cx, &o);
+    let link = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.label() == Some("Gen 31:1-40") && e.role() == Some(gpui_kit::Role::Link)
+                })
+                .map(|e| e.bounds().center())
+        })
+        .unwrap()
+        .expect("the reference is a link");
+    pane::dispatch_move(cx, &o, link);
+    pane::frames(cx, o.handle, 2);
+    let shortened = o
+        .shell
+        .read_with(cx, |s, _| s.reference_preview().map(|p| p.shortened));
+    assert_eq!(shortened, Some(true));
+    let labels = pane::labels(cx, &o);
+    assert!(
+        labels.iter().any(|l| l == LINK_PREVIEW_SHORTENED),
+        "{labels:?}"
+    );
+    assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
+    pane::close(cx, o);
+}
+
 /// A Highlight card shows its style's swatch: as the style looks, named by it. (egui reads
 /// the swatch's painted colour; GPUI's chrome is not read back, so the swatch's name says which
 /// style it draws.)

@@ -178,8 +178,8 @@ fn the_contents_pane_says_it_is_loading_while_it_is_built(cx: &mut TestAppContex
 mod people_states {
     use gpui_kit::{Modifiers, TestAppContext};
     use obs_engine::{
-        Guide, GuideSection, JobContext, JobMode, Library, SectionData, SectionSource, TabKind,
-        Tool,
+        Guide, GuideSection, JobContext, JobMode, Library, SectionData, SectionSource, TabId,
+        TabKind, Tool,
     };
     use obs_model::Key;
     use serde_json::{Value, json};
@@ -366,6 +366,149 @@ mod people_states {
             texts(cx, &o)
         );
         close(cx, o);
+    }
+
+    /// Empty states sit at the top left of their Tab's page, the Button under the text at its
+    /// left, as egui's `components::empty_state` lays them out in its page (#472; before, GPUI
+    /// centred them, lower): the Guides with no Key, a Resource with nothing to read and the
+    /// empty Notes Tool, which egui puts `space::XXXL` below its header (`notes_tab.rs`
+    /// `add_space(space::XXXL)` before the empty state).
+    #[gpui_kit::test]
+    fn empty_states_sit_at_the_top_left_of_their_page(cx: &mut TestAppContext) {
+        use obs_ui_gpui::{factbook, passage_guide, topic_guide, word_study};
+        let o = launch(cx, "states-empty-top-left");
+        // Each in a Panel of its own beside the default layout's.
+        let reset = |cx: &mut TestAppContext| {
+            run(cx, &o, "layout.reset", json!({}));
+        };
+        let open_unkeyed = |cx: &mut TestAppContext, guide: Guide, title: &str| {
+            reset(cx);
+            let library = tab_of(cx, &o, &TabKind::Library).unwrap();
+            o.shell.update(cx, |s, cx| {
+                let ws = &mut s.session_mut().workspace;
+                ws.user_focused(library);
+                let request = obs_engine::OpenRequest {
+                    panel: None,
+                    split: true,
+                };
+                let tab = ws.open(TabKind::Guide(guide), title.into(), request);
+                ws.user_focused(tab);
+                cx.notify();
+            });
+            frames(cx, &o, 2);
+        };
+        let mut cases: Vec<(String, TabId, String, String)> = Vec::new();
+        for (guide, title, message, button) in [
+            (
+                Guide::PassageGuide,
+                "Passage Guide",
+                passage_guide::EMPTY_HINT,
+                passage_guide::SHOW_EXAMPLE,
+            ),
+            (
+                Guide::ExegeticalGuide,
+                "Exegetical Guide",
+                passage_guide::EMPTY_HINT,
+                passage_guide::SHOW_EXAMPLE,
+            ),
+            (
+                Guide::WordStudy,
+                "Word Study",
+                word_study::EMPTY_HINT,
+                word_study::SHOW_EXAMPLE,
+            ),
+            (
+                Guide::TopicGuide,
+                "Topic Guide",
+                topic_guide::EMPTY_HINT,
+                topic_guide::SHOW_EXAMPLE,
+            ),
+            (
+                Guide::Factbook,
+                "Factbook",
+                factbook::EMPTY_HINT,
+                factbook::SHOW_EXAMPLE,
+            ),
+        ] {
+            open_unkeyed(cx, guide, title);
+            let tab = focused(cx, &o).unwrap();
+            cases.push((title.into(), tab, message.into(), button.into()));
+            check_top_left(cx, &o, cases.last().unwrap(), 0.0);
+        }
+        reset(cx);
+        open_split(cx, &o, "resource.open", json!({ "id": "tipnr" }));
+        settle(cx, &o);
+        let tab = focused(cx, &o).unwrap();
+        check_top_left(
+            cx,
+            &o,
+            &(
+                "TIPNR".into(),
+                tab,
+                "TIPNR has no text to read: its people and places show in the Factbook, the \
+                 Atlas and the Timeline."
+                    .into(),
+                "Show Abraham".into(),
+            ),
+            0.0,
+        );
+        reset(cx);
+        open_split(cx, &o, "tool.notes", json!({}));
+        settle(cx, &o);
+        let tab = focused(cx, &o).unwrap();
+        check_top_left(
+            cx,
+            &o,
+            &(
+                "Notes".into(),
+                tab,
+                "No Notes or Highlights yet. Select text in a Bible, then pick a colour, or \
+                 Note to write one."
+                    .into(),
+                "Open the Library".into(),
+            ),
+            obs_ui_gpui::tokens::space::XXXL,
+        );
+        close(cx, o);
+    }
+
+    /// The empty state `(what, tab, message, button)`: the message at the top of Tab `tab`'s
+    /// page, `space_above` points (at zoom 1) under its header, the Button under it at its
+    /// left.
+    fn check_top_left(
+        cx: &mut TestAppContext,
+        o: &Open,
+        (what, tab, message, button): &(String, TabId, String, String),
+        space_above: f32,
+    ) {
+        let text = control_in(cx, o, *tab, message)
+            .unwrap_or_else(|| panic!("{what}: no {message:?}: {:?}", texts(cx, o)));
+        let action =
+            control_in(cx, o, *tab, button).unwrap_or_else(|| panic!("{what}: no {button:?}"));
+        // The header's lowest control above the message (not one in a column beside it, as
+        // the Notes Tool's Notebooks): the Tab's page starts under it.
+        let mine = format!("\"tab-view\", {})", tab.0);
+        let header = controls(cx, o)
+            .into_iter()
+            .filter(|(_, b, path)| {
+                path.contains(&mine)
+                    && b.bottom() <= text.top()
+                    && b.right() > text.left()
+                    && b.left() < text.right()
+            })
+            .map(|(_, b, _)| b.bottom())
+            .fold(gpui_kit::px(0.0), |a, b| if b > a { b } else { a });
+        assert!(
+            (action.left() - text.left()).abs() < gpui_kit::px(1.0),
+            "{what}: the Button is not at the text's left: {action:?} {text:?}"
+        );
+        assert!(action.top() >= text.bottom(), "{what}: {action:?} {text:?}");
+        let above = gpui_kit::px(space_above);
+        assert!(
+            text.top() >= header + above && text.top() < header + above + gpui_kit::px(32.0),
+            "{what}: the text is not {space_above}pt under the header: {text:?}, the header ends \
+             at {header:?}"
+        );
     }
 
     /// The Factbook, Atlas and Timeline part of

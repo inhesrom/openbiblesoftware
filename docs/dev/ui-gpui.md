@@ -130,7 +130,19 @@ transport and the OS language.
     Alt+← and Alt+→, Ctrl+Alt+Plus, Minus and 0), AltGr (Ctrl+Alt typing a character, as
     Windows reports it) and, on macOS, Option typing a character run no shortcut.
   - The Tab switcher: Ctrl+Tab and Ctrl+Shift+Tab list the Panel's Tabs, last used first,
-    while Ctrl is held; letting go shows the pick, Esc leaves things as they were.
+    while Ctrl is held; letting go shows the pick, Esc leaves things as they were. It shows in
+    the window it was opened in, centred on its Panel as egui's (`tab_switcher_ui` pivots it on
+    the Panel's middle; #481, before which it was in the middle of the main window whatever
+    the Panel): `Shell::panel_bounds` reads where the last frame laid the Panel out (the
+    separators' record, #398), and the list is kept inside the window across and down by its
+    real size, as egui keeps its Area on screen (spacers around it, `centred_in_window`; at
+    most the Panel's width, at least `1.5 × size::MENU_COLUMN`, and the window's height, its
+    rows scrolling past that; the #485 review's N4,
+    `keyboard_navigation.rs` `the_tab_switcher_stays_inside_its_window`). A floating window
+    that loses the keyboard closes the switcher opened in it, as
+    the main window does (`keyboard_navigation.rs` `the_tab_switcher_shows_over_its_panel`,
+    `floating_windows.rs` `the_tab_switcher_shows_over_its_panel_in_a_floating_window`; scene
+    `tab-switcher-light-2x`, as the egui gallery's).
   - Ctrl+1…9, the switcher and F6 put the keyboard on the Tab's tab in its Panel's tab bar
     (`Effect::KeyboardToTab`), where its focus ring shows. F6 and Shift+F6 go round the Panels
     in screen order (`Effect::NextArea`).
@@ -597,8 +609,8 @@ so Link sets, focus, commands, History and saving work across windows with no ex
 - **Not yet:**
   - on macOS a floating window keeps the system title bar (egui makes its top tab bars the
     title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
-  - the Tab switcher, toasts, the Layout-name prompt, Customize toolbar and the Update notice
-    show in the main window only;
+  - toasts, the Layout-name prompt, Customize toolbar and the Update notice show in the main
+    window only (the Tab switcher shows in the window it was opened in since #481);
   - a Resource dragged out of a floating Library (#389) and the Keyboard shortcuts Tab's
     recording come with their surfaces (the egui
     `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`,
@@ -641,6 +653,30 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
 - `components.rs`: buttons, icon buttons, text and search fields, switches, radios, chips,
   section headers, the Tab page, cards, notices, menus and menu items, popovers, tooltips,
   toasts, dialogs, the empty, loading and error states, and scroll bars.
+  - The empty state (`components::empty_state`, #223) is egui's: the text at the top left of
+    where it is put, then its Button under it at its left, `EMPTY_STATE_GAP` (egui's item
+    spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
+    centred, `space::XXXL` lower; every user of it is drawn at the top left in egui (the
+    Guides with no Key, the Factbook's, a Resource with nothing to read, the Contents pane, the
+    Library, Favorites and History, the Notes Tool, the Search Tool), so all moved; the Tools'
+    hint (`atlas::tool_hint`) shares the gap
+    (`pane_states.rs` `empty_states_sit_at_the_top_left_of_their_page`).
+  - Get Resources' two (the SWORD catalog not loaded with Load catalog, and Nothing matches
+    with Show everything) are a row in egui (`get_bibles_tab.rs` puts `empty_state` in a
+    `ui.horizontal`), so GPUI draws them with `components::empty_state_row`: the text, then
+    the Button to its right, centred on the text's lines, `EMPTY_STATE_ROW_GAP` (egui's
+    item spacing across, `space::M`, and the `space::XS`) between them (`resources.rs`
+    `get_resources_empty_states_put_the_button_beside_the_text`). Intended difference: the
+    text wraps to leave the Button its width, where egui's wrapping label takes the row's
+    width and pushes the Button past the Panel's edge in a narrow Panel.
+  - What egui puts around an `empty_state` call, GPUI puts around its user too: the Notes
+    Tool's `space::XXXL` above it (`notes_tab.rs` `add_space`, the #485 review's B1), the
+    Search Tool's band with `space::M` above (`search.rs` `results_state`, `no_matches`), the
+    Contents pane's `space::XXS` under the filter (its frame's gap), and the Tab page
+    (`components::page`, egui's `page_frame`) of the Library, Favorites, History, the Guides
+    with no Key and a Resource with nothing to read. The other egui callers (the Atlas and
+    Cross-references hints, a Guide section's Collection filter, the Library's filter) add
+    nothing.
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.
@@ -813,9 +849,12 @@ menu do, on the same reading core:
     `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
     pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
-    shortened" (the egui app adds "click the reference to read"). A Guide's or the
-    Cross-references Tool's link, whose click does go there, says egui's whole line,
-    "Preview shortened — click the reference to read" (#468).
+    shortened" (the egui app adds "click the reference to read"). A Guide's, the
+    Cross-references Tool's (#468), a Footnote popover's link (#472) or a Note card's Bible
+    reference (`references::note_link_span`, the #485 review's N1), whose click does go
+    there, says egui's whole line, "Preview shortened — click the reference to read"
+    (`ReferencePreview::opens_on_click`;
+    `notes.rs` `a_note_card_reference_s_shortened_preview_says_to_click_it`).
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 
@@ -930,7 +969,8 @@ its pane's flash:
     keyboard on it previews it (as a reference in the text does), and a click, Enter or Space
     goes there (the Tab's Link set follows, else a Bible opens there) and closes the popover;
     with Ctrl held, or Cmd on macOS (`command_held`, egui's `command || ctrl`), a new Tab
-    opens there.
+    opens there. A link's preview cut short says egui's whole line, "Preview shortened —
+    click the reference to read" (#472; `a_shortened_reference_preview_says_so_once`).
     Pinned from the keyboard, the keyboard goes to its first link (its ×, with none) once the
     note is laid out.
   - **Esc** on a popover on screen closes it before anything else bound to Esc (Word Info's
@@ -1738,7 +1778,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   or put this Tool in a Bible's Link set to follow it." and Show John 3:16 (`tab.go` Jn 3:16),
   at the top left of its body, the Button under the text at its left, as egui's
   `components::empty_state` (`atlas::tool_hint`, the Atlas's too; since the #468 review's N4,
-  before which it was centred and lower, as GPUI's other empty states);
+  before which it was centred and lower, as GPUI's other empty states were until #472);
   while the groups are read, Loading Cross-references…; their error, "Cross-references could
   not be loaded." with Retry and Details (#223); none for the Passage, the missing-resource
   state of the Cross-references section (`Session::guide_empty_state`, #135: "None in your
@@ -1945,7 +1985,7 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
 
 - **Get Resources** (`GetResources`, one for the app, kept when its Tab closes as egui keeps
   its search): the catalog's state (loading; offline, with Retry and Details; not loaded,
-  with Load catalog), the updates line with Update all, the type filter, the licence filter
+  with Load catalog on its right, `components::empty_state_row`), the updates line with Update all, the type filter, the licence filter
   (each a row of chips, selected when on), the search field and the language filter (a
   button opening a searchable list of language names with how many Resources each has; Enter
   takes the first match, Esc closes it), Refresh, then the Featured sections, the Open
@@ -2311,6 +2351,34 @@ its list at most `share::DIALOG` of the window's height, as egui's (`Align2::CEN
 The installed families are listed once, kept on `FontsUi` (egui's `fonts_ui`), not each time
 the window opens.
 
+### The Page tone hint (#240, #482)
+
+`page_tone.rs`: the egui `shell/page_tone.rs` on GPUI. A light Page tone the user chose (Paper
+or Sepia) is kept in a dark theme, so the first time the chrome turns dark with one (Theme →
+Dark, or Follow system with the OS turning dark), a hint offers Auto: "Page tone is set to
+Paper. Use Auto to follow the theme?", with Use Auto (runs View → Page tone → Auto) and Keep
+Paper (closes it).
+- Each frame of the main window, once its Look is known, compares the chrome's darkness with
+  the last frame's; the turn to dark asks `Session::page_tone_hint_due`, which says yes once per
+  User database and remembers it there (preference `page-tone-hint`), so it appears neither on
+  the next switch nor after a restart. A Page tone changed elsewhere closes it.
+- It stays until answered, back in a light theme too, over the bottom of the main window in its
+  middle, `2 × size::TOAST_RISE` above the edge (above a toast), in a popover frame named by its
+  question (an AccessKit Dialog); at most `share::DIALOG` of the window wide. It asks for no
+  frames.
+- **Intended differences:** it shows at once (egui's Area fades in); like egui's, Escape does
+  not close it (its buttons do); it is at most `share::DIALOG` of the window wide,
+  where egui's Area has no width cap and is only kept on screen (popover_frame's
+  `size::POPOVER` cap would wrap the row at normal widths; at those the two look the same).
+- **Tests** (`tests/gpui/page_tone_hint.rs`): the egui `page_tone_tests` hint tests by the same names,
+  `an_explicit_paper_choice_is_kept_and_the_hint_appears_once` (Keep Paper, not again on the
+  next switch nor after a restart over the same User database) and
+  `the_page_tone_hint_use_auto_follows_the_theme` (the BSB's page from Sepia to Dark); and
+  `the_page_tone_hint_sits_above_a_toast_until_answered` (its place, above a toast on screen,
+  no frame asked for once idle, closed by a Page tone changed from the View menu).
+- **Scene:** `page-tone-hint-light-2x`, as the egui gallery's: the gallery's Workspace, Paper
+  chosen, the theme turned dark and back to Light, the hint unanswered.
+
 ## Favorites, History, Reading plans, the User guide, Back up & restore and Report a problem (#397)
 
 The egui app's `shell/favorites_tab.rs`, `shell/reading_plans_tab.rs`,
@@ -2614,7 +2682,7 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
   selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
   Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every
-  Notebook, Clear the filter. A restore or its undo forgets a rename or new name half typed and
+  Notebook, Clear the filter, `space::XXXL` under the header, as egui's. A restore or its undo forgets a rename or new name half typed and
   the Delete Notebook dialog, as egui (`Shell::forget_notes_drafts`; the view forgets its own
   when next drawn).
 - **Editing a card in place:** a click on a Note's text (or Enter on it) makes the Note editor
@@ -2866,8 +2934,6 @@ audited against egui; those already right were left alone.
     whose middle is nearest the pointer;
   - menus opened from the keyboard put it on their first item (#386), where egui's leave it on
     the control.
-- **Not done here:** the Page tone hint (egui's `page_tone.rs`) has no GPUI port yet; it is
-  not a #432 surface.
 - **Tests:**
   - `tests/gpui/overlays.rs`: `every_overlay_opens_closes_on_escape_and_gives_the_keyboard_back`
     opens 42 menus, panes, pop-ups and dialogs as the user does (a click on their control, a
@@ -2914,8 +2980,9 @@ audited against egui; those already right were left alone.
       chooser (`guides.rs`, Escape), Interlinear lines (shown only while a Bible's lines are
       on; `interlinear.rs`, Escape) and Delete Notebook (`notes.rs`, which gives the keyboard
       back itself);
-    - shown only at launch or from outside: the First-run tour (`tour.rs`) and the Update
-      notice (`update_notice.rs`; egui's closes with its buttons, not Escape);
+    - shown only at launch or from outside: the First-run tour (`tour.rs`), the Update
+      notice (`update_notice.rs`; egui's closes with its buttons, not Escape) and the Page tone
+      hint (`page_tone.rs`, #482; egui's too);
 
     `a11y_audit.rs` `every_pane_menu_and_window_names_its_interactive_nodes` keeps its own
     list of 16 overlays (#398, egui's names test): it checks their names, where

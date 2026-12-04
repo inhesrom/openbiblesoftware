@@ -3153,6 +3153,57 @@ mod rendering {
         run_all(cx, shell, &[("layout.save", json!({}))]);
     }
 
+    /// #482, beside the egui gallery's frame of the same name: the Page tone hint.
+    const PAGE_TONE: [(&str, Setup); 1] = [("page-tone-hint-light-2x", page_tone_hint)];
+
+    /// #481, beside the egui gallery's frame of the same name: the Tab switcher, over its Panel.
+    const TAB_SWITCHER: [(&str, Setup); 1] = [("tab-switcher-light-2x", tab_switcher)];
+
+    /// The gallery's Workspace, Search and History opened, then Ctrl+Tab with Ctrl still held:
+    /// the Tab switcher over the focused Panel (the egui gallery's).
+    fn tab_switcher(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("tool.search", json!({})), ("tool.history", json!({}))],
+        );
+        settle_panes(cx, handle, shell);
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.hold(ctrl, cx);
+            window.press("ctrl-tab", cx);
+        });
+        assert!(
+            cx.update(|cx| shell.read(cx).tab_switcher().is_some()),
+            "the Tab switcher is up"
+        );
+    }
+
+    /// The gallery's Workspace, the Page tone hint open (the egui gallery's): Paper chosen,
+    /// the theme turned dark and back to the Look's (Light), the hint still unanswered.
+    fn page_tone_hint(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+        run_all(cx, shell, &[("layout.reset", json!({}))]);
+        settle_panes(cx, handle, shell);
+        run_all(
+            cx,
+            shell,
+            &[("view.page_tone", json!({ "value": "paper" }))],
+        );
+        for theme in ["light", "dark", "light"] {
+            run_all(cx, shell, &[("view.theme", json!({ "value": theme }))]);
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+        assert!(
+            cx.update(|cx| shell.read(cx).page_tone_hint().is_some()),
+            "the Page tone hint is open"
+        );
+    }
+
     /// The Looks over #396's Settings and over the reading surfaces of #382 and #383 (a Look
     /// chosen from Settings applies to the marks, the interlinear lines and the jump flash),
     /// beside the egui gallery's frames of the same name where there is one (no High
@@ -5156,6 +5207,16 @@ mod rendering {
         }
         // The + menu and the Layout-name prompt (#432).
         for (name, setup) in CHROME_GAPS {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Page tone hint (#482).
+        for (name, setup) in PAGE_TONE {
+            let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
+            check_surface(name, &shots, &mut failures);
+        }
+        // The Tab switcher (#481).
+        for (name, setup) in TAB_SWITCHER {
             let shots: Vec<RgbaImage> = (0..3).map(|_| shoot_chrome(setup)).collect();
             check_surface(name, &shots, &mut failures);
         }

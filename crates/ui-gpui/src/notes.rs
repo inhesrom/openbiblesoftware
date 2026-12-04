@@ -1821,7 +1821,12 @@ impl NotesView {
                     }
                 },
             ));
-            return out.child(components::empty_state(message, b, look));
+            // `space::XXXL` above it, as egui's `notes_tab.rs` adds before its empty state.
+            return out.child(
+                div()
+                    .pt(px(look.pt(space::XXXL)))
+                    .child(components::empty_state(message, b, look)),
+            );
         }
         let width = self.width.clone();
         // The list lays its cards out after `render` (in its layout), so a card whose lines
@@ -3183,8 +3188,7 @@ impl Shell {
         if self.window_showing(tab) != in_window {
             return;
         }
-        // A span no reading pane's reference has.
-        let span = (usize::MAX - 1, key);
+        let span = crate::references::note_link_span(key);
         match self.reference_preview.as_mut() {
             Some(p) if p.tab == tab && p.span == span => p.at = at,
             _ => {

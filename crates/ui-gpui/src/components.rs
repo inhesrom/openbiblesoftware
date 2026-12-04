@@ -672,22 +672,53 @@ pub fn dialog(title_: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
         )
 }
 
-/// The empty state (#223): what is not here yet, and the action that fills it.
+/// The room between an empty state's text and its Button: egui's item spacing (`space::S`)
+/// and the `space::XS` its `components::empty_state` adds.
+pub const EMPTY_STATE_GAP: f32 = space::S + space::XS;
+
+/// The empty state (#223): what is not here yet, and the action that fills it, at the top left
+/// of where it is put, the Button under the text at its left, as egui's
+/// `components::empty_state` lays them out ([`EMPTY_STATE_GAP`] between them).
 pub fn empty_state(message: impl Into<SharedString>, action: Button, look: &Look) -> Div {
-    let m = message.into();
     div()
         .flex()
         .flex_col()
+        .items_start()
+        .gap(px(look.pt(EMPTY_STATE_GAP)))
+        .text_color(hsla(look.chrome.muted))
+        .child(empty_state_message(message.into()))
+        .child(action)
+}
+
+/// The room between an [`empty_state_row`]'s text and its Button: egui's item spacing across
+/// (`space::M`) and the `space::XS` its `components::empty_state` adds.
+pub const EMPTY_STATE_ROW_GAP: f32 = space::M + space::XS;
+
+/// The empty state on one row: the text, then its Button to the right of it, centred on the
+/// text's lines, as egui's callers that put `components::empty_state` in a `ui.horizontal`
+/// lay it out (Get Resources' "catalog has not been loaded" and "Nothing matches",
+/// [`EMPTY_STATE_ROW_GAP`] between them). The text wraps to leave the Button its width.
+pub fn empty_state_row(message: impl Into<SharedString>, action: Button, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_row()
         .items_center()
-        .gap(px(look.pt(space::M)))
-        .py(px(look.pt(space::XXXL)))
+        .gap(px(look.pt(EMPTY_STATE_ROW_GAP)))
         .text_color(hsla(look.chrome.muted))
         .child(
-            semantic(div(), Role::Label, &m)
-                .child(m.clone())
-                .test_support(),
+            div()
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
+                .child(empty_state_message(message.into())),
         )
-        .child(action)
+        .child(div().flex_none().child(action))
+}
+
+/// An empty state's text, named by itself.
+fn empty_state_message(m: SharedString) -> impl IntoElement {
+    semantic(div(), Role::Label, &m)
+        .child(m.clone())
+        .test_support()
 }
 
 /// The loading state (#223): what is being loaded, with a progress bar when the fraction is

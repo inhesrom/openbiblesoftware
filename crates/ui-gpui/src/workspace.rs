@@ -3819,7 +3819,8 @@ impl Shell {
         (panel, rows)
     }
 
-    /// The Layout-name prompt, the Tab switcher and the toast, over the Workspace.
+    /// The Layout-name prompt, the Tab switcher, the toast and the Page tone hint, over the
+    /// Workspace.
     pub(crate) fn overlays(
         &mut self,
         look: &Look,
@@ -3840,34 +3841,7 @@ impl Shell {
             out.extend(self.context_menu_overlay(look, window, cx));
         }
         out.extend(self.layout_prompt_dialog(look, window, cx));
-        if let Some(sw) = &self.switcher {
-            let ws = &self.session.workspace;
-            let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
-                .min_w(px(look.pt(size::MENU_COLUMN) * 1.5))
-                .child(components::hint(crate::keyboard::SWITCHER_TITLE, look));
-            for (i, t) in sw.order.iter().enumerate() {
-                let title = ws.tab(*t).map(|t| t.title.clone()).unwrap_or_default();
-                let picked = i == sw.at;
-                list = list.child(
-                    components::menu_item(("switcher", t.0), title, None, look)
-                        .when(picked, |b| b.bg(rgba(look.chrome.selection)))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.tab_switcher_pick(Some(i));
-                            cx.notify();
-                        })),
-                );
-            }
-            out.push(
-                div()
-                    .absolute()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(list.occlude().test_support())
-                    .into_any_element(),
-            );
-        }
+        out.extend(self.tab_switcher_overlay(None, look, window, cx));
         // The toast: at the window's bottom, in the middle, `size::TOAST_RISE` above its edge,
         // at most three quarters of the window wide (the egui Shell's `overlays`).
         if let Some(m) = &self.toast {
@@ -3888,8 +3862,113 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        // The Page tone hint (#240), above a toast.
+        out.extend(self.page_tone_hint_overlay(look, window, cx));
         out
     }
+}
+
+impl Shell {
+    /// The window Panel `panel` is drawn in (none: the main one) and where its slot was laid
+    /// out there, as of the last frame (the egui Shell's `panel_rect`).
+    pub fn panel_bounds(&self, panel: PanelId) -> Option<(Option<WindowId>, Bounds<Pixels>)> {
+        let node =
+            |map: &DockMap| (map.groups.iter()).find_map(|(n, p)| (*p == panel).then_some(*n));
+        if let Some(n) = node(&self.map) {
+            return Some((None, self.separators.slot(None, n)?));
+        }
+        self.windows.docks.iter().find_map(|d| {
+            let window = Some(d.id);
+            Some((window, self.separators.slot(window, node(&d.map)?)?))
+        })
+    }
+
+    /// The Tab switcher (#215), when it is up in window `in_window` (none: the main one): over
+    /// its Panel, centred on it as egui's (`tab_switcher_ui`), kept inside the window; over
+    /// the window's middle before its Panel has been laid out.
+    pub(crate) fn tab_switcher_overlay(
+        &self,
+        in_window: Option<WindowId>,
+        look: &Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sw = self.switcher.as_ref().filter(|s| s.window == in_window)?;
+        let ws = &self.session.workspace;
+        let narrowest = look.pt(size::MENU_COLUMN) * 1.5;
+        let mut list = components::menu(crate::keyboard::SWITCHER_TITLE, look)
+            .min_w(px(narrowest))
+            .child(components::hint(crate::keyboard::SWITCHER_TITLE, look));
+        for (i, t) in sw.order.iter().enumerate() {
+            let title = ws.tab(*t).map(|t| t.title.clone()).unwrap_or_default();
+            let picked = i == sw.at;
+            list = list.child(
+                components::menu_item(("switcher", t.0), title, None, look)
+                    .when(picked, |b| b.bg(rgba(look.chrome.selection)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.tab_switcher_pick(Some(i));
+                        cx.notify();
+                    })),
+            );
+        }
+        let viewport = window.viewport_size();
+        let over = (sw.order.first())
+            .and_then(|t| ws.panel_of(*t))
+            .and_then(|p| self.panel_bounds(p))
+            .filter(|(w, _)| *w == in_window)
+            .map_or_else(
+                || Bounds::new(gpui_kit::point(px(0.), px(0.)), viewport),
+                |(_, b)| b,
+            );
+        // No wider than the Panel (at least the list's narrowest), no taller than the window.
+        let widest = over.size.width.max(px(narrowest)).min(viewport.width);
+        let list = list
+            .max_w(widest)
+            .max_h(viewport.height)
+            .overflow_y_scroll();
+        // Centred on the Panel, then moved by as much as its real size needs to stay inside
+        // the window, as egui's Area is kept on screen: each axis's spacers
+        // (`centred_in_window`).
+        let (left, right) = centred_in_window(over.center().x, viewport.width);
+        let (top, bottom) = centred_in_window(over.center().y, viewport.height);
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .child(switcher_spacer(top))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(switcher_spacer(left))
+                        .child(list.flex_none().occlude().test_support())
+                        .child(switcher_spacer(right)),
+                )
+                .child(switcher_spacer(bottom))
+                .into_any_element(),
+        )
+    }
+}
+
+/// One of the Tab switcher's spacers (`centred_in_window`), `basis` long.
+fn switcher_spacer(basis: Pixels) -> Div {
+    div()
+        .flex_basis(basis)
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_w(px(0.))
+        .min_h(px(0.))
+}
+
+/// The bases of the two spacers around something centred on `centre` along an axis of
+/// `extent` (a window's width or height): with room, they share it equally beyond these
+/// bases, so it is centred there; without, only the larger base gives up room (flex shrinks in
+/// proportion to the basis; the other's is zero), so it moves just enough to stay inside.
+fn centred_in_window(centre: Pixels, extent: Pixels) -> (Pixels, Pixels) {
+    let lead = centre * 2. - extent;
+    (lead.max(px(0.)), (-lead).max(px(0.)))
 }
 
 /// The Layout-name prompt (Save layout as…, Rename…; the egui Shell's `layout_prompt`): the

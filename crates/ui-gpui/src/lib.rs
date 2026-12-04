@@ -63,6 +63,7 @@ pub mod note_format;
 pub mod note_popup;
 pub mod notes;
 pub mod notices;
+pub mod page_tone;
 pub mod passage_guide;
 pub mod popups;
 pub mod reading;
@@ -208,6 +209,8 @@ pub struct Shell {
     pub(crate) customize_handle: Option<gpui_kit::FocusHandle>,
     /// The Update notice and the toasts (#276).
     pub(crate) notices: notices::Notices,
+    /// The hint offering Page tone Auto when the theme turns dark over a light tone (#240).
+    page_tone_hint: page_tone::PageToneHint,
     /// When the Shell first drew, on the executor's clock: the Search preview's clock.
     pub(crate) started: Option<Instant>,
     /// Write the Last session as the Workspace changes. Off in the app unless
@@ -317,6 +320,7 @@ impl Shell {
             toolbar: toolbar::Toolbar::default(),
             customize_handle: None,
             notices: notices::Notices::default(),
+            page_tone_hint: page_tone::PageToneHint::default(),
             started: None,
             save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
             dwell: None,
@@ -664,6 +668,9 @@ impl Render for Shell {
             .filter(|_| root_focus.contains_focused(window, cx));
         let look = self.look(window, cx);
         let ch = look.chrome;
+        if self.catalogue.is_none() {
+            self.follow_page_tone_hint(ch.dark);
+        }
         if let Some(focus) = self.focus_after.take() {
             window.focus(&focus, cx);
         }
@@ -929,8 +936,8 @@ fn open_shell(
                 weak.update(cx, |s, cx| s.may_close(cx)).unwrap_or(true)
             });
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
-                if !window.is_window_active() && s.switcher.take().is_some() {
-                    cx.notify();
+                if !window.is_window_active() {
+                    s.tab_switcher_window_left(None, cx);
                 }
                 if window.is_window_active() {
                     s.window_gained_keyboard(None, window, cx);
