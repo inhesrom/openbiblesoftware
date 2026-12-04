@@ -3182,6 +3182,29 @@ fn a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel(cx: &m
         item(cx, handle, "Cross-references").is_none(),
         "not in the main window"
     );
+    // The menu is taller than the window: its rows keep egui's height and it scrolls (#479).
+    for _ in 0..20 {
+        if item(cx, fh, "Cross-references").is_some() {
+            break;
+        }
+        cx.update_window(fh, |_, window, cx| {
+            let at = first.center();
+            window.pointer_move(at, cx);
+            window.dispatch_event(
+                ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.0), px(-120.0))),
+                    modifiers: Modifiers::default(),
+                    touch_phase: TouchPhase::Moved,
+                    source: Default::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        frames(cx, fh, &shell, 2);
+    }
     let xrefs = item(cx, fh, "Cross-references").expect("Cross-references in the menu");
     cx.update_window(fh, |_, window, cx| {
         let at = xrefs.center();

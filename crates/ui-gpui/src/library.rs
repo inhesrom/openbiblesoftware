@@ -1429,7 +1429,6 @@ impl LibraryTab {
     fn row_menu(&mut self, look: &Look, cx: &mut Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.clone()?;
         let shell = self.shell.upgrade()?;
-        let ch = look.chrome;
         // Each Collection: its name, whether the Resource is in it, whether by its rules.
         let collections: Vec<(String, bool, bool)> = {
             let lib = &shell.read(cx).session().library;
@@ -1466,13 +1465,7 @@ impl LibraryTab {
             .on_click(cx.listener(move |t, _, window, cx| on(t, window, cx)))
             .into_any_element()
         };
-        let rule = || {
-            div()
-                .my(px(look.pt(space::XXS)))
-                .h(px(stroke::HAIR))
-                .bg(rgba(ch.rule))
-                .into_any_element()
-        };
+        let rule = || components::menu_separator(look).into_any_element();
         let i2 = id.clone();
         items.push(item(
             self,

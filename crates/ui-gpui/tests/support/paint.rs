@@ -81,6 +81,8 @@ pub struct PaintedFrame {
     /// The solid paths (shapes drawn with `paint_path`: a ComboBox's triangle, #475), by their
     /// bounds.
     pub paths: Vec<PaintedFill>,
+    /// The icons (SVG sprites, which have no glyph), by their bounds and colour (#479).
+    pub icons: Vec<PaintedFill>,
 }
 
 /// A run of text a frame painted: neighbouring glyphs on one row in one colour on one
@@ -316,14 +318,20 @@ impl RecordingRenderer {
         }
         let mut glyph =
             |tile: &AtlasTile, bounds, mask: &gpui_kit::ContentMask<_>, color, order| {
-                let Some(params) = tiles.get(&(tile.texture_id.index, tile.tile_id.0)) else {
-                    return;
-                };
                 let bounds: Bounds<gpui_kit::ScaledPixels> = bounds;
                 let clipped = bounds.intersect(&mask.bounds);
                 if clipped.size.width.0 <= 0.0 || clipped.size.height.0 <= 0.0 {
                     return;
                 }
+                let Some(params) = tiles.get(&(tile.texture_id.index, tile.tile_id.0)) else {
+                    // No glyph: an icon.
+                    frame.icons.push(PaintedFill {
+                        bounds: logical(clipped),
+                        color,
+                        order,
+                    });
+                    return;
+                };
                 frame.glyphs.push(PaintedGlyph {
                     ch: self.text.char_of(params.font_id, params.glyph_id),
                     color,

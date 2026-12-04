@@ -135,6 +135,31 @@ fn combo_triangle(color: obs_engine::Rgb, look: &Look) -> Div {
     )
 }
 
+/// egui's submenu arrow (`SubMenuButton::arrow_atom`, #479): in a square of egui's
+/// `icon_width` ([`COMBO_ICON`]), a filled triangle pointing right, 0.35 of it wide and 0.55
+/// tall (egui's `arrow_shape`, 0.55 × 0.35 turned a quarter), in `color`.
+pub fn submenu_arrow(color: obs_engine::Rgb, look: &Look) -> Div {
+    let fill = hsla(color);
+    div().flex_none().size(px(look.pt(COMBO_ICON))).child(
+        canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                let (w, h) = (b.size.width * 0.35, b.size.height * 0.55);
+                let c = b.center();
+                let (left, right) = (c.x - w / 2.0, c.x + w / 2.0);
+                let (top, bottom) = (c.y - h / 2.0, c.y + h / 2.0);
+                let mut path = Path::new(point(left, top));
+                path.push_triangle(
+                    (point(left, top), point(left, bottom), point(right, c.y)),
+                    SOLID,
+                );
+                window.paint_path(path, fill);
+            },
+        )
+        .size_full(),
+    )
+}
+
 /// A button with a text label.
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
     let label = label.into();
@@ -706,11 +731,33 @@ pub fn popover_frame(name: impl Into<SharedString>, look: &Look) -> Stateful<Div
         .gap(px(look.pt(space::S)))
 }
 
-/// A menu: a column of items.
+/// A menu: a column of items, as egui's (`Frame::menu`, #479): on the window fill (the field
+/// colour) inside egui's menu margin (`inset::POPOVER`), its items egui's item spacing
+/// (`space::S`) apart.
 pub fn menu(name: impl Into<SharedString>, look: &Look) -> Stateful<Div> {
     semantic(floating(look), Role::Menu, &name.into())
         .min_w(px(look.pt(size::MENU_COLUMN)))
-        .p(px(look.pt(space::XS)))
+        .bg(hsla(look.chrome.field))
+        .gap(px(look.pt(space::S)))
+}
+
+/// A menu's separator as egui's (`ui.separator()` in a menu, #479): a row of egui's item
+/// spacing (`space::S`) with the rule across its middle; the menu's own spacing is on either
+/// side of it.
+pub fn menu_separator(look: &Look) -> Div {
+    div()
+        .flex_none()
+        .h(px(look.pt(space::S)))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .child(div().h(px(stroke::HAIR)).bg(hsla(look.chrome.rule)))
+}
+
+/// The padding across a menu row inside its focus ring's room: egui's menu buttons are padded
+/// `space::XXS` across (`menu_style`, #479).
+pub fn menu_row_padding(look: &Look) -> f32 {
+    (look.pt(space::XXS) - look.focus_width()).max(0.0)
 }
 
 /// One item of a menu, with its keyboard shortcut after it.
@@ -718,6 +765,18 @@ pub fn menu_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     shortcut: Option<&str>,
+    look: &Look,
+) -> Button {
+    menu_item_with_icon(id, label, shortcut, None, look)
+}
+
+/// [`menu_item`] with `icon` before its label, as egui's `icons::with_icon` (#479): in the
+/// muted colour at `size::ICON`, the label `space::XS` (egui's `icon_spacing`) after it.
+pub fn menu_item_with_icon(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    shortcut: Option<&str>,
+    icon: Option<Icon>,
     look: &Look,
 ) -> Button {
     let ch = look.chrome;
@@ -728,9 +787,13 @@ pub fn menu_item(
         .role(Role::MenuItem)
         .accessibility_label(label.clone())
         .justify_between()
-        .gap(px(look.pt(space::XL)))
+        // egui's button: its atoms `space::XS` apart, a grow between the label and the
+        // shortcut (#479).
+        .gap(px(look.pt(space::M)))
+        // A control tall, however long the menu (a menu taller than its room scrolls).
         .h(px(look.pt(size::ROW)))
-        .px(px(look.pt(space::M)))
+        .flex_none()
+        .px(px(menu_row_padding(look)))
         .rounded(px(look.pt(radius::S)))
         .text_size(px(look.pt(text::BODY)))
         .text_color(hsla(ch.ink))
@@ -739,11 +802,20 @@ pub fn menu_item(
         .border_color(gpui_kit::transparent_black())
         .hover(move |s| s.bg(hsla(ch.hover)))
         .focus_visible(move |s| s.bg(hsla(ch.selection)).border_color(ring))
-        .child(label)
+        .child(match icon {
+            Some(icon) => div()
+                .flex()
+                .items_center()
+                .gap(px(look.pt(space::XS)))
+                .child(icon.element(look.pt(size::ICON), hsla(ch.muted)))
+                .child(label)
+                .into_any_element(),
+            None => label.into_any_element(),
+        })
+        // egui's `shortcut_text`: the label's size, weak (muted).
         .children(shortcut.map(|s| {
             div()
                 .text_color(hsla(ch.muted))
-                .text_size(px(look.pt(text::SMALL)))
                 .child(SharedString::from(s.to_string()))
         }))
 }

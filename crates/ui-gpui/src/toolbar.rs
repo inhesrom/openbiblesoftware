@@ -609,11 +609,11 @@ impl Shell {
             trigger,
             anchor,
             self.host(cx),
-            move |host, _, cx| {
+            move |host, window, cx| {
                 let entries = (host.shell.upgrade())
                     .map(|shell| shell.update(cx, |s, _| s.launcher_entries(which)))
                     .unwrap_or_default();
-                menus::menu_column(which.title().into(), entries, host, &pane_look)
+                menus::menu_column(which.title().into(), entries, host, &pane_look, window)
             },
         )
         .open(open)

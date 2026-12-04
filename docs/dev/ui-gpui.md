@@ -1030,7 +1030,10 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     header's box too little room on the first (the Tab header's Intended differences), where
     egui moves it into the ⋯ menu; the Interlinear toggle is always "Interlinear" (egui
     shortens it to "Int." when narrow);
-  - the selection toolbar's and the menu's buttons are text only (the egui ones have icons);
+  - the selection toolbar's buttons are text only (the egui ones have icons); the right-click
+    menu's actions have egui's icons since #479 (`context_menu::action_icon`, egui's
+    `with_icon`: Note, Copy, Search, the Dictionary's, Word Study, the Guides, Text
+    Comparison, the Lexicon, Pin; none for Highlight styles, as egui's);
   - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
 - **Not yet:**
   - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
@@ -1152,6 +1155,33 @@ data.
     (its tooltip and accessible description). A command that needs a Tab runs on the focused one.
     Choices (Theme, Page tone…), Reading layout, Notebooks in text, Recently closed and Go to
     Panel are submenus that open beside their item.
+  - **As egui's menus (#479):** a menu is on the window fill (the field colour, egui's
+    `Frame::menu`) inside egui's menu margin (`inset::POPOVER`), its rows a control tall
+    (`size::ROW`) and egui's item spacing (`space::S`) apart (`components::menu`), a
+    separator a row of that spacing with the rule across it; a row is padded `space::XXS`
+    across inside its focus ring's room (egui's `menu_style`, `components::menu_row_padding`).
+    A command's row (`menus::row_button_with_icon`) has its icon (`icons::for_command`, egui's
+    map: Library, Import…, Get Resources…, the Guides, the Tools, Copy verses, Home), a
+    toggle's check, or a blank of the icon's room, in the muted colour at `size::ICON` (egui's
+    `icons::with_icon`, `icons::blank`), then its label `space::XS` after it (egui's
+    `icon_spacing`), and its shortcut at the right in the label's size, muted (egui's
+    `shortcut_text`), at least `space::M` after the label. A submenu's row ends in egui's ▸
+    (`components::submenu_arrow`, egui's `SubMenuButton::arrow_atom`: a filled triangle
+    pointing right, 0.35 × 0.55 of egui's 14-point `icon_width`, in the ink), not a ›
+    chevron. Every menu made with `components::menu` and `menu_item` (the Tab's ⋯, the
+    right-click menus, the Link set menu…) has the fill, margin, spacing, padding and
+    shortcut size too; the right-click menu's actions their egui icons
+    (`components::menu_item_with_icon`). A separator in any of them is `components::menu_separator`. A menu bar menu is as tall as
+    its rows up to the window's height under the menu bar (egui keeps a menu on screen), then
+    scrolls; a row keeps its height in a menu taller than its room (`flex_none`; until #479 the
+    rows of the View menu and the + menu were squeezed to fit). egui's own long menus (the +
+    menu with a full library) run off the window's bottom instead, so an intended difference:
+    GPUI's scroll. Test: `tests/gpui/menu_look.rs`
+    `menus_have_egui_s_icons_spacing_and_submenu_arrows`; the + menu tests (`overlays.rs`
+    `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `floating_windows.rs`
+    `a_floating_panels_plus_menu_opens_under_its_plus_and_runs_in_its_panel`) wheel the menu
+    to Cross-references; `overlays.rs` `every_menu_closes_on_a_press_outside` presses near the
+    KJV pane's bottom left corner, since the View and Go menus now reach past its middle.
   - Each menu is a `gpui-base` `Popover`: a click, Enter or Space on its trigger opens it and
     the keyboard goes in; ↑ and ↓ (and Tab) move through its items; Enter or Space runs one;
     ← and → close the menu and open the one beside it, wrapping at the ends; Escape, or a press
@@ -1286,7 +1316,6 @@ data.
 - **Not yet:**
   - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
     item does not open the submenu (Enter does), it moves to the next menu;
-  - menu items have no icons (egui shows each command's icon beside its label);
   - the Launchers' panes are menus of the Launcher's items, not the egui panes: the
     Library's search field and its Recent and Preferred rows, the Guides' reference box, the
     Layouts' thumbnails with Rename and Delete, the Tools' Filter tools field; so

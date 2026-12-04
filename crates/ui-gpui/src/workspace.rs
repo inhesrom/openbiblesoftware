@@ -2281,7 +2281,6 @@ impl TabView {
                 window_item(tab, label, command, focus, look, cx)
             })
             .collect();
-        let ch = look.chrome;
         let guide_part = guide_items.is_some();
         components::menu("Tab menu", look)
             .absolute()
@@ -2358,12 +2357,7 @@ impl TabView {
                     }),
             )
             .when(guide_part, |menu| {
-                menu.child(
-                    div()
-                        .my(px(look.pt(space::XS)))
-                        .h(px(stroke::HAIR))
-                        .bg(rgba(ch.rule)),
-                )
+                menu.child(components::menu_separator(look))
             })
             .when(favorite, |menu| {
                 menu.child(
@@ -2853,7 +2847,6 @@ fn plus_menu(
                 return div().into_any_element();
             };
             let (panel, rows) = shell.read(cx).plus_menu_rows(window, node);
-            let ch = look.chrome;
             let mut menu = components::menu(PLUS_NAME, look)
                 .on_key_down(crate::menus::arrow_keys)
                 .max_h(px(look.pt(size::PROSE) * 1.4))
@@ -2862,12 +2855,7 @@ fn plus_menu(
             for (i, (label, command, params)) in rows.into_iter().enumerate() {
                 // After the Resources, even when there are none, as egui's `ui.separator()`.
                 if i == resources {
-                    menu = menu.child(
-                        div()
-                            .my(px(look.pt(space::XS)))
-                            .h(px(stroke::HAIR))
-                            .bg(rgba(ch.rule)),
-                    );
+                    menu = menu.child(components::menu_separator(look));
                 }
                 let host = host.clone();
                 menu = menu.child(

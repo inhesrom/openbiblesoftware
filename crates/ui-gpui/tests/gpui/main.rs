@@ -44,6 +44,7 @@ mod keyboard_shortcuts;
 mod library;
 mod library_page;
 mod link_sets;
+mod menu_look;
 mod missing;
 mod notes;
 mod notes_keyboard;

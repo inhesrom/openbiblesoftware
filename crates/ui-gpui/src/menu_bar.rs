@@ -253,9 +253,9 @@ impl Shell {
                     host.clone(),
                     Some(keys),
                     // The rows are made while the menu is open (some read the User database).
-                    move |host, _, cx| {
+                    move |host, window, cx| {
                         let entries = menus::host_entries(host, menu.items, cx);
-                        menus::menu_column(name, entries, host, &menu_look)
+                        menus::menu_column(name, entries, host, &menu_look, window)
                     },
                 )
                 // Open while the Shell says so, so ← and → can move between the menus.
