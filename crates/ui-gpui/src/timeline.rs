@@ -413,7 +413,7 @@ fn place_rows(
             }
         };
         let color = if inside {
-            crate::search_views::text_on(fill, m.look)
+            crate::theme::text_on(fill, m.look)
         } else {
             text_color
         };

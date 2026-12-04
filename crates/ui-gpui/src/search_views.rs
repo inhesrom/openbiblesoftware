@@ -19,14 +19,13 @@ use gpui_kit::{
 };
 use obs_engine::{AnalysisColumn, ChartBy, HitGrid, ResultsView, SearchTab, chart_bars};
 use obs_layout::ColorRole;
-use obs_reading::palette::{AAA_TEXT_CONTRAST, TEXT_CONTRAST, contrast};
 use serde_json::{Value, json};
 
 use crate::components::{self, WithTip};
 use crate::icons::Icon;
 use crate::reading::SnippetElement;
 use crate::search::{Popup, SearchTool, labelled, selectable};
-use crate::theme::Look;
+use crate::theme::{Look, text_on};
 use crate::tokens::{self, alpha, chart, radius, rgba, scale, size, space, stroke, text};
 
 /// The Analysis table's column widths in `room`: each column its own width while the table
@@ -73,29 +72,6 @@ pub fn heat_fill(heat: f32, look: &Look) -> obs_engine::Rgb {
     let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
     let (a, b) = (ch.field.0, ch.lapis.0);
     obs_engine::Rgb::new(mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]))
-}
-
-/// Text drawn on `fill`: white, or the Light chrome's ink, whichever reads better, black when
-/// neither reaches the Theme's text contrast (the egui `theme::text_on`).
-pub fn text_on(fill: obs_engine::Rgb, look: &Look) -> obs_engine::Rgb {
-    let white = obs_engine::Rgb::new(255, 255, 255);
-    let black = obs_engine::Rgb::new(0, 0, 0);
-    let ink = tokens::LIGHT.ink;
-    let best = if contrast(white, fill) >= contrast(ink, fill) {
-        white
-    } else {
-        ink
-    };
-    let needed = if look.chrome.high_contrast {
-        AAA_TEXT_CONTRAST
-    } else {
-        TEXT_CONTRAST
-    };
-    if contrast(best, fill) < needed && contrast(black, fill) > contrast(best, fill) {
-        black
-    } else {
-        best
-    }
 }
 
 /// Whether a text is Hebrew (laid out right to left).

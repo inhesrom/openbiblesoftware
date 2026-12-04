@@ -7,6 +7,7 @@
 
 use gpui_kit::{App, FontWeight, Global, WindowAppearance};
 use obs_engine::{Appearance, CustomTheme, FontChoices, FontSlot, PageTone, Rgb, Theme, ThemeRole};
+use obs_reading::palette::{AAA_TEXT_CONTRAST, TEXT_CONTRAST, contrast};
 
 use crate::tokens::{self, Chrome, DARK, HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT, LIGHT, Page};
 
@@ -100,6 +101,29 @@ impl Look {
         } else {
             tokens::stroke::THICK
         }
+    }
+}
+
+/// Text drawn on `fill`: white, or the Light chrome's ink, whichever reads better, black when
+/// neither reaches the Theme's text contrast (the egui `theme::text_on`).
+pub fn text_on(fill: Rgb, look: &Look) -> Rgb {
+    let white = Rgb::new(255, 255, 255);
+    let black = Rgb::new(0, 0, 0);
+    let ink = LIGHT.ink;
+    let best = if contrast(white, fill) >= contrast(ink, fill) {
+        white
+    } else {
+        ink
+    };
+    let needed = if look.chrome.high_contrast {
+        AAA_TEXT_CONTRAST
+    } else {
+        TEXT_CONTRAST
+    };
+    if contrast(best, fill) < needed && contrast(black, fill) > contrast(best, fill) {
+        black
+    } else {
+        best
     }
 }
 

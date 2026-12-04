@@ -319,9 +319,12 @@ impl AboutView {
                 let total = pane.update(cx, |p, _| p.view_mut().position().1);
                 #[allow(clippy::cast_possible_truncation)]
                 let height = (total as f32 + space::XL).clamp(size::FIELD_NUMBER, size::DIALOG.0);
+                // Not shrunk when the page is taller than its Panel (#399: a long Attribution
+                // in a side Panel was squeezed to nothing).
                 div()
                     .w_full()
                     .h(px(look.pt(height)))
+                    .flex_shrink_0()
                     .child(pane.clone())
                     .into_any_element()
             }

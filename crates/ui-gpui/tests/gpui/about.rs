@@ -209,6 +209,35 @@ fn sword_import_licence_attribution_and_source_url_render_in_about_tab(cx: &mut 
     close(cx, o);
 }
 
+/// A long Attribution in a page taller than its Panel keeps its box's height (#399: the
+/// gallery's `about-page-in-a-side-panel` drew no Attribution at all; the box was shrunk to
+/// nothing in the page's column).
+#[gpui_kit::test]
+fn a_long_attribution_in_a_page_taller_than_its_panel_is_drawn(cx: &mut TestAppContext) {
+    let o = open(cx, "about-long-attribution");
+    let mut e = entry(cx, &o, "kjv-strongs");
+    e.manifest.attribution = "Translators Amalgamated Greek NT (TAGNT), data created by \
+                              www.STEPBible.org based on work at Tyndale House Cambridge. "
+        .repeat(8);
+    e.manifest.changes = Some("Converted to the Open Bible resource format. ".repeat(20));
+    add(cx, &o, e);
+    let tab = about(cx, &o, "kjv-strongs");
+    settle(cx, &o);
+    let (laid_out, drawn) = cx.update(|cx| {
+        let view = o.shell.read(cx).about_view(tab).unwrap().read(cx);
+        let pane = view.attribution().unwrap().clone();
+        pane.update(cx, |p, _| {
+            (p.view_mut().position().1, p.bounds().size.height)
+        })
+    });
+    assert!(laid_out > 100.0, "the Attribution is laid out: {laid_out}");
+    assert!(
+        f32::from(drawn) > 100.0,
+        "the Attribution's box is {drawn:?} tall, its text {laid_out}"
+    );
+    close(cx, o);
+}
+
 /// Port of shell_tests `the_about_tab_shows_manifest_licence_attribution_and_annotation_count`.
 #[gpui_kit::test]
 fn the_about_tab_shows_manifest_licence_attribution_and_annotation_count(cx: &mut TestAppContext) {

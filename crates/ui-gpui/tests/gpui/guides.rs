@@ -2985,6 +2985,10 @@ fn a_rows_collections_submenu_adds_by_hand_and_the_guide_filters_commentaries(
         "collection.save",
         json!({ "name": "Night reading", "resources": "beta" }),
     );
+    // The default layout shows the Library, whose rows and Collection chips have the names
+    // this test looks for: it goes.
+    let library = tab_of(cx, &o, &TabKind::Library).expect("the Library in the layout");
+    run(cx, &o, "tab.close", json!({ "tab": library.0 }));
     let guide = open_guide(cx, &o);
     until(cx, &o, "both Commentaries", |s| {
         find(s, "Alpha Commentary").is_some() && find(s, "Beta Notes").is_some()

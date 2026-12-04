@@ -385,6 +385,74 @@ fn the_link_chip_and_the_tab_title_change_the_link_set(cx: &mut TestAppContext) 
     close(cx, handle, shell, lab);
 }
 
+/// Whether a quad filled with `fill` is painted inside the node named `label` (to a point),
+/// as wide and tall as the node: the chip's pill, not a ring or the header behind it.
+fn filled_with(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    label: &str,
+    fill: obs_engine::Rgb,
+) -> bool {
+    cx.update_window(handle, |_, window, _| {
+        let bounds = window.find_by_label(label).bounds();
+        let scale = window.scale_factor();
+        let want = obs_ui_gpui::tokens::rgba(fill);
+        let pt = |v: gpui_kit::ScaledPixels| v.0 / scale;
+        let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+        let (x1, y1) = (f32::from(bounds.right()), f32::from(bounds.bottom()));
+        window.painted_quads().iter().any(|q| {
+            let solid = q.background.as_solid().is_some_and(|b| {
+                let b = gpui_kit::Rgba::from(b);
+                (b.r - want.r).abs() < 0.01
+                    && (b.g - want.g).abs() < 0.01
+                    && (b.b - want.b).abs() < 0.01
+                    && b.a > 0.99
+            });
+            let (qx0, qy0) = (pt(q.bounds.origin.x), pt(q.bounds.origin.y));
+            let (qx1, qy1) = (
+                qx0 + pt(q.bounds.size.width),
+                qy0 + pt(q.bounds.size.height),
+            );
+            solid
+                && (qx0 - x0).abs() <= 1.0
+                && (qy0 - y0).abs() <= 1.0
+                && (qx1 - x1).abs() <= 1.0
+                && (qy1 - y1).abs() <= 1.0
+        })
+    })
+    .unwrap()
+}
+
+/// Port of the egui `link_chip` (#399): a Tab header's link chip is a pill filled with its
+/// Link set's colour (A lapis, B verdigris), and the unlinked grey when the Tab is in none.
+#[gpui_kit::test]
+fn the_link_chip_is_filled_with_its_link_sets_colour(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, hn) = linked(cx, "link-chip-colour");
+    run(cx, &shell, "tab.link", json!({ "tab": hn.0, "set": "B" }));
+    settle(cx, handle, &shell);
+    let look = cx.update(|cx| obs_ui_gpui::theme::look(cx));
+    let chip = |link: Option<char>, name: &str| match link {
+        Some(c) => format!("Link set {c} for {name}"),
+        None => format!("Not linked: {name}"),
+    };
+    let (tb_name, hn_name) = (title(cx, &shell, tb), title(cx, &shell, hn));
+    for (link, name) in [(Some('A'), &tb_name), (Some('B'), &hn_name)] {
+        let fill = obs_ui_gpui::components::link_colour(link, &look);
+        assert!(
+            filled_with(cx, handle, &chip(link, name), fill),
+            "{name}'s chip is not filled with Link set {link:?}'s colour"
+        );
+    }
+    assert_ne!(look.chrome.lapis, look.chrome.verdigris);
+    run(cx, &shell, "tab.link", json!({ "tab": hn.0, "set": "" }));
+    settle(cx, handle, &shell);
+    assert!(
+        filled_with(cx, handle, &chip(None, &hn_name), look.chrome.unlinked),
+        "an unlinked Tab's chip is the unlinked grey"
+    );
+    close(cx, handle, shell, lab);
+}
+
 fn strongs(number: &str) -> Option<Key> {
     Some(Key::StrongsNumber(number.parse().unwrap()))
 }

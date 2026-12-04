@@ -1889,7 +1889,7 @@ fn chrome_text_colours_meet_wcag_aa_on_every_chrome_background() {
         let needed = obs_reading::palette::TEXT_CONTRAST;
         for heat in 0..=20 {
             let fill = obs_ui_gpui::search_views::heat_fill(heat as f32 / 20.0, &look);
-            let c = obs_reading::contrast(obs_ui_gpui::search_views::text_on(fill, &look), fill);
+            let c = obs_reading::contrast(obs_ui_gpui::theme::text_on(fill, &look), fill);
             assert!(c >= needed, "{name}: heat {heat}/20: {c:.2}:1");
         }
     }
