@@ -50,6 +50,12 @@ pub const MORE_LABEL: &str = "More launchers";
 pub const CUSTOMIZE_TITLE: &str = "Customize toolbar";
 /// The pop-out control's label while Expanded.
 pub const POP_OUT_COLLAPSE: &str = "Collapse";
+/// Customize toolbar's Auto-hide switch.
+pub const AUTO_HIDE_LABEL: &str =
+    "Auto-hide: show the toolbar when the pointer reaches its edge or Alt is held";
+/// How wide Customize toolbar's content is: egui's window, not resizable, at the default
+/// width of egui's `Resize` (320 points).
+const CUSTOMIZE_WIDTH: f32 = 320.0;
 
 /// How near the window's edge the pointer shows an Auto-hide toolbar, in points (the egui
 /// toolbar's `REVEAL`).
@@ -93,8 +99,8 @@ pub struct Toolbar {
     pub open: Option<Launcher>,
     /// The Customize toolbar window is open, holding the keyboard; where it came from.
     pub customizing: Option<FocusHandle>,
-    /// The Layouts pane's cards, made when it opened (the egui toolbar's `cards`).
-    layout_cards: Option<Vec<obs_engine::LayoutCard>>,
+    /// What the Launchers' panes keep between frames (#478).
+    pub panes: crate::launcher_panes::Panes,
     /// The toolbar's own menu (the grip's) or the » menu is open.
     menu_open: bool,
     /// An Auto-hide toolbar is shown because the pointer is at its edge or on it.
@@ -113,7 +119,22 @@ impl Toolbar {
     /// A Launcher's command: its pane opens, or closes when it is the one open (the egui
     /// toolbar's `toggle`).
     pub(crate) fn toggle(&mut self, which: Launcher) {
-        self.open = (self.open != Some(which)).then_some(which);
+        if self.open == Some(which) {
+            self.close();
+        } else {
+            self.show(which);
+        }
+    }
+
+    /// Open `which`'s pane afresh: its field empty, its first row picked.
+    pub(crate) fn show(&mut self, which: Launcher) {
+        self.open = Some(which);
+        self.panes.opened();
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.open = None;
+        self.panes.closed();
     }
 }
 
@@ -461,12 +482,23 @@ impl Shell {
             .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
         );
         for which in &shown[..fitting] {
-            strip = strip.child(self.launcher(*which, anchor, &settings, look, cx));
+            strip = strip.child(self.launcher(*which, anchor, &settings, look, window, cx));
         }
         let rest: Vec<Launcher> = shown[fitting..].to_vec();
         if !rest.is_empty() {
+            let rest_closed: Vec<Launcher> = (rest.iter().copied())
+                .filter(|w| self.toolbar.open != Some(*w))
+                .collect();
             let more = menus::trigger("toolbar-more", MORE_LABEL, look)
-                .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)));
+                .relative()
+                .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)))
+                // The pane of one open drops from the toolbar's end (below), not from here.
+                .child(crate::launcher_panes::anchor_probe(
+                    self.toolbar.panes.anchors.clone(),
+                    &rest_closed,
+                    false,
+                    cx.entity_id(),
+                ));
             let entries = rest
                 .iter()
                 .map(|w| {
@@ -501,18 +533,19 @@ impl Shell {
         if let Some(open) = self.toolbar.open
             && !shown[..fitting].contains(&open)
         {
-            strip = strip.child(
-                self.launcher_pane_from(
-                    open,
-                    Button::new("toolbar-hidden-anchor")
-                        .role(gpui_kit::base::RoleOverride::Presentational)
-                        .focusable(false)
-                        .size(px(1.0)),
-                    anchor,
-                    look,
-                    cx,
-                ),
-            );
+            let hidden_anchor = Button::new("toolbar-hidden-anchor")
+                .role(gpui_kit::base::RoleOverride::Presentational)
+                .focusable(false)
+                .size(px(1.0))
+                .relative()
+                .child(crate::launcher_panes::anchor_probe(
+                    self.toolbar.panes.anchors.clone(),
+                    &[open],
+                    true,
+                    cx.entity_id(),
+                ));
+            let pane = self.launcher_pane_from(open, hidden_anchor, anchor, look, window, cx);
+            strip = strip.child(pane);
         }
         if vertical {
             strip = strip
@@ -524,11 +557,12 @@ impl Shell {
 
     /// A Launcher's button and its pane.
     fn launcher(
-        &self,
+        &mut self,
         which: Launcher,
         anchor: Anchor,
         settings: &ToolbarSettings,
         look: &Look,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Popover {
         let ch = look.chrome;
@@ -588,35 +622,44 @@ impl Shell {
             }
         }
         // The tour's Library and Passage Guide Coach marks ring their Launchers (#218).
-        let b = b.children(self.tour_ui.mark(Spot::Launcher(which)));
-        self.launcher_pane_from(which, b, anchor, look, cx)
+        let b = b
+            .relative()
+            .children(self.tour_ui.mark(Spot::Launcher(which)))
+            .child(crate::launcher_panes::anchor_probe(
+                self.toolbar.panes.anchors.clone(),
+                &[which],
+                self.toolbar.open == Some(which),
+                cx.entity_id(),
+            ));
+        self.launcher_pane_from(which, b, anchor, look, window, cx)
     }
 
-    /// Launcher `which`'s pane, dropped from `trigger`: open while the Shell says so, so its
-    /// command (Alt+L …) opens it too.
+    /// Launcher `which`'s pane, dropped from `trigger` `space::S` away (egui's gap): open
+    /// while the Shell says so, so its command (Alt+L …) opens it too; the keyboard goes into
+    /// its field as it opens.
     fn launcher_pane_from(
-        &self,
+        &mut self,
         which: Launcher,
         trigger: Button,
         anchor: Anchor,
         look: &Look,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Popover {
         let shell: WeakEntity<Shell> = cx.weak_entity();
         let open = self.toolbar.open == Some(which);
-        let pane_look = look.clone();
-        // The rows are made while the pane is open (the Layouts' read the User database).
-        menus::popover_with(
+        if open {
+            self.note_pane_opener(window, cx);
+        }
+        let focus = self.pane_focus(which, window, cx);
+        let content = open.then(|| self.launcher_pane(which, look, window, cx));
+        menus::pane_popover(
             ElementId::Name(format!("launcher-pane-{}", which.id()).into()),
             trigger,
             anchor,
-            self.host(cx),
-            move |host, window, cx| {
-                let entries = (host.shell.upgrade())
-                    .map(|shell| shell.update(cx, |s, _| s.launcher_entries(which)))
-                    .unwrap_or_default();
-                menus::menu_column(which.title().into(), entries, host, &pane_look, window)
-            },
+            px(look.pt(space::S)),
+            &focus,
+            content,
         )
         .open(open)
         .on_open_change(move |open, _, cx| {
@@ -624,9 +667,11 @@ impl Shell {
             if let Some(shell) = shell.upgrade() {
                 shell.update(cx, |s, cx| {
                     if open {
-                        s.toolbar.open = Some(which);
+                        if s.toolbar.open != Some(which) {
+                            s.toolbar.show(which);
+                        }
                     } else if s.toolbar.open == Some(which) {
-                        s.toolbar.open = None;
+                        s.toolbar.close();
                     }
                     cx.notify();
                 });
@@ -634,26 +679,11 @@ impl Shell {
         })
     }
 
-    /// Launcher `which`'s rows; the Layouts' cards are made once while its pane is open.
-    fn launcher_entries(&mut self, which: Launcher) -> Vec<Entry> {
-        let cards = (which == Launcher::Layouts).then(|| {
-            let session = &self.session;
-            self.toolbar
-                .layout_cards
-                .get_or_insert_with(|| {
-                    menus::count_user_read();
-                    session.layout_cards()
-                })
-                .as_slice()
-        });
-        menus::entries_with(&self.session, which.items(), cards)
-    }
-
     /// Forget the Layouts' cards once their pane has closed, so it shows them as they are when
     /// it opens again.
     pub(crate) fn forget_closed_panes(&mut self) {
         if self.toolbar.open != Some(Launcher::Layouts) {
-            self.toolbar.layout_cards = None;
+            self.toolbar.panes.forget_cards();
         }
     }
 
@@ -749,8 +779,10 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Customize toolbar… (#141): each Launcher shown or hidden and moved, and what the buttons
-    /// show. Escape or Done closes it and the keyboard goes back.
+    /// Customize toolbar… (#141), egui's sections (#478): Launchers (each shown or hidden, Move
+    /// up, Move down), Buttons show, At the left or right (Collapsed or Expanded), Position,
+    /// Auto-hide, then Reset and Done. Escape, Done or its × closes it and the keyboard goes
+    /// back.
     pub(crate) fn customize_window(
         &mut self,
         look: &Look,
@@ -761,82 +793,170 @@ impl Shell {
         let ch = look.chrome;
         let settings = self.session.toolbar.clone();
         let launchers: Vec<(Launcher, bool)> = settings.launchers().to_vec();
-        let count = launchers.len();
-        let mut list = div().flex().flex_col().gap(px(look.pt(space::XS)));
+        let last = launchers.len().saturating_sub(1);
+        let gap = px(look.pt(space::S));
+        // egui's `.strong()` label: the lapis, regular (#452).
+        let strong = |t: &'static str| {
+            div()
+                .text_size(px(look.pt(text::BODY)))
+                .text_color(rgba(ch.lapis))
+                .child(t)
+                .test_text(t)
+        };
+        // egui's small muted note, wrapped in the window.
+        let note = |t: &'static str| {
+            div()
+                .text_size(px(look.pt(text::SMALL)))
+                .text_color(rgba(ch.muted))
+                .child(t)
+                .test_text(t)
+        };
+        let row = || {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(look.pt(space::M)))
+        };
+        let run = |id: &'static str, params: serde_json::Value, cx: &mut Context<Self>| {
+            let shell = cx.weak_entity();
+            move |_: bool, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
+                run_weak(&shell, id, params.clone(), cx)
+            }
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(gap)
+            .w(px(look.pt(CUSTOMIZE_WIDTH)))
+            .child(strong("Launchers"));
         for (i, (which, shown)) in launchers.into_iter().enumerate() {
             let id = which.id();
             let title = which.title();
-            list = list.child(
+            let shell = cx.weak_entity();
+            let toggle = components::toggle(
+                ElementId::Name(format!("show-{id}").into()),
+                shown,
+                title,
+                look,
+                move |on, _, _, cx| {
+                    run_weak(
+                        &shell,
+                        "toolbar.show_launcher",
+                        json!({ "launcher": id, "shown": on }),
+                        cx,
+                    )
+                },
+            );
+            // egui's labels "Move up" and "Move down"; the names say which Launcher.
+            let up =
+                components::button(ElementId::Name(format!("up-{id}").into()), "Move up", look)
+                    .accessibility_label(format!("Move {title} up"))
+                    .with_tip(format!("Move {title} earlier"))
+                    .disabled(i == 0)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.run_in(
+                            cx,
+                            "toolbar.move_launcher",
+                            &json!({ "launcher": id, "to": i.saturating_sub(1) }),
+                        );
+                    }));
+            let down = components::button(
+                ElementId::Name(format!("down-{id}").into()),
+                "Move down",
+                look,
+            )
+            .accessibility_label(format!("Move {title} down"))
+            .with_tip(format!("Move {title} later"))
+            .disabled(i == last)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                s.run_in(
+                    cx,
+                    "toolbar.move_launcher",
+                    &json!({ "launcher": id, "to": i + 1 }),
+                );
+            }));
+            body = body.child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(look.pt(space::S)))
-                    .child(
-                        components::toggle(
-                            ElementId::Name(format!("show-{id}").into()),
-                            shown,
-                            title,
-                            look,
-                            {
-                                let shell = cx.weak_entity();
-                                move |on, _, _, cx| {
-                                    run_weak(
-                                        &shell,
-                                        "toolbar.show_launcher",
-                                        json!({ "launcher": id, "shown": on }),
-                                        cx,
-                                    )
-                                }
-                            },
-                        )
-                        .flex_1(),
-                    )
-                    .child(
-                        components::icon_button(
-                            ElementId::Name(format!("up-{id}").into()),
-                            Icon::MoveUp,
-                            format!("Move {title} up"),
-                            look,
-                        )
-                        .disabled(i == 0)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.run_in(
-                                cx,
-                                "toolbar.move_launcher",
-                                &json!({ "launcher": id, "to": i.saturating_sub(1) }),
-                            );
-                        })),
-                    )
-                    .child(
-                        components::icon_button(
-                            ElementId::Name(format!("down-{id}").into()),
-                            Icon::MoveDown,
-                            format!("Move {title} down"),
-                            look,
-                        )
-                        .disabled(i + 1 == count)
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            s.run_in(
-                                cx,
-                                "toolbar.move_launcher",
-                                &json!({ "launcher": id, "to": i + 1 }),
-                            );
-                        })),
-                    ),
+                    .gap(px(look.pt(space::M)))
+                    .child(toggle.flex_1())
+                    .child(up)
+                    .child(down),
             );
         }
-        let mut shows = div().flex().flex_col().gap(px(look.pt(space::XS)));
+        body = body
+            .child(note(
+                "A hidden Launcher still opens from its shortcut and the Command box.",
+            ))
+            .child(strong("Buttons show").mt(gap));
+        let mut shows = row();
         for (labels, id, label) in LauncherLabels::ALL {
-            let shell = cx.weak_entity();
             shows = shows.child(components::radio(
                 ElementId::Name(format!("labels-{id}").into()),
                 settings.labels == labels,
                 label,
                 look,
-                move |_, _, _, cx| run_weak(&shell, "toolbar.labels", json!({ "value": id }), cx),
+                run("toolbar.labels", json!({ "value": id }), cx),
             ));
         }
+        let mut sides = row();
+        for (on, label) in [(false, "Collapsed"), (true, "Expanded")] {
+            sides = sides.child(components::radio(
+                ElementId::Name(format!("side-{label}").into()),
+                settings.expanded == on,
+                label,
+                look,
+                run("view.toolbar_expanded", json!({ "on": on }), cx),
+            ));
+        }
+        let mut positions = row();
+        for (position, id, label) in ToolbarPosition::ALL {
+            positions = positions.child(components::radio(
+                ElementId::Name(format!("position-{id}").into()),
+                settings.position == position,
+                label,
+                look,
+                run("view.toolbar_position", json!({ "value": id }), cx),
+            ));
+        }
+        let auto_hide = components::toggle(
+            "toolbar-auto-hide",
+            settings.auto_hide,
+            AUTO_HIDE_LABEL,
+            look,
+            run("view.toolbar_auto_hide", json!({}), cx),
+        )
+        // Its label wraps in the window, as egui's.
+        .w_full();
+        body =
+            body.child(shows)
+                .child(strong("At the left or right").mt(gap))
+                .child(sides)
+                .child(note(
+                    "Collapsed shows icons only, with the labels in the tooltips; Expanded shows \
+                 each Launcher's label, shortcut and status.",
+                ))
+                .child(strong("Position").mt(gap))
+                .child(positions)
+                .child(auto_hide)
+                .child(
+                    div()
+                        .mt(px(look.pt(space::M)))
+                        .flex()
+                        .flex_row()
+                        .gap(px(look.pt(space::M)))
+                        .child(components::button("toolbar-reset", "Reset", look).on_click(
+                            cx.listener(|s, _, _, cx| {
+                                s.run_in(cx, "toolbar.reset", &json!({}));
+                            }),
+                        ))
+                        .child(components::button("toolbar-done", "Done", look).on_click(
+                            cx.listener(|s, _, window, cx| s.close_customize(window, cx)),
+                        )),
+                );
         let focus = self.customize_focus(cx);
         // egui's window has Close in its title band (`Window::open`).
         let close = components::window_close_button(
@@ -846,6 +966,10 @@ impl Shell {
         )
         .on_click(cx.listener(|s, _, window, cx| s.close_customize(window, cx)));
         let dialog = components::dialog_with_close(CUSTOMIZE_TITLE, close, look)
+            // As wide as egui's window: its default content width and the window margin.
+            .w(px(
+                look.pt(CUSTOMIZE_WIDTH + 2.0 * crate::tokens::inset::WINDOW.0),
+            ))
             .track_focus(&focus)
             .on_key_down(cx.listener(|s, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
@@ -853,28 +977,7 @@ impl Shell {
                     cx.stop_propagation();
                 }
             }))
-            .child(list)
-            .child(components::section_header("Buttons show", look))
-            .child(shows)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(look.pt(space::S)))
-                    .child(
-                        components::button("toolbar-reset", "Reset toolbar", look).on_click(
-                            cx.listener(|s, _, _, cx| {
-                                s.run_in(cx, "toolbar.reset", &json!({}));
-                            }),
-                        ),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        components::primary_button("toolbar-done", "Done", look).on_click(
-                            cx.listener(|s, _, window, cx| s.close_customize(window, cx)),
-                        ),
-                    ),
-            );
+            .child(body);
         let _ = window;
         Some(
             div()

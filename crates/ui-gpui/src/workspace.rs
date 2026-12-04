@@ -3099,10 +3099,23 @@ impl Shell {
                 window: None,
             }))
         });
-        cx.subscribe(&dock, |this, _, event, cx| {
-            if let gpui_kit::base::dock::DockEvent::LayoutChanged = event {
+        cx.subscribe_in(&dock, window, |this, _, event, window, cx| match event {
+            gpui_kit::base::dock::DockEvent::LayoutChanged => {
                 this.record_layout(cx);
                 cx.notify();
+            }
+            // A Resource dragged out of the Library pane (#478): onto a Panel, or onto its
+            // right edge for a new Panel beside it (egui's `library_drag`).
+            gpui_kit::base::dock::DockEvent::DragDrop { item, target } => {
+                let drag = item
+                    .value()
+                    .downcast_ref::<crate::launcher_panes::LibraryDrag>()
+                    .cloned();
+                let panel = this.map.groups.get(&target.node()).copied();
+                if let (Some(drag), Some(panel)) = (drag, panel) {
+                    let beside = target.placement() == Some(gpui_kit::base::Placement::Right);
+                    this.library_dropped(&drag, panel, beside, window, cx);
+                }
             }
         })
         .detach();
@@ -3310,7 +3323,7 @@ impl Shell {
                     }
                     // The open pane closes first, as in egui.
                     Effect::CustomizeToolbar => {
-                        self.toolbar.open = None;
+                        self.toolbar.close();
                         self.open_customize(window, cx);
                     }
                     Effect::Restart(exe) => self.restart_into(&exe, cx),

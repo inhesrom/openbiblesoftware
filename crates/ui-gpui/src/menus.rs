@@ -518,6 +518,25 @@ pub fn popover_with(
     popover_keyed(id, trigger, anchor, host, None, content)
 }
 
+/// A Launcher's pane (#478) dropped from `trigger`, `offset` from it: the popover gives the
+/// keyboard to `focus` (the pane's field) as it opens, Escape or a press outside closes it and
+/// the keyboard goes back. `content` is the pane, made while it is open.
+pub fn pane_popover(
+    id: impl Into<ElementId>,
+    trigger: Button,
+    anchor: Anchor,
+    offset: gpui_kit::Pixels,
+    focus: &gpui_kit::FocusHandle,
+    content: Option<AnyElement>,
+) -> Popover {
+    Popover::new(id)
+        .anchor(anchor)
+        .offset(offset)
+        .trigger(MenuTrigger(trigger))
+        .track_focus(focus)
+        .content(move |_, _, _| content.unwrap_or_else(|| div().into_any_element()))
+}
+
 /// What a menu does with a key its rows leave (the menu bar's ← and →).
 pub type MenuKeys = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 

@@ -52,6 +52,7 @@ pub mod import;
 pub mod interlinear;
 pub mod keyboard;
 pub mod keys;
+pub mod launcher_panes;
 pub mod library;
 pub mod map;
 pub mod marks;

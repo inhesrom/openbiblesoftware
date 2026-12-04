@@ -521,6 +521,8 @@ pub fn toggle(
         .focus_visible(move |s| s.border_color(ring))
         .child(
             div()
+                // The track keeps its size in a switch whose label wraps.
+                .flex_none()
                 .w(px(track * 1.8))
                 .h(px(track * 0.9))
                 .rounded_full()
@@ -538,7 +540,9 @@ pub fn toggle(
                         .bg(hsla(if on { ch.field } else { ch.muted })),
                 ),
         )
-        .child(label)
+        // The label wraps when the switch is given less room than it (Customize toolbar's
+        // Auto-hide, as egui's).
+        .child(div().min_w(px(0.0)).child(label))
 }
 
 /// A radio button with its label after it.
