@@ -1333,8 +1333,8 @@ fn holds_compares_a_whole_number_the_app_writes_exactly() {
 }
 
 /// The Session after using every setting, record and list the app keeps in the User
-/// database that can be reached here.
-fn write_everything(s: &mut Session) {
+/// database that can be reached here. Also the JSON bytes test (#424).
+pub(crate) fn write_everything(s: &mut Session) {
     for setting in crate::settings::SETTINGS.iter().filter(|s| s.has_reset()) {
         crate::settings_tests::change(s, setting.id);
     }
