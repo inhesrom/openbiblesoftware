@@ -125,7 +125,7 @@ pub struct Panes {
     /// The pane opened: its field is emptied and the pick starts at the top.
     fresh: bool,
     /// Put the keyboard in the pane's field (or the picked Guide's box) next frame.
-    focus_field: bool,
+    pub(crate) focus_field: bool,
     /// Where the keyboard was when the pane opened from the keyboard, for it to go back to
     /// when a row runs (Escape and a press outside are the popover's).
     came_from: Option<FocusHandle>,
@@ -147,7 +147,8 @@ pub struct Panes {
 impl Panes {
     /// The pane `which` opened: an empty field, the first row picked, the Layouts read again.
     pub(crate) fn opened(&mut self) {
-        // The popover gives the keyboard to the pane's field as it opens (`pane_focus`).
+        // The popover gives the keyboard to the pane's field as it opens from its command
+        // (`pane_focus`); opened by its button, the pane does as it draws (`focus_field`).
         self.selected = 0;
         self.fresh = true;
         self.focus_field = false;
@@ -178,6 +179,11 @@ impl Panes {
             .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    /// The pane's frame's focus: a closed pane's popover tracks it.
+    pub(crate) fn frame_focus(&mut self, cx: &mut App) -> FocusHandle {
+        (self.frame_focus.get_or_insert_with(|| cx.focus_handle())).clone()
+    }
+
     /// Forget the Layouts' cards, so the pane shows them as they are when it opens again.
     pub(crate) fn forget_cards(&mut self) {
         self.cards = None;
@@ -194,6 +200,13 @@ impl Panes {
     /// The saved Layout being renamed, if one is.
     pub fn renaming(&self) -> Option<&str> {
         self.renaming.as_ref().map(|(n, _)| n.as_str())
+    }
+
+    /// Tests: how many Guides' boxes have been made (each the first time the Guides pane
+    /// needs it).
+    #[cfg(feature = "test-support")]
+    pub fn guide_boxes(&self) -> usize {
+        self.guide_inputs.len()
     }
 }
 
@@ -382,9 +395,7 @@ impl Shell {
             Launcher::Tools => self.tools_pane(&query, look, window, cx),
             Launcher::Layouts => self.layouts_pane(&query, look, window, cx),
         };
-        let frame_focus = (self.toolbar.panes.frame_focus)
-            .get_or_insert_with(|| cx.focus_handle())
-            .clone();
+        let frame_focus = self.toolbar.panes.frame_focus(cx);
         pane_frame(which, look)
             .capture_action(
                 cx.listener(move |s, _: &MoveDown, w, cx| s.pane_key(which, Step::Down, w, cx)),

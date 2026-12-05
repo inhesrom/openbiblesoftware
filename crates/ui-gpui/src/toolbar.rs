@@ -698,7 +698,14 @@ impl Shell {
         if open {
             self.note_pane_opener(window, cx);
         }
-        let focus = self.pane_focus(which, window, cx);
+        // A closed pane's popover tracks the pane's frame: opened by its button, the pane
+        // puts the keyboard in its field as it draws (`focus_field`), so nothing is made for
+        // it while it is closed.
+        let focus = if open {
+            self.pane_focus(which, window, cx)
+        } else {
+            self.toolbar.panes.frame_focus(cx)
+        };
         let content = open.then(|| self.launcher_pane(which, look, window, cx));
         menus::pane_popover(
             ElementId::Name(format!("launcher-pane-{}", which.id()).into()),
@@ -716,6 +723,7 @@ impl Shell {
                     if open {
                         if s.toolbar.open != Some(which) {
                             s.toolbar.show(which);
+                            s.toolbar.panes.focus_field = true;
                         }
                     } else if s.toolbar.open == Some(which) {
                         s.toolbar.close();

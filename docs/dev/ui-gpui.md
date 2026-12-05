@@ -1320,7 +1320,9 @@ data.
       goes into the filter first). The cards
       scroll and the footer (Save Layout as…, Reset Layout) stays in the window; the cards
       are read from the User database once while the pane is open.
-    - **Keyboard:** the pane's field has the keyboard as it opens (the popover gives it there);
+    - **Keyboard:** the pane's field has the keyboard as it opens (from its command the
+      popover gives it there; opened by its button, the pane puts it there as it first draws,
+      so nothing is made for a closed pane);
       typing filters, ↑ ↓ pick a row (in the Layouts' cards, with the filter empty, the card
       above or below as drawn, and ← →), Enter runs the picked row as the list is after what
       was typed, Escape or a press outside closes the pane and the keyboard goes back to where

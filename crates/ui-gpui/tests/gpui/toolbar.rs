@@ -679,6 +679,25 @@ fn an_overflowed_or_hidden_launcher_s_pane_drops_under_the_toolbar(cx: &mut Test
     close(cx, o);
 }
 
+/// A closed pane makes nothing: the Guides' boxes are made when the Guides pane opens, by
+/// its key or its button, and its first box has the keyboard either way.
+#[gpui_kit::test]
+fn a_closed_pane_makes_no_guide_box(cx: &mut TestAppContext) {
+    let o = launch(cx, "toolbar-closed-panes", 800.0);
+    let boxes =
+        |cx: &mut TestAppContext| cx.update(|cx| o.shell.read(cx).toolbar().panes.guide_boxes());
+    assert_eq!(boxes(cx), 0);
+    let at = button(cx, &o, Launcher::Guides);
+    click(cx, &o, at);
+    assert_eq!(open(cx, &o), Some(Launcher::Guides));
+    assert!(boxes(cx) > 0);
+    type_text(cx, &o, "Gen 1:3");
+    press(cx, &o, "enter");
+    let guide = guide_tab(cx, &o, Guide::PassageGuide).expect("a Passage Guide");
+    assert_eq!(location(cx, &o, guide), Some(ge(1, 3)));
+    close(cx, o);
+}
+
 #[gpui_kit::test]
 fn the_guides_pane_opens_each_guide_at_what_is_typed(cx: &mut TestAppContext) {
     let o = launch(cx, "toolbar-guides", 800.0);
