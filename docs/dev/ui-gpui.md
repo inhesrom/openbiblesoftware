@@ -1340,7 +1340,9 @@ data.
       `each_launcher_is_a_named_button_with_a_shortcut` is `chrome.rs`
       `each_launcher_is_a_named_button_and_its_command_opens_its_pane`. Adapted to the GPUI
       fixtures (the Starter subset): its Resources (MHC, BDB, a Greek search), Gen 1 for Gen
-      31, and the drops' Panels found from the KJV's pane; egui's "between the two" is read
+      31, the Layouts test's Library without MHC (egui's fixtures have no Commentary, so
+      Bible + Commentary says why it cannot be made), and the drops' Panels found from the
+      Panels' frames; egui's "between the two" is read
       from where the Panels are drawn (the engine's Panel order is not the screen's). The
       `previews` are the scenes. `overlays.rs` has the panes opened by their buttons and keys,
       searching and with a Guide's box picked (Escape, a press outside, the keyboard back).

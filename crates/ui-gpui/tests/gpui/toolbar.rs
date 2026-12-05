@@ -30,8 +30,19 @@ struct O {
 const WIDTH: f32 = 1600.0;
 
 fn launch(cx: &mut TestAppContext, name: &str, height: f32) -> O {
+    launch_without(cx, name, height, &[])
+}
+
+/// [`launch`], with the Resources `without` removed from the Library first.
+fn launch_without(cx: &mut TestAppContext, name: &str, height: f32, without: &[&str]) -> O {
     let (mut session, lab) = support::session(name);
     session.appearance.reduce_motion = true;
+    for id in without {
+        session
+            .library
+            .remove(id)
+            .expect("in the fixtures' Library");
+    }
     let (handle, shell) = cx.update(|cx| {
         obs_ui_gpui::install(cx);
         let bounds = gpui_kit::Bounds {
@@ -367,7 +378,12 @@ fn saved_layouts(cx: &mut TestAppContext, o: &O) -> Vec<String> {
 /// The Workspace with a second Bible split off and saved as "Two Bibles" (egui's
 /// `layouts_harness`).
 fn layouts_window(cx: &mut TestAppContext, name: &str, height: f32) -> O {
-    let o = launch(cx, name, height);
+    layouts_window_without(cx, name, height, &[])
+}
+
+/// [`layouts_window`] over a Library without the Resources `without`.
+fn layouts_window_without(cx: &mut TestAppContext, name: &str, height: f32, without: &[&str]) -> O {
+    let o = launch_without(cx, name, height, without);
     run(cx, &o, "layout.reset", json!({}));
     run(
         cx,
@@ -720,7 +736,9 @@ fn the_tools_pane_shows_a_rebound_or_cleared_key(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut TestAppContext) {
-    let o = layouts_window(cx, "toolbar-layouts", 800.0);
+    // No Commentary in the Library (egui's fixtures have none), so Bible + Commentary cannot
+    // be made.
+    let o = layouts_window_without(cx, "toolbar-layouts", 800.0, &["mhc"]);
     let k = kjv(cx, &o);
     run(cx, &o, "tab.go", json!({ "tab": k.0, "text": "Gen 1:3" }));
     press(cx, &o, "alt-y");
@@ -734,6 +752,7 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
         "Word study desk",
         "Parallel Bibles",
         "Reading only",
+        "Needs a Commentary in the library",
         "Save Layout as…",
         "Reset Layout",
     ] {
@@ -753,6 +772,11 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
         })
     };
     assert!(titled(cx, "KJV") && titled(cx, "BSB"), "{shown:?}");
+    // The Word study desk's thumbnail titles its Panels.
+    assert!(
+        shown.iter().any(|t| t == "Word Study") && shown.iter().any(|t| t == "Word Info"),
+        "{shown:?}"
+    );
 
     // One click on a Built-in Layout loads it, at the Passage shown now.
     let at = in_pane(cx, &o, "Parallel Bibles");
@@ -764,26 +788,19 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
     assert_eq!(location(cx, &o, k), Some(ge(1, 3)));
     assert_eq!(open(cx, &o), None);
 
-    // A Built-in Layout this library cannot make says why and changes nothing (Reading only
-    // is always made; one needing what the fixtures lack shows its note).
-    let unavailable = cx.update(|cx| {
-        (o.shell.read(cx).session().layout_cards().into_iter())
-            .find(|c| c.unavailable.is_some())
-            .map(|c| (c.name, c.unavailable.unwrap()))
-    });
-    if let Some((name, why)) = unavailable {
-        let at = button(cx, &o, Launcher::Layouts);
-        click(cx, &o, at);
-        assert!(pane_texts(cx, &o).iter().any(|t| t == why));
-        let before = panels(cx, &o);
-        let at = in_pane(cx, &o, &name);
-        click(cx, &o, at);
-        assert_eq!(
-            cx.update(|cx| o.shell.read(cx).toast().map(str::to_string)),
-            Some(format!("{name}: {why}"))
-        );
-        assert_eq!(panels(cx, &o), before);
-    }
+    // A Built-in Layout this library cannot make says why and changes nothing.
+    let at = button(cx, &o, Launcher::Layouts);
+    click(cx, &o, at);
+    let before = panels(cx, &o);
+    let at = in_pane(cx, &o, "Bible + Commentary");
+    click(cx, &o, at);
+    assert_eq!(
+        cx.update(|cx| o.shell.read(cx).toast().map(str::to_string))
+            .as_deref(),
+        Some("Bible + Commentary: Needs a Commentary in the library")
+    );
+    assert_eq!(panels(cx, &o), before);
+    assert_eq!(panels(cx, &o).len(), 2);
     close(cx, o);
 }
 
