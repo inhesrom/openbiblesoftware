@@ -226,6 +226,14 @@ fn drag_over(cx: &mut TestAppContext, o: &O, from: Point<Pixels>, to: Point<Pixe
     cx.update_window(o.handle, |_, w, cx| {
         w.pointer_move(from, cx);
         w.pointer_down(from, cx);
+    })
+    .unwrap();
+    move_held(cx, o, from, to);
+}
+
+/// Move in ten steps from `from` to `to` with the button still held.
+fn move_held(cx: &mut TestAppContext, o: &O, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.update_window(o.handle, |_, w, cx| {
         for i in 1..=10 {
             let t = i as f32 / 10.0;
             let at = point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
@@ -548,8 +556,21 @@ fn a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped(cx: &mut
     // Panel is marked, as egui's `drop_target`, with no split preview; let go, a Tab there.
     press(cx, &o, "alt-l");
     let from = in_pane(cx, &o, "Matthew Henry (test)");
+    // Over the pane, where it hangs over a Panel: nothing is marked (egui's `library_drag`).
+    let over = pane(cx, &o);
+    let inside = point(over.center().x, over.bottom() - px(8.0));
+    assert!(
+        panel_frames(cx, &o).iter().any(|f| f.contains(&inside)),
+        "{inside:?} is over a Panel"
+    );
+    drag_over(cx, &o, from, inside);
+    assert_eq!(
+        obs_ui_gpui::workspace::observed::library_drop_target(),
+        None,
+        "a Panel is marked under the pane"
+    );
     let to = point(right.center().x - px(40.0), right.bottom() - px(30.0));
-    drag_over(cx, &o, from, to);
+    move_held(cx, &o, inside, to);
     let marked = obs_ui_gpui::workspace::observed::library_drop_target()
         .expect("the Panel under the pointer is marked");
     assert_eq!(marked, right, "the whole Panel");

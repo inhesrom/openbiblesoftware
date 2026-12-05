@@ -1369,7 +1369,7 @@ data.
       same names, each `-light-2x`): `library-pane`, `library-pane-searching`, `guides-pane`,
       `tools-pane`, `layouts-pane` (no saved Layout, as the gallery's) and
       `customize-toolbar`, over the gallery's Workspace. At 1280 points the Layouts Launcher is
-      in », so its pane hangs from the » button, under the menu bar.
+      in », so its pane hangs from the » button, under the toolbar.
     - **Intended differences:** at the Left or Right a pane is centred on its button's height
       (`Anchor::LeftCenter`; GPUI's anchors have no top corner beside a button), where egui's
       top is level with the button's (an overflowed or hidden Launcher's pane is centred on a
