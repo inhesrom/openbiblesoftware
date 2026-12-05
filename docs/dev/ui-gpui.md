@@ -1315,8 +1315,8 @@ data.
       under its name and in its tooltip, and a click on it says why), and the name. A saved
       card hovered or picked has Rename and Delete; F2 renames the picked one in place (its
       box holds the name; Enter keeps the name typed, Escape only stops renaming, F2 again is
-      ignored), Delete with the filter empty deletes it (typed or pasted text goes into the
-      filter first). The cards
+      ignored), Delete with the filter empty (or only spaces) deletes it (typed or pasted text
+      goes into the filter first). The cards
       scroll and the footer (Save Layout as…, Reset Layout) stays in the window; the cards
       are read from the User database once while the pane is open.
     - **Keyboard:** the pane's field has the keyboard as it opens (the popover gives it there);

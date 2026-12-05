@@ -704,10 +704,11 @@ impl Shell {
         }
     }
 
-    /// Delete with the filter empty: the picked saved Layout is deleted; the pane stays.
-    /// Whether it was (else Delete edits the filter).
+    /// Delete with the filter empty (or only spaces, egui's trimmed needle): the picked saved
+    /// Layout is deleted; the pane stays. Whether it was (else Delete edits the filter).
     fn delete_picked_layout(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.toolbar.panes.renaming.is_some() || !self.toolbar.panes.query(cx).is_empty() {
+        let filtered = !self.toolbar.panes.query(cx).trim().is_empty();
+        if self.toolbar.panes.renaming.is_some() || filtered {
             return false;
         }
         let items = self.pane_items(Launcher::Layouts, cx);

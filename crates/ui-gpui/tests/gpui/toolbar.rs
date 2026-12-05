@@ -927,7 +927,10 @@ fn layout_cards_load_rename_and_delete_from_the_keyboard(cx: &mut TestAppContext
     type_then_press(cx, &o, "Desk", "enter");
     assert_eq!(saved_layouts(cx, &o), ["Desk"]);
     assert!(pane_texts(cx, &o).iter().any(|t| t == "Desk"));
-    // Delete deletes it; the card is gone, the pane stays.
+    // Delete deletes it, with only spaces in the filter too (egui's trimmed needle); the card
+    // is gone, the pane stays.
+    type_text(cx, &o, " ");
+    assert_eq!(query(cx, &o), " ");
     press(cx, &o, "delete");
     assert!(saved_layouts(cx, &o).is_empty());
     assert!(!pane_texts(cx, &o).iter().any(|t| t == "Desk"));
