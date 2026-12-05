@@ -42,34 +42,9 @@ pub const LOOKS: [Look; 3] = [
 /// The egui gallery's window, in points, for a surface that does not ask for another.
 const WINDOW: (f32, f32) = (1400.0, 900.0);
 
-/// Why five front page images are not drawn here yet.
-const FRONT_PAGE: &str = "the egui front page's library of real excerpts (`front_page::library`) \
-     is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one \
-     is not written yet; #483";
-
-/// How the six GPUI front page images that are drawn differ from egui's.
-const NOTE_FRONT_PAGE: &str = "GPUI's scene draws over the rendering test's fixtures, not the \
-     egui front page's library of real excerpts (`front_page::library`); #483";
-
-/// Why `reference-preview-shortened` is not drawn yet.
-const WHY_REFERENCE_PREVIEW_SHORTENED: &str = "needs the egui footnotes_ui long Psalm 119 fixture \
-     and a hover on a footnote's reference link; no GPUI scene yet; #483";
-
 /// Why GPUI's `library-rows-larger-interface-size` is smaller than egui's.
 const NOTE_LARGER_INTERFACE_SIZE: &str = "egui's gallery enlarges its window by the Interface size \
      (1750 × 1125); GPUI scales inside the same 1400 × 900 window, as the app does (intended)";
-
-/// How GPUI's `reference-preview` differs from egui's.
-const NOTE_REFERENCE_PREVIEW: &str = "GPUI's scene hovers a Bible reference in a Commentary; \
-     egui's hovers the link in the BSB's cross-reference note; #483";
-
-/// How GPUI's `parallel-resources-chooser` differs from egui's.
-const NOTE_PARALLEL_RESOURCES_CHOOSER: &str = "GPUI's scene opens the chooser of a test Bible \
-     linked to a Hebrew-numbered one; egui's opens the KJV's in the default layout; #483";
-
-/// How GPUI's `library-search-in-a-side-panel` differs from egui's.
-const NOTE_LIBRARY_SEARCH_IN_A_SIDE_PANEL: &str = "GPUI's scene is a Library search alone in the \
-     window; egui's is in a side Panel, with a long-titled JFB; #483";
 
 /// How GPUI draws an egui gallery surface.
 #[derive(Clone, Copy)]
@@ -80,8 +55,6 @@ pub enum Draw {
     Own(fn() -> RgbaImage),
     /// The gallery's launch (the default layout), then these steps ([`shoot_steps`]).
     Steps(&'static [Step]),
-    /// Not drawn by GPUI yet, and why.
-    Gap(&'static str),
 }
 
 /// An egui gallery surface: its file-name stem, the window it is drawn in (points), how GPUI
@@ -127,7 +100,7 @@ fn list(all: &[Surface]) -> String {
          (crates/ui-gpui/tests/rendering/gallery.rs); do not edit. -->\n\n\
          How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for the \
          goldens in `gallery/`: a scene of the rendering test (by its golden's name), the \
-         gallery's own steps from the egui gallery's launch, or not yet (and why). \
+         gallery's own scenes and steps. \
          docs/dev/screenshot-gallery.md has more.\n\n\
          | Surface | Drawn by | Note |\n|---|---|---|\n",
     );
@@ -138,13 +111,8 @@ fn list(all: &[Surface]) -> String {
             }
             Draw::Own(_) => "a scene of the gallery's own".into(),
             Draw::Steps(_) => "the gallery's launch and steps".into(),
-            Draw::Gap(_) => "not yet".into(),
         };
-        let note = match s.draw {
-            Draw::Gap(why) => why,
-            _ => s.note,
-        };
-        md.push_str(&format!("| `{}` | {by} | {note} |\n", s.slug));
+        md.push_str(&format!("| `{}` | {by} | {} |\n", s.slug, s.note));
     }
     md
 }
@@ -371,14 +339,10 @@ pub fn surfaces() -> Vec<Surface> {
         ),
         surface("note-editor", Draw::Scene("note-editor-light-2x")),
         surface("footnote-popover", Draw::Scene("footnote-popover-light-2x")),
-        surface(
-            "reference-preview",
-            Draw::Scene("reading-reference-preview-light-2x"),
-        )
-        .noted(NOTE_REFERENCE_PREVIEW),
+        surface("reference-preview", Draw::Own(|| shoot_note_preview(false))),
         surface(
             "reference-preview-shortened",
-            Draw::Gap(WHY_REFERENCE_PREVIEW_SHORTENED),
+            Draw::Own(|| shoot_note_preview(true)),
         ),
         surface(
             "command-box-a-hebrew-lemma",
@@ -442,9 +406,8 @@ pub fn surfaces() -> Vec<Surface> {
         surface("link-set-menu", Draw::Scene("link-set-menu-light-2x")),
         surface(
             "parallel-resources-chooser",
-            Draw::Scene("parallel-resources-menu-light-2x"),
-        )
-        .noted(NOTE_PARALLEL_RESOURCES_CHOOSER),
+            Draw::Steps(&[Step::Click("Show another of your Bibles here")]),
+        ),
         surface("filters-menu", Draw::Scene("filters-menu-light-2x")),
         surface(
             "interlinear-lines-menu",
@@ -771,9 +734,8 @@ pub fn surfaces() -> Vec<Surface> {
         sized(
             "library-search-in-a-side-panel",
             (1280.0, 800.0),
-            Draw::Scene("search-library-light-2x"),
-        )
-        .noted(NOTE_LIBRARY_SEARCH_IN_A_SIDE_PANEL),
+            Draw::Own(shoot_library_search_side),
+        ),
         sized(
             "notes-in-a-side-panel",
             (1280.0, 800.0),
@@ -807,56 +769,58 @@ pub fn surfaces() -> Vec<Surface> {
         ),
         surface(
             "front-page-bible-commentary-and-word-study",
-            Draw::Gap(FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Hero)),
         ),
         sized(
             "front-page-text-comparison",
             (1000.0, 625.0),
             Draw::Scene("front-page-text-comparison-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
+        ),
         sized(
             "front-page-interlinear",
             (1000.0, 625.0),
-            Draw::Gap(FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Interlinear)),
         ),
         sized(
             "front-page-word-info",
             (1000.0, 625.0),
-            Draw::Scene("front-page-word-info-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Existing(word_info_on_created))),
+        ),
         sized(
             "front-page-exegetical-guide",
             (1000.0, 625.0),
-            Draw::Scene("front-page-exegetical-guide-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
-        sized("front-page-search", (1000.0, 625.0), Draw::Gap(FRONT_PAGE)),
+            Draw::Own(|| shoot_front_page(FrontPage::Existing(exegetical_guide_gen_1_1_alone))),
+        ),
+        sized(
+            "front-page-search",
+            (1000.0, 625.0),
+            Draw::Own(|| shoot_front_page(FrontPage::Search)),
+        ),
         sized(
             "front-page-notes-and-highlights",
             (1000.0, 625.0),
-            Draw::Scene("front-page-notes-and-highlights-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Existing(notes_and_highlights))),
+        ),
         sized(
             "front-page-atlas",
             (1000.0, 625.0),
-            Draw::Scene("front-page-atlas-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Existing(atlas_front_page))),
+        ),
         sized(
             "front-page-timeline",
             (1000.0, 625.0),
-            Draw::Scene("front-page-timeline-light-2x"),
-        )
-        .noted(NOTE_FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Existing(timeline_front_page))),
+        ),
         sized(
             "front-page-home-and-a-reading-plan",
             (1000.0, 625.0),
-            Draw::Gap(FRONT_PAGE),
+            Draw::Own(|| shoot_front_page(FrontPage::Home)),
         ),
-        sized("front-page-layouts", (1000.0, 625.0), Draw::Gap(FRONT_PAGE)),
+        sized(
+            "front-page-layouts",
+            (1000.0, 625.0),
+            Draw::Own(|| shoot_front_page(FrontPage::Layouts)),
+        ),
     ]
 }
 
@@ -928,7 +892,7 @@ pub fn run() {
     let mut registry: BTreeMap<&'static str, Scene> = scenes().into_iter().collect();
     let frames = support::frame_dir().join("gallery");
     std::fs::create_dir_all(&frames).unwrap_or_else(|e| panic!("{}: {e}", frames.display()));
-    let (mut drawn, mut gaps, mut written) = (0, Vec::new(), Vec::new());
+    let (mut drawn, mut written) = (0, Vec::new());
     for surface in &all {
         if only
             .as_ref()
@@ -938,10 +902,6 @@ pub fn run() {
         }
         let own;
         let scene: &dyn Fn() -> RgbaImage = match surface.draw {
-            Draw::Gap(why) => {
-                gaps.push(format!("{}: {why}", surface.slug));
-                continue;
-            }
             Draw::Scene(name) => match registry.get(name) {
                 Some(scene) => scene.as_ref(),
                 None => {
@@ -995,14 +955,10 @@ pub fn run() {
     if GOLDENS && support::bless() && only.is_none() {
         remove_stale(&written);
     }
-    for gap in &gaps {
-        println!("gallery: not drawn by GPUI yet: {gap}");
-    }
     println!(
-        "gallery: {drawn} of {} surfaces drawn ({} images), {} not yet",
+        "gallery: {drawn} of {} surfaces drawn ({} images)",
         all.len(),
         written.len(),
-        gaps.len()
     );
     if failures.is_empty() {
         println!(
@@ -1017,8 +973,8 @@ pub fn run() {
     }
 }
 
-/// Every egui gallery surface is in [`surfaces`] once, so a surface added to the egui gallery
-/// is drawn here too or named as a gap.
+/// Every egui gallery surface is in [`surfaces`] once, so any new surface
+/// must be drawn here too.
 fn check_complete(all: &[Surface]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -1366,8 +1322,26 @@ fn shoot_steps_with(setup: Setup) -> RgbaImage {
 fn shoot_launch(
     then: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>, &mut bool),
 ) -> RgbaImage {
+    let (session, lab) = scene_session("render-light");
+    shoot_session(session, lab, then)
+}
+
+fn shoot_session(
+    session: obs_engine::Session,
+    lab: support::Lab,
+    then: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>, &mut bool),
+) -> RgbaImage {
+    shoot_session_with(session, lab, then, |_, _| {})
+}
+
+fn shoot_session_with(
+    session: obs_engine::Session,
+    lab: support::Lab,
+    then: impl FnOnce(&mut HeadlessAppContext, AnyWindowHandle, &Entity<Shell>, &mut bool),
+    before_capture: impl Fn(&mut HeadlessAppContext, AnyWindowHandle),
+) -> RgbaImage {
     let mut cx = context();
-    let (handle, shell, lab) = open(&mut cx, "light");
+    let (handle, shell) = open_scene_session(&mut cx, "light", session);
     run_all(
         &mut cx,
         &shell,
@@ -1388,9 +1362,290 @@ fn shoot_launch(
     for _ in 0..3 {
         let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
     }
-    let image = capture(&mut cx, handle, &shell);
+    let image = capture_with(&mut cx, handle, &shell, before_capture);
     close(cx, shell, lab);
     image
+}
+
+#[derive(Clone, Copy)]
+enum FrontPage {
+    Hero,
+    Interlinear,
+    Search,
+    Home,
+    Layouts,
+    Existing(StudySetup),
+}
+
+/// The hero and features over egui's real Starter excerpts.
+fn shoot_front_page(scene: FrontPage) -> RgbaImage {
+    let (mut session, lab) = scene_session("render-front-page");
+    support::only(
+        &mut session,
+        &lab,
+        &obs_engine::testing::front_page::library(),
+    );
+    if matches!(scene, FrontPage::Search) {
+        session.set_search_cache_dir(search_cache());
+        session.refresh_search_indexes();
+    }
+    shoot_session(session, lab, |cx, handle, shell, jobs| {
+        match scene {
+            FrontPage::Existing(setup) => *jobs = setup(cx, handle, shell),
+            FrontPage::Hero => {
+                run_all(
+                    cx,
+                    shell,
+                    &[("layout.builtin", json!({"name": "Bible + Commentary"}))],
+                );
+                settle(cx, handle, shell, *jobs);
+                focus_kind(cx, shell, obs_engine::TabKind::Resource("mhc".into()));
+                run_all(
+                    cx,
+                    shell,
+                    &[(
+                        "guide.word_study",
+                        json!({"strongs": "H1254", "split": true}),
+                    )],
+                );
+            }
+            FrontPage::Interlinear => {
+                let tab = open_resource(cx, shell, "tahot", Some("Gen 1:1"), false);
+                run_all(
+                    cx,
+                    shell,
+                    &[("tab.interlinear", json!({"tab": tab.0, "on": true}))],
+                );
+                alone(cx, shell);
+            }
+            FrontPage::Search => {
+                run_all(cx, shell, &[("tool.search", json!({"split": true}))]);
+                let tab = cx.update(|cx| {
+                    shell
+                        .read(cx)
+                        .session()
+                        .workspace
+                        .focused()
+                        .expect("Search Tab")
+                });
+                run_all(
+                    cx,
+                    shell,
+                    &[("search.run", json!({"tab": tab.0, "text": "light"}))],
+                );
+                alone(cx, shell);
+            }
+            FrontPage::Home => {
+                run_all(
+                    cx,
+                    shell,
+                    &[
+                        ("reading_plan.create", json!({"template": "nt-90-days"})),
+                        (
+                            "home.move_card",
+                            json!({"card": "verse_of_the_day", "to": 5}),
+                        ),
+                        ("home.open", json!({"split": true})),
+                    ],
+                );
+                alone(cx, shell);
+                cx.advance_clock(std::time::Duration::from_secs(10));
+                cx.run_until_parked();
+            }
+            FrontPage::Layouts => {
+                let library = tab_titled(cx, shell, "Library");
+                run_all(cx, shell, &[("panel.close", json!({"tab": library.0}))]);
+                settle(cx, handle, shell, *jobs);
+                step(cx, handle, shell, Step::Press("alt-y"), jobs);
+            }
+        }
+        settle(cx, handle, shell, *jobs);
+    })
+}
+
+/// Egui's reference preview scenarios: open the cross-reference note, then hover its
+/// first link. The long Psalm preview is clipped at both the verse count and the height.
+fn shoot_note_preview(shortened: bool) -> RgbaImage {
+    let (session, lab) = scene_session("render-footnote-preview");
+    let (id, reference, heading) = if shortened {
+        ("psalm-119", "Ps 119:1", "Ps 119:1-26")
+    } else {
+        ("bsb", "Gen 1:1", "Gen 1:3")
+    };
+    shoot_session_with(
+        session,
+        lab,
+        |cx, handle, shell, jobs| {
+            if shortened {
+                let psalm = obs_engine::testing::front_page::long_psalm_119();
+                cx.update(|cx| {
+                    shell.update(cx, |s, _| {
+                        let library = &mut s.session_mut().library;
+                        let path = library
+                            .directory()
+                            .expect("the gallery library")
+                            .join("psalm-119.obr");
+                        obs_store::write_obr(&psalm, &path).expect("write Psalm fixture");
+                        library.add_file(&path).expect("add Psalm fixture");
+                    })
+                });
+                run_all(
+                    cx,
+                    shell,
+                    &[("library.move", json!({"id": "psalm-119", "to": 0}))],
+                );
+            }
+            run_all(
+                cx,
+                shell,
+                &[("resource.open", json!({"id": id, "split": true}))],
+            );
+            settle(cx, handle, shell, *jobs);
+            let tab = cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .session()
+                    .workspace
+                    .focused()
+                    .expect("the opened Bible")
+            });
+            run_all(
+                cx,
+                shell,
+                &[("tab.go", json!({"tab": tab.0, "text": reference}))],
+            );
+            settle(cx, handle, shell, *jobs);
+            past_flash(cx, handle);
+            let marker = cx.update(|cx| {
+                shell
+                    .read(cx)
+                    .pane(tab)
+                    .expect("a reading pane")
+                    .read(cx)
+                    .footnote_markers()
+                    .iter()
+                    .find(|m| m.kind == obs_model::NoteKind::CrossReference)
+                    .expect("a cross-reference marker")
+                    .rect
+                    .center()
+            });
+            click_with(cx, handle, marker, MouseButton::Left);
+        },
+        |cx, handle| {
+            // Scaling can move the link out from under the pointer. Re-hit-test each scale.
+            let link_at = |cx: &mut HeadlessAppContext| {
+                cx.update_window(handle, |_, window, _| {
+                    window
+                        .elements()
+                        .into_iter()
+                        .find(|e| {
+                            e.visible()
+                                && e.role() == Some(gpui_kit::Role::Link)
+                                && format!("{:?}", e.path()).contains("footnote-link")
+                        })
+                        .map(|link| link.bounds().center())
+                })
+                .expect("the gallery window")
+            };
+            frames_until(cx, handle, |cx| link_at(cx).is_some());
+            let at = link_at(cx).expect("the note's reference link");
+            cx.update_window(handle, |_, window, cx| window.pointer_move(at, cx))
+                .expect("the gallery window");
+            frames_until(cx, handle, |cx| {
+                let laid = obs_ui_gpui::reading::observed::snippets()
+                    .into_iter()
+                    .any(|t| {
+                        if shortened {
+                            t.starts_with("Verse 1:") && t.contains("Verse 20:")
+                        } else {
+                            t.ends_with("(KJV)")
+                        }
+                    });
+                laid && cx
+                    .update_window(handle, |_, window, _| {
+                        let texts = gpui_base::test_support::texts(window);
+                        texts.iter().any(|t| t.visible() && t.text() == heading)
+                            && (!shortened
+                                || window.elements().into_iter().any(|e| {
+                                    e.visible()
+                                        && e.label()
+                                            == Some(obs_ui_gpui::references::LINK_PREVIEW_SHORTENED)
+                                }))
+                    })
+                    .expect("the gallery window")
+            });
+        },
+    )
+}
+
+/// Egui's panel-fit Library Search case: one JFB paragraph with a long title, queried
+/// next to the KJV in the default layout.
+fn shoot_library_search_side() -> RgbaImage {
+    shoot_launch(|cx, handle, shell, jobs| {
+        use obs_scripture::{Book, Passage, Verse};
+        let jfb = obs_engine::testing::commentary(
+            "jfb",
+            "Commentary Critical and Explanatory on the Whole Bible",
+            "JFB",
+            &[(
+                Passage::verse(Verse::new(Book::John, 3, 16)),
+                None,
+                "16. For God so loved the world--What proclamation of the Gospel has been so oft \
+                 on the lips of missionaries and preachers in every age?",
+            )],
+        );
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                let session = s.session_mut();
+                let dir = session
+                    .library
+                    .directory()
+                    .expect("the gallery library")
+                    .to_path_buf();
+                let path = dir.join("jfb.obr");
+                obs_store::write_obr(&jfb, &path).expect("write JFB fixture");
+                session.library.add_file(&path).expect("add JFB fixture");
+                session.set_search_cache_dir(search_cache());
+                session.refresh_search_indexes();
+            })
+        });
+        settle(cx, handle, shell, *jobs);
+        let panel = tab_titled(cx, shell, "Library");
+        cx.update(|cx| {
+            shell.update(cx, |s, cx| {
+                let panel = s
+                    .session()
+                    .workspace
+                    .panel_of(panel)
+                    .expect("the side Panel");
+                let tab = open_search(s, json!({ "panel": panel.0 }));
+                assert!(
+                    s.run("search.mode", &json!({ "tab": tab.0, "value": "library" }))
+                        .is_some()
+                );
+                assert!(
+                    s.run(
+                        "search.run",
+                        &json!({ "tab": tab.0, "text": "proclamation" })
+                    )
+                    .is_some()
+                );
+                cx.notify();
+            });
+        });
+        settle(cx, handle, shell, *jobs);
+        frames_until(cx, handle, |cx| {
+            cx.update_window(handle, |_, window, _| {
+                window.elements().into_iter().any(|e| {
+                    e.visible()
+                        && e.label().is_some_and(|label| {
+                            label.starts_with("JFB — ") && label.ends_with(" · 1 hit")
+                        })
+                })
+            })
+            .expect("the gallery window")
+        });
+    })
 }
 
 /// The panel-fit case of a full tab bar: every other Resource opened in the KJV's Panel, then

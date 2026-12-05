@@ -280,6 +280,16 @@ mod rendering {
         handle: AnyWindowHandle,
         shell: &Entity<Shell>,
     ) -> RgbaImage {
+        capture_with(cx, handle, shell, |_, _| {})
+    }
+
+    fn capture_with(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        before_capture: impl Fn(&mut HeadlessAppContext, AnyWindowHandle),
+    ) -> RgbaImage {
+        before_capture(cx, handle);
         let image = frame(cx, handle);
         if gallery_shot().is_some() {
             cx.simulate_window_scale_factor_change(handle, 1.0);
@@ -287,6 +297,7 @@ mod rendering {
             for _ in 0..3 {
                 let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
             }
+            before_capture(cx, handle);
             let one = frame(cx, handle);
             ONE_X.with(|o| *o.borrow_mut() = Some(one));
         }
@@ -344,6 +355,15 @@ mod rendering {
         look: &str,
     ) -> (AnyWindowHandle, Entity<Shell>, support::Lab) {
         let (session, lab) = scene_session(&format!("render-{look}"));
+        let (handle, shell) = open_scene_session(cx, look, session);
+        (handle, shell, lab)
+    }
+
+    fn open_scene_session(
+        cx: &mut HeadlessAppContext,
+        look: &str,
+        session: obs_engine::Session,
+    ) -> (AnyWindowHandle, Entity<Shell>) {
         let (handle, shell) = cx
             .update(|cx| {
                 let bounds = window_bounds(None);
@@ -359,7 +379,7 @@ mod rendering {
                 cx.notify();
             })
         });
-        (handle, shell, lab)
+        (handle, shell)
     }
 
     /// The Resource Tabs drawn (#380, #385): golden name, and each Panel's Resource and
@@ -1483,8 +1503,15 @@ mod rendering {
         let _ = frame(cx, handle);
         cx.update(|cx| {
             shell.update(cx, |s, cx| {
-                let (doc, _) =
-                    obs_ui_gpui::reading::open_doc(s.session(), "kjv-tagged").expect("the KJV");
+                let id = s
+                    .session()
+                    .library
+                    .preferred(obs_model::ResourceType::Bible)
+                    .expect("the KJV")
+                    .manifest
+                    .resource_id
+                    .clone();
+                let (doc, _) = obs_ui_gpui::reading::open_doc(s.session(), &id).expect("the KJV");
                 let verse = |n: u16| {
                     let (unit, byte) = doc
                         .verse_position(obs_scripture::Verse::new(
@@ -1495,7 +1522,7 @@ mod rendering {
                         .expect("a Verse of Genesis 1");
                     let range = doc.verse_range_at(unit, byte).expect("its range");
                     json!({
-                        "resource": "kjv-tagged",
+                        "resource": id,
                         "start_unit": doc.units[unit].id.as_str(),
                         "start": range.start,
                         "end": range.end,
@@ -1592,11 +1619,18 @@ mod rendering {
         );
         let pane = cx.update(|cx| {
             let s = shell.read(cx);
+            let id = &s
+                .session()
+                .library
+                .preferred(obs_model::ResourceType::Bible)
+                .expect("the KJV")
+                .manifest
+                .resource_id;
             let kjv = s
                 .session()
                 .workspace
                 .tabs()
-                .find(|t| t.kind == obs_engine::TabKind::Resource("kjv-tagged".into()))
+                .find(|t| matches!(&t.kind, obs_engine::TabKind::Resource(open) if open == id))
                 .map(|t| t.id)
                 .expect("the KJV");
             s.pane(kjv).expect("the KJV's pane").clone()
@@ -4929,55 +4963,6 @@ mod rendering {
         ),
     ];
 
-    /// The front page's Bibles: the KJV and the WEB of the formats' USFM excerpts and TAHOT
-    /// (the egui front page's library, its Bibles).
-    fn front_page_bibles() -> Vec<obs_model::Resource> {
-        let assets =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/assets");
-        let read = |p: &str| {
-            std::fs::read_to_string(assets.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
-        };
-        let usfm = |id: &str, title: &str, abbreviation: &str, dir: &str| {
-            let mut import = obs_formats::UsfmImport::new(obs_formats::UsfmOptions {
-                resource_id: id.into(),
-                title: title.into(),
-                abbreviation: abbreviation.into(),
-                language: "en".into(),
-                source_file: dir.into(),
-                tool_version: "test".into(),
-                ..Default::default()
-            });
-            import
-                .add_book("GEN.usfm", read(&format!("usfm/{dir}/GEN.usfm")))
-                .unwrap_or_else(|e| panic!("{dir}: {e}"));
-            let mut bible = import.finish().unwrap_or_else(|e| panic!("{e}")).0;
-            bible.manifest.license = "LicenseRef-PublicDomain".into();
-            bible
-        };
-        let mut import = obs_formats::StepbibleImport::new(obs_formats::StepbibleOptions {
-            text: obs_formats::StepbibleText::Tahot,
-            resource_id: "tahot".into(),
-            title: "Hebrew Old Testament (STEPBible TAHOT)".into(),
-            abbreviation: "TAHOT".into(),
-            source_file: "tahot-gen-deu.txt".into(),
-            tool_version: "test".into(),
-            ..Default::default()
-        });
-        import.add_file("tahot-gen-deu.txt", read("stepbible/tahot-gen-deu.txt"));
-        let mut tahot = import.finish().unwrap_or_else(|e| panic!("{e}")).0;
-        tahot.manifest.license = "CC-BY-4.0".into();
-        vec![
-            usfm(
-                "kjv-strongs",
-                "King James Version with Strong's Numbers",
-                "KJV",
-                "kjv2006",
-            ),
-            usfm("web", "World English Bible", "WEB", "web"),
-            tahot,
-        ]
-    }
-
     /// The egui gallery's Tab surface: the default layout (the KJV at Genesis 1:1, the Library
     /// and Word Info), and a Text Comparison at Genesis 1:1 split beside the KJV.
     fn comparison_beside_kjv(
@@ -5165,7 +5150,11 @@ mod rendering {
         let (mut session, lab) = scene_session("render-compare");
         match library {
             ComparisonLibrary::Fixtures => {}
-            ComparisonLibrary::FrontPage => support::only(&mut session, &lab, &front_page_bibles()),
+            ComparisonLibrary::FrontPage => support::only(
+                &mut session,
+                &lab,
+                &obs_engine::testing::front_page::library(),
+            ),
             ComparisonLibrary::Parallels => {
                 let mut extra = support::matthew_bibles();
                 extra.push(obs_engine::testing::bsb_parallels());
