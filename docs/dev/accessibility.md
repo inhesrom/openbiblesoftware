@@ -186,7 +186,7 @@ same names. Some of its keyboard tests live beside the surface they drive (in
 |---|---|
 | `every_tab_kind_names_its_interactive_nodes` | `a11y_audit.rs` (every Tab kind and state, with the Starter subset and with an empty Library; also the Guides, the Factbook, the Atlas and the Timeline with no Key, and Text Comparison's + Bible menu) |
 | `every_pane_menu_and_window_names_its_interactive_nodes` | `a11y_audit.rs` (the four toolbar panes, the Command box, the View and Help menus, the tour, Customize toolbar, Fonts, Highlight styles, the Theme editor, Copy verses, New Collection, the right-click menu; Esc closes each) |
-| `keyboard_only_fonts`, `_command_box`, `_customize_toolbar`, `_right_click_menu`, `_home`, `_factbook`, `_parallel_resources`, `_keyboard_shortcuts`, `_settings`, `_panel_separator`, `_timeline`, `_floating_window` | `a11y_audit.rs` (the Factbook's adapted: the Guides pane is a menu with no name field, so the name goes into the Factbook's own box) |
+| `keyboard_only_fonts`, `_command_box`, `_customize_toolbar`, `_right_click_menu`, `_home`, `_factbook`, `_parallel_resources`, `_keyboard_shortcuts`, `_settings`, `_panel_separator`, `_timeline`, `_floating_window` | `a11y_audit.rs` (each as egui's steps; the Factbook's name goes into the Guides pane's Factbook box, #478) |
 | `keyboard_only_starter_library`, `_get_resources`, `_collections` | `resources.rs` |
 | `keyboard_only_missing_resource_buttons`, `_exegetical_guide`, `_topic_guide` | `guides.rs` |
 | `keyboard_only_toolbar_pane_and_history`, `_favorites` | `favorites.rs` |

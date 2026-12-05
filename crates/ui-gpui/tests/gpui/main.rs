@@ -69,6 +69,7 @@ mod theme_editor;
 mod timeline;
 mod tokens;
 mod tool_tabs;
+mod toolbar;
 mod tour;
 mod update_notice;
 mod user_guide;

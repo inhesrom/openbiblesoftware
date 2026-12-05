@@ -1177,10 +1177,7 @@ fn keyboard_only_home(cx: &mut TestAppContext) {
 }
 
 /// The Factbook (#149): from the Guides pane, a name, Enter; then the Summary's link to his
-/// father opens the father's Factbook in the same Tab. Adapted (as #392 first ported it): the
-/// GPUI Guides pane is a menu of its items with no name field (`ui-gpui.md`, The chrome), so
-/// Down to Factbook and Enter open it, and the name goes into the Factbook's own box, which
-/// egui's pane field fills in.
+/// father opens the father's Factbook in the same Tab.
 #[gpui_kit::test]
 fn keyboard_only_factbook(cx: &mut TestAppContext) {
     let a = keyboard_harness(cx, "kb-factbook");
@@ -1189,17 +1186,7 @@ fn keyboard_only_factbook(cx: &mut TestAppContext) {
         pane_open(cx, &a, Launcher::Guides),
         "Alt+G opened no Guides pane"
     );
-    let on = |cx: &mut TestAppContext, a: &A| focused(cx, a).map(|f| f.0);
-    for _ in 0..30 {
-        if on(cx, &a).as_deref() == Some("Factbook") {
-            break;
-        }
-        press(cx, &a, "down");
-    }
-    assert_eq!(on(cx, &a).as_deref(), Some("Factbook"));
-    press(cx, &a, "enter");
-    assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));
-    tab_to(cx, &a, "Look up a name in Factbook");
+    tab_to(cx, &a, "Factbook: A person or place, e.g. Abraham");
     type_text(cx, &a, "Abraham");
     press(cx, &a, "enter");
     assert_eq!(focused_kind(cx, &a), Some(TabKind::Guide(Guide::Factbook)));

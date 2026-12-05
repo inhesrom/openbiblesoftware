@@ -526,9 +526,9 @@ fn keyboard_only_favorites(cx: &mut TestAppContext) {
     close(cx, t);
 }
 
-/// Port of a11y_audit_tests `keyboard_only_toolbar_pane_and_history`: the Command box moves
-/// the Bible twice; Alt+T opens the Tools pane, Down to History and Enter open it; Tab reaches
-/// the earlier Visit and Enter goes back there; Ctrl+W (Cmd+W) closes History.
+/// Port of a11y_audit_tests `keyboard_only_toolbar_pane_and_history`: after reading Gen 1:2
+/// then Gen 1:3, Alt+T, `history` typed into Filter tools, Enter opens History; its Gen 1:2
+/// Visit, Enter, takes the Bible back there; Ctrl+W (Cmd+W) closes History.
 #[gpui_kit::test]
 fn keyboard_only_toolbar_pane_and_history(cx: &mut TestAppContext) {
     let root = scratch("kb-toolbar-history");
@@ -543,15 +543,7 @@ fn keyboard_only_toolbar_pane_and_history(cx: &mut TestAppContext) {
         cx.update(|cx| t.shell.read(cx).toolbar().open),
         Some(obs_engine::Launcher::Tools)
     );
-    // The GPUI Tools pane is a menu of its items (no filter field, docs "The chrome" Not
-    // yet): Down to History, where egui types `history` into the pane's filter.
-    for _ in 0..30 {
-        if focused(cx, &t).as_deref() == Some("History") {
-            break;
-        }
-        press(cx, &t, "down");
-    }
-    assert_eq!(focused(cx, &t).as_deref(), Some("History"));
+    type_text(cx, &t, "history");
     press(cx, &t, "enter");
     settle(cx, &t);
     assert_eq!(cx.update(|cx| t.shell.read(cx).toolbar().open), None);

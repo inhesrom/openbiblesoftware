@@ -15,7 +15,7 @@ use gpui_kit::{
     Toggled, WeakEntity, Window, div, px,
 };
 use obs_engine::key_bindings::{KeyStyle, key_label};
-use obs_engine::{LayoutCard, MenuItem, Session, TabKind};
+use obs_engine::{MenuItem, Session, TabKind};
 use serde_json::{Value, json};
 
 use crate::Shell;
@@ -116,19 +116,9 @@ pub fn user_reads() -> usize {
 /// run, a toggle's check (the egui Shell's `menu_item`). Made only while their menu is open:
 /// some read the User database.
 pub fn entries(session: &Session, items: &[MenuItem]) -> Vec<Entry> {
-    entries_with(session, items, None)
-}
-
-/// [`entries`], with the Layouts' rows made from `cards` when given (the Layouts pane keeps
-/// them while it is open).
-pub fn entries_with(
-    session: &Session,
-    items: &[MenuItem],
-    cards: Option<&[LayoutCard]>,
-) -> Vec<Entry> {
     let mut out = Vec::new();
     for item in items {
-        entry(session, *item, cards, &mut out);
+        entry(session, *item, &mut out);
     }
     out
 }
@@ -141,7 +131,7 @@ pub(crate) fn host_entries(host: &Host, items: &[MenuItem], cx: &App) -> Vec<Ent
     }
 }
 
-fn entry(session: &Session, item: MenuItem, cards: Option<&[LayoutCard]>, out: &mut Vec<Entry>) {
+fn entry(session: &Session, item: MenuItem, out: &mut Vec<Entry>) {
     match item {
         MenuItem::Separator => out.push(Entry::Separator),
         MenuItem::Command(id) => {
@@ -231,7 +221,7 @@ fn entry(session: &Session, item: MenuItem, cards: Option<&[LayoutCard]>, out: &
         }
         MenuItem::Submenu { title, items } => out.push(Entry::Submenu {
             title: title.to_string(),
-            entries: entries_with(session, items, cards),
+            entries: entries(session, items),
             enabled: true,
             note: None,
         }),
@@ -253,16 +243,8 @@ fn entry(session: &Session, item: MenuItem, cards: Option<&[LayoutCard]>, out: &
         }
         MenuItem::Layouts => {
             // A saved Layout restores; a Built-in one is made for this library (#140).
-            let made;
-            let cards = match cards {
-                Some(cards) => cards,
-                None => {
-                    count_user_read();
-                    made = session.layout_cards();
-                    &made
-                }
-            };
-            for card in cards {
+            count_user_read();
+            for card in session.layout_cards() {
                 out.push(Entry::Item(Item {
                     key: format!("layout-{}", card.name),
                     label: card.name.clone(),
@@ -516,6 +498,25 @@ pub fn popover_with(
     content: impl FnOnce(&Host, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> Popover {
     popover_keyed(id, trigger, anchor, host, None, content)
+}
+
+/// A Launcher's pane (#478) dropped from `trigger`, `offset` from it: the popover gives the
+/// keyboard to `focus` (the pane's field) as it opens, Escape or a press outside closes it and
+/// the keyboard goes back. `content` is the pane, made while it is open.
+pub fn pane_popover(
+    id: impl Into<ElementId>,
+    trigger: Button,
+    anchor: Anchor,
+    offset: gpui_kit::Pixels,
+    focus: &gpui_kit::FocusHandle,
+    content: Option<AnyElement>,
+) -> Popover {
+    Popover::new(id)
+        .anchor(anchor)
+        .offset(offset)
+        .trigger(MenuTrigger(trigger))
+        .track_focus(focus)
+        .content(move |_, _, _| content.unwrap_or_else(|| div().into_any_element()))
 }
 
 /// What a menu does with a key its rows leave (the menu bar's ← and →).
