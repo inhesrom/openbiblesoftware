@@ -35,6 +35,11 @@ fn launch(cx: &mut TestAppContext, name: &str, height: f32) -> O {
 
 /// [`launch`], with the Resources `without` removed from the Library first.
 fn launch_without(cx: &mut TestAppContext, name: &str, height: f32, without: &[&str]) -> O {
+    launch_at(cx, name, WIDTH, height, without)
+}
+
+/// [`launch_without`], the window `width` wide.
+fn launch_at(cx: &mut TestAppContext, name: &str, width: f32, height: f32, without: &[&str]) -> O {
     let (mut session, lab) = support::session(name);
     session.appearance.reduce_motion = true;
     for id in without {
@@ -47,7 +52,7 @@ fn launch_without(cx: &mut TestAppContext, name: &str, height: f32, without: &[&
         obs_ui_gpui::install(cx);
         let bounds = gpui_kit::Bounds {
             origin: point(px(0.), px(0.)),
-            size: gpui_kit::size(px(WIDTH), px(height)),
+            size: gpui_kit::size(px(width), px(height)),
         };
         let options = obs_ui_gpui::main_window_options(Some(bounds), cx);
         obs_ui_gpui::open_main_window(session, options, cx).unwrap()
@@ -294,6 +299,15 @@ fn pane(cx: &mut TestAppContext, o: &O) -> Bounds<Pixels> {
     (elements(cx, o).into_iter())
         .find(|e| in_frame(e.path()) && format!("{:?}", e.path().last()).contains("pane-frame"))
         .expect("a pane is open")
+        .bounds()
+}
+
+/// The element whose path ends in `id`, as laid out.
+fn laid_out(cx: &mut TestAppContext, o: &O, id: &str) -> Bounds<Pixels> {
+    let last = format!("Some(Name({id:?}))");
+    (elements(cx, o).into_iter())
+        .find(|e| format!("{:?}", e.path().last()) == last)
+        .unwrap_or_else(|| panic!("no {id}"))
         .bounds()
 }
 
@@ -607,6 +621,59 @@ fn the_guides_pane_rows_are_forty_points_apart(cx: &mut TestAppContext) {
     for pair in tops.windows(2) {
         assert!((pair[1] - pair[0] - 40.0).abs() < 0.5, "{tops:?}");
     }
+    close(cx, o);
+}
+
+/// An overflowed Launcher's pane drops from the » button, under the toolbar (egui's
+/// `toolbar_bar` keeps »'s rect for each overflowed Launcher); one hidden in Customize
+/// toolbar from the toolbar's start (egui's `pane_anchor`).
+#[gpui_kit::test]
+fn an_overflowed_or_hidden_launcher_s_pane_drops_under_the_toolbar(cx: &mut TestAppContext) {
+    let o = launch_at(cx, "toolbar-overflow-anchor", 1050.0, 800.0, &[]);
+    let more = laid_out(cx, &o, "toolbar-more");
+    let bar = laid_out(cx, &o, "toolbar");
+    let gap = px(obs_ui_gpui::tokens::space::S);
+    let shown: Vec<String> = (elements(cx, &o).into_iter())
+        .map(|e| format!("{:?}", e.path()))
+        .filter(|p| p.contains("launcher-tools") || p.contains("launcher-layouts"))
+        .collect();
+    assert!(shown.is_empty(), "Tools and Layouts are in »: {shown:?}");
+    // The Tools pane under », from its left; the wider Layouts pane under it too (kept in the
+    // window, so not from »'s left).
+    for (key, which) in [("alt-t", Launcher::Tools), ("alt-y", Launcher::Layouts)] {
+        press(cx, &o, key);
+        assert_eq!(open(cx, &o), Some(which));
+        let p = pane(cx, &o);
+        assert!(p.top() >= bar.bottom(), "{p:?} under {bar:?}");
+        assert!(
+            (p.top() - more.bottom() - gap).abs() < px(0.5),
+            "{p:?} from » {more:?}"
+        );
+        if which == Launcher::Tools {
+            assert!(
+                (p.left() - more.left()).abs() < px(0.5),
+                "{p:?} from » {more:?}"
+            );
+        }
+        press(cx, &o, "escape");
+        assert_eq!(open(cx, &o), None);
+    }
+
+    // Hidden in Customize toolbar: from the toolbar's start.
+    run(
+        cx,
+        &o,
+        "toolbar.show_launcher",
+        json!({ "launcher": Launcher::Tools.id(), "shown": false }),
+    );
+    let bar = laid_out(cx, &o, "toolbar");
+    press(cx, &o, "alt-t");
+    assert_eq!(open(cx, &o), Some(Launcher::Tools));
+    let p = pane(cx, &o);
+    assert!(
+        (p.top() - bar.bottom() - gap).abs() < px(0.5) && (p.left() - bar.left()).abs() < px(0.5),
+        "{p:?} from the toolbar's start {bar:?}"
+    );
     close(cx, o);
 }
 

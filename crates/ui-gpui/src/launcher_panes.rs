@@ -138,7 +138,7 @@ pub struct Panes {
     /// beside it (egui's `drop_target`).
     drop_target: Option<(obs_engine::PanelId, Bounds<Pixels>, bool)>,
     /// Where each Launcher's pane drops from, as laid out (its button, the » button or the
-    /// toolbar's end).
+    /// toolbar's start).
     pub(crate) anchors: Rc<RefCell<HashMap<Launcher, Bounds<Pixels>>>>,
 }
 

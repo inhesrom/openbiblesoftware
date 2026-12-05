@@ -1266,8 +1266,10 @@ data.
     (egui's check boxes, as every egui toggle on GPUI); Move up and Move down are named "Move
     Library up" (egui's buttons are named by their label alone; their tooltips "Move Library
     earlier" are egui's).
-  - A Launcher's command (Alt+L …, the Command box) opens its pane from its button, or from
-    the toolbar's end when it is hidden or overflowed; run again, it closes the pane (egui's
+  - A Launcher's command (Alt+L …, the Command box) opens its pane from its button, from the
+    » button when it is overflowed (under », from its left, as egui's), or from the toolbar's
+    start when it is hidden in Customize toolbar (egui's `pane_anchor`); the pane hangs from
+    a line of no width along that edge, so it takes no press; run again, it closes the pane (egui's
     `toolbar.toggle`). Customize toolbar… closes the open pane first. When Customize closes,
     the keyboard goes back where it was if that is still drawn (not the pane it closed), else
     to the window.
@@ -1357,10 +1359,11 @@ data.
       same names, each `-light-2x`): `library-pane`, `library-pane-searching`, `guides-pane`,
       `tools-pane`, `layouts-pane` (no saved Layout, as the gallery's) and
       `customize-toolbar`, over the gallery's Workspace. At 1280 points the Layouts Launcher is
-      in », so its pane hangs from the toolbar's end.
+      in », so its pane hangs from the » button, under the menu bar.
     - **Intended differences:** at the Left or Right a pane is centred on its button's height
       (`Anchor::LeftCenter`; GPUI's anchors have no top corner beside a button), where egui's
-      top is level with the button's.
+      top is level with the button's (an overflowed or hidden Launcher's pane is centred on a
+      Launcher's height at the top of » or of the toolbar).
 - **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
   (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most

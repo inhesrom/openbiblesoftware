@@ -459,6 +459,7 @@ impl Shell {
             .id("toolbar")
             .role(gpui_kit::Role::Toolbar)
             .aria_label(SharedString::from("Toolbar"))
+            .relative()
             .flex()
             // At a side it fills the column, so the pop-out control sits at its end.
             .when(vertical, |d| d.flex_col().items_stretch().flex_1())
@@ -485,6 +486,9 @@ impl Shell {
             strip = strip.child(self.launcher(*which, anchor, &settings, look, window, cx));
         }
         let rest: Vec<Launcher> = shown[fitting..].to_vec();
+        // A Launcher overflowed or hidden opens its pane from the » button or the toolbar's
+        // start (egui's `pane_anchor`).
+        let away = self.toolbar.open.filter(|w| !shown[..fitting].contains(w));
         if !rest.is_empty() {
             let rest_closed: Vec<Launcher> = (rest.iter().copied())
                 .filter(|w| self.toolbar.open != Some(*w))
@@ -492,7 +496,7 @@ impl Shell {
             let more = menus::trigger("toolbar-more", MORE_LABEL, look)
                 .relative()
                 .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)))
-                // The pane of one open drops from the toolbar's end (below), not from here.
+                // The pane of one open drops from the edge laid over it (below).
                 .child(crate::launcher_panes::anchor_probe(
                     self.toolbar.panes.anchors.clone(),
                     &rest_closed,
@@ -515,36 +519,33 @@ impl Shell {
                 })
                 .collect();
             let menu_shell = cx.weak_entity();
+            let menu = menus::popover(
+                "toolbar-more-menu",
+                MORE_LABEL,
+                more,
+                entries,
+                anchor,
+                host.clone(),
+                look,
+            )
+            .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx));
+            // An overflowed Launcher's pane drops from the » button (egui keeps »'s rect for
+            // each overflowed Launcher).
+            let pane = away
+                .filter(|w| rest.contains(w))
+                .map(|open| self.away_pane(open, position, anchor, look, window, cx));
             strip = strip.child(
-                menus::popover(
-                    "toolbar-more-menu",
-                    MORE_LABEL,
-                    more,
-                    entries,
-                    anchor,
-                    host.clone(),
-                    look,
-                )
-                .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
+                div()
+                    .relative()
+                    .flex()
+                    .when(vertical, |d| d.flex_col())
+                    .child(menu)
+                    .children(pane),
             );
         }
-        // A Launcher hidden or overflowed opens its pane from the toolbar's end. Its anchor is
-        // a point, not a control: a screen reader is not shown it (#398).
-        if let Some(open) = self.toolbar.open
-            && !shown[..fitting].contains(&open)
-        {
-            let hidden_anchor = Button::new("toolbar-hidden-anchor")
-                .role(gpui_kit::base::RoleOverride::Presentational)
-                .focusable(false)
-                .size(px(1.0))
-                .relative()
-                .child(crate::launcher_panes::anchor_probe(
-                    self.toolbar.panes.anchors.clone(),
-                    &[open],
-                    true,
-                    cx.entity_id(),
-                ));
-            let pane = self.launcher_pane_from(open, hidden_anchor, anchor, look, window, cx);
+        // A Launcher hidden in Customize toolbar opens its pane from the toolbar's start.
+        if let Some(open) = away.filter(|w| !rest.contains(w)) {
+            let pane = self.away_pane(open, position, anchor, look, window, cx);
             strip = strip.child(pane);
         }
         if vertical {
@@ -553,6 +554,52 @@ impl Shell {
                 .child(self.pop_out_control(&settings, look, cx));
         }
         strip.test_support().into_any_element()
+    }
+
+    /// The pane of Launcher `which`, overflowed into » or hidden, dropped from the edge of what
+    /// it is laid over (the » button, or the toolbar) that faces the Workspace: a line of no
+    /// width (or height) across it, so it takes no press and a screen reader is not shown it
+    /// (#398).
+    fn away_pane(
+        &mut self,
+        which: Launcher,
+        position: ToolbarPosition,
+        anchor: Anchor,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let edge = Button::new("toolbar-hidden-anchor")
+            .role(gpui_kit::base::RoleOverride::Presentational)
+            .focusable(false)
+            .size_full()
+            .relative()
+            .child(crate::launcher_panes::anchor_probe(
+                self.toolbar.panes.anchors.clone(),
+                &[which],
+                true,
+                cx.entity_id(),
+            ));
+        let pane = self.launcher_pane_from(which, edge, anchor, look, window, cx);
+        let line = px(0.0);
+        match position {
+            ToolbarPosition::Top | ToolbarPosition::Bottom => {
+                pane.absolute().top_0().bottom_0().left_0().w(line)
+            }
+            // Beside a side toolbar, one Launcher tall from its top (egui's `overflow_size`).
+            ToolbarPosition::Left => pane
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(line)
+                .h(px(look.pt(size::LAUNCHER))),
+            ToolbarPosition::Right => pane
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(line)
+                .h(px(look.pt(size::LAUNCHER))),
+        }
     }
 
     /// A Launcher's button and its pane.
