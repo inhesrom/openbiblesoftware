@@ -152,7 +152,17 @@ pub fn spot_of(
     unit: usize,
     range: std::ops::Range<usize>,
 ) -> Point<Pixels> {
-    o.pane.read_with(cx, |p, _| {
+    spot_in(cx, &o.pane, unit, range)
+}
+
+/// [`spot_of`] in `pane`.
+pub fn spot_in(
+    cx: &mut TestAppContext,
+    pane: &Entity<ReadingPane>,
+    unit: usize,
+    range: std::ops::Range<usize>,
+) -> Point<Pixels> {
+    pane.read_with(cx, |p, _| {
         let view = p.view();
         let [ox, oy] = view.text_origin;
         let height = f32::from(p.bounds().size.height);
@@ -186,7 +196,17 @@ pub fn find_word(
     word: &str,
     nth: usize,
 ) -> (usize, std::ops::Range<usize>) {
-    o.pane.read_with(cx, |p, _| {
+    find_word_in(cx, &o.pane, word, nth)
+}
+
+/// [`find_word`] in `pane`.
+pub fn find_word_in(
+    cx: &mut TestAppContext,
+    pane: &Entity<ReadingPane>,
+    word: &str,
+    nth: usize,
+) -> (usize, std::ops::Range<usize>) {
+    pane.read_with(cx, |p, _| {
         let doc = &p.view().doc;
         doc.units
             .iter()
@@ -204,8 +224,18 @@ pub fn find_word(
 
 /// Where the `nth` `word` is drawn.
 pub fn word_spot(cx: &mut TestAppContext, o: &Open, word: &str, nth: usize) -> Point<Pixels> {
-    let (unit, range) = find_word(cx, o, word, nth);
-    spot_of(cx, o, unit, range)
+    word_spot_in(cx, &o.pane, word, nth)
+}
+
+/// [`word_spot`] in `pane`.
+pub fn word_spot_in(
+    cx: &mut TestAppContext,
+    pane: &Entity<ReadingPane>,
+    word: &str,
+    nth: usize,
+) -> Point<Pixels> {
+    let (unit, range) = find_word_in(cx, pane, word, nth);
+    spot_in(cx, pane, unit, range)
 }
 
 /// The first Tagged word tagged with Strong's number `strongs`: its unit and bytes.

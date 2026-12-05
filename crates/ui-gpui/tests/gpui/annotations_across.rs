@@ -124,11 +124,20 @@ impl Across {
     }
 }
 
+/// The egui Harness's window (`screen`), which the egui tests lay the four Panels out in:
+/// each a quarter of the row (#455).
+const HARNESS_WINDOW: (f32, f32) = (1400.0, 900.0);
+
 /// `resources` in the fixtures' Library, each open in its own Panel (the first leftmost), all
 /// at `at`, their layouts settled.
 fn launch_with(cx: &mut TestAppContext, name: &str, resources: &[Resource], at: &str) -> Across {
     let first = &resources[0].manifest.resource_id;
-    let o = pane::open(cx, name, resources, first, at);
+    let (mut session, lab) = support::session(name);
+    for r in resources {
+        support::add_resource(&mut session, &lab, r);
+    }
+    session.appearance.reduce_motion = true;
+    let o = pane::open_session_in(cx, session, lab, first, at, HARNESS_WINDOW);
     let mut tabs = vec![(
         resources[0].manifest.abbreviation.clone(),
         o.tab,
