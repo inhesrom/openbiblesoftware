@@ -248,6 +248,11 @@ impl crate::Shell {
 
         use crate::tokens::space;
         let mut p = self.reference_preview.take()?;
+        p.poll_parts(
+            &mut self.passage_previews,
+            &self.session.library,
+            self.session.jobs().is_threaded(),
+        );
         let body = self.preview_popover(&mut p, None, look, window, cx);
         let at = point(
             p.at.x + px(look.pt(space::M)),
