@@ -1310,7 +1310,8 @@ data.
       none; Ctrl/Cmd-click or Ctrl/Cmd+Enter runs a Tool that takes a split in a new split.
     - **Layouts:** "Filter layouts", then Saved layouts ("None yet: Save Layout as… keeps the
       Workspace as it is now", or "No saved layout matches") and Built-in, as 150 × 122-point
-      cards four across: a thumbnail of the Layout's Panels (each its active Tab's title, a
+      cards four across (each row, the last too, `space::XS` and egui's item spacing over
+      what follows): a thumbnail of the Layout's Panels (each its active Tab's title, a
       Link set's colour along its top; a Built-in this library cannot make greyed, its reason
       under its name and in its tooltip, and a click on it says why), and the name. A saved
       card hovered or picked has Rename and Delete; F2 renames the picked one in place (its

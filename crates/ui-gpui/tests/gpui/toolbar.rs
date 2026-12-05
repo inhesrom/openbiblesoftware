@@ -902,6 +902,26 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
     close(cx, o);
 }
 
+/// Under the last row of cards, egui's `space::XS` and item spacing (`space::S`) before the
+/// rule, as between rows.
+#[gpui_kit::test]
+fn the_layouts_pane_leaves_a_row_s_gap_under_its_last_cards(cx: &mut TestAppContext) {
+    let o = launch(cx, "toolbar-layouts-gap", 800.0);
+    press(cx, &o, "alt-y");
+    let laid = |cx: &mut TestAppContext, label: &str| {
+        (elements(cx, &o).into_iter())
+            .find(|e| in_frame(e.path()) && e.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {label}"))
+            .bounds()
+    };
+    let card = laid(cx, "Layout Reading only");
+    let link = laid(cx, "Save Layout as…");
+    // `space::XS` + `space::S` to the rule's `space::XS`, the rule, `space::S` to the link.
+    let gap = (link.top() - card.bottom()).as_f32();
+    assert!((gap - 32.0).abs() < 0.5, "{gap}");
+    close(cx, o);
+}
+
 #[gpui_kit::test]
 fn layout_cards_load_rename_and_delete_from_the_keyboard(cx: &mut TestAppContext) {
     let o = layouts_window(cx, "toolbar-layout-keys", 800.0);

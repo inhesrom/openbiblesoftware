@@ -1233,11 +1233,14 @@ impl Shell {
             size::CONTROL + space::S
         };
         let room = self.list_room(Launcher::Layouts, above, CARD.1, look, window);
+        // Each row of cards has `space::XS` under it and egui's item spacing (`space::S`)
+        // after it, the last one too (the padding at the list's end).
         let mut list = div()
             .id("layout-cards")
             .flex()
             .flex_col()
             .gap(px(look.pt(space::S)))
+            .pb(px(look.pt(space::S)))
             .w(px(look.pt(width)))
             .max_h(px(room))
             .overflow_y_scroll()
