@@ -205,8 +205,8 @@ fn click(cx: &mut TestAppContext, o: &O, at: Point<Pixels>) {
     click_with(cx, o, at, Modifiers::default());
 }
 
-/// Press at `from`, move in ten steps to `to` with the button held, let go there.
-fn drag(cx: &mut TestAppContext, o: &O, from: Point<Pixels>, to: Point<Pixels>) {
+/// Press at `from` and move in ten steps to `to` with the button held.
+fn drag_over(cx: &mut TestAppContext, o: &O, from: Point<Pixels>, to: Point<Pixels>) {
     cx.update_window(o.handle, |_, w, cx| {
         w.pointer_move(from, cx);
         w.pointer_down(from, cx);
@@ -224,9 +224,15 @@ fn drag(cx: &mut TestAppContext, o: &O, from: Point<Pixels>, to: Point<Pixels>) 
             );
             w.frame(cx);
         }
-        w.pointer_up(to, cx);
     })
     .unwrap();
+    settle(cx, o);
+}
+
+/// Let the button go at `at`.
+fn release(cx: &mut TestAppContext, o: &O, at: Point<Pixels>) {
+    cx.update_window(o.handle, |_, w, cx| w.pointer_up(at, cx))
+        .unwrap();
     settle(cx, o);
 }
 
@@ -278,6 +284,14 @@ fn pane(cx: &mut TestAppContext, o: &O) -> Bounds<Pixels> {
         .find(|e| in_frame(e.path()) && format!("{:?}", e.path().last()).contains("pane-frame"))
         .expect("a pane is open")
         .bounds()
+}
+
+/// Each Panel's frame (its Tab strip and content), as laid out.
+fn panel_frames(cx: &mut TestAppContext, o: &O) -> Vec<Bounds<Pixels>> {
+    (elements(cx, o).into_iter())
+        .filter(|e| format!("{:?}", e.path().last()).contains("NamedInteger(\"panel\""))
+        .map(|e| e.bounds())
+        .collect()
 }
 
 /// Whether a GPUI path is inside a Launcher's pane.
@@ -488,24 +502,59 @@ fn a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped(cx: &mut
     let o = launch(cx, "toolbar-library-drag", 800.0);
     run(cx, &o, "layout.reset", json!({}));
     assert_eq!(panels(cx, &o).len(), 2, "{:?}", panels(cx, &o));
-    // The left Panel is the KJV's pane; the right one fills the rest of the window.
+    // The left Panel is the KJV's; the right one fills the rest of the window.
     let k = kjv(cx, &o);
-    let left = cx.update(|cx| o.shell.read(cx).pane(k).unwrap().read(cx).bounds());
-    // Onto the right-hand Panel: a Tab there.
+    let kjv_pane = cx.update(|cx| o.shell.read(cx).pane(k).unwrap().read(cx).bounds());
+    let frames = panel_frames(cx, &o);
+    let left = *(frames.iter())
+        .find(|f| f.contains(&kjv_pane.center()))
+        .expect("the KJV's Panel");
+    let right = *(frames.iter())
+        .find(|f| f.left() >= left.right())
+        .expect("a Panel right of the KJV's");
+    // Low in the right-hand Panel (where the dock's own drag would split it): the whole
+    // Panel is marked, as egui's `drop_target`, with no split preview; let go, a Tab there.
     press(cx, &o, "alt-l");
     let from = in_pane(cx, &o, "Matthew Henry (test)");
-    let to = point((left.right() + px(WIDTH)) / 2.0, left.bottom() - px(60.0));
-    drag(cx, &o, from, to);
+    let to = point(right.center().x - px(40.0), right.bottom() - px(30.0));
+    drag_over(cx, &o, from, to);
+    let marked = obs_ui_gpui::workspace::observed::library_drop_target()
+        .expect("the Panel under the pointer is marked");
+    assert_eq!(marked, right, "the whole Panel");
+    assert_eq!(
+        obs_ui_gpui::workspace::observed::drop_preview(),
+        None,
+        "no split preview"
+    );
+    release(cx, &o, to);
     assert_eq!(tabs_of(cx, &o, "mhc").len(), 1);
     let now = panels(cx, &o);
+    assert_eq!(now.len(), 2, "{now:?}");
     assert!(now[1].iter().any(|t| t == "MHC"), "{now:?}");
     assert_eq!(open(cx, &o), None);
+    assert_eq!(
+        obs_ui_gpui::workspace::observed::library_drop_target(),
+        None,
+        "the mark goes with the drop"
+    );
 
-    // Onto the left Panel's right edge: a new Panel beside it.
+    // Onto the left Panel's right quarter: that quarter is marked, and a new Panel beside it.
     press(cx, &o, "alt-l");
     let from = in_pane(cx, &o, "Brown-Driver-Briggs");
     let to = point(left.right() - px(12.0), left.bottom() - px(60.0));
-    drag(cx, &o, from, to);
+    drag_over(cx, &o, from, to);
+    let marked = obs_ui_gpui::workspace::observed::library_drop_target()
+        .expect("the Panel's right edge is marked");
+    let quarter = left.right() - left.size.width * 0.25;
+    assert!(
+        (marked.left() - quarter).abs() < px(1.0)
+            && marked.right() == left.right()
+            && marked.top() == left.top()
+            && marked.bottom() == left.bottom(),
+        "the right quarter: {marked:?} of {left:?}"
+    );
+    assert_eq!(obs_ui_gpui::workspace::observed::drop_preview(), None);
+    release(cx, &o, to);
     let now = panels(cx, &o);
     assert_eq!(now.len(), 3, "{now:?}");
     assert!(now.iter().any(|p| p == &["BDB"]), "{now:?}");

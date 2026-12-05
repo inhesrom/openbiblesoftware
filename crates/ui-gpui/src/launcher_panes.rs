@@ -6,7 +6,8 @@
 //!   Resource's abbreviation in a chip, its title and its type and language; then the footer
 //!   links (Open full Library, Import…, Get Resources…, Get Bibles…, Starter library). A click
 //!   or Enter opens a Resource in the focused Panel, Ctrl/Cmd in a new split; a row dragged
-//!   onto a Panel opens it there, onto a Panel's right edge in a new Panel beside it.
+//!   onto a Panel opens it there, onto a Panel's right quarter in a new Panel beside it (the
+//!   Panel, or that quarter, marked while it is dragged over it).
 //! - **Guides:** each Guide with its own box; Enter opens the Guide at what was typed (Word
 //!   Study reads it as the Command box reads `ws …`); a click on a Guide's name opens it as its
 //!   menu item did.
@@ -22,7 +23,7 @@
 //! a press outside closes the pane and the keyboard goes back. The fields are made with the
 //! window that shows them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
@@ -33,8 +34,8 @@ use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable as _, KeyDownEvent, Pixels, Role, ScrollHandle, SharedString, Stateful,
-    Window, canvas, div, px,
+    FocusHandle, Focusable as _, KeyDownEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Stateful, Window, canvas, div, px,
 };
 use obs_engine::{Launcher, LayoutCard, LayoutThumbnail, LibraryLauncherSection, MenuItem};
 use serde_json::{Value, json};
@@ -71,6 +72,9 @@ const BELOW_LIST: f32 = size::ROW_TRIPLE + space::M;
 pub const CARD: (f32, f32) = (150.0, 122.0);
 const THUMB_HEIGHT: f32 = 78.0;
 const CARDS_ACROSS: usize = 4;
+/// The part of a Panel's width at its right where a Resource dropped opens in a new Panel
+/// beside it (egui's `DROP_EDGE`).
+const DROP_EDGE: f32 = 0.25;
 /// A Resource row's abbreviation chip (egui's `size::CHIP_ABBREVIATION`).
 const CHIP_ABBREVIATION: f32 = 58.0;
 /// A row's text inset from its sides (egui's `ROW_PAD`).
@@ -87,8 +91,9 @@ pub enum Item {
     Layout(usize),
 }
 
-/// A Resource dragged out of the Library pane: its id and abbreviation. It lands on a Panel
-/// through the dock (`DockEvent::DragDrop`).
+/// A Resource dragged out of the Library pane: its id and abbreviation. It lands on a Panel's
+/// frame (`workspace::TabStrip`), not through the dock's own drag, whose edge zones would
+/// preview splits.
 #[derive(Debug, Clone)]
 pub struct LibraryDrag {
     pub id: String,
@@ -126,6 +131,12 @@ pub struct Panes {
     query_hint: &'static str,
     /// The pane's frame: the keyboard on any of its rows is in it.
     frame_focus: Option<FocusHandle>,
+    /// The open pane's frame as laid out: a Resource dragged over it lands nowhere.
+    frame_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A Resource dragged out of the Library pane: the Panel under the pointer, the part of it
+    /// a drop there fills (all of it, or its right quarter) and whether that is a new Panel
+    /// beside it (egui's `drop_target`).
+    drop_target: Option<(obs_engine::PanelId, Bounds<Pixels>, bool)>,
     /// Where each Launcher's pane drops from, as laid out (its button, the » button or the
     /// toolbar's end).
     pub(crate) anchors: Rc<RefCell<HashMap<Launcher, Bounds<Pixels>>>>,
@@ -404,6 +415,14 @@ impl Shell {
                 s.pane_key_down(which, e, w, cx);
             }))
             .child(body)
+            .child({
+                let at = self.toolbar.panes.frame_bounds.clone();
+                canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| ())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+            })
             // Observed, so tests read the pane's texts and controls (it is drawn in the
             // popover's own layer).
             .test_support()
@@ -711,9 +730,72 @@ impl Shell {
         cx.notify();
     }
 
-    /// A Resource dragged out of the Library pane landed on `panel` (`beside`: its right edge,
-    /// a new Panel beside it): the pane closes and it opens there.
-    pub(crate) fn library_dropped(
+    /// A Resource dragged out of the Library pane moved to `at`, seen by `panel`'s frame laid
+    /// out at `bounds`: that Panel is the drop target while the pointer is in it and not over
+    /// the pane (egui's `library_drag`).
+    pub(crate) fn library_drag_moved(
+        &mut self,
+        panel: obs_engine::PanelId,
+        bounds: Bounds<Pixels>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let p = &mut self.toolbar.panes;
+        let over_pane =
+            self.toolbar.open.is_some() && p.frame_bounds.get().is_some_and(|f| f.contains(&at));
+        let target = (bounds.contains(&at) && !over_pane).then(|| {
+            let (area, beside) = drop_area(bounds, at);
+            (panel, area, beside)
+        });
+        let mine = p.drop_target.is_some_and(|(t, ..)| t == panel);
+        if (target.is_some() || mine) && p.drop_target != target {
+            p.drop_target = target;
+            cx.notify();
+        }
+    }
+
+    /// A Resource dragged out of the Library pane was let go over a Panel's frame: it opens
+    /// where it was marked.
+    pub(crate) fn library_drag_landed(
+        &mut self,
+        drag: &LibraryDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((panel, _, beside)) = self.toolbar.panes.drop_target.take() {
+            self.library_dropped(drag, panel, beside, window, cx);
+        }
+    }
+
+    /// The mark over the Panel (or its right quarter) a dragged Resource would land in: egui's
+    /// `toolbar_look::drop_target`, the lapis at `alpha::TINT` inside a thick lapis edge. It
+    /// goes when the drag ends.
+    pub(crate) fn library_drop_mark(&mut self, look: &Look, cx: &App) -> Option<AnyElement> {
+        if !cx.has_active_drag() {
+            self.toolbar.panes.drop_target = None;
+        }
+        let (_, area, _) = self.toolbar.panes.drop_target?;
+        #[cfg(feature = "test-support")]
+        crate::workspace::observed::drew_library_drop_target(area);
+        let lapis = look.chrome.lapis;
+        Some(
+            div()
+                .absolute()
+                .left(area.origin.x)
+                .top(area.origin.y)
+                .w(area.size.width)
+                .h(area.size.height)
+                .rounded(px(look.pt(radius::M)))
+                .bg(crate::tokens::with_alpha(lapis, crate::tokens::alpha::TINT))
+                .border(px(stroke::THICK))
+                .border_color(rgba(lapis))
+                .into_any_element(),
+        )
+    }
+
+    /// A Resource dragged out of the Library pane landed on `panel` (`beside`: its right
+    /// quarter, a new Panel beside it): the pane closes and it opens there.
+    fn library_dropped(
         &mut self,
         drag: &LibraryDrag,
         panel: obs_engine::PanelId,
@@ -935,16 +1017,13 @@ impl Shell {
                 abbreviation: row.abbreviation.clone(),
             };
             let look = look.clone();
-            b = b.on_drag(
-                gpui_kit::base::dock::AnyDrag::new(drag.clone()),
-                move |_, _, _, cx| {
-                    let ghost = DragGhost {
-                        abbreviation: drag.abbreviation.clone().into(),
-                        look: look.clone(),
-                    };
-                    cx.new(|_| ghost)
-                },
-            );
+            b = b.on_drag(drag, move |drag, _, _, cx| {
+                let ghost = DragGhost {
+                    abbreviation: drag.abbreviation.clone().into(),
+                    look: look.clone(),
+                };
+                cx.new(|_| ghost)
+            });
         }
         b
     }
@@ -1674,6 +1753,20 @@ impl gpui_kit::Render for DragGhost {
             .text_size(px(look.pt(text::BODY)))
             .text_color(rgba(ch.lapis))
             .child(self.abbreviation.clone())
+    }
+}
+
+/// Where a Resource let go at `at` over a Panel laid out at `bounds` lands: the part of the
+/// Panel it fills, and whether that is a new Panel beside it (its right quarter; egui's
+/// `drop_target`).
+fn drop_area(bounds: Bounds<Pixels>, at: Point<Pixels>) -> (Bounds<Pixels>, bool) {
+    let edge = bounds.right() - bounds.size.width * DROP_EDGE;
+    if at.x >= edge {
+        let quarter =
+            Bounds::from_corners(gpui_kit::point(edge, bounds.top()), bounds.bottom_right());
+        (quarter, true)
+    } else {
+        (bounds, false)
     }
 }
 

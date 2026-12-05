@@ -1287,10 +1287,12 @@ data.
       Resources… with its count of updates, Get Bibles…, Starter library), which egui's pane
       lets run past its 480-point list, as here. A click or Enter opens a Resource in the
       focused Panel (`toolbar.open_resource`), Ctrl/Cmd in a new split. A row dragged onto a
-      Panel opens it there, onto a Panel's right edge in a new Panel beside it: the row's drag
-      is the dock's host drag (`DockEvent::DragDrop`, egui's ghost under the pointer, the
-      dock's drop preview), its centre into the Panel, its right edge beside it, and its other
-      edges into the Panel (egui's pane knows the Panel and its right edge only).
+      Panel opens it there, onto a Panel's right quarter (egui's `DROP_EDGE`) in a new Panel
+      beside it: egui's ghost follows the pointer, and the Panel under it, or its right
+      quarter, is marked as egui's `drop_target` marks it (the lapis at `alpha::TINT` inside a
+      thick lapis edge); over the pane nothing is. The drag is the Library's own
+      (`LibraryDrag`, caught by each Panel's frame in `TabStrip::frame`), not the dock's host
+      drag, whose edge zones would preview splits the drop does not make.
     - **Guides:** each Guide's icon and name (180 points, a button that opens it as its menu
       item did) and its box (egui's hint, named "Passage Guide: Passage, e.g. Jn 3:16"), a row
       `size::LAUNCHER` + `space::M` tall, then "Enter opens the Guide at what you typed". The
@@ -1352,8 +1354,7 @@ data.
       in », so its pane hangs from the toolbar's end.
     - **Intended differences:** at the Left or Right a pane is centred on its button's height
       (`Anchor::LeftCenter`; GPUI's anchors have no top corner beside a button), where egui's
-      top is level with the button's; the drop preview is the dock's (its edge zones), egui's
-      a Panel or its right quarter.
+      top is level with the button's.
 - **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
   (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most

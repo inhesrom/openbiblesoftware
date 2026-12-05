@@ -773,6 +773,8 @@ impl Render for Shell {
         if self.catalogue.is_none() {
             overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
         }
+        // Where a Resource dragged out of the Library pane would land (#478).
+        overlays.extend(self.library_drop_mark(&look, cx));
         overlays.extend(self.overlays(&look, window, cx));
         overlays.extend(self.library_overlays(&look, window, cx));
         // The selection toolbar and the Note preview (#382).

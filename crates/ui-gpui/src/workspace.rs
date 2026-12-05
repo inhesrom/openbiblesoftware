@@ -2578,9 +2578,30 @@ impl TabGroupRenderer for TabStrip {
                 .separators
                 .recorder(self.window, group.node(), look.pt(space::XXS) + 1.0)
         });
+        // A Resource dragged out of the Library pane (#478) marks the Panel, or its right
+        // quarter, under the pointer and lands there (egui's `library_drag`), in the main
+        // window, where the toolbar is.
+        let library_drop = record
+            .as_ref()
+            .map(|(panel, _)| (*panel, self.shell.clone()));
         div()
             .id(("panel", group.node().as_u64()))
             .relative()
+            .when_some(library_drop, |d, (panel, shell)| {
+                let landed = shell.clone();
+                d.on_drag_move::<crate::launcher_panes::LibraryDrag>(move |e, _, cx| {
+                    if let Some(s) = shell.upgrade() {
+                        s.update(cx, |s, cx| {
+                            s.library_drag_moved(panel, e.bounds, e.event.position, cx);
+                        });
+                    }
+                })
+                .on_drop::<crate::launcher_panes::LibraryDrag>(move |drag, window, cx| {
+                    if let Some(s) = landed.upgrade() {
+                        s.update(cx, |s, cx| s.library_drag_landed(drag, window, cx));
+                    }
+                })
+            })
             .children(separators)
             .children(record.map(|(panel, drawn)| {
                 gpui_kit::canvas(
@@ -3099,24 +3120,14 @@ impl Shell {
                 window: None,
             }))
         });
-        cx.subscribe_in(&dock, window, |this, _, event, window, cx| match event {
+        cx.subscribe_in(&dock, window, |this, _, event, _, cx| match event {
             gpui_kit::base::dock::DockEvent::LayoutChanged => {
                 this.record_layout(cx);
                 cx.notify();
             }
-            // A Resource dragged out of the Library pane (#478): onto a Panel, or onto its
-            // right edge for a new Panel beside it (egui's `library_drag`).
-            gpui_kit::base::dock::DockEvent::DragDrop { item, target } => {
-                let drag = item
-                    .value()
-                    .downcast_ref::<crate::launcher_panes::LibraryDrag>()
-                    .cloned();
-                let panel = this.map.groups.get(&target.node()).copied();
-                if let (Some(drag), Some(panel)) = (drag, panel) {
-                    let beside = target.placement() == Some(gpui_kit::base::Placement::Right);
-                    this.library_dropped(&drag, panel, beside, window, cx);
-                }
-            }
+            // No host drags: a Resource dragged out of the Library pane lands on the Panels'
+            // frames (`TabStrip::frame`).
+            gpui_kit::base::dock::DockEvent::DragDrop { .. } => {}
         })
         .detach();
         self.dock = Some(dock);
@@ -4515,11 +4526,23 @@ pub mod observed {
     thread_local! {
         static DROP_PREVIEW: RefCell<Option<(Bounds<Pixels>, Option<Placement>)>> =
             const { RefCell::new(None) };
+        static LIBRARY_DROP_TARGET: RefCell<Option<Bounds<Pixels>>> = const { RefCell::new(None) };
     }
 
-    /// A frame starts: no drop preview drawn yet.
+    /// A frame starts: no drop preview or Library drop target drawn yet.
     pub fn begin_frame() {
         DROP_PREVIEW.with(|d| d.borrow_mut().take());
+        LIBRARY_DROP_TARGET.with(|d| d.borrow_mut().take());
+    }
+
+    pub(crate) fn drew_library_drop_target(at: Bounds<Pixels>) {
+        LIBRARY_DROP_TARGET.with(|d| *d.borrow_mut() = Some(at));
+    }
+
+    /// The part of a Panel marked in the last frame for a Resource dragged out of the Library
+    /// pane, in window points: the whole Panel, or its right quarter (a new Panel beside it).
+    pub fn library_drop_target() -> Option<Bounds<Pixels>> {
+        LIBRARY_DROP_TARGET.with(|d| *d.borrow())
     }
 
     pub(crate) fn drew_drop_preview(at: Bounds<Pixels>, placement: Option<Placement>) {
