@@ -4,6 +4,7 @@ mod assets;
 mod atlas_basemap;
 mod bench;
 mod gallery;
+mod gpui_smoke;
 mod language_names;
 mod layers;
 mod licenses;
@@ -48,7 +49,12 @@ releases (docs/dev/releasing.md):
   release-smoke    launch an unpacked Release archive, check its Starter library got in (`--help`)
   update-e2e       install this version from an archive, update it to the next from a mock
                    release source and restart into it, clicked and photographed; with
-                   `--real-release X.Y.Z`, from the published release (`--help`, #276; needs a display)
+                   `--real-release X.Y.Z`, from the published release; `--gpui`: the GPUI app
+                   (`--help`, #276, #400; needs a display)
+
+GPUI (docs/dev/ui-gpui.md):
+  gpui-smoke  open every surface in the GPUI app, one launch each: each shows, is not blank and
+              does not panic; photographed (`--help`, #400; needs a display)
 
 maintenance:
   tvtms <TVTMS.txt>   regenerate the embedded STEPBible TVTMS rules
@@ -98,6 +104,10 @@ fn run() -> Result<()> {
         "release-smoke" => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             release::run_smoke(&root, &rest)
+        }
+        "gpui-smoke" => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            gpui_smoke::run(&root, &rest)
         }
         "update-e2e" => {
             let rest: Vec<String> = std::env::args().skip(2).collect();

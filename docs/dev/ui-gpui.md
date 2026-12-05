@@ -245,6 +245,122 @@ sudo apt-get install libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx1
 Without the fontconfig `-dev` package, `RUST_FONTCONFIG_DLOPEN=1` loads fontconfig at run time
 instead.
 
+## Automation, the smoke run and releases (#400)
+
+The egui app's automation works in the GPUI app with the same variables, step language and
+screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `steps.rs`):
+
+- **`OBS_SCRIPT="frame command {json}; …"`** runs commands through the registry at the given
+  frames (`"tab": "focused"` is the focused Tab). A frame is one drawing of the main window:
+  the automation runs on the frame just drawn, before the next (`Window::on_next_frame`), and
+  asks for frames while anything is left to do, as egui's asks for repaints.
+- **`OBS_INPUT`** is a JSON array of `[frame, event]` in egui's `Event` JSON, sent to the main
+  window before that frame is drawn (frame 1's when the automation starts, as egui sends them
+  before its first frame): `PointerMoved`, `PointerButton` (Primary, Secondary,
+  Middle), `Text` (a keystroke a character), `Key` (egui's key names: `ArrowDown`, `Enter`,
+  `Num1`, `A`, `F5`; `command` is Cmd on macOS, Ctrl elsewhere) and `MouseWheel` (points, lines,
+  pages as 20 lines). Coordinates are the window's logical points. egui's other events (`Copy`,
+  `Zoom`, …) are left out with a warning.
+- **`OBS_STEPS`** is a JSON array of steps (`when`, `click`, `after_file`, `after_secs`,
+  `skip_if`, `shot`), as egui's, with the same settling (3 frames, 0.4 s). A step reads the frame
+  from `gpui-base`'s element snapshots, the ones the tests find elements by: each observed
+  element's role, name, value and bounds, and the text the frame drew. `when` matches part of a
+  name, a value or drawn text; `click` an enabled Button, MenuItem or Link (egui exposes its menu
+  items and links as buttons) named exactly that, clicked at its centre with pointer events on
+  the `OBS_INPUT` queue. Of several matches it takes the first on screen: top to bottom, then
+  left to right (the menu bar's Tools before the toolbar's). The reading pane's text is
+  painted glyphs, not drawn text: wait for a Tab by its close button (`"Close KJV"`).
+- **`OBS_SHOT=out.ppm`** saves the main window at `OBS_SHOT_FRAME` (default 60) as a binary PPM
+  (`P6 W H 255`, written beside it and renamed) and closes the window; it closes 240 frames
+  later without one. Floating windows are not photographed (egui's are not either).
+- A scripted run skips the First-run tour unless `OBS_TOUR=1`, and `OBS_RELAUNCH_<NAME>` is
+  handed to the restarted app as egui's (`notices::relaunch_env`).
+- **The `automation` feature** of `obs-ui-gpui`, which `openbible`'s `gpui` feature turns on:
+  GPUI builds its AccessKit tree only while an assistive technology is connected, and its
+  debug dump has no bounds, so the steps read `gpui-base`'s element snapshots
+  (`gpui-base/test-support`). It also turns on GPUI's `render_to_image` for `OBS_SHOT` on macOS
+  and Windows (GPUI renders the frame's scene again offscreen). GPUI's Linux windows cannot do
+  that, so on Linux the window is read back from the X server (`x11rb` `GetImage`): X11 and
+  Xvfb, not a Wayland window (run it under Xvfb or XWayland). The feature adds no crate to
+  `Cargo.lock` (the tests build the same ones) and about 0.9 MB to the macOS release binary
+  (below). `OBS_SCRIPT` and `OBS_INPUT` work without it; without it a step finds nothing and a
+  screenshot says it cannot.
+- **Tests:** `src/automation.rs` (the egui `automation_injects_input_before_its_scheduled_ui_frame`,
+  the egui-to-GPUI event translation, the script and step parsing) and `tests/gpui/automation.rs`
+  (the egui `automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label`, on a
+  GPUI window: the same frames, shots and click; and frame 1's input reaching the main window
+  before frame 1 is drawn).
+
+### Every surface, photographed (`cargo xtask gpui-smoke`)
+
+`cargo xtask gpui-smoke` builds the GPUI app (`--no-default-features --features gpui`) and
+opens every surface in it, one launch each, on a library of the test fixtures (the GPUI tests'
+Starter subset, a Dictionary, a topical index, the Atlas's and the Timeline's datasets, the WEB
+and the TAHOT): every Tab kind (Home, the Library, a Bible, a Commentary, a Lexicon, a
+Dictionary, About, an Import report, Get Resources and Get Bibles, the Starter library,
+Credits, Keyboard shortcuts, Settings, Back up & restore, the User guide), the five Guides, the
+ten Tools, the windows and dialogs (Help → About, Copy verses, the Theme editor, Fonts,
+Highlight styles, Visual filters, Customize toolbar, Report a problem, Save diagnostics as zip,
+the Layout name, the First-run tour, an Update check that fails), the Find bar, a floating
+window, the right-click menu, the + and ⋯ menus, the Command box, the toolbar's three Launchers
+and the menu bar's seven menus: 59 launches (`--list`). Each must show its text (an
+`OBS_STEPS` `when`), draw a frame that has colours and differs from the app with nothing opened
+in more than 0.2 % of its pixels, and close by itself, successfully, with no Crash report.
+Screenshots are PNGs in `target/gpui-smoke/shots/` (a surface that never showed its text keeps
+the frame the app closed on as `<surface>-failed.png`); `--only a,b` runs some, `--bin` takes
+a built app. It needs a display: CI's `gpui-smoke` job runs it on Linux under `xvfb-run` and
+uploads the screenshots (`gpui-smoke-shots`); it takes about 7.5 minutes there (mini-ryzen,
+debug build, Xvfb with lavapipe). The run touches no network: the Get Resources catalog cache
+(`OBS_SWORD_CATALOG`) is seeded before the launches with a catalog read just then from the
+engine's mock `file://` SWORD repositories (`obs_engine::testing::MockRepos`), fresh and of the
+current `CATALOG_VERSION`, so Get Resources and Get Bibles show it and never refresh it; the
+Starter library's release source (`OBS_STARTER_URL`) is a `file://` folder that does not exist;
+the Update checks (`OBS_UPDATE_URL`) ask a loopback port nothing listens on. The floating
+window is checked by what the main window shows: the Library Tab is floated from its ⋯ menu,
+then the main window must show Word Info in its place and no longer show the Library
+(`skip_if`).
+
+What it shows today: the Cross-references Tool is still its placeholder ("comes with its
+Tool's ticket"), and the Starter library says its list could not be loaded (no release source
+in the run). macOS and Windows run `--smoke` only in CI: the GPUI app's `OBS_SHOT` there uses
+`render_to_image`, which this run has not been checked on.
+
+### The update end to end on GPUI
+
+`cargo xtask update-e2e --gpui` (#276) builds vN and vN+1 of the GPUI app and runs the same
+test as for egui: the same `OBS_STEPS` (the notice, Update now, the progress, Restart now)
+and the relaunched vN+1's Help → About, found by the same texts. CI's `update-e2e` job runs it
+for both UIs on Linux (Xvfb), macOS and Windows until the cutover. `--real-release X.Y.Z
+--gpui` updates a GPUI build from a published (egui) release.
+
+### Crash reports and logs (#219, #249)
+
+Both builds start the logger and the panic hook in `apps/openbible`'s `main` before the UI
+(`start_diagnostics`); GPUI installs no panic hook of its own, so a panic anywhere in the GPUI
+app writes the Crash report, and GPUI's own log lines go to the same Log folder.
+`apps/openbible/tests/crash_report.rs` passes on the GPUI build too (CI's `gpui-smoke` job runs
+it); the offer at the next launch, Report a problem and Save diagnostics as zip are GPUI's
+`report_problem.rs` (#397, `tests/gpui/report_problem.rs`).
+
+### Binary size
+
+`cargo build --release -p openbible` (the release workflow's profile: no LTO, not stripped),
+sizes in MB (10⁶ bytes):
+
+| Build | macOS arm64 | stripped | gzip -9 | Linux x86_64 | stripped | gzip -9 |
+|---|---:|---:|---:|---:|---:|---:|
+| egui (default) | 47.58 | 40.19 | 19.18 | 65.14 | 52.31 | 23.50 |
+| GPUI (`--no-default-features --features gpui`) | 58.04 | 47.82 | 22.59 | 95.68 | 74.59 | 33.16 |
+| GPUI without `automation` | 57.15 | 47.14 | 22.28 | 94.66 | 73.88 | 32.81 |
+
+Measured on 2026-12-03 at this branch (Mac mini, mini-ryzen). The GPUI build is about a fifth
+larger on macOS (+22 %) and half again on Linux (+47 %, +41 % gzipped): GPUI, its platform
+crates and, on Linux, wgpu with its shader compiler, against eframe, egui and glow. A Release
+archive is gzipped with the Starter library, which is most of its size. The `automation`
+feature adds 20 crates to the GPUI build's graph (GPUI's and `gpui-base`'s test support:
+`proptest`, `postage`, `futures-concurrency`, `rand`, …, all already in `Cargo.lock` and under
+accepted licences) and about 1 MB.
+
 ## Dependency
 
 `gpui-kit = { version = "=0.10.0", default-features = false }` in the workspace: GPUI (the
@@ -261,8 +377,10 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
 - **wasm32:** `cargo xtask wasm` checks every library crate except `obs-ui-gpui` (rule 7).
 - **Licences:** `about.toml` accepts MPL-2.0 for unmodified dependencies (rule 8). The committed
   listing (Help → Credits) is the default build's; `cargo xtask licenses --check` also runs
-  cargo-about over the GPUI-only build, so an unaccepted licence there fails the gate. At the
-  cutover the GPUI build becomes the default, and so the listing's.
+  cargo-about over the GPUI-only build (with its `automation` feature, #400), so an unaccepted
+  licence there fails the gate. Until the cutover the GPUI build's Credits list the egui
+  build's crates; at the cutover (#401) the GPUI build becomes the default, and so the
+  listing's: #401 regenerates it (`cargo xtask licenses`) in the same pull request.
 - **Clippy:** `cargo xtask clippy` lints the workspace, then `openbible` with `--features gpui`
   and with `--no-default-features --features gpui`.
 
@@ -1452,9 +1570,8 @@ data.
   - **Intended differences:** the Coach mark follows a moved target one frame later (GPUI lays
     a frame out after building it; egui notes its targets in the same frame); the card is a
     popover wide (egui: at most); the card is an AccessKit `Dialog` (egui's area has no role).
-    The egui app skips the tour on scripted runs (`OBS_SCRIPT`, `OBS_STEPS`, …, unless
-    `OBS_TOUR=1`); the GPUI build has no scripted runs yet, so its smoke run shows the tour on a
-    User database that never has.
+    A scripted run (`OBS_SCRIPT`, `OBS_STEPS`, …) skips the tour unless `OBS_TOUR=1`, as egui's
+    (#400); `--smoke` is not scripted, so it shows the tour on a User database that never has.
 - **Not yet:**
   - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
     item does not open the submenu (Enter does), it moves to the next menu;
