@@ -252,6 +252,116 @@ fn opening_with_split_makes_a_new_panel_to_the_right(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// The left edge of each reading pane in `tabs`, and the dock's width.
+fn pane_lefts(cx: &mut TestAppContext, shell: &Entity<Shell>, tabs: &[TabId]) -> (Vec<f32>, f32) {
+    cx.update(|cx| {
+        let s = shell.read(cx);
+        let lefts = tabs
+            .iter()
+            .map(|t| f32::from(s.pane(*t).unwrap().read(cx).bounds().origin.x))
+            .collect();
+        (
+            lefts,
+            f32::from(s.dock().unwrap().read(cx).bounds().size.width),
+        )
+    })
+}
+
+/// #455, the egui Shell's `attach_beside`: a Tab opened beside a Panel in a row joins that
+/// row as a Panel of its own, and the row is shared as egui_tiles shares it (the new Panel
+/// gets an average share, the others keep their proportions), rather than halving the Panel
+/// it was opened beside. Two equal Panels and a third beside the second: three thirds.
+/// Resized to two thirds and one third, a fourth beside the third: 4/9, 2/9, 1/3 of that row.
+#[gpui_kit::test]
+fn a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "ws-beside-row");
+    let tab = |v: serde_json::Value| TabId(v["tab"].as_u64().unwrap());
+    let kjv = tab(run(
+        cx,
+        &shell,
+        "resource.open",
+        json!({ "id": "kjv-strongs" }),
+    ));
+    settle(cx, handle);
+    let split = |cx: &mut TestAppContext, id: &str| {
+        let t = tab(run(
+            cx,
+            &shell,
+            "resource.open",
+            json!({ "id": id, "split": true }),
+        ));
+        settle(cx, handle);
+        t
+    };
+    let bsb = split(cx, "bsb");
+    let grace = split(cx, "tagnt-grace");
+    assert_eq!(
+        dock_groups(cx, &shell),
+        vec![vec![kjv], vec![bsb], vec![grace]]
+    );
+    assert_eq!(sorted(dock_groups(cx, &shell)), engine_groups(cx, &shell));
+    let arrangement = cx.update(|cx| shell.read(cx).session().workspace.arrangement.clone());
+    assert!(
+        matches!(&arrangement, Some(LayoutNode::Row { children }) if children.len() == 3),
+        "one row of three: {arrangement:?}"
+    );
+    let (x, width) = pane_lefts(cx, &shell, &[kjv, bsb, grace]);
+    let third = width / 3.0;
+    assert!(
+        (x[1] - x[0] - third).abs() < 2.0 && (x[2] - x[1] - third).abs() < 2.0,
+        "thirds of {width}: {x:?}"
+    );
+
+    // A row of two thirds and one third, then a Tab beside the third.
+    let row = cx.update(|cx| {
+        let s = shell.read(cx);
+        let tree = s
+            .dock()
+            .unwrap()
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .unwrap();
+        let (group, ..) = groups_below(tree.root())[0];
+        obs_ui_gpui::workspace::parent_of(tree.root(), group).unwrap()
+    });
+    run(cx, &shell, "tab.close", json!({ "tab": grace.0 }));
+    settle(cx, handle);
+    assert_eq!(dock_groups(cx, &shell), vec![vec![kjv], vec![bsb]]);
+    let dock = cx.update(|cx| shell.read(cx).dock().unwrap().clone());
+    cx.update_window(handle, |_, window, cx| {
+        dock.update(cx, |d, cx| {
+            d.set_split_sizes(
+                row,
+                vec![px(width * 2.0 / 3.0), px(width / 3.0)],
+                window,
+                cx,
+            )
+        })
+    })
+    .unwrap();
+    settle(cx, handle);
+    let (x, _) = pane_lefts(cx, &shell, &[kjv, bsb]);
+    assert!(
+        (x[1] - x[0] - width * 2.0 / 3.0).abs() < 2.0,
+        "two thirds and a third: {x:?}"
+    );
+    cx.update(|cx| {
+        shell.update(cx, |s, _| s.session_mut().workspace.user_focused(bsb));
+    });
+    let love = split(cx, "tagnt-love");
+    assert_eq!(
+        dock_groups(cx, &shell),
+        vec![vec![kjv], vec![bsb], vec![love]]
+    );
+    let (x, _) = pane_lefts(cx, &shell, &[kjv, bsb, love]);
+    assert!(
+        (x[1] - x[0] - width * 4.0 / 9.0).abs() < 2.0
+            && (x[2] - x[1] - width * 2.0 / 9.0).abs() < 2.0,
+        "4/9, 2/9 and 1/3 of {width}: {x:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// Port of recently_closed_tests `close_then_reopen_restores_tab_in_its_panel`: the Tab's ×
 /// closes it (the engine is told, and Recently closed has it); Reopen closed Tab brings it
 /// back into the dock.

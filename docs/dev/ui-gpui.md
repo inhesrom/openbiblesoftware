@@ -146,11 +146,21 @@ transport and the OS language.
   `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
   must not overwrite the egui app's Last session with a Workspace whose Tools are
   placeholders.
-- **Not yet:** a Tab opened on a side of another Panel halves that Panel
-  (`InsertTarget::Split` on its group), where egui's `attach_beside` adds the new Panel to the
-  row (or column) the Panel is in when it runs the same way: a Text Comparison opened beside a
-  Guide that shares a row with a Bible gets about a third of the row in egui, half the Guide's
-  share here (#455).
+- **A Tab opened beside another** (Ctrl/Cmd-click in the + menu or the Library pane, a
+  Command box or Guide `split`, the Library drag's right quarter, a Parallel passage's Text
+  Comparison, Reopen closed Tab beside its neighbour; every `Placement::NewPanel`) goes in as
+  egui's `attach_beside` puts it (#455): when the row (or column) holding the Panel it opens
+  beside runs the same way, the new Panel joins it, and the row is shared as egui_tiles shares
+  a Linear given a child: the new Panel an average share (the row over its Panels), the others
+  two thirds, three quarters… of what they had, so their proportions hold
+  (`workspace::shares_with_new` re-divides what gpui-base's dock gives: half of the Panel it
+  opened beside). Otherwise the Panel and the new one become a new row (or column) of two
+  halves, as egui's. A Text Comparison opened from a Guide beside a Bible gets a third of the
+  row (about 420 points at 1280), as egui's. Tests: `tests/gpui/workspace.rs`
+  `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`; the widths in
+  `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`
+  `a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped` and
+  `text_comparison.rs` `a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text`.
 
 ## Link sets, Parallel resources and keyboard navigation (#386)
 
@@ -2901,9 +2911,7 @@ the main window and in a floating one.
   Up/Down with the pointer over them); the Differences switch is `components::toggle`'s switch
   (egui's checkbox, as every egui toggle on GPUI); the error state is GPUI's (`could_not_open`'s
   look) rather than egui's framed box; "— not in this Bible —" and "31:55 is shown at 32:1"
-  wrap in the text column (egui paints them on one line): a Panel opened beside another is
-  narrower here (the dock halves the Panel it splits, where egui_tiles adds a Panel to the row,
-  #455), and the Text Comparison a Parallel passage opens beside a Guide is too narrow for them.
+  wrap in the text column when it is narrower than they are (egui paints them on one line).
 - **Shown Tabs only:** the Shell compares each frame only the Text Comparisons shown, as egui
   compares as it draws: those their dock shows (`Shell::dock_shown_tabs`, as the reading panes'
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
@@ -2936,7 +2944,8 @@ the main window and in a floating one.
   `a_text_comparison_beside_a_guide_wraps_…` (egui's case: the Text Comparison a Passage
   Guide's Parallel passage opens in a side Panel; egui's checks, the ASV, WEB and TAHOT chips
   inside its right edge and nothing drawn past it, plus the KJV, TAGNT and range chips too,
-  each chip's left edge, the range chip under the first and no text cut short);
+  each chip's left edge, the range chip under the first, no text cut short, and the side
+  Panel a third of the window, as egui's, #455);
   `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
   under its range chip (in `tests/gpui/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and

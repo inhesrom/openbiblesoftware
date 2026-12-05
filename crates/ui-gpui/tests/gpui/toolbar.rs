@@ -625,6 +625,21 @@ fn a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped(cx: &mut
         kjv.right() <= bdb.left() && bdb.right() <= mhc.left(),
         "{kjv:?} {bdb:?} {mhc:?}"
     );
+    // In the row as egui_tiles shares it (#455): the new Panel a third of the row, the other
+    // two each two thirds of what they had, rather than half of the KJV's Panel.
+    let mut frames = panel_frames(cx, &o);
+    frames.sort_by(|a, b| a.left().partial_cmp(&b.left()).unwrap());
+    let widths: Vec<f32> = frames.iter().map(|f| f32::from(f.size.width)).collect();
+    let (l, r) = (f32::from(left.size.width), f32::from(right.size.width));
+    let want = [l * 2.0 / 3.0, (l + r) / 3.0, r * 2.0 / 3.0];
+    assert!(
+        widths.len() == 3
+            && widths
+                .iter()
+                .zip(want)
+                .all(|(w, want)| (w - want).abs() < 3.0),
+        "{widths:?}, not {want:?}"
+    );
     close(cx, o);
 }
 

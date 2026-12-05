@@ -1058,6 +1058,7 @@ fn the_plus_menu_opens_under_its_panels_plus_and_runs_there(cx: &mut TestAppCont
 
     // Ctrl/Cmd-click: a new split beside it.
     let panels = cx.update(|cx| o.shell.read(cx).session().workspace.panels().count());
+    let frames_before = panel_frames(cx, &o);
     let plus = spot(cx, &o, PLUS, None);
     click_at(cx, &o, plus, MouseButton::Left);
     let bsb = spot(cx, &o, "BSB — Berean Standard Bible (test)", None);
@@ -1099,5 +1100,34 @@ fn the_plus_menu_opens_under_its_panels_plus_and_runs_there(cx: &mut TestAppCont
         cx.update(|cx| o.shell.read(cx).session().workspace.panels().count()),
         panels + 1
     );
+    // It joins the KJV's row as egui_tiles shares it (#455): an average share of the row, the
+    // others keeping their proportions, rather than half of the KJV's Panel.
+    let old: Vec<f32> = (frames_before.iter())
+        .map(|f| f32::from(f.size.width))
+        .collect();
+    let n = old.len() as f32;
+    let mut want: Vec<f32> = old.iter().map(|w| w * n / (n + 1.0)).collect();
+    want.insert(1, old.iter().sum::<f32>() / (n + 1.0));
+    let now: Vec<f32> = (panel_frames(cx, &o).iter())
+        .map(|f| f32::from(f.size.width))
+        .collect();
+    assert!(
+        now.len() == want.len()
+            && now
+                .iter()
+                .zip(&want)
+                .all(|(w, want)| (w - want).abs() < 3.0),
+        "{now:?}, not {want:?}"
+    );
     close(cx, o);
+}
+
+/// Each Panel's frame, left to right.
+fn panel_frames(cx: &mut TestAppContext, o: &O) -> Vec<gpui_kit::Bounds<Pixels>> {
+    let mut frames: Vec<_> = (elements(cx, o).into_iter())
+        .filter(|e| format!("{:?}", e.path().last()).contains("NamedInteger(\"panel\""))
+        .map(|e| e.bounds())
+        .collect();
+    frames.sort_by(|a, b| a.left().partial_cmp(&b.left()).unwrap());
+    frames
 }

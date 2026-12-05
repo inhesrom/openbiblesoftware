@@ -4377,7 +4377,7 @@ pub(crate) fn insert_view(
     let id = DockPanelId::from(view.entity_id());
     map.views.insert(tab, view.clone());
     map.tabs.insert(id, tab);
-    let (target, new_panel) = {
+    let (target, new_panel, joins) = {
         let d = dock.read(cx);
         let tree = d.layout(DockPlacement::Center);
         let empty = tree.is_none_or(|t| t.panels().next().is_none());
@@ -4389,6 +4389,7 @@ pub(crate) fn insert_view(
                     activate: true,
                 }),
                 Some(p),
+                None,
             ),
             Placement::NewPanel {
                 panel,
@@ -4408,22 +4409,39 @@ pub(crate) fn insert_view(
                         }
                     }
                 }
+                // The row (or column) the new Panel joins: the anchor's parent, when it runs
+                // the same way.
+                let placement = dock_side(side);
+                let joins = root.zip(anchor).and_then(|(root, a)| {
+                    let parent = parent_of(root, a)?;
+                    let same_way = matches!(
+                        tree.and_then(|t| t.find_node(parent)).map(|n| n.kind()),
+                        Some(PaneRef::Split { axis, .. }) if axis == placement.axis()
+                    );
+                    same_way.then_some((parent, a))
+                });
                 (
                     anchor.map(|node| InsertTarget::Split {
                         node,
-                        placement: dock_side(side),
+                        placement,
                         size: None,
                     }),
                     Some(panel),
+                    joins,
                 )
             }
-            Placement::NewPanel { panel, .. } => (None, Some(panel)),
+            Placement::NewPanel { panel, .. } => (None, Some(panel), None),
         }
     };
     dock.update(cx, |d, cx| {
         d.add_panel(view.clone(), DockPlacement::Center, None, window, cx);
         if let Some(target) = target {
             d.move_panel(id, target, window, cx);
+        }
+        if let Some((row, anchor)) = joins
+            && let Some(sizes) = shares_with_new(d, row, anchor, id)
+        {
+            d.set_split_sizes(row, sizes, window, cx);
         }
         d.select_panel(id, window, cx);
     });
@@ -4436,6 +4454,42 @@ pub(crate) fn insert_view(
     {
         map.groups.entry(node).or_insert(panel);
     }
+}
+
+/// The slot sizes of `row` once Panel `new` has joined it beside `anchor`, shared as
+/// egui_tiles shares a Linear a tile is added to (the egui Shell's `attach_beside`): the new
+/// slot gets an average share (the row over its slots), the others keep their proportions.
+/// gpui-base's dock gives it half of `anchor`'s slot instead, which this undoes. None when the
+/// new Panel is not a slot of `row`, or a slot is not measured yet (unmeasured slots share
+/// equally already).
+fn shares_with_new(
+    d: &DockArea,
+    row: NodeId,
+    anchor: NodeId,
+    new: DockPanelId,
+) -> Option<Vec<Pixels>> {
+    let tree = d.layout(DockPlacement::Center)?;
+    let group = tree.find_panel_node(new)?;
+    let PaneRef::Split {
+        children, sizes, ..
+    } = tree.find_node(row)?.kind()
+    else {
+        return None;
+    };
+    let at = children.iter().position(|c| c.id() == group)?;
+    let beside = children.iter().position(|c| c.id() == anchor)?;
+    let mut sizes: Vec<f32> = sizes
+        .iter()
+        .map(|s| s.map(f32::from))
+        .collect::<Option<_>>()?;
+    let half = sizes.remove(at);
+    let beside = if beside > at { beside - 1 } else { beside };
+    sizes[beside] += half;
+    let row_size: f32 = sizes.iter().sum();
+    let old = sizes.len() as f32;
+    let mut shares: Vec<Pixels> = sizes.iter().map(|s| px(s * old / (old + 1.0))).collect();
+    shares.insert(at, px(row_size / (old + 1.0)));
+    Some(shares)
 }
 
 /// The Tab each tab group below `root` shows now (its active one), added to `shown`.

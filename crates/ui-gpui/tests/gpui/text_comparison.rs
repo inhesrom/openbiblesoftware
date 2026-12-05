@@ -1747,9 +1747,13 @@ fn a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text(cx: &mu
         right > window * 0.9,
         "{panel:?} is not at the window's right"
     );
-    // GPUI's dock halves the Guide's Panel here, where egui's adds a third Panel to the row
-    // (#455), so this bound holds either way; tighten it to egui's third once #455 lands.
-    assert!(panel.size.width < window * 0.5, "{panel:?} is not narrow");
+    // A third of the row, as egui's: the Text Comparison joins the row of the Bible and the
+    // Guide rather than halving the Guide's Panel (#455).
+    let third = window / 3.0;
+    assert!(
+        panel.size.width > third - px(24.0) && panel.size.width <= third,
+        "{panel:?} is not a third of the window"
+    );
     let header = cx
         .update_window(t.handle, |_, window, _| {
             let guide_view = gpui_kit::ElementId::NamedInteger("tab-view".into(), guide.0);
