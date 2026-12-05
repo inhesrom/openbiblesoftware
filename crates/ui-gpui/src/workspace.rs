@@ -3800,28 +3800,30 @@ impl Shell {
         self.note_markers_clicked(cx);
     }
 
-    /// The preview of the reference under the pointer: read once per reference hovered, and
-    /// gone when the pointer leaves it.
+    /// The preview of the reference under the pointer: poll its worker reads while hovered,
+    /// and hide it when the pointer leaves.
     fn preview_reference(&mut self, hovered: Option<HoveredReference>) {
         let Some((tab, doc, span, at)) = hovered else {
             self.reference_preview = None;
             return;
         };
-        if let Some(p) = self.reference_preview.as_mut()
-            && p.tab == tab
-            && p.span == span
+        if self
+            .reference_preview
+            .as_ref()
+            .is_none_or(|p| p.tab != tab || p.span != span)
         {
-            p.at = at;
-            return;
+            self.reference_preview = Some(crate::references::ReferencePreview::reading(
+                tab, &doc, span, at,
+            ));
         }
-        self.reference_preview = Some(crate::references::ReferencePreview::read(
-            tab,
-            &doc,
-            span,
-            at,
-            &self.session.library,
-            &mut self.preview_cache,
-        ));
+        if let Some(p) = self.reference_preview.as_mut() {
+            p.at = at;
+            p.poll_parts(
+                &mut self.passage_previews,
+                &self.session.library,
+                self.session.jobs().is_threaded(),
+            );
+        }
     }
 
     /// The preview of the reference under the pointer, if any.

@@ -2016,9 +2016,10 @@ impl IntoElement for ParaElement {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinkNode {
     pub label: String,
+    pub description: Option<String>,
     pub rect: (f32, f32, f32, f32),
-    /// The unit byte it starts at (its synthetic node's key).
-    pub start: usize,
+    /// Index of the source span, unique even when several markers share a byte.
+    span: usize,
 }
 
 /// The most link children one paragraph node carries.
@@ -2030,35 +2031,75 @@ impl ParaElement {
         let Some(unit) = self.doc.units.get(self.unit) else {
             return Vec::new();
         };
+        use obs_layout::{InlineObject, UnitPos};
+        use obs_scripture::{RefStyle, Standard, format_passage_list};
+
+        let mut markers = std::collections::BTreeMap::<usize, Range<usize>>::new();
+        for line in &self.laid.lines {
+            for item in &line.items {
+                for (bytes, _, _) in item.clusters() {
+                    if let Some(UnitPos::Object {
+                        object: InlineObject::ScriptureReference { span },
+                        ..
+                    }) = self.laid.to_unit(bytes.start)
+                    {
+                        markers
+                            .entry(span)
+                            .and_modify(|r| {
+                                r.start = r.start.min(bytes.start);
+                                r.end = r.end.max(bytes.end);
+                            })
+                            .or_insert(bytes);
+                    }
+                }
+            }
+        }
         let mut out = Vec::new();
-        for span in &unit.spans {
+        for (index, span) in unit.spans.iter().enumerate() {
             if out.len() >= MAX_LINKS {
                 break;
             }
-            if !matches!(
-                span.kind,
-                SpanKind::TaggedWord { .. } | SpanKind::ScriptureRef { .. } | SpanKind::Xref { .. }
-            ) {
-                continue;
-            }
+            let targets = match &span.kind {
+                SpanKind::ScriptureRef { targets } | SpanKind::Xref { targets } => Some(targets),
+                SpanKind::TaggedWord { .. } => None,
+                _ => continue,
+            };
             let (us, ue) = (span.start as usize, span.end as usize);
-            if us < self.unit_range.start || ue > self.unit_range.end || us >= ue {
-                continue;
-            }
-            let (Some(ls), Some(le)) = (self.laid.from_unit(us), self.laid.from_unit(ue)) else {
+            let (bytes, shown) = if let Some(bytes) = markers.remove(&index) {
+                (bytes, "")
+            } else {
+                if us >= ue || us >= self.unit_range.end || ue <= self.unit_range.start {
+                    continue;
+                }
+                let Some(ls) = self.laid.from_unit(us.max(self.unit_range.start)) else {
+                    continue;
+                };
+                let le = self
+                    .laid
+                    .from_unit(ue.min(self.unit_range.end))
+                    .unwrap_or(self.laid.text.len());
+                (ls..le, unit.text.get(us..ue).unwrap_or_default().trim())
+            };
+            let Some(rect) = word_rect(&self.laid, bytes.clone()) else {
                 continue;
             };
-            let Some(rect) = word_rect(&self.laid, ls..le) else {
-                continue;
-            };
-            let label = unit.text.get(us..ue).unwrap_or_default().to_string();
-            out.push(LinkNode {
-                label,
-                rect,
-                start: us,
-            });
+            let refs = targets.map(|t| format_passage_list(t, &Standard, RefStyle::Long));
+            out.push((
+                bytes.start,
+                LinkNode {
+                    label: if shown.is_empty() {
+                        refs.clone().unwrap_or_default()
+                    } else {
+                        shown.to_string()
+                    },
+                    description: refs.map(|refs| format!("Go to {refs}")),
+                    rect,
+                    span: index,
+                },
+            ));
         }
-        out
+        out.sort_by_key(|(start, _)| *start);
+        out.into_iter().map(|(_, link)| link).collect()
     }
 }
 
@@ -2154,6 +2195,9 @@ impl Element for ParaElement {
         for link in self.links() {
             let mut node = accesskit::Node::new(Role::Link);
             node.set_label(link.label);
+            if let Some(description) = link.description {
+                node.set_description(description);
+            }
             let (x0, y0, x1, y1) = link.rect;
             node.set_bounds(accesskit::Rect {
                 x0: f64::from((ox + x0) * s),
@@ -2161,7 +2205,7 @@ impl Element for ParaElement {
                 x1: f64::from((ox + x1) * s),
                 y1: f64::from((oy + y1) * s),
             });
-            let id = builder.synthetic_node_id(link.start);
+            let id = builder.synthetic_node_id(link.span);
             builder.push_child(id, node);
         }
     }
