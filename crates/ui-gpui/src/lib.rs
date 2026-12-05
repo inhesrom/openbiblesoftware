@@ -483,7 +483,9 @@ impl Shell {
     pub(crate) fn poll_jobs_now(&mut self, cx: &App) -> Vec<obs_engine::JobEvent> {
         self.jobs_polled_at = Some(cx.background_executor().now());
         let events = self.poll_session_jobs();
-        self.passage_previews.begin_frame(&self.session.library);
+        if self.passage_previews.begin_frame(&self.session.library) {
+            self.reference_preview = None;
+        }
         self.tool_queries.begin_frame(&self.session.library);
         events
     }

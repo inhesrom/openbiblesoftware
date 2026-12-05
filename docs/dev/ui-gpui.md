@@ -942,13 +942,15 @@ menu do, on the same reading core:
   it and gives the keyboard back to the pane; with nothing to act on it does not open. Tab and
   Shift+Tab stay in it (a focus trap); the keyboard on a target chooses it, and a resting
   pointer does not take it back. It is kept inside the window (`anchored().snap_to_window()`).
+- **Reading reference previews (#471):** hovering shows the target immediately, with a faint
+  bar until `PassagePreviews` reads the ★ Bible on a worker and the layout worker lays out its
+  text. The filled star and Bible abbreviation appear above the excerpt. Inline markers at
+  the same byte each have their own hover hit and AccessKit Link with its own bounds and
+  `Go to <reference>` description.
 - **Not yet:**
   - a drag that carries a reference or the selection out of the pane (#216); the Menu key
     (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field reports only
     Enter, Shift+Enter and the secondary Enter);
-  - a reference's preview is read on the UI thread, once per reference hovered (bounded by
-    `PREVIEW_VERSES`); the egui app reads it on a worker. Its layout is on the workers. The
-    pointer on a reference shows its preview at once, without a dwell, as in the egui app;
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
     shortened" (the egui app adds "click the reference to read"). A Guide's, the
     Cross-references Tool's (#468), a Footnote popover's link (#472) or a Note card's Bible
@@ -2108,8 +2110,7 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   changes, as egui's `refresh` clears its previews (#468 review N3). This changes every Guide
   link's popover (the Passage Guide's Cross-references and
   Parallel passages, the Topic Guide's Passages), which #391 read on the UI thread once per
-  link hovered. A reference in a Resource's text still reads its preview on the UI thread
-  (#381's Not yet).
+  link hovered. Reading-pane hovers also use `PassagePreviews` (#471).
 - **The right-click menu:** a Verse's Cross-references (`MenuAction::CrossReferences`, #381)
   opens the Tool at that Verse, from a reading pane, a Text Comparison block or a Search result
   row; a Cross-reference set's Resource Tab's Show John 3:16 opens it too (#383).
@@ -2152,7 +2153,9 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `empty_states_offer_a_button_that_fills_the_tab` ("Cross-references: empty") and
     `no_tab_is_blank_in_an_empty_library`; from `context_menu_tests.rs`, the Search half of
     `text_comparison_and_search_rows_offer_their_verse` (a Search row's Cross-references; its
-    Text Comparison half is #393's).
+    Text Comparison half is #393's). From `reference_tests.rs`, the hover half of
+    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews` (#471): ranged and inline
+    reference hits, worker previews, separate Link bounds and descriptions, star and Bible name.
   - **In the audit (#398):** the Tool's parts of `every_tab_kind_names_its_interactive_nodes`
     and `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` (Jn 3:16, with the
     Starter subset and with an empty Library) were in `tests/gpui/a11y_audit.rs` over the
@@ -2166,9 +2169,8 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `a_pending_reference_click_does_not_move_a_restored_layout` and
     `descending_scripture_reference_click_keeps_first_written_target` (a click on a reference
     in the text does not go there yet, #381's Not yet);
-    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews`, whose click half waits on
-    the same, and whose hover half needs the pane's previews read on a worker, zero-width
-    references hovered and each reference's AccessKit Link described "Go to <label>" (#471);
+    the click half of `scripture_ref_and_zero_width_xref_hover_draw_worker_previews` waits on
+    the same;
     and
     `replacing_a_library_resource_leaves_a_worker_open_earlier_revision_untouched` (the egui
     tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the

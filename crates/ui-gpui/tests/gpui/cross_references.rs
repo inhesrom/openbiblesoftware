@@ -32,6 +32,164 @@ fn john(n: u16) -> Verse {
     Verse::new(Book::John, 3, n)
 }
 
+/// Hover and accessibility half of egui's port. The click half waits for reading-pane reference
+/// activation (#381). Name the four cases by span index: two inline objects share one anchor.
+#[gpui_kit::test]
+fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    use obs_layout::{InlineObject, UnitPos};
+    use obs_model::{Span, SpanKind, UnitId};
+    use obs_ui_gpui::reading::observed;
+    use support::pane;
+
+    let mut resource = obs_store::sample_resource();
+    let unit = resource
+        .units
+        .iter_mut()
+        .find(|u| u.id == UnitId::book(Book::John))
+        .unwrap();
+    unit.spans.retain(|s| {
+        !matches!(
+            s.kind,
+            SpanKind::Xref { .. } | SpanKind::ScriptureRef { .. }
+        )
+    });
+    let first = unit.spans.len();
+    for (start, end, target) in [(0, 3, 17), (8, 8, 16), (8, 8, 17), (0, 0, 16)] {
+        let targets = vec![Passage::verse(john(target))].into();
+        unit.spans.push(Span {
+            start,
+            end,
+            kind: if start == 8 {
+                SpanKind::Xref { targets }
+            } else {
+                SpanKind::ScriptureRef { targets }
+            },
+        });
+    }
+    resource.manifest.content_hash = resource.content_hash();
+    let (mut session, lab) =
+        support::session_with("reading-reference-objects", JobMode::Threads(1));
+    only(&mut session, &lab, &[resource]);
+    session.appearance.reduce_motion = true;
+    let o = pane::open_session(cx, session, lab, "kjv-sample", "Jn 3:16");
+    let (spots, after) = o.pane.read_with(cx, |p, _| {
+        let view = p.view();
+        let [ox, oy] = view.text_origin;
+        let mut spots = [None; 4];
+        let mut after = None;
+        for (block, top, laid) in view.laid_in_view(f32::from(p.bounds().size.height)) {
+            if view.doc.units[view.doc.blocks[block].unit].id != UnitId::book(Book::John) {
+                continue;
+            }
+            for line in &laid.lines {
+                for item in &line.items {
+                    for (bytes, x0, x1) in item.clusters() {
+                        let x = (x0 + x1) / 2.0;
+                        let y = top + (line.top + line.bottom) / 2.0;
+                        let at = point(px(ox + x), px(oy + y));
+                        let span = match laid.to_unit(bytes.start) {
+                            Some(UnitPos::Text(0)) => first,
+                            Some(UnitPos::Text(8)) => {
+                                assert_eq!(
+                                    view.reference_at(x, y),
+                                    None,
+                                    "following text is not a reference"
+                                );
+                                after = Some(at);
+                                continue;
+                            }
+                            Some(UnitPos::Object {
+                                object: InlineObject::ScriptureReference { span },
+                                ..
+                            }) => span,
+                            _ => continue,
+                        };
+                        assert_eq!(view.reference_at(x, y).map(|(_, span)| span), Some(span));
+                        spots[span - first] = Some(at);
+                    }
+                }
+            }
+        }
+        (
+            spots.map(|at| at.expect("reference glyph")),
+            after.expect("following text glyph"),
+        )
+    });
+    let labels = ["John 3:17", "John 3:16", "John 3:17", "John 3:16"];
+    for (i, (at, label)) in spots.into_iter().zip(labels).enumerate() {
+        pane::dispatch_move(cx, &o, at);
+        let expected = if label.ends_with(":17") {
+            "For God sent not"
+        } else {
+            "For God so loved"
+        };
+        for _ in 0..300 {
+            if observed::snippets()
+                .iter()
+                .any(|text| text.starts_with(expected))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cx.run_until_parked();
+            pane::frames(cx, o.handle, 1);
+        }
+        assert!(
+            observed::snippets()
+                .iter()
+                .any(|text| text.starts_with(expected)),
+            "preview for {label}"
+        );
+        let description = format!("Go to {label}");
+        // These are the same child records that ParaElement passes to AccessKit's synthetic
+        // subtree builder, translated from block to window coordinates.
+        assert!(
+            observed::paragraphs()
+                .iter()
+                .any(|p| p.links.iter().any(|link| {
+                    let (x0, y0, x1, y1) = link.rect;
+                    let x = f32::from(at.x - p.bounds.origin.x);
+                    let y = f32::from(at.y - p.bounds.origin.y);
+                    link.description.as_deref() == Some(description.as_str())
+                        && (i == 0 || link.label == label)
+                        && (x0..=x1).contains(&x)
+                        && (y0..=y1).contains(&y)
+                })),
+            "separate Link at {at:?} for {label}"
+        );
+        cx.update_window(o.handle, |_, window, _| {
+            let texts = gpui_base::test_support::texts(window);
+            let center = |text| {
+                texts
+                    .iter()
+                    .find(|t| {
+                        t.text() == text
+                            && format!("{:?}", t.path()).contains("preview-preferred-bible")
+                    })
+                    .unwrap_or_else(|| panic!("no {text} in the preview's preferred Bible row"))
+                    .bounds()
+                    .center()
+            };
+            let star = center("[star-filled]");
+            let name = center("KJV");
+            assert!(star.x < name.x && (star.y - name.y).abs() < px(6.0));
+        })
+        .unwrap();
+    }
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
+        2,
+        "four hovers over two passages reuse worker results"
+    );
+    pane::dispatch_move(cx, &o, after);
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().is_none())
+    );
+    pane::close(cx, o);
+}
+
 /// The OpenBible.info excerpt; with `extra`, low-voted targets John 3:17-20 too, inside the
 /// sample Bible (the egui `setup`'s).
 fn references(extra: bool) -> obs_model::Resource {
