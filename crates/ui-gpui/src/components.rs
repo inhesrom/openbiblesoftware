@@ -586,7 +586,7 @@ pub fn radio(
                     d.child(div().size(px(dot / 2.0)).rounded_full().bg(hsla(ch.lapis)))
                 }),
         )
-        .child(label)
+        .child(label.clone().test_text(label))
 }
 
 /// A chip: a short label in a pill (a Bible in a list, a filter). With `on_close`, it has a

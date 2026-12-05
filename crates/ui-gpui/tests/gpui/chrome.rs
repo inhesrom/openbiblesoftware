@@ -1152,6 +1152,39 @@ fn customize_toolbar_s_sections_set_expanded_the_position_and_auto_hide(cx: &mut
     close(cx, handle, shell, lab);
 }
 
+/// Customize toolbar's radio buttons are spaced as egui's: `space::M` from one to the next,
+/// and 10.5 points from a circle's centre to its label (egui's `icon_width` / 2 +
+/// `icon_spacing`).
+#[gpui_kit::test]
+fn customize_toolbar_s_radio_buttons_are_spaced_as_egui_s(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_sized(cx, "chrome-customize-radios", 1600.0);
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    settle(cx, handle);
+    let ring = cx.update(|cx| obs_ui_gpui::theme::look(cx).focus_width());
+    let dot = obs_ui_gpui::tokens::size::ICON;
+    let laid = |cx: &mut TestAppContext, label: &str| {
+        with_window(cx, handle, |w, _| {
+            let radio = (labelled(w, label).into_iter())
+                .find(|e| e.role() == Some(Role::RadioButton))
+                .unwrap_or_else(|| panic!("no {label}"))
+                .bounds();
+            let text = (texts(w).into_iter())
+                .find(|t| t.visible() && t.text() == label && radio.contains(&t.bounds().center()))
+                .unwrap_or_else(|| panic!("no {label} text"))
+                .bounds();
+            (radio, text)
+        })
+    };
+    let (both, both_text) = laid(cx, "Icons and labels");
+    let (icons, _) = laid(cx, "Icons only");
+    let centre = both.left().as_f32() + ring + dot / 2.0;
+    let to_label = both_text.left().as_f32() - centre;
+    assert!((to_label - 10.5).abs() < 0.5, "circle to label {to_label}");
+    let between = icons.left().as_f32() + ring - both_text.right().as_f32();
+    assert!((between - 8.0).abs() < 0.5, "radio to radio {between}");
+    close(cx, handle, shell, lab);
+}
+
 /// Customize toolbar's × in its title band (egui's `Window::open`, #477) closes it.
 #[gpui_kit::test]
 fn customize_closes_from_its_close_button(cx: &mut TestAppContext) {

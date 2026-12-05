@@ -1256,13 +1256,16 @@ data.
     **Position** (Top, Bottom, Left, Right), the **Auto-hide** switch (its label wrapping in
     the window), then **Reset** and **Done**. A section's title is egui's `.strong()` label (the
     lapis, regular); its rows egui's item spacing (`space::S`) apart, `space::S` more before
-    each title and `space::M` before the buttons. Escape, Done or its × closes it and the
+    each title and `space::M` before the buttons; its radio buttons egui's item spacing
+    (`space::M`) apart and 10.5 points from a circle's centre to its label (egui's
+    `icon_width` / 2 + `icon_spacing`). Escape, Done or its × closes it and the
     keyboard goes back. Tests: `chrome.rs` `customize_hides_reorders_and_picks_icons_or_labels`
     (egui's steps; it opens again by its command, the View menu's item being past this
     window's bottom where the menu scrolls) and
     `customize_toolbar_s_sections_set_expanded_the_position_and_auto_hide` (the Customize part
     of egui's `right_click_customize_the_command_box_and_the_shortcut_expand_and_collapse_it`,
-    and Position and Auto-hide). Intended differences: the switches are `components::toggle`'s
+    and Position and Auto-hide); new: `customize_toolbar_s_radio_buttons_are_spaced_as_egui_s`
+    (a radio's label is observed for it, `components::radio`). Intended differences: the switches are `components::toggle`'s
     (egui's check boxes, as every egui toggle on GPUI); Move up and Move down are named "Move
     Library up" (egui's buttons are named by their label alone; their tooltips "Move Library
     earlier" are egui's).

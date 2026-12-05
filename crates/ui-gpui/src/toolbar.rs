@@ -46,6 +46,8 @@ use crate::tour::Spot;
 pub const GRIP_LABEL: &str = "Move the toolbar";
 /// The » button's accessible name.
 pub const MORE_LABEL: &str = "More launchers";
+/// Customize toolbar: a radio button's circle centre to its label, in points (egui's).
+const RADIO_LABEL: f32 = 10.5;
 /// The Customize toolbar window's title.
 pub const CUSTOMIZE_TITLE: &str = "Customize toolbar";
 /// The pop-out control's label while Expanded.
@@ -866,13 +868,17 @@ impl Shell {
                 .child(t)
                 .test_text(t)
         };
+        // A row of radio buttons, egui's item spacing (`space::M`) from one to the next: each
+        // keeps its focus ring's room at its sides.
         let row = || {
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(look.pt(space::M)))
+                .gap(px(look.pt(space::M) - 2.0 * look.focus_width()))
         };
+        // A radio's circle centre to its label, as egui's (`icon_width` / 2 + `icon_spacing`).
+        let radio_gap = px(look.pt(RADIO_LABEL - size::ICON / 2.0));
         let run = |id: &'static str, params: serde_json::Value, cx: &mut Context<Self>| {
             let shell = cx.weak_entity();
             move |_: bool, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -952,33 +958,42 @@ impl Shell {
             .child(strong("Buttons show").mt(gap));
         let mut shows = row();
         for (labels, id, label) in LauncherLabels::ALL {
-            shows = shows.child(components::radio(
-                ElementId::Name(format!("labels-{id}").into()),
-                settings.labels == labels,
-                label,
-                look,
-                run("toolbar.labels", json!({ "value": id }), cx),
-            ));
+            shows = shows.child(
+                components::radio(
+                    ElementId::Name(format!("labels-{id}").into()),
+                    settings.labels == labels,
+                    label,
+                    look,
+                    run("toolbar.labels", json!({ "value": id }), cx),
+                )
+                .gap(radio_gap),
+            );
         }
         let mut sides = row();
         for (on, label) in [(false, "Collapsed"), (true, "Expanded")] {
-            sides = sides.child(components::radio(
-                ElementId::Name(format!("side-{label}").into()),
-                settings.expanded == on,
-                label,
-                look,
-                run("view.toolbar_expanded", json!({ "on": on }), cx),
-            ));
+            sides = sides.child(
+                components::radio(
+                    ElementId::Name(format!("side-{label}").into()),
+                    settings.expanded == on,
+                    label,
+                    look,
+                    run("view.toolbar_expanded", json!({ "on": on }), cx),
+                )
+                .gap(radio_gap),
+            );
         }
         let mut positions = row();
         for (position, id, label) in ToolbarPosition::ALL {
-            positions = positions.child(components::radio(
-                ElementId::Name(format!("position-{id}").into()),
-                settings.position == position,
-                label,
-                look,
-                run("view.toolbar_position", json!({ "value": id }), cx),
-            ));
+            positions = positions.child(
+                components::radio(
+                    ElementId::Name(format!("position-{id}").into()),
+                    settings.position == position,
+                    label,
+                    look,
+                    run("view.toolbar_position", json!({ "value": id }), cx),
+                )
+                .gap(radio_gap),
+            );
         }
         let auto_hide = components::toggle(
             "toolbar-auto-hide",
