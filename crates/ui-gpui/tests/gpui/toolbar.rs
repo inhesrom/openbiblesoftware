@@ -876,9 +876,19 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
     assert_eq!(location(cx, &o, k), Some(ge(1, 3)));
     assert_eq!(open(cx, &o), None);
 
-    // A Built-in Layout this library cannot make says why and changes nothing.
+    // A Built-in Layout this library cannot make says why and changes nothing; a screen
+    // reader is told its card is disabled (egui's `WidgetInfo` enabled false).
     let at = button(cx, &o, Launcher::Layouts);
     click(cx, &o, at);
+    let disabled = |cx: &mut TestAppContext, name: &str| {
+        let label = format!("Layout {name}");
+        (elements(cx, &o).into_iter())
+            .find(|e| in_frame(e.path()) && e.label() == Some(label.as_str()))
+            .unwrap_or_else(|| panic!("no {label}"))
+            .disabled()
+    };
+    assert_eq!(disabled(cx, "Bible + Commentary"), Some(true));
+    assert_ne!(disabled(cx, "Reading only"), Some(true));
     let before = panels(cx, &o);
     let at = in_pane(cx, &o, "Bible + Commentary");
     click(cx, &o, at);

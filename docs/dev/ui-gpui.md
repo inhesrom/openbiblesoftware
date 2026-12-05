@@ -1328,7 +1328,8 @@ data.
       gives it back as its item runs; the command then puts it where it goes. The fields are
       made with the window that shows them (`favorites::field_in`).
     - **Screen readers:** each row is a button named for what it opens ("KJV — KJV (test)",
-      "Search" with its key as `aria-keyshortcuts`, "Layout Reading only"), the footer links
+      "Search" with its key as `aria-keyshortcuts`, "Layout Reading only"; a Built-in this
+      library cannot make disabled, as egui's, its click still saying why), the footer links
       are links, the fields text inputs named by their hints, the pane a group named for its
       Launcher.
     - **Tests** (`tests/gpui/toolbar.rs`, egui's `toolbar_tests.rs` under their names):
