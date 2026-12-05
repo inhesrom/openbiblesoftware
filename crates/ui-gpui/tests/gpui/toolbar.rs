@@ -505,14 +505,16 @@ fn the_library_pane_lists_recent_and_preferred_rows_and_its_links_work_from_the_
     press(cx, &o, "enter");
     assert_eq!(focused_kind(cx, &o), Some(TabKind::Library));
 
-    // Ctrl/Cmd-click: always a new Tab, split off as a new Panel.
+    // Ctrl/Cmd-click: always a new Tab, even with the KJV open already, split off as a new
+    // Panel (the KJV is in Recent and under Bibles: the second row of it is clicked).
+    assert_eq!(tabs_of(cx, &o, "kjv-strongs").len(), 1);
     let before = panels(cx, &o).len();
     let at = button(cx, &o, Launcher::Library);
     click(cx, &o, at);
-    let row = in_pane(cx, &o, "Matthew Henry (test)");
+    let row = in_pane(cx, &o, "KJV (test)");
     let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
     click_with(cx, &o, row, secondary);
-    assert_eq!(tabs_of(cx, &o, "mhc").len(), 1);
+    assert_eq!(tabs_of(cx, &o, "kjv-strongs").len(), 2);
     assert_eq!(panels(cx, &o).len(), before + 1);
 
     // A click outside closes the pane without running anything.

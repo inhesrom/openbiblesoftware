@@ -898,7 +898,7 @@ impl Shell {
                 if index == selected {
                     selected_child = Some(child);
                 }
-                list = list.child(self.resource_row(row, index == selected, look, cx));
+                list = list.child(self.resource_row(row, index, index == selected, look, cx));
                 child += 1;
                 index += 1;
             }
@@ -931,12 +931,13 @@ impl Shell {
         }
     }
 
-    /// One Library pane row: the abbreviation in a chip (a Favorite's star), the title, and
-    /// the type and language at the right (egui's `resource_row`). A click opens it (Ctrl/Cmd:
-    /// in a new split); dragged, it lands on a Panel.
+    /// One Library pane row, the `index`th: the abbreviation in a chip (a Favorite's star),
+    /// the title, and the type and language at the right (egui's `resource_row`). A click
+    /// opens it (Ctrl/Cmd: in a new split); dragged, it lands on a Panel.
     fn resource_row(
         &self,
         row: ResourceRow,
+        index: usize,
         selected: bool,
         look: &Look,
         cx: &mut Context<Self>,
@@ -965,7 +966,8 @@ impl Shell {
         let detail: SharedString = row.detail.clone().into();
         let item = row.item.clone();
         let mut b = list_row(
-            ElementId::Name(format!("pane-row-{name}").into()),
+            // By its place in the list: a Resource is in Recent and under its type too.
+            ElementId::Name(format!("pane-row-{index}-{name}").into()),
             &name,
             selected,
             look,
