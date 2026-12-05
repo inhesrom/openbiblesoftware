@@ -895,19 +895,9 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
     assert_eq!(location(cx, &o, k), Some(ge(1, 3)));
     assert_eq!(open(cx, &o), None);
 
-    // A Built-in Layout this library cannot make says why and changes nothing; a screen
-    // reader is told its card is disabled (egui's `WidgetInfo` enabled false).
+    // A click on a Built-in Layout this library cannot make says why and changes nothing.
     let at = button(cx, &o, Launcher::Layouts);
     click(cx, &o, at);
-    let disabled = |cx: &mut TestAppContext, name: &str| {
-        let label = format!("Layout {name}");
-        (elements(cx, &o).into_iter())
-            .find(|e| in_frame(e.path()) && e.label() == Some(label.as_str()))
-            .unwrap_or_else(|| panic!("no {label}"))
-            .disabled()
-    };
-    assert_eq!(disabled(cx, "Bible + Commentary"), Some(true));
-    assert_ne!(disabled(cx, "Reading only"), Some(true));
     let before = panels(cx, &o);
     let at = in_pane(cx, &o, "Bible + Commentary");
     click(cx, &o, at);
@@ -918,6 +908,81 @@ fn the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click(cx: &mut Te
     );
     assert_eq!(panels(cx, &o), before);
     assert_eq!(panels(cx, &o).len(), 2);
+    close(cx, o);
+}
+
+/// A Built-in Layout this library cannot make is still a card as egui's (`Sense::click`,
+/// `toolbar_look::layout_card`): hovered it is filled, Tab reaches it, and Enter on it says
+/// why; a screen reader hears why as its description.
+#[gpui_kit::test]
+fn an_unavailable_built_in_card_is_hovered_and_tabbed_to_and_enter_says_why(
+    cx: &mut TestAppContext,
+) {
+    let o = layouts_window_without(cx, "toolbar-layouts-dim", 800.0, &["mhc"]);
+    press(cx, &o, "alt-y");
+    let label = "Layout Bible + Commentary";
+    let card = |cx: &mut TestAppContext| {
+        (elements(cx, &o).into_iter())
+            .find(|e| in_frame(e.path()) && e.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {label}"))
+    };
+    // Hovered: the card is filled with the hover colour, as any card not picked.
+    let at = card(cx).bounds();
+    let hover =
+        cx.update(|cx| obs_ui_gpui::tokens::rgba(obs_ui_gpui::theme::look(cx).chrome.hover));
+    let filled = |cx: &mut TestAppContext| {
+        with_window(cx, &o, |w, _| {
+            let scale = w.scale_factor();
+            (w.painted_quads().into_iter()).any(|q| {
+                let solid = q.background.as_solid().is_some_and(|b| {
+                    let b = gpui_kit::Rgba::from(b);
+                    (b.r - hover.r).abs() < 0.01
+                        && (b.g - hover.g).abs() < 0.01
+                        && (b.b - hover.b).abs() < 0.01
+                        && (b.a - hover.a).abs() < 0.01
+                });
+                let (x, y) = (q.bounds.origin.x.0 / scale, q.bounds.origin.y.0 / scale);
+                let (w, h) = (
+                    q.bounds.size.width.0 / scale,
+                    q.bounds.size.height.0 / scale,
+                );
+                solid
+                    && (x - f32::from(at.left())).abs() < 1.0
+                    && (y - f32::from(at.top())).abs() < 1.0
+                    && (w - f32::from(at.size.width)).abs() < 1.0
+                    && (h - f32::from(at.size.height)).abs() < 1.0
+            })
+        })
+    };
+    assert!(!filled(cx), "filled before it is hovered");
+    cx.update_window(o.handle, |_, w, cx| w.pointer_move(at.center(), cx))
+        .unwrap();
+    settle(cx, &o);
+    assert!(filled(cx), "no hover fill on the unavailable card");
+
+    // Tab reaches it; Enter on it says why and changes nothing.
+    let before = panels(cx, &o);
+    let mut reached = false;
+    for _ in 0..20 {
+        press(cx, &o, "tab");
+        if card(cx).focused() == Some(true) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab never reached {label}");
+    press(cx, &o, "enter");
+    assert_eq!(
+        cx.update(|cx| o.shell.read(cx).toast().map(str::to_string))
+            .as_deref(),
+        Some("Bible + Commentary: Needs a Commentary in the library")
+    );
+    assert_eq!(panels(cx, &o), before);
+    press(cx, &o, "alt-y");
+    assert_eq!(
+        card(cx).description(),
+        Some("Needs a Commentary in the library")
+    );
     close(cx, o);
 }
 

@@ -1316,7 +1316,8 @@ data.
       cards four across (each row, the last too, `space::XS` and egui's item spacing over
       what follows): a thumbnail of the Layout's Panels (each its active Tab's title, a
       Link set's colour along its top; a Built-in this library cannot make greyed, its reason
-      under its name and in its tooltip, and a click on it says why), and the name. A saved
+      under its name and in its tooltip; hovered it is filled as any card, Tab reaches it, and a
+      click or Enter on it says why), and the name. A saved
       card hovered or picked has Rename and Delete; F2 renames the picked one in place (its
       box holds the name; Enter keeps the name typed, Escape only stops renaming, F2 again is
       ignored), Delete with the filter empty (or only spaces) deletes it (typed or pasted text
@@ -1335,7 +1336,7 @@ data.
       made with the window that shows them (`favorites::field_in`).
     - **Screen readers:** each row is a button named for what it opens ("KJV — KJV (test)",
       "Search" with its key as `aria-keyshortcuts`, "Layout Reading only"; a Built-in this
-      library cannot make disabled, as egui's, its click still saying why), the footer links
+      library cannot make has its reason as its description), the footer links
       are links, the fields text inputs named by their hints, the pane a group named for its
       Launcher.
     - **Tests** (`tests/gpui/toolbar.rs`, egui's `toolbar_tests.rs` under their names):
@@ -1346,6 +1347,7 @@ data.
       `the_tools_pane_filters_as_you_type_and_runs_from_the_keyboard`,
       `the_tools_pane_shows_a_rebound_or_cleared_key`,
       `the_layouts_pane_shows_thumbnails_and_loads_a_layout_in_one_click`,
+      `an_unavailable_built_in_card_is_hovered_and_tabbed_to_and_enter_says_why`,
       `layout_cards_load_rename_and_delete_from_the_keyboard`,
       `typing_or_pasting_then_delete_in_one_frame_keeps_the_picked_saved_layout`,
       `typing_and_enter_in_one_frame_run_the_row_for_what_was_typed`,
@@ -1371,7 +1373,11 @@ data.
     - **Intended differences:** at the Left or Right a pane is centred on its button's height
       (`Anchor::LeftCenter`; GPUI's anchors have no top corner beside a button), where egui's
       top is level with the button's (an overflowed or hidden Launcher's pane is centred on a
-      Launcher's height at the top of » or of the toolbar).
+      Launcher's height at the top of » or of the toolbar). A Built-in this library cannot
+      make is not reported disabled to screen readers (gpui-base's `a11y_disabled` is
+      `pub(crate)`, and a disabled gpui-base Button loses its hover fill and Tab stop, which
+      egui's card keeps); egui's `WidgetInfo` says disabled, so its reason is the card's
+      description instead.
 - **The Command box** (`command_box.rs`, #139): on the menu bar's right, `size::FIELD_WIDE`
   (280 points) wide with no icon before it, as egui's (#480). Its dropdown opens
   under it, its right edge under the box's, half the window wide (at most 640 pt) and at most

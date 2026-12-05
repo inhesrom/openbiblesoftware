@@ -116,8 +116,6 @@ pub struct Panes {
     cards: Option<Vec<LayoutCard>>,
     /// The saved card under the pointer (its Rename and Delete show).
     hovered_card: Option<String>,
-    /// A Built-in card this library cannot make, pressed: let go on it, it says why.
-    pressed_card: Option<usize>,
     /// The pane's scrolling list.
     scroll: ScrollHandle,
     /// The keyboard moved the pick: scroll it into view.
@@ -156,7 +154,6 @@ impl Panes {
         self.cards = None;
         self.renaming = None;
         self.hovered_card = None;
-        self.pressed_card = None;
     }
 
     /// The pane closed.
@@ -1396,11 +1393,12 @@ impl Shell {
                 );
             }
         }
-        // A Built-in this library cannot make is disabled for a screen reader, as egui's
-        // `WidgetInfo`; a click on it still says why (on its slot, below).
+        // A Built-in this library cannot make stays a card as egui's (`Sense::click`): it is
+        // hovered, Tab reaches it, and a click or Enter on it says why. egui also reports it
+        // disabled to a screen reader; gpui-base can't mark an enabled Button disabled, so it
+        // says why as its description (docs/dev/ui-gpui.md).
         let mut b = Button::new(ElementId::Name(format!("layout-card-{}", card.name).into()))
             .accessibility_label(format!("Layout {}", card.name))
-            .disabled(dim)
             .size_full()
             .flex()
             .flex_col()
@@ -1421,7 +1419,7 @@ impl Shell {
                 s.run_pane_item(Launcher::Layouts, Item::Layout(index), false, w, cx);
             }));
         if let Some(why) = card.unavailable {
-            b = b.with_tip(why);
+            b = b.aria_description(why).with_tip(why);
         }
         let hovered = self.toolbar.panes.hovered_card.as_deref() == Some(card.name.as_str());
         let actions = (!card.builtin && editing.is_none() && (selected || hovered)).then(|| {
@@ -1476,19 +1474,6 @@ impl Shell {
             .flex_none()
             .w(px(look.pt(CARD.0)))
             .h(px(look.pt(CARD.1)))
-            .when(dim, |d| {
-                d.capture_any_mouse_down(cx.listener(move |s, _, _, _| {
-                    s.toolbar.panes.pressed_card = Some(index);
-                }))
-                .on_mouse_up(
-                    gpui_kit::MouseButton::Left,
-                    cx.listener(move |s, _, w, cx| {
-                        if s.toolbar.panes.pressed_card.take() == Some(index) {
-                            s.run_pane_item(Launcher::Layouts, Item::Layout(index), false, w, cx);
-                        }
-                    }),
-                )
-            })
             .on_hover(cx.listener(move |s, on: &bool, _, cx| {
                 let p = &mut s.toolbar.panes;
                 let now = on.then(|| card_name.clone());
