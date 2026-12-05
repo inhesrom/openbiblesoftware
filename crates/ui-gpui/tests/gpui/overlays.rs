@@ -1100,14 +1100,14 @@ fn the_plus_menu_opens_under_its_panels_plus_and_runs_there(cx: &mut TestAppCont
         cx.update(|cx| o.shell.read(cx).session().workspace.panels().count()),
         panels + 1
     );
-    // It joins the KJV's row as egui_tiles shares it (#455): an average share of the row, the
-    // others keeping their proportions, rather than half of the KJV's Panel.
-    let old: Vec<f32> = (frames_before.iter())
+    // The row started with reset's weights 2:1, then got one new Panel. Adding
+    // beside KJV inserts weight 1.0 into 2:1:1, not half of KJV's slot (#455).
+    let old: Vec<f32> = frames_before
+        .iter()
         .map(|f| f32::from(f.size.width))
         .collect();
-    let n = old.len() as f32;
-    let mut want: Vec<f32> = old.iter().map(|w| w * n / (n + 1.0)).collect();
-    want.insert(1, old.iter().sum::<f32>() / (n + 1.0));
+    let mut want: Vec<f32> = old.iter().map(|w| w * 4.0 / 5.0).collect();
+    want.insert(1, old.iter().sum::<f32>() / 5.0);
     let now: Vec<f32> = (panel_frames(cx, &o).iter())
         .map(|f| f32::from(f.size.width))
         .collect();

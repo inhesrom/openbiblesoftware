@@ -141,7 +141,8 @@ transport and the OS language.
   Tools, in that Panel (Ctrl/Cmd-click: a new split beside it), as egui's (#432).
 - **Layouts** are engine data: save (the name dialog), restore, rename and delete run the
   `layout.*` commands; a Layout saved by the egui app restores in GPUI, in its proportions.
-  A split's shares are its slots' sizes scaled to average 1, as egui_tiles' are.
+  Each split preserves its raw saved weights. Resizing changes their proportions without
+  changing their total.
 - **The Last session:** the GPUI app restores it at launch, but writes it only with
   `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
   must not overwrite the egui app's Last session with a Workspace whose Tools are
@@ -151,12 +152,12 @@ transport and the OS language.
   Comparison, Reopen closed Tab beside its neighbour; every `Placement::NewPanel`) goes in as
   egui's `attach_beside` puts it (#455): when the row (or column) holding the Panel it opens
   beside runs the same way, the new Panel joins it, and the row is shared as egui_tiles shares
-  a Linear given a child: the new Panel an average share (the row over its Panels), the others
-  two thirds, three quarters… of what they had, so their proportions hold
-  (`workspace::shares_with_new` re-divides what gpui-base's dock gives: half of the Panel it
-  opened beside). Otherwise the Panel and the new one become a new row (or column) of two
-  halves, as egui's. A Text Comparison opened from a Guide beside a Bible gets a third of the
-  row (about 420 points at 1280), as egui's. Tests: `tests/gpui/workspace.rs`
+  a Linear given a child: the new Panel gets weight `1.0`, and the others keep their raw
+  weights. For example, the reset layout's `2:1` becomes `2:1:1`, not an extra third
+  (`workspace::sizes_with_new` undoes the dock's half-anchor sizing). Otherwise the Panel and
+  the new one become a new row (or column) of two halves, as egui's. A Text Comparison
+  opened from a Guide in the reset layout gets a quarter of the row (about 320 points at
+  1280), as egui's. Tests: `tests/gpui/workspace.rs`
   `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`; the widths in
   `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`
   `a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped` and
@@ -2945,7 +2946,7 @@ the main window and in a floating one.
   Guide's Parallel passage opens in a side Panel; egui's checks, the ASV, WEB and TAHOT chips
   inside its right edge and nothing drawn past it, plus the KJV, TAGNT and range chips too,
   each chip's left edge, the range chip under the first, no text cut short, and the side
-  Panel a third of the window, as egui's, #455);
+  Panel a quarter of the reset layout, as egui's, #455);
   `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
   under its range chip (in `tests/gpui/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and

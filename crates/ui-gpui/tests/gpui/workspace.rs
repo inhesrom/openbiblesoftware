@@ -269,9 +269,9 @@ fn pane_lefts(cx: &mut TestAppContext, shell: &Entity<Shell>, tabs: &[TabId]) ->
 
 /// #455, the egui Shell's `attach_beside`: a Tab opened beside a Panel in a row joins that
 /// row as a Panel of its own, and the row is shared as egui_tiles shares it (the new Panel
-/// gets an average share, the others keep their proportions), rather than halving the Panel
-/// it was opened beside. Two equal Panels and a third beside the second: three thirds.
-/// Resized to two thirds and one third, a fourth beside the third: 4/9, 2/9, 1/3 of that row.
+/// gets a weight of 1.0, the others keep theirs), rather than halving the Panel it was
+/// opened beside. Two equal Panels and a third beside the second: three thirds.
+/// Resizing a divider preserves the total, so resizing and then adding can give 4:2:3.
 #[gpui_kit::test]
 fn a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "ws-beside-row");
@@ -358,6 +358,246 @@ fn a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row(cx: &mut TestApp
         (x[1] - x[0] - width * 4.0 / 9.0).abs() < 2.0
             && (x[2] - x[1] - width * 2.0 / 9.0).abs() < 2.0,
         "4/9, 2/9 and 1/3 of {width}: {x:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// These two saved rows draw alike before insertion. Their raw totals are different,
+/// so placing another Tab beside the same Panel produces different widths and saved shares.
+#[gpui_kit::test]
+fn equal_looking_saved_rows_keep_their_distinct_weights_when_splitting(cx: &mut TestAppContext) {
+    for (name, a, b) in [("reset", 2.0, 1.0), ("normalized", 4.0 / 3.0, 2.0 / 3.0)] {
+        let (mut session, lab) = support::session(name);
+        let mut open_tab = |id, split| {
+            TabId(
+                session
+                    .run("resource.open", &json!({"id": id, "split": split}))
+                    .unwrap()["tab"]
+                    .as_u64()
+                    .unwrap(),
+            )
+        };
+        let kjv = open_tab("kjv-strongs", false);
+        let bsb = open_tab("bsb", true);
+        let panel = |tab: TabId| LayoutNode::Panel {
+            panel: session.workspace.panel_of(tab).unwrap().0,
+            tabs: vec![tab.0],
+            active: Some(tab.0),
+        };
+        session.workspace.arrangement = Some(LayoutNode::Row {
+            children: vec![(panel(kjv), a), (panel(bsb), b)],
+        });
+        session.run("layout.save", &json!({"name": name})).unwrap();
+        let (handle, shell) = open_with(cx, session);
+        settle(cx, handle);
+        run(cx, &shell, "layout.restore", json!({"name": name}));
+        settle(cx, handle);
+        let (before, width) = pane_lefts(cx, &shell, &[kjv, bsb]);
+        assert!(
+            (before[1] - before[0] - width * 2.0 / 3.0).abs() < 3.0,
+            "{name}: {before:?}"
+        );
+        cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(bsb)));
+        let c = TabId(
+            run(
+                cx,
+                &shell,
+                "resource.open",
+                json!({"id": "tagnt-grace", "split": true}),
+            )["tab"]
+                .as_u64()
+                .unwrap(),
+        );
+        settle(cx, handle);
+        let (after, _) = pane_lefts(cx, &shell, &[kjv, bsb, c]);
+        let total = a + b + 1.0;
+        assert!(
+            (after[1] - after[0] - width * a / total).abs() < 3.0,
+            "{name}: {after:?}"
+        );
+        assert!(
+            (after[2] - after[1] - width * b / total).abs() < 3.0,
+            "{name}: {after:?}"
+        );
+        let weights = cx.update(|cx| match &shell.read(cx).session().workspace.arrangement {
+            Some(LayoutNode::Row { children }) => {
+                children.iter().map(|(_, s)| *s).collect::<Vec<_>>()
+            }
+            other => panic!("expected a row: {other:?}"),
+        });
+        assert_eq!(weights.len(), 3);
+        assert!(
+            weights
+                .iter()
+                .zip([a, b, 1.0])
+                .all(|(actual, want)| (actual - want).abs() < 0.02),
+            "{name}: {weights:?}"
+        );
+        close(cx, handle, shell, lab);
+    }
+}
+
+/// A dock wrapper is not a weighted split. A nested split replaced by its only child,
+/// on the other hand, keeps its slot in the outer row and must keep that slot's weight.
+#[gpui_kit::test]
+fn closing_a_split_keeps_only_the_surviving_layout_weights(cx: &mut TestAppContext) {
+    for nested in [false, true] {
+        let name = if nested { "nested-close" } else { "root-close" };
+        let (mut session, lab) = support::session(name);
+        let mut open_tab = |id| {
+            TabId(
+                session
+                    .run("resource.open", &json!({"id": id, "split": true}))
+                    .unwrap()["tab"]
+                    .as_u64()
+                    .unwrap(),
+            )
+        };
+        let a = open_tab("kjv-strongs");
+        let b = open_tab("bsb");
+        let c = nested.then(|| open_tab("tagnt-grace"));
+        let panel = |tab: TabId| LayoutNode::Panel {
+            panel: session.workspace.panel_of(tab).unwrap().0,
+            tabs: vec![tab.0],
+            active: Some(tab.0),
+        };
+        let children = if let Some(c) = c {
+            vec![
+                (
+                    LayoutNode::Column {
+                        children: vec![(panel(a), 1.0), (panel(b), 1.0)],
+                    },
+                    2.0,
+                ),
+                (panel(c), 1.0),
+            ]
+        } else {
+            vec![(panel(a), 2.0), (panel(b), 1.0)]
+        };
+        session.workspace.arrangement = Some(LayoutNode::Row { children });
+        session.run("layout.save", &json!({"name": name})).unwrap();
+        let (handle, shell) = open_with(cx, session);
+        settle(cx, handle);
+        run(cx, &shell, "layout.restore", json!({"name": name}));
+        settle(cx, handle);
+        run(cx, &shell, "tab.close", json!({"tab": b.0}));
+        settle(cx, handle);
+        let weights = |cx: &mut TestAppContext| {
+            cx.update(|cx| match &shell.read(cx).session().workspace.arrangement {
+                Some(LayoutNode::Row { children }) => {
+                    children.iter().map(|(_, share)| *share).collect::<Vec<_>>()
+                }
+                Some(LayoutNode::Panel { .. }) => Vec::new(),
+                other => panic!("unexpected arrangement: {other:?}"),
+            })
+        };
+        let check = |actual: Vec<f32>, want: &[f32]| {
+            assert_eq!(actual.len(), want.len(), "{name}: {actual:?}");
+            assert!(
+                actual.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02),
+                "{name}: {actual:?}, expected {want:?}"
+            );
+        };
+        check(weights(cx), if nested { &[2.0, 1.0] } else { &[] });
+        cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(a)));
+        run(
+            cx,
+            &shell,
+            "resource.open",
+            json!({"id": "tagnt-love", "split": true}),
+        );
+        settle(cx, handle);
+        check(
+            weights(cx),
+            if nested {
+                &[2.0, 1.0, 1.0]
+            } else {
+                &[1.0, 1.0]
+            },
+        );
+        close(cx, handle, shell, lab);
+    }
+}
+
+/// After two closes the dock splices an inner row into its outer wrapper. The inner
+/// weights, not the wrapper's discarded slot or normalized weights, control new tabs.
+#[gpui_kit::test]
+fn promoting_a_row_after_two_closes_keeps_its_weights(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session("promoted-row");
+    let mut add = |id| {
+        TabId(
+            session
+                .run("resource.open", &json!({"id": id, "split": true}))
+                .unwrap()["tab"]
+                .as_u64()
+                .unwrap(),
+        )
+    };
+    let (a, b, c, d) = (
+        add("kjv-strongs"),
+        add("bsb"),
+        add("tagnt-grace"),
+        add("tagnt-love"),
+    );
+    let panel = |tab: TabId| LayoutNode::Panel {
+        panel: session.workspace.panel_of(tab).unwrap().0,
+        tabs: vec![tab.0],
+        active: Some(tab.0),
+    };
+    let inner = LayoutNode::Row {
+        children: vec![(panel(a), 3.0), (panel(b), 1.0)],
+    };
+    let column = LayoutNode::Column {
+        children: vec![(inner, 2.0), (panel(c), 1.0)],
+    };
+    session.workspace.arrangement = Some(LayoutNode::Row {
+        children: vec![(column, 2.0), (panel(d), 1.0)],
+    });
+    session
+        .run("layout.save", &json!({"name": "Promote"}))
+        .unwrap();
+    let (handle, shell) = open_with(cx, session);
+    settle(cx, handle);
+    run(cx, &shell, "layout.restore", json!({"name": "Promote"}));
+    settle(cx, handle);
+    for tab in [d, c] {
+        run(cx, &shell, "tab.close", json!({"tab": tab.0}));
+        settle(cx, handle);
+    }
+    let weights = |cx: &mut TestAppContext| {
+        cx.update(|cx| match &shell.read(cx).session().workspace.arrangement {
+            Some(LayoutNode::Row { children }) => children
+                .iter()
+                .map(|(_, weight)| *weight)
+                .collect::<Vec<_>>(),
+            other => panic!("expected promoted row: {other:?}"),
+        })
+    };
+    let check = |actual: Vec<f32>, want: &[f32]| {
+        assert_eq!(actual.len(), want.len());
+        assert!(
+            actual.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02),
+            "{actual:?}, expected {want:?}"
+        );
+    };
+    check(weights(cx), &[3.0, 1.0]);
+    cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(b)));
+    let next = TabId(
+        run(
+            cx,
+            &shell,
+            "resource.open",
+            json!({"id": "tagnt-love", "split": true}),
+        )["tab"]
+            .as_u64()
+            .unwrap(),
+    );
+    settle(cx, handle);
+    check(weights(cx), &[3.0, 1.0, 1.0]);
+    let (left, width) = pane_lefts(cx, &shell, &[a, b, next]);
+    assert!(
+        (left[2] - left[0] - width * 0.8).abs() < 3.0,
+        "{left:?} of {width}"
     );
     close(cx, handle, shell, lab);
 }

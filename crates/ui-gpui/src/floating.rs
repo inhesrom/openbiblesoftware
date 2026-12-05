@@ -1070,6 +1070,7 @@ impl Shell {
             let arrangement = d.dock.as_ref().and_then(|dock| {
                 let dock = dock.read(cx);
                 let tree = dock.layout(DockPlacement::Center)?;
+                d.map.remember_split_shares(tree.root());
                 workspace::layout_node(tree.root(), &d.map)
             });
             match arrangement {
@@ -1401,9 +1402,15 @@ impl Shell {
                 cx,
             )
         });
+        let (layout, shape) = layout.unzip();
         dock.update(cx, |d, cx| {
             d.set_center(layout.unwrap_or_else(DockLayout::h_split), window, cx);
         });
+        if let Some(shape) = shape
+            && let Some(tree) = dock.read(cx).layout(DockPlacement::Center)
+        {
+            map.restore_split_shares(tree.root(), &shape);
+        }
         let groups = dock
             .read(cx)
             .layout(DockPlacement::Center)

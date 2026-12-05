@@ -112,7 +112,8 @@ fn opening_1_kings_6_emphasises_the_temple_and_clicks_open_factbooks_and_passage
     let o = harness(cx, "temple");
     let timeline = open_timeline(cx, &o, "1 Kings 6");
     until(cx, &o, "the temple on the axis and in the list", |cx, o| {
-        all_in(cx, o, timeline, TEMPLE).len() == 2
+        axis_entry(cx, o, timeline, "Event", TEMPLE).is_some()
+            && !all_in(cx, o, timeline, TEMPLE).is_empty()
     });
     for text in ["1 Kings 6 · 2 events", "In 1 Kings 6", "1012–1005 BC"] {
         assert!(has_text(cx, &o, text), "{text}: {:?}", texts(cx, &o));
@@ -125,9 +126,10 @@ fn opening_1_kings_6_emphasises_the_temple_and_clicks_open_factbooks_and_passage
         );
     }
     // Lifespans are above Events; the temple's label is on the axis, above the list.
-    let david = all_in(cx, &o, timeline, "David")[0];
-    let on_axis = all_in(cx, &o, timeline, TEMPLE)[0];
+    let david = axis_entry(cx, &o, timeline, "Lifespan", "David").unwrap();
+    let on_axis = axis_entry(cx, &o, timeline, "Event", TEMPLE).unwrap();
     assert!(david.top() < on_axis.top());
+    assert!(on_axis.top() < all_in(cx, &o, timeline, TEMPLE).last().unwrap().top());
     // David's Lifespan: his Factbook.
     click_at(cx, &o, david.center(), Modifiers::default());
     let factbook = focused(cx, &o).unwrap();
@@ -145,9 +147,9 @@ fn opening_1_kings_6_emphasises_the_temple_and_clicks_open_factbooks_and_passage
         cx.notify();
     });
     until(cx, &o, "the Timeline again", |cx, o| {
-        !all_in(cx, o, timeline, TEMPLE).is_empty()
+        axis_entry(cx, o, timeline, "Event", TEMPLE).is_some()
     });
-    let on_axis = all_in(cx, &o, timeline, TEMPLE)[0];
+    let on_axis = axis_entry(cx, &o, timeline, "Event", TEMPLE).unwrap();
     click_at(cx, &o, on_axis.center(), Modifiers::default());
     // The Timeline shares Link set A with the Bible, so the Link set moves there.
     let bible = tab_of(cx, &o, &TabKind::Resource("kjv".into())).unwrap();
@@ -286,9 +288,9 @@ fn the_wheel_zooms_the_timeline_the_same_at_every_scroll_speed(cx: &mut TestAppC
     let o = harness(cx, "scroll-speed");
     let tab = open_timeline(cx, &o, "1 Kings 6");
     until(cx, &o, "the temple on the axis", |cx, o| {
-        find_in(cx, o, tab, TEMPLE).is_some()
+        axis_entry(cx, o, tab, "Event", TEMPLE).is_some()
     });
-    let over = all_in(cx, &o, tab, TEMPLE)[0].center();
+    let over = axis_entry(cx, &o, tab, "Event", TEMPLE).unwrap().center();
     let mut zooms = Vec::new();
     for speed in [1.0, 0.5, 2.0] {
         run(cx, &o, "view.scroll_speed", json!({ "value": speed }));
@@ -319,6 +321,20 @@ fn chip_count(label: &str) -> Option<usize> {
         .contains(&kind)
         .then(|| n.parse().ok())
         .flatten()
+}
+
+/// A particular axis entry, identified by its accessible name even when its text elides.
+fn axis_entry(
+    cx: &mut TestAppContext,
+    o: &Open,
+    tab: TabId,
+    kind: &str,
+    title: &str,
+) -> Option<Bounds<Pixels>> {
+    let prefix = format!("{kind}: {title}, ");
+    axis_buttons(cx, o, tab)
+        .into_iter()
+        .find_map(|(name, bounds)| name.starts_with(&prefix).then_some(bounds))
 }
 
 /// An entry's or a "+N" chip's button on Tab `tab`'s axis: its accessible name and where it

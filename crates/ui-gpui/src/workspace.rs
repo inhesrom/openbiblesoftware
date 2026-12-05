@@ -65,6 +65,11 @@ pub struct DockMap {
     pub views: HashMap<TabId, Entity<TabView>>,
     /// Dock panel → engine Tab.
     pub tabs: HashMap<DockPanelId, TabId>,
+    /// Raw Layout shares, by split and its direct child. A split's point sizes only preserve
+    /// ratios: `[2, 1]` and `[4/3, 2/3]` draw alike but a new slot weighs `1.0` in both.
+    shares: HashMap<NodeId, HashMap<NodeId, f32>>,
+    /// Previous ancestry for detecting child slots the dock unwrapped after a close.
+    parents: HashMap<NodeId, NodeId>,
 }
 
 impl DockMap {
@@ -72,6 +77,8 @@ impl DockMap {
         self.groups.clear();
         self.views.clear();
         self.tabs.clear();
+        self.shares.clear();
+        self.parents.clear();
     }
 
     /// The dock tab group that is engine Panel `panel`.
@@ -153,26 +160,7 @@ pub fn layout_node(node: &PaneNode, map: &DockMap) -> Option<LayoutNode> {
             children,
             sizes,
         } => {
-            // The shares are the slots' sizes, scaled to average 1 (egui_tiles' scale, and the
-            // engine's when it adds a Panel beside them); equal while the dock has not sized
-            // every slot, as a mix of sized and unsized slots has no ratio.
-            let sized: Option<Vec<f32>> = (0..children.len())
-                .map(|i| {
-                    sizes
-                        .get(i)
-                        .copied()
-                        .flatten()
-                        .map(f32::from)
-                        .filter(|s| *s > 0.0)
-                })
-                .collect();
-            let shares = match sized {
-                Some(s) if !s.is_empty() => {
-                    let mean = s.iter().sum::<f32>() / s.len() as f32;
-                    s.into_iter().map(|x| x / mean).collect()
-                }
-                _ => vec![1.0; children.len()],
-            };
+            let shares = map.split_shares(node.id(), children, sizes);
             let children: Vec<(LayoutNode, f32)> = children
                 .iter()
                 .zip(shares)
@@ -190,15 +178,158 @@ pub fn layout_node(node: &PaneNode, map: &DockMap) -> Option<LayoutNode> {
     }
 }
 
+impl DockMap {
+    /// Use rendered proportions when known (e.g. after resizing), but keep the raw total.
+    fn split_shares(
+        &self,
+        split: NodeId,
+        children: &[PaneNode],
+        sizes: &[Option<Pixels>],
+    ) -> Vec<f32> {
+        let known = self.shares.get(&split).or_else(|| {
+            // A one-child root can absorb the surviving inner split without
+            // changing its own ID. Recover the promoted split by its slots.
+            let first = children.first()?;
+            let previous = *self.parents.get(&first.id())?;
+            (previous != split
+                && children
+                    .iter()
+                    .all(|c| self.parents.get(&c.id()) == Some(&previous)))
+            .then(|| self.shares.get(&previous))
+            .flatten()
+        });
+        let previous_slot = |child: NodeId| {
+            let known = known?;
+            let mut slot = child;
+            loop {
+                if known.contains_key(&slot) {
+                    return Some(slot);
+                }
+                slot = *self.parents.get(&slot)?;
+                if slot == split {
+                    return None;
+                }
+            }
+        };
+        let slots: Vec<_> = children.iter().map(|c| previous_slot(c.id())).collect();
+        let raw: Vec<f32> = slots
+            .iter()
+            .map(|slot| {
+                slot.and_then(|id| known?.get(&id)).map_or(1.0, |weight| {
+                    // If normalization spliced several children into this slot, account
+                    // for its old weight only once when computing the total.
+                    weight / slots.iter().filter(|other| *other == slot).count() as f32
+                })
+            })
+            .collect();
+        let total = raw.iter().sum::<f32>();
+        let measured = sizes
+            .iter()
+            .copied()
+            .map(|p| p.map(f32::from))
+            .collect::<Option<Vec<_>>>();
+        if let Some(measured) = measured
+            && measured.len() == raw.len()
+        {
+            let extent = measured.iter().sum::<f32>();
+            if extent > 0.0 && total > 0.0 {
+                return measured
+                    .into_iter()
+                    .map(|size| size / extent * total)
+                    .collect();
+            }
+        }
+        raw
+    }
+
+    /// Drop dead splits/slots and retain last live proportions. The split sum changes only
+    /// when a slot is added or removed, not when a divider moves.
+    pub(crate) fn remember_split_shares(&mut self, root: &PaneNode) {
+        let mut live = HashMap::new();
+        let mut parents = HashMap::new();
+        root.walk(&mut |n| {
+            if let PaneRef::Split {
+                children, sizes, ..
+            } = n.kind()
+            {
+                parents.extend(children.iter().map(|c| (c.id(), n.id())));
+                if children.len() > 1 {
+                    let shares = self.split_shares(n.id(), children, sizes);
+                    live.insert(
+                        n.id(),
+                        children.iter().map(PaneNode::id).zip(shares).collect(),
+                    );
+                }
+            }
+        });
+        self.shares = live;
+        self.parents = parents;
+    }
+
+    pub(crate) fn restore_split_shares(&mut self, root: &PaneNode, shape: &ShareShape) {
+        let PaneRef::Split { axis, children, .. } = root.kind() else {
+            return;
+        };
+        let ShareShape::Split(wanted_axis, shares) = shape else {
+            return;
+        };
+        if children.len() == 1 {
+            self.parents.insert(children[0].id(), root.id());
+            self.restore_split_shares(&children[0], shape);
+        } else if axis == *wanted_axis && children.len() == shares.len() {
+            self.parents
+                .extend(children.iter().map(|c| (c.id(), root.id())));
+            self.shares.insert(
+                root.id(),
+                children
+                    .iter()
+                    .map(PaneNode::id)
+                    .zip(shares.iter().map(|(_, w)| *w))
+                    .collect(),
+            );
+            for (node, (child, _)) in children.iter().zip(shares) {
+                self.restore_split_shares(node, child);
+            }
+        }
+    }
+}
+
+/// Weight tree beside a new DockLayout. Prunes missing tabs with the same build, and folds
+/// same-axis splits the way the dock does, so its slots can be bound to the new dock IDs.
+pub(crate) enum ShareShape {
+    Tabs,
+    Split(Axis, Vec<(Self, f32)>),
+}
+
+impl ShareShape {
+    fn append(self, axis: Axis, weight: f32, out: &mut Vec<(Self, f32)>) {
+        match self {
+            Self::Split(inner_axis, inner) if inner_axis == axis => {
+                let total = inner.iter().map(|(_, w)| w).sum::<f32>();
+                if total > 0.0 {
+                    out.extend(
+                        inner
+                            .into_iter()
+                            .map(|(shape, w)| (shape, w / total * weight)),
+                    );
+                } else {
+                    out.extend(inner);
+                }
+            }
+            other => out.push((other, weight)),
+        }
+    }
+}
+
 /// A saved arrangement as a dock layout, with the views of `tab_view`; Tabs it has no view
-/// for are left out. `extent` is the width and height the arrangement fills: each split's
-/// slots get its shares of it, so a Layout comes back in its proportions.
-pub fn dock_layout(
+/// for are left out. `extent` is the width and height the arrangement fills. Return its
+/// weight tree as well, because the dock stores sizes in points, not saved shares.
+pub(crate) fn dock_layout(
     node: &LayoutNode,
     tab_view: &mut dyn FnMut(TabId) -> Option<Arc<dyn PanelView>>,
     extent: (f32, f32),
     cx: &App,
-) -> Option<DockLayout> {
+) -> Option<(DockLayout, ShareShape)> {
     match node {
         LayoutNode::Panel { tabs, active, .. } => {
             let mut layout = DockLayout::tabs();
@@ -215,13 +346,13 @@ pub fn dock_layout(
             if let Some(i) = active.and_then(|a| shown.iter().position(|t| *t == a)) {
                 layout = layout.active_index(i);
             }
-            Some(layout)
+            Some((layout, ShareShape::Tabs))
         }
         LayoutNode::Row { children } | LayoutNode::Column { children } => {
             let row = matches!(node, LayoutNode::Row { .. });
             let along = if row { extent.0 } else { extent.1 };
             let total: f32 = children.iter().map(|(_, s)| s.max(0.0)).sum();
-            let built: Vec<(DockLayout, f32)> = children
+            let built: Vec<_> = children
                 .iter()
                 .filter_map(|(c, share)| {
                     let part = if total > 0.0 {
@@ -234,21 +365,29 @@ pub fn dock_layout(
                     } else {
                         (extent.0, part)
                     };
-                    Some((dock_layout(c, tab_view, sub, cx)?, part))
+                    let (layout, shape) = dock_layout(c, tab_view, sub, cx)?;
+                    Some((
+                        layout,
+                        shape,
+                        part,
+                        if total > 0.0 { share.max(0.0) } else { 1.0 },
+                    ))
                 })
                 .collect();
             if built.len() <= 1 {
-                return built.into_iter().next().map(|(b, _)| b);
+                return built.into_iter().next().map(|(b, shape, _, _)| (b, shape));
             }
-            let mut layout = if row {
-                DockLayout::h_split()
+            let (axis, mut layout) = if row {
+                (Axis::Horizontal, DockLayout::h_split())
             } else {
-                DockLayout::v_split()
+                (Axis::Vertical, DockLayout::v_split())
             };
-            for (b, part) in built {
+            let mut shares = Vec::new();
+            for (b, shape, part, weight) in built {
                 layout = layout.child(b, (part > 0.0).then(|| px(part)));
+                shape.append(axis, weight, &mut shares);
             }
-            Some(layout)
+            Some((layout, ShareShape::Split(axis, shares)))
         }
     }
 }
@@ -3915,9 +4054,15 @@ impl Shell {
                 cx,
             )
         });
+        let (layout, shape) = layout.unzip();
         dock.update(cx, |d, cx| {
             d.set_center(layout.unwrap_or_else(DockLayout::h_split), window, cx);
         });
+        if let Some(shape) = shape
+            && let Some(tree) = dock.read(cx).layout(DockPlacement::Center)
+        {
+            self.map.restore_split_shares(tree.root(), &shape);
+        }
         // Each group is the engine Panel its Tabs are in.
         let groups = dock
             .read(cx)
@@ -3997,6 +4142,7 @@ impl Shell {
                 &mut self.session.workspace,
                 &mut shown,
             );
+            self.map.remember_split_shares(tree.root());
             layout_node(tree.root(), &self.map)
         };
         self.floating_shown(&mut shown, cx);
@@ -4439,7 +4585,7 @@ pub(crate) fn insert_view(
             d.move_panel(id, target, window, cx);
         }
         if let Some((row, anchor)) = joins
-            && let Some(sizes) = shares_with_new(d, row, anchor, id)
+            && let Some(sizes) = sizes_with_new(d, map, row, anchor, id)
         {
             d.set_split_sizes(row, sizes, window, cx);
         }
@@ -4456,14 +4602,12 @@ pub(crate) fn insert_view(
     }
 }
 
-/// The slot sizes of `row` once Panel `new` has joined it beside `anchor`, shared as
-/// egui_tiles shares a Linear a tile is added to (the egui Shell's `attach_beside`): the new
-/// slot gets an average share (the row over its slots), the others keep their proportions.
-/// gpui-base's dock gives it half of `anchor`'s slot instead, which this undoes. None when the
-/// new Panel is not a slot of `row`, or a slot is not measured yet (unmeasured slots share
-/// equally already).
-fn shares_with_new(
+/// The egui Shell's `attach_beside` gives the new tile 1.0 without normalizing the
+/// existing weights. Undo the dock's half-anchor allocation using the live point sizes
+/// (which can reflect a divider resize) and the row's raw saved total.
+fn sizes_with_new(
     d: &DockArea,
+    map: &DockMap,
     row: NodeId,
     anchor: NodeId,
     new: DockPanelId,
@@ -4478,18 +4622,28 @@ fn shares_with_new(
     };
     let at = children.iter().position(|c| c.id() == group)?;
     let beside = children.iter().position(|c| c.id() == anchor)?;
-    let mut sizes: Vec<f32> = sizes
-        .iter()
-        .map(|s| s.map(f32::from))
-        .collect::<Option<_>>()?;
-    let half = sizes.remove(at);
-    let beside = if beside > at { beside - 1 } else { beside };
+    let held = map.shares.get(&row);
+    let total: f32 = if children.len() == 2 {
+        // The dock always has a split root, even with one child. egui's bare Panel
+        // gets a fresh 1:1 split, not the weight it held in a former arrangement.
+        1.0
+    } else {
+        children
+            .iter()
+            .filter(|c| c.id() != group)
+            .map(|c| held.and_then(|s| s.get(&c.id())).copied().unwrap_or(1.0))
+            .sum()
+    };
+    let mut sizes: Vec<Pixels> = sizes.iter().copied().collect::<Option<_>>()?;
+    let extent: f32 = sizes.iter().copied().map(f32::from).sum();
+    let half = sizes[at];
     sizes[beside] += half;
-    let row_size: f32 = sizes.iter().sum();
-    let old = sizes.len() as f32;
-    let mut shares: Vec<Pixels> = sizes.iter().map(|s| px(s * old / (old + 1.0))).collect();
-    shares.insert(at, px(row_size / (old + 1.0)));
-    Some(shares)
+    let scale = total / (total + 1.0);
+    for size in &mut sizes {
+        *size *= scale;
+    }
+    sizes[at] = px(extent / (total + 1.0));
+    Some(sizes)
 }
 
 /// The Tab each tab group below `root` shows now (its active one), added to `shown`.
