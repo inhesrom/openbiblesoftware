@@ -591,6 +591,25 @@ fn a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped(cx: &mut
     close(cx, o);
 }
 
+/// The Guides' rows are egui's pitch apart: a row `size::LAUNCHER` + `space::M` tall, then
+/// `space::XXS` (egui's `put` of each box leaves 2 points under its row).
+#[gpui_kit::test]
+fn the_guides_pane_rows_are_forty_points_apart(cx: &mut TestAppContext) {
+    let o = launch(cx, "toolbar-guides-pitch", 800.0);
+    press(cx, &o, "alt-g");
+    let tops: Vec<f32> = (elements(cx, &o).into_iter())
+        .filter(|e| {
+            in_frame(e.path()) && format!("{:?}", e.path().last()).contains("\"guide-guide.")
+        })
+        .map(|e| e.bounds().top().as_f32())
+        .collect();
+    assert!(tops.len() >= 4, "{tops:?}");
+    for pair in tops.windows(2) {
+        assert!((pair[1] - pair[0] - 40.0).abs() < 0.5, "{tops:?}");
+    }
+    close(cx, o);
+}
+
 #[gpui_kit::test]
 fn the_guides_pane_opens_each_guide_at_what_is_typed(cx: &mut TestAppContext) {
     let o = launch(cx, "toolbar-guides", 800.0);

@@ -1066,10 +1066,14 @@ impl Shell {
     ) -> AnyElement {
         let ch = look.chrome;
         let selected = self.toolbar.panes.selected;
+        // `space::XXS` between the rows, as egui's pane leaves them: its `ui.put` of each
+        // Guide's box moves the cursor to the box's bottom (`space::XS` above the row's) and
+        // `space::S` on, 2 points under the row; the note then has `space::XXS` more over it
+        // (egui's `add_space`), 4 points in all.
         let mut out = div()
             .flex()
             .flex_col()
-            .gap(px(look.pt(space::S)))
+            .gap(px(look.pt(space::XXS)))
             .w(px(look.pt(GUIDES_WIDTH)));
         for (i, (id, label)) in guide_rows(&self.session).into_iter().enumerate() {
             let input = self.guide_input(id, window, cx);
@@ -1127,7 +1131,6 @@ impl Shell {
         }
         out.child(
             div()
-                .mt(px(look.pt(space::XXS) - look.pt(space::S)).max(px(0.0)))
                 .pt(px(look.pt(space::XXS)))
                 .text_size(px(look.pt(text::SMALL)))
                 .text_color(rgba(ch.muted))

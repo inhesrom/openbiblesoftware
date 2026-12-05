@@ -1295,7 +1295,11 @@ data.
       drag, whose edge zones would preview splits the drop does not make.
     - **Guides:** each Guide's icon and name (180 points, a button that opens it as its menu
       item did) and its box (egui's hint, named "Passage Guide: Passage, e.g. Jn 3:16"), a row
-      `size::LAUNCHER` + `space::M` tall, then "Enter opens the Guide at what you typed". The
+      `size::LAUNCHER` + `space::M` tall and `space::XXS` apart (40 points a row, as egui's:
+      its `ui.put` of each box leaves the cursor 2 points under the row, not its item
+      spacing), then, `space::XXS` + `space::XXS` under them (egui's 4 points), "Enter opens
+      the Guide at what you typed"; the pane about 240 points tall (egui's 232: the rest is
+      GPUI's taller line of text under the note). The
       keyboard starts in the first box; ↑ ↓ move it to the box above or below; a box getting
       the keyboard (Tab) picks its row. Enter opens the Guide at what was typed (Word Study
       reads it as the Command box reads `ws …`), and the box empties.
