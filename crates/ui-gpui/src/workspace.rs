@@ -3661,8 +3661,8 @@ impl Shell {
         self.note_markers_clicked(cx);
     }
 
-    /// The preview of the reference under the pointer: poll its worker reads while hovered,
-    /// and hide it when the pointer leaves.
+    /// Track the reference under the pointer. Its owning window polls the worker reads
+    /// while drawing the popup, even if the other windows are idle.
     fn preview_reference(&mut self, hovered: Option<HoveredReference>) {
         let Some((tab, doc, span, at)) = hovered else {
             self.reference_preview = None;
@@ -3679,11 +3679,6 @@ impl Shell {
         }
         if let Some(p) = self.reference_preview.as_mut() {
             p.at = at;
-            p.poll_parts(
-                &mut self.passage_previews,
-                &self.session.library,
-                self.session.jobs().is_threaded(),
-            );
         }
     }
 

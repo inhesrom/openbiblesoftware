@@ -2034,22 +2034,25 @@ impl ParaElement {
         use obs_layout::{InlineObject, UnitPos};
         use obs_scripture::{RefStyle, Standard, format_passage_list};
 
-        let mut markers = std::collections::BTreeMap::<usize, Range<usize>>::new();
+        let mut markers = std::collections::BTreeMap::<usize, _>::new();
         for line in &self.laid.lines {
             for item in &line.items {
-                for (bytes, _, _) in item.clusters() {
-                    if let Some(UnitPos::Object {
-                        object: InlineObject::ScriptureReference { span },
-                        ..
-                    }) = self.laid.to_unit(bytes.start)
-                    {
-                        markers
-                            .entry(span)
-                            .and_modify(|r| {
-                                r.start = r.start.min(bytes.start);
-                                r.end = r.end.max(bytes.end);
-                            })
-                            .or_insert(bytes);
+                let Some(UnitPos::Object {
+                    object: InlineObject::ScriptureReference { span },
+                    ..
+                }) = self.laid.to_unit(item.bytes.start)
+                else {
+                    continue;
+                };
+                let entry = markers.entry(span).or_insert((
+                    item.bytes.start,
+                    (f32::INFINITY, line.top, f32::NEG_INFINITY, line.bottom),
+                ));
+                if entry.1.1 == line.top {
+                    entry.0 = entry.0.min(item.bytes.start);
+                    for (_, x0, x1) in item.clusters() {
+                        entry.1.0 = entry.1.0.min(x0);
+                        entry.1.2 = entry.1.2.max(x1);
                     }
                 }
             }
@@ -2065,8 +2068,11 @@ impl ParaElement {
                 _ => continue,
             };
             let (us, ue) = (span.start as usize, span.end as usize);
-            let (bytes, shown) = if let Some(bytes) = markers.remove(&index) {
-                (bytes, "")
+            let (start, rect, shown) = if let Some((start, rect)) = markers.remove(&index) {
+                if rect.0 >= rect.2 {
+                    continue;
+                }
+                (start, rect, "")
             } else {
                 if us >= ue || us >= self.unit_range.end || ue <= self.unit_range.start {
                     continue;
@@ -2078,14 +2084,14 @@ impl ParaElement {
                     .laid
                     .from_unit(ue.min(self.unit_range.end))
                     .unwrap_or(self.laid.text.len());
-                (ls..le, unit.text.get(us..ue).unwrap_or_default().trim())
-            };
-            let Some(rect) = word_rect(&self.laid, bytes.clone()) else {
-                continue;
+                let Some(rect) = word_rect(&self.laid, ls..le) else {
+                    continue;
+                };
+                (ls, rect, unit.text.get(us..ue).unwrap_or_default().trim())
             };
             let refs = targets.map(|t| format_passage_list(t, &Standard, RefStyle::Long));
             out.push((
-                bytes.start,
+                start,
                 LinkNode {
                     label: if shown.is_empty() {
                         refs.clone().unwrap_or_default()
@@ -2478,6 +2484,14 @@ fn word_rect(laid: &LaidBlock, range: Range<usize>) -> Option<(f32, f32, f32, f3
         }
         let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
         for item in &line.items {
+            // `from_unit` may point before inline objects sharing the range's first byte.
+            // Only source text, not those separately accessible markers, belongs here.
+            if !matches!(
+                laid.to_unit(item.bytes.start),
+                Some(obs_layout::UnitPos::Text(_))
+            ) {
+                continue;
+            }
             for (b, a, z) in item.clusters() {
                 if b.start < range.end && b.end > range.start {
                     x0 = x0.min(a);

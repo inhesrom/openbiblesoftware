@@ -55,7 +55,8 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
         )
     });
     let first = unit.spans.len();
-    for (start, end, target) in [(0, 3, 17), (8, 8, 16), (8, 8, 17), (0, 0, 16)] {
+    // The ranged link and one inline marker share a mid-text start, after a previous run.
+    for (start, end, target) in [(17, 20, 17), (8, 8, 16), (8, 8, 17), (17, 17, 16)] {
         let targets = vec![Passage::verse(john(target))].into();
         unit.spans.push(Span {
             start,
@@ -89,7 +90,7 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
                         let y = top + (line.top + line.bottom) / 2.0;
                         let at = point(px(ox + x), px(oy + y));
                         let span = match laid.to_unit(bytes.start) {
-                            Some(UnitPos::Text(0)) => first,
+                            Some(UnitPos::Text(17)) => first,
                             Some(UnitPos::Text(8)) => {
                                 assert_eq!(
                                     view.reference_at(x, y),
@@ -117,6 +118,7 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
         )
     });
     let labels = ["John 3:17", "John 3:16", "John 3:17", "John 3:16"];
+    let shared_anchor_marker = spots[3];
     for (i, (at, label)) in spots.into_iter().zip(labels).enumerate() {
         pane::dispatch_move(cx, &o, at);
         let expected = if label.ends_with(":17") {
@@ -149,12 +151,16 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
                 .iter()
                 .any(|p| p.links.iter().any(|link| {
                     let (x0, y0, x1, y1) = link.rect;
-                    let x = f32::from(at.x - p.bounds.origin.x);
-                    let y = f32::from(at.y - p.bounds.origin.y);
+                    let covers = |at: gpui_kit::Point<gpui_kit::Pixels>| {
+                        (x0..=x1).contains(&f32::from(at.x - p.bounds.origin.x))
+                            && (y0..=y1).contains(&f32::from(at.y - p.bounds.origin.y))
+                    };
                     link.description.as_deref() == Some(description.as_str())
-                        && (i == 0 || link.label == label)
-                        && (x0..=x1).contains(&x)
-                        && (y0..=y1).contains(&y)
+                        && if i == 0 {
+                            link.label == "the" && covers(at) && !covers(shared_anchor_marker)
+                        } else {
+                            link.label == label && covers(at)
+                        }
                 })),
             "separate Link at {at:?} for {label}"
         );
@@ -187,6 +193,43 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
         o.shell
             .read_with(cx, |s, _| s.reference_preview().is_none())
     );
+    pane::close(cx, o);
+}
+
+/// A cold hover in a floating pane must finish from that window's requested frames alone.
+#[gpui_kit::test]
+fn a_cold_reading_hover_finishes_in_its_floating_window(cx: &mut TestAppContext) {
+    use support::pane;
+    let (mut session, lab) = support::session_with("floating-reference-hover", JobMode::Threads(1));
+    support::add_resource(
+        &mut session,
+        &lab,
+        &support::commentary_citing_genesis_1_1(),
+    );
+    session.appearance.reduce_motion = true;
+    let mut o = pane::open_session(cx, session, lab, "refs-test", "John 1:1");
+    let main = o.handle;
+    pane::run(cx, &o, "tab.float", json!({"tab": o.tab.0}));
+    o.handle = o.shell.read_with(cx, |s, _| {
+        s.floating_window(s.floating_windows()[0]).unwrap()
+    });
+    pane::settle(cx, &o);
+    let at = pane::word_spot(cx, &o, "Genesis", 0);
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
+        0
+    );
+    pane::dispatch_move(cx, &o, at);
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
+        1
+    );
+    assert!(
+        obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|text| text.starts_with("In the beginning God created"))
+    );
+    o.handle = main;
     pane::close(cx, o);
 }
 
