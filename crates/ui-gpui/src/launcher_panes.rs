@@ -446,8 +446,11 @@ impl Shell {
         let step = match k.key.as_str() {
             "down" => Some(Step::Down),
             "up" => Some(Step::Up),
+            // F2 while renaming is ignored, as egui's: the box keeps what was typed.
             "f2" if which == Launcher::Layouts => {
-                self.rename_picked_layout(window, cx);
+                if self.toolbar.panes.renaming.is_none() {
+                    self.rename_picked_layout(window, cx);
+                }
                 cx.stop_propagation();
                 return;
             }

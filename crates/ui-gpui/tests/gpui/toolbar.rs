@@ -921,6 +921,8 @@ fn layout_cards_load_rename_and_delete_from_the_keyboard(cx: &mut TestAppContext
     for _ in 0.."Two Bibles".len() {
         press(cx, &o, "backspace");
     }
+    // F2 while renaming is ignored: the box keeps what was typed.
+    press(cx, &o, "f2");
     // The new name and Enter in one frame: the name as typed.
     type_then_press(cx, &o, "Desk", "enter");
     assert_eq!(saved_layouts(cx, &o), ["Desk"]);
