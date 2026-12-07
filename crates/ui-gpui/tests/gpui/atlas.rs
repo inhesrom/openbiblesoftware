@@ -797,6 +797,39 @@ fn going_back_to_a_passage_scrolls_the_atlas_list_back(cx: &mut TestAppContext) 
     close(cx, o);
 }
 
+/// #499's review (B4): the place list builds every place, in view or out, as egui's (a plain
+/// `ScrollArea::show`), so the keyboard and a screen reader reach each one: Acts 13's twelve
+/// located places, though the list shows only the first few.
+#[gpui_kit::test]
+fn the_atlas_list_builds_every_place_in_view_or_out(cx: &mut TestAppContext) {
+    let o = harness(cx, "list-rows", false);
+    let atlas = open_atlas(cx, &o);
+    until(cx, &o, "the place list", |cx, o| {
+        control_in(cx, o, atlas, "Factbook").is_some()
+    });
+    settle(cx, &o);
+    // The rows built, in view or not, by their place in the list.
+    let prefix = format!("atlas-place-{}-", atlas.0);
+    let mut built: Vec<usize> = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter_map(|e| {
+                    let id = format!("{:?}", e.path().last()?);
+                    let at = id.find(&prefix)? + prefix.len();
+                    id[at..].trim_end_matches(['"', ')']).parse().ok()
+                })
+                .collect()
+        })
+        .unwrap();
+    built.sort_unstable();
+    built.dedup();
+    assert_eq!(built, (0..12).collect::<Vec<_>>());
+    close(cx, o);
+}
+
 /// egui's map takes clicks and drags (`Sense::click_and_drag`): a press that moves less than
 /// `max_click_dist` is still a click, so a jittery click on Iconium's marker opens its
 /// Factbook and leaves the map where it was; past it the press is a drag, which keeps panning

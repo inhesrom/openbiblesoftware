@@ -12,8 +12,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use obs_engine::topic_guide::display_topic;
 use obs_engine::{
-    CitedPassage, DictionaryArticle, Guide, GuideSection, TabId, TopicChooser, TopicalEntry,
-    WordStatus,
+    CitedPassage, DictionaryArticle, Guide, GuideSection, Subtopic, TabId, TopicChooser,
+    TopicalEntry, WordStatus,
 };
 use obs_layout::ColorRole;
 use obs_model::{Direction, Key, ResourceType};
@@ -23,8 +23,8 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, hint, hint_for, hint_page, label, label_for, labelled, link, loading, new_tab,
-    small_button, wrapped,
+    Action, PageScroll, hint, hint_for, hint_page, label, label_for, labelled, link, loading,
+    new_tab, row_margin, small_button, wrapped,
 };
 use crate::icons::Icon;
 use crate::passage_guide::short;
@@ -86,7 +86,15 @@ impl Shell {
             self.tab_page(tab).chooser.begin();
             return self.topic_chooser_page(tab, &t, look, window, cx);
         }
-        self.tab_page(tab).scroll.begin();
+        let page = self.tab_page(tab);
+        page.scroll.begin();
+        // A link's popup goes when the pointer leaves it, which a link not drawn (its subtopic
+        // row out of view, #499) never hears: the popup of a link the last frame did not draw
+        // does not come back with it.
+        if (page.hover.as_ref()).is_some_and(|(id, _)| page.scroll.focus_of(id.as_ref()).is_none())
+        {
+            page.hover = None;
+        }
         let key = (self.session.workspace.tab(tab)).and_then(|t| t.entry_history.current());
         let Some(Key::Headword(topic)) = key else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Forgiveness" }));
@@ -278,6 +286,9 @@ impl Shell {
         let all = page.expanded.contains(&GuideSection::TopicalEntries);
         let open_previews = page.topic_previews.clone();
         let scroll = page.scroll.clone();
+        page.topic_rows.begin(&scroll.handle, width, look);
+        let places = page.topic_rows.clone();
+        let margin = row_margin(look);
         let mut longest = 0;
         let mut out = div().flex().flex_col().gap(px(look.pt(space::XS)));
         for (e, entry) in entries.iter().enumerate() {
@@ -304,75 +315,25 @@ impl Shell {
                     index: i,
                 };
                 let open = open_previews.contains(&sid);
-                let rid = format!("{}-{e}-{i}", tab.0);
-                let indent = look.pt(space::XL) * f32::from(sub.level.saturating_sub(1));
-                let mut row = wrapped(look).pl(px(indent));
-                if !sub.passages.is_empty() {
-                    let (arrow, what) = if open {
-                        (Icon::ChevronDown, HIDE_PASSAGES)
-                    } else {
-                        (Icon::ChevronRight, SHOW_PASSAGES)
-                    };
-                    let id = SharedString::from(format!("subtopic-toggle-{rid}"));
-                    let toggled = sid.clone();
-                    let toggle = components::icon_button(id.clone(), arrow, what, look)
-                        .h(px(look.pt(size::CONTROL_COMPACT)))
-                        .w(px(look.pt(size::CONTROL_COMPACT)))
-                        .aria_expanded(open)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.page_act(tab, Action::TogglePreview(toggled.clone()), cx);
-                        }));
-                    row = row.child(scroll.keep(id, toggle, cx));
-                }
-                if !sub.label.is_empty() {
-                    // egui strengthens a first-level label: `.strong()` with its ink, which
-                    // keeps the colour and the regular weight (#452).
-                    row = row.child(labelled(
-                        SharedString::from(format!("subtopic-label-{rid}")),
-                        sub.label.clone(),
-                        label(sub.label.clone(), ch.ink, look.pt(text::BODY)),
-                    ));
-                }
-                for (j, p) in sub.passages.iter().enumerate() {
-                    let p = *p;
-                    let id = SharedString::from(format!("subtopic-passage-{rid}-{j}"));
-                    row = row.child(self.passage_link(
-                        tab,
-                        id,
-                        p,
-                        None,
-                        move |n| Action::Passage(p, n),
-                        look,
-                        window,
-                        cx,
-                    ));
-                }
-                if let Some(via) = &sub.via {
-                    row = row.child(hint_for(
-                        SharedString::from(format!("subtopic-via-{rid}")),
-                        format!("(from {via})"),
-                        look,
-                    ));
-                }
-                if !sub.see.is_empty() {
-                    row = row.child(label("see", ch.muted, look.pt(text::BODY)).italic());
-                    for (j, target) in sub.see.iter().enumerate() {
-                        let topic = see_topic(target);
-                        let id = SharedString::from(format!("subtopic-see-{rid}-{j}"));
-                        let to = topic.clone();
-                        let see = link(id.clone(), display_topic(target), look)
+                // A long topic shown in full has thousands of Passage links: a row out of
+                // view keeps its height without being built (#183, #499).
+                if let Some(h) = places.skipped(&sid, &scroll.handle, margin) {
+                    out = out.child(
+                        div()
+                            .h(px(h))
                             .flex_none()
-                            .whitespace_nowrap()
-                            .with_tip(format!(
-                                "Open the Topic Guide on {topic} · Ctrl/Cmd-click opens a new Tab"
-                            ))
-                            .on_click(cx.listener(move |this, e, _, cx| {
-                                this.page_click(tab, Action::Topic(to.clone(), new_tab(e)), e, cx);
-                            }));
-                        row = row.child(scroll.keep(id, see, cx));
-                    }
+                            .relative()
+                            .child(places.record(sid.clone(), &scroll.handle)),
+                    );
+                } else {
+                    let row =
+                        self.subtopic_row(tab, e, i, &sid, sub, open, &scroll, look, window, cx);
+                    out = out.child(
+                        row.relative()
+                            .child(places.record(sid.clone(), &scroll.handle)),
+                    );
                 }
-                out = out.child(row);
+                let rid = format!("{}-{e}-{i}", tab.0);
                 if open {
                     let pad = look.pt(space::XL) * f32::from(sub.level);
                     for (j, p) in sub.passages.iter().take(PREVIEWS_SHOWN).enumerate() {
@@ -414,6 +375,94 @@ impl Shell {
             out = out.child(div().flex().child(b));
         }
         out.into_any_element()
+    }
+
+    /// One subtopic row of entry `e`: its preview toggle, label, Passage links, where it was
+    /// found and See topics (the egui `subtopic_row`).
+    #[allow(clippy::too_many_arguments)]
+    fn subtopic_row(
+        &mut self,
+        tab: TabId,
+        entry: usize,
+        i: usize,
+        sid: &SubtopicId,
+        sub: &Subtopic,
+        open: bool,
+        scroll: &PageScroll,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Div {
+        let ch = look.chrome;
+        let rid = format!("{}-{entry}-{i}", tab.0);
+        let indent = look.pt(space::XL) * f32::from(sub.level.saturating_sub(1));
+        let mut row = wrapped(look).pl(px(indent));
+        if !sub.passages.is_empty() {
+            let (arrow, what) = if open {
+                (Icon::ChevronDown, HIDE_PASSAGES)
+            } else {
+                (Icon::ChevronRight, SHOW_PASSAGES)
+            };
+            let id = SharedString::from(format!("subtopic-toggle-{rid}"));
+            let toggled = sid.clone();
+            let toggle = components::icon_button(id.clone(), arrow, what, look)
+                .h(px(look.pt(size::CONTROL_COMPACT)))
+                .w(px(look.pt(size::CONTROL_COMPACT)))
+                .aria_expanded(open)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.page_act(tab, Action::TogglePreview(toggled.clone()), cx);
+                }));
+            row = row.child(scroll.keep(id, toggle, cx));
+        }
+        if !sub.label.is_empty() {
+            // egui strengthens a first-level label: `.strong()` with its ink, which
+            // keeps the colour and the regular weight (#452).
+            row = row.child(labelled(
+                SharedString::from(format!("subtopic-label-{rid}")),
+                sub.label.clone(),
+                label(sub.label.clone(), ch.ink, look.pt(text::BODY)),
+            ));
+        }
+        for (j, p) in sub.passages.iter().enumerate() {
+            let p = *p;
+            let id = SharedString::from(format!("subtopic-passage-{rid}-{j}"));
+            row = row.child(self.passage_link(
+                tab,
+                id,
+                p,
+                None,
+                move |n| Action::Passage(p, n),
+                look,
+                window,
+                cx,
+            ));
+        }
+        if let Some(via) = &sub.via {
+            row = row.child(hint_for(
+                SharedString::from(format!("subtopic-via-{rid}")),
+                format!("(from {via})"),
+                look,
+            ));
+        }
+        if !sub.see.is_empty() {
+            row = row.child(label("see", ch.muted, look.pt(text::BODY)).italic());
+            for (j, target) in sub.see.iter().enumerate() {
+                let topic = see_topic(target);
+                let id = SharedString::from(format!("subtopic-see-{rid}-{j}"));
+                let to = topic.clone();
+                let see = link(id.clone(), display_topic(target), look)
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .with_tip(format!(
+                        "Open the Topic Guide on {topic} · Ctrl/Cmd-click opens a new Tab"
+                    ))
+                    .on_click(cx.listener(move |this, e, _, cx| {
+                        this.page_click(tab, Action::Topic(to.clone(), new_tab(e)), e, cx);
+                    }));
+                row = row.child(scroll.keep(id, see, cx));
+            }
+        }
+        row
     }
 
     /// Dictionary articles: each Dictionary's article on the topic, its link and the start of

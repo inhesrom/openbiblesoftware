@@ -552,7 +552,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   `native_references_cover_bridges_and_several_verses`) is in `tests/gpui/context_menu.rs`.
   What the results list painted is read from `search_results::ResultsList` (`last`,
   `row_rects`) and `reading::observed::tints` (the search-hit bands); the Grid's cells and the
-  Chart's bars from `search_views::observed`.
+  Chart's bars from `search_views::observed`. GPUI's own:
+  `the_grid_and_chart_of_every_book_build_every_row_in_view_or_out` (#499's review: every row
+  built, as egui's).
 - **Word Info and Word Study tests** (`tests/gpui/word_info_tab.rs`, `tests/gpui/word_study.rs`, #390): the
   egui `word_info_tests.rs` tests of the Tab, `word_study_tests.rs`, and the Word Study's tests of
   `missing_resource_tests.rs`, under the same names; the Guide arrangement of `guide_tests.rs` on
@@ -1570,7 +1572,9 @@ goes through the engine (`search.*`), as in egui.
   list); the Chart (by book, or the chapters of one book from its menu; a bar filters the
   list); the Analysis table (sortable headers, the sorted one's chevron, rows in a
   `uniform_list` so only those in view are made, words, Lemmas and Context as Resource text,
-  the Morphology cell's code in its tooltip, a row opening its Verse, Export CSV…).
+  the Morphology cell's code in its tooltip, a row opening its Verse, Export CSV…). Every Grid
+  book row and Chart bar is built, in view or out, as egui's: each is a Tab stop and an
+  accessible control (#499's review).
 - **The sidebar:** shown by itself in a Tab at least `size::SIDEBAR_TAB` wide, until toggled;
   its left edge drags its width (`size::FIELD` to `size::PROSE`). Saved searches (a click runs
   one, Ctrl/Cmd-click in a new split; the right-click menu: Run in a new split, Delete Saved
@@ -1715,7 +1719,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   the Lexicon as links, "N× here", the summary; twelve with Show all) and Grammatical notes (the
   term, its kind, the explanation, the words that use it). A chapter's Word by word draws only
   the rows near the viewport, each keeping its place (egui #183), from where each Verse's rows
-  were laid out the frame before.
+  were laid out the frame before, in the page's content (so a scroll since does not move it):
+  the rows a row's worth past the viewport, and the rows out of view between two drawn as one
+  box (#499). A frame whose viewport size or scroll offset is not the one its rows were chosen
+  by (GPUI clamps the offset into shorter content while laying it out) asks for one more.
 - **The Topic Guide (#148):** with no topic, the hint and Show Forgiveness. Text typed into the
   box shows the chooser (Looking up…, its error, "N topics for “…”. Choose one:", rows as Links
   "Topic Guide: <topic>"; no topic, or the missing-resource state with no Dictionary); Cancel or
@@ -1725,7 +1732,15 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   a subtopic's toggle "Show the Passages' text here" shows the first eight Passages' first lines
   under it; twelve subtopics an entry with Show all N subtopics), Dictionary articles (the link
   and the start of the article), Key Passages ("cited N×" and the first line) and Search (hands
-  the topic to the Search Tool's Library mode).
+  the topic to the Search Tool's Library mode). A subtopic row out of view (a row's worth
+  around the viewport aside) is a box of the height it was laid out at, as egui's
+  `topic_rows` (#183, #499): `guide::RowPlaces` keeps each row's place in the page's content
+  and its height, measured again at another width, Interface font or Interface size (egui's
+  `forget_topic_row_heights`), focus ring width (High contrast's is heavier, and a link's box
+  with it) and for another topic; a row not measured yet is built. A frame whose viewport size
+  or scroll offset is not the one it chose its rows by (Show fewer at the end of the list: GPUI
+  clamps the offset while laying out) asks for one more. A link's hover popup whose row the last
+  frame did not build is closed (it never hears the pointer leave).
 - **Resource text:** headings, excerpts, Lemmas, words and articles are laid out by the layout
   workers (`Shell::guide_snippet`, #390's `Shell::snippet`) and painted with `paint_glyph`. A
   row's one-line preview of a Passage is read from the ★ Bible on a worker
@@ -1749,6 +1764,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   (no italic face); a row's hover is its outline; the Collection chooser's list is a menu under
   its button (egui's ComboBox popup); Abram's name is a lapis link (egui's a lapis `.strong()`
   label that senses clicks; regular, as egui's, since #452).
+  - **Rows near the view.** egui builds only the Topic Guide subtopic rows and Word by word rows
+    its clip shows; GPUI also builds those a row's worth (`size::ROW_TRIPLE`) past the view, so
+    Tab usually finds the next row's control built (`guide::row_margin`). Like egui's, a row
+    further out is not built: it is no Tab stop and not in AccessKit until scrolled near.
   - **Keyboard-follow.** egui's shortcuts act on the focused Tab wherever its widget focus is;
     GPUI's act on the Tab the keyboard is in (#386). So that Ctrl+W, Ctrl+Tab and the rest reach
     the Tab egui's would, a control pressed from the keyboard (Enter, Space) that focuses another
@@ -1779,14 +1798,13 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   - **Previews near the viewport.** A row's one-line preview is read when the row was drawn
     within a viewport's height of the page's viewport in the last frame (egui reads only the
     rows its clip shows); a row's first frame shows its faint bar, and a row that moved, or
-    whose viewport changed since the last frame, asks for one more (Word by word's rows too).
+    whose viewport changed since the last frame, asks for one more (Word by word's rows, and
+    the rows `guide::RowPlaces` keeps, when their place in the content, their viewport's size
+    or the scroll offset their rows were chosen by changed).
     Past 256 kept previews, those the last frame did not ask for are forgotten
     (`PassagePreviews::begin_frame`, after the frame's job poll).
   - **Word by word's first frame** draws 40 rows in all before any Verse is laid out; then
     only the rows near the viewport (egui knows its row heights at once).
-- **Not yet:**
-  - the Topical Bible entries are all laid out when Show all shows a long topic (egui keeps an
-    unseen subtopic row's height instead, #183).
 - **Tests** (`tests/gpui/guides.rs`, by the egui names):
   - **Ported** from `guide_tests.rs`: `sections_appear_as_they_finish_without_blocking_frames`,
     `with_no_commentaries_in_the_library_the_section_shows_its_hint`,
@@ -1847,6 +1865,13 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window`,
     `a_long_word_by_word_draws_only_the_rows_near_the_viewport`,
     `a_long_word_by_words_first_frame_draws_a_few_rows`,
+    `a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport` (#499);
+    #499's review:
+    `show_fewer_at_a_long_topics_end_builds_the_subtopic_rows_it_brings_into_view`,
+    `a_taller_window_builds_the_subtopic_rows_it_brings_into_view`,
+    `a_high_contrast_theme_remeasures_topic_rows_out_of_view`,
+    `a_subtopic_links_popup_does_not_come_back_with_its_row`,
+    `a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view`;
     `a_chapter_passage_guide_with_many_previews_settles` (and
     `references::tests::more_previews_than_kept_are_each_read_once`,
     `references::tests::previews_not_asked_for_are_dropped_past_the_kept_count`),
@@ -1918,7 +1943,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   (location unknown)". Another Passage's list starts at its top; back at one shown before, its
   list is where it was left, as egui's (its list's scroll area is salted with the Passage,
   `("atlas-places", tab, passage)`; `guide::PassageScroll`, as the Cross-references Tool's,
-  #468). A press is a drag once the pointer has gone past 6 points
+  #468). Every place in the list is built, in view or out, as egui's (a screen reader and Tab
+  reach each one; #499's review). A press is a drag once the pointer has gone past 6 points
   (`reading::CLICK_SLOP`, egui's `max_click_dist`: a shorter press is a click) or off the map
   (no click can come then, egui's `click_and_drag` decision), and pans by the movement from
   then on (egui's `drag_delta`: the map lags the pointer by the first points, as egui's), and
@@ -2080,6 +2106,7 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
     also checks one `job_polls()` a tick with both windows drawing, as #391's does);
     `a_restored_layouts_atlas_starts_afresh`;
     `going_back_to_a_passage_scrolls_the_atlas_list_back` (#468's review, N2);
+    `the_atlas_list_builds_every_place_in_view_or_out` (#499's review);
     `the_atlas_and_factbook_maps_are_tab_stops_named_for_their_places`;
     `a_summary_too_long_for_its_row_is_cut_short`;
     `a_drag_from_an_era_or_a_bar_pans_and_clicks_nothing`, `a_drag_from_a_chip_opens_no_menu` and
@@ -2667,8 +2694,10 @@ Settings' Choose… buttons.
   opening the window and the keyboard choosing a family, and (#396 review B3) the choices
   unknown, not missing, without a source. The interface-font test checks the
   Look's family (egui checks its own font list), and the outline test the faces laid out
-  (egui checks its atlas). Not ported: `an_interface_font_change_remeasures_topic_rows_out_of_view`
-  (the Topic Guide is not on GPUI yet).
+  (egui checks its atlas). `an_interface_font_change_remeasures_topic_rows_out_of_view` (#499's
+  review) checks that every subtopic row, in view or out, is built in the first frame in the new
+  family (egui compares the rows' heights; the TestPlatform lays out every family alike); it
+  sets the Look's family the frame `view.font` would, so that first frame is the one it sees.
 - **Scenes:** `fonts-light-2x`, `fonts-font-chooser-light-2x` (no installed-fonts source
   headless: the bundled ones only, and `NOT_AVAILABLE`).
 - **Intended difference:** the previews are GPUI text in the chosen family (egui lays them out

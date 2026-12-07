@@ -20,7 +20,9 @@ use obs_scripture::Passage;
 
 use crate::Shell;
 use crate::components::{TipLine, WithTip as _};
-use crate::guide::{Action, label, label_for, labelled, link, new_tab, wrapped};
+use crate::guide::{
+    Action, label, label_for, labelled, laid_offset, link, new_tab, row_margin, wrapped,
+};
 use crate::passage_guide::{ROWS_SHOWN, short};
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, text};
@@ -57,11 +59,15 @@ impl Shell {
         let ring = rgba(ch.lapis);
         // A chapter has over a thousand words: only the rows near the viewport are drawn, the
         // rest keep their place (#183, as egui's), from where each Verse's rows were laid out in
-        // the last frame. A Verse not laid out yet is placed after the one before it (its
-        // heading a row); before any is, the first rows of the section are drawn.
+        // the last frame, in the page's content (so a scroll since does not move them). A Verse
+        // not laid out yet is placed after the one before it (its heading a row); before any
+        // is, the first rows of the section are drawn. The rows out of view between two drawn
+        // are one box (#499).
         let view = scroll.handle.bounds();
+        let offset = laid_offset(&scroll.handle);
+        let content_top = view.top().as_f32() + offset.as_f32();
         let (view_top, view_bottom) = (view.top().as_f32(), view.bottom().as_f32());
-        let margin = (view_bottom - view_top).max(look.pt(size::LIST_TALL));
+        let margin = row_margin(look);
         let known = tops.borrow().clone();
         let mut next_top: Option<f32> = None;
         let mut unplaced = FIRST_ROWS;
@@ -93,8 +99,9 @@ impl Shell {
                 );
             }
             out = out.child(head);
-            let verse_top =
-                (known.get(vi).copied().filter(|t| !t.is_nan())).or(next_top.map(|t| t + row_h));
+            let verse_top = (known.get(vi).copied().filter(|t| !t.is_nan()))
+                .map(|t| t + content_top)
+                .or(next_top.map(|t| t + row_h));
             next_top = verse_top.map(|t| t + verse.words.len() as f32 * row_total);
             let record = Rc::clone(&tops);
             let handle = scroll.handle.clone();
@@ -105,12 +112,18 @@ impl Shell {
                         if t.len() <= vi {
                             t.resize(vi + 1, f32::NAN);
                         }
-                        let top = b.top().as_f32();
+                        let now = handle.bounds();
+                        let top =
+                            b.top().as_f32() - now.top().as_f32() - handle.offset().y.as_f32();
                         if t[vi].is_nan() || (t[vi] - top).abs() > 0.5 {
                             t[vi] = top;
                             window.request_animation_frame();
-                        } else if handle.bounds() != view {
-                            // The viewport the rows were chosen by is not this frame's.
+                        } else if now.size != view.size
+                            || (handle.offset().y - offset).abs().as_f32() > 0.5
+                        {
+                            // The viewport or the offset the rows were chosen by is not this
+                            // frame's (GPUI clamps the offset into shorter content as it lays
+                            // it out).
                             window.request_animation_frame();
                         }
                     },
@@ -121,6 +134,7 @@ impl Shell {
                 .left_0()
                 .size_full(),
             );
+            let mut skipped = 0usize;
             for (i, word) in verse.words.iter().enumerate() {
                 let near = match verse_top {
                     Some(top) => {
@@ -134,8 +148,12 @@ impl Shell {
                     }
                 };
                 if !near {
-                    rows = rows.child(div().h(px(row_total)).flex_none());
+                    skipped += 1;
                     continue;
+                }
+                if skipped > 0 {
+                    rows = rows.child(div().h(px(row_total * skipped as f32)).flex_none());
+                    skipped = 0;
                 }
                 let n = word.strongs;
                 let wid = format!("{}-{vi}-{i}", tab.0);
@@ -259,6 +277,9 @@ impl Shell {
                         this.page_click(tab, Action::StudyWord(n, new_tab(e)), e, cx);
                     }));
                 rows = rows.child(scroll.keep(id, row, cx));
+            }
+            if skipped > 0 {
+                rows = rows.child(div().h(px(row_total * skipped as f32)).flex_none());
             }
             out = out.child(rows).child(div().h(px(look.pt(space::S))));
         }

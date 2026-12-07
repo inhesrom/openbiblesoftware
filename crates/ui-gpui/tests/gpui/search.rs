@@ -888,6 +888,65 @@ fn strong_g26_grid_shows_john_and_1_john_hottest_and_a_cell_filters_the_verse_li
     close(cx, h);
 }
 
+/// #499's review (B3): a search with hits in every book (one Verse in each, "love") builds
+/// every Grid book row and every Chart bar, in view or out, as egui's (each a Tab stop and an
+/// accessible control): Revelation's, below the view, too.
+#[gpui_kit::test]
+fn the_grid_and_chart_of_every_book_build_every_row_in_view_or_out(cx: &mut TestAppContext) {
+    use obs_engine::testing::bibles::bible;
+    let verses: Vec<(Verse, &str)> = obs_scripture::Book::ALL
+        .iter()
+        .map(|b| (Verse::new(*b, 1, 1), "And the love of God was there."))
+        .collect();
+    let h = harness_of(cx, "every-book", &[bible("kjv", "KJV", &verses, None, &[])]);
+    run(cx, &h, "tool.search", json!({}));
+    type_query(cx, &h, "love");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    let others: Vec<TabId> = cx.update(|cx| {
+        h.shell
+            .read(cx)
+            .session()
+            .workspace
+            .tabs()
+            .filter(|t| t.id != tab)
+            .map(|t| t.id)
+            .collect()
+    });
+    for t in others {
+        run(cx, &h, "tab.close", json!({ "tab": t.0 }));
+    }
+    frames(cx, &h, 3);
+    let built = |cx: &mut TestAppContext, suffix: &str| {
+        labels(cx, &h)
+            .into_iter()
+            .filter(|l| l.ends_with(suffix))
+            .collect::<Vec<_>>()
+    };
+    click(cx, &h, "Grid");
+    settle(cx, &h);
+    assert_eq!(obs_ui_gpui::search_views::observed::cells().len(), 66);
+    let cells = built(cx, " in KJV: 1");
+    assert_eq!(cells.len(), 66, "{cells:?}");
+    // Revelation's row, below the view, is built too.
+    let revelation = cx
+        .update_window(h.handle, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label() == Some("Revelation in KJV: 1"))
+                .map(|e| e.visible())
+        })
+        .unwrap();
+    assert_eq!(revelation, Some(false));
+    click(cx, &h, "Chart");
+    settle(cx, &h);
+    assert_eq!(obs_ui_gpui::search_views::observed::bars().len(), 66);
+    let bars = built(cx, ": 1");
+    assert_eq!(bars.len(), 66, "{bars:?}");
+    close(cx, h);
+}
+
 /// Ports `search_tests.rs::chart_bars_by_book_and_by_chapter_and_a_bar_filters_the_verse_list`.
 #[gpui_kit::test]
 fn chart_bars_by_book_and_by_chapter_and_a_bar_filters_the_verse_list(cx: &mut TestAppContext) {
