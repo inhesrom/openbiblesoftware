@@ -23,8 +23,7 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    PageScroll, PassageScroll, RowPlaces, hint, label, label_for, loading, row_margin,
-    small_button, wrapped,
+    PageScroll, PassageScroll, hint, label, label_for, loading, small_button, wrapped,
 };
 use crate::icons::Icon;
 use crate::map::{Fit, MIN_SPAN, MapScene, MapState, SharedMap, map_element, verse_list};
@@ -69,8 +68,6 @@ pub struct AtlasUi {
     list: PageScroll,
     /// The place list's place by Passage.
     list_scroll: PassageScroll,
-    /// Where the list's located places were laid out, by their place in it (the Passage's).
-    rows: RowPlaces<usize>,
     /// The room under the controls, measured in the last frame: the map's and list's.
     area: Rc<Cell<(f32, f32)>>,
 }
@@ -280,7 +277,6 @@ impl Shell {
             // Another Passage's list starts at its top, or where it was left when it was shown
             // before: egui's list is the Passage's own (`("atlas-places", tab, passage)`).
             (ui.list_scroll).shows(ui.fitted, passage, &ui.list.handle);
-            ui.rows.clear();
             ui.fitted = Some(passage);
             ui.map.borrow_mut().refit = true;
         }
@@ -582,16 +578,9 @@ impl Shell {
         let scroll = ui.list.clone();
         let selected = ui.selected.clone();
         scroll.begin();
-        let mut rows = RowPlaces::default();
         if let Some(ui) = self.maps.get_mut(&tab) {
             ui.list_scroll.restore(&scroll.handle);
-            ui.rows
-                .begin(scroll.handle.bounds().size.width.as_f32(), look);
-            rows = ui.rows.clone();
         }
-        // A busy chapter names over a hundred places: a row out of view keeps its height
-        // without being built (#499).
-        let margin = row_margin(look);
         let mut list = self
             .page_scroll(("atlas-places", tab.0), &scroll, cx)
             .flex_1()
@@ -620,16 +609,6 @@ impl Shell {
         };
         for (i, place) in located.into_iter().enumerate() {
             let Some(best) = place.best() else { continue };
-            if let Some(h) = rows.skipped(&i, &scroll.handle, margin) {
-                list = list.child(
-                    div()
-                        .h(px(h))
-                        .flex_none()
-                        .relative()
-                        .child(rows.record(i, &scroll.handle)),
-                );
-                continue;
-            }
             let picked = selected.as_deref() == Some(place.entity.as_str());
             // egui's strong text is lapis, picked or not.
             let color = ch.lapis;
@@ -684,9 +663,7 @@ impl Shell {
                             .child(scroll.keep(fb_id, fb, cx)),
                     )
                     .child(hint(detail, look))
-                    .when(!refs.is_empty(), |d| d.child(hint(refs, look)))
-                    .relative()
-                    .child(rows.record(i, &scroll.handle)),
+                    .when(!refs.is_empty(), |d| d.child(hint(refs, look))),
             );
         }
         if !unlocated.is_empty() {

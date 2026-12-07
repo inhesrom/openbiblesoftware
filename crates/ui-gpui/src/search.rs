@@ -223,11 +223,6 @@ pub struct SearchTool {
     text: obs_layout::TextSettings,
     pub(crate) grid_scroll: ScrollHandle,
     pub(crate) chart_scroll: ScrollHandle,
-    /// Where the Grid's book rows and the Chart's bars were laid out, by their place, and the
-    /// search and Chart they were laid out for (#499).
-    pub(crate) grid_rows: crate::guide::RowPlaces<usize>,
-    pub(crate) chart_rows: crate::guide::RowPlaces<usize>,
-    pub(crate) rows_for: Option<(u64, obs_engine::ChartBy)>,
     pub(crate) analysis_scroll: gpui_kit::UniformListScrollHandle,
     pub(crate) analysis_x: ScrollHandle,
     sidebar_scroll: ScrollHandle,
@@ -302,9 +297,6 @@ impl SearchTool {
             text: settings,
             grid_scroll: ScrollHandle::new(),
             chart_scroll: ScrollHandle::new(),
-            grid_rows: crate::guide::RowPlaces::default(),
-            chart_rows: crate::guide::RowPlaces::default(),
-            rows_for: None,
             analysis_scroll: gpui_kit::UniformListScrollHandle::new(),
             analysis_x: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),

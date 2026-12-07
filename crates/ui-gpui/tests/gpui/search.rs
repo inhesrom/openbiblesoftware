@@ -888,11 +888,11 @@ fn strong_g26_grid_shows_john_and_1_john_hottest_and_a_cell_filters_the_verse_li
     close(cx, h);
 }
 
-/// #499: a search with hits in every book (one Verse in each, "love") builds only the Grid's
-/// book rows and the Chart's bars near the viewport, every cell and bar still counted; wheeled
-/// to the end, the last book's row is built.
+/// #499's review (B3): a search with hits in every book (one Verse in each, "love") builds
+/// every Grid book row and every Chart bar, in view or out, as egui's (each a Tab stop and an
+/// accessible control): Revelation's, below the view, too.
 #[gpui_kit::test]
-fn the_grid_and_chart_of_every_book_build_only_the_rows_near_the_viewport(cx: &mut TestAppContext) {
+fn the_grid_and_chart_of_every_book_build_every_row_in_view_or_out(cx: &mut TestAppContext) {
     use obs_engine::testing::bibles::bible;
     let verses: Vec<(Verse, &str)> = obs_scripture::Book::ALL
         .iter()
@@ -927,56 +927,23 @@ fn the_grid_and_chart_of_every_book_build_only_the_rows_near_the_viewport(cx: &m
     settle(cx, &h);
     assert_eq!(obs_ui_gpui::search_views::observed::cells().len(), 66);
     let cells = built(cx, " in KJV: 1");
-    assert!(
-        !cells.is_empty() && cells.len() < 66,
-        "{} of 66 rows built",
-        cells.len()
-    );
-    assert!(
-        cells.contains(&"Genesis in KJV: 1".to_string()),
-        "{cells:?}"
-    );
-    assert!(
-        !cells.contains(&"Revelation in KJV: 1".to_string()),
-        "{cells:?}"
-    );
-    let at = lowest(cx, &h, "Genesis in KJV: 1").bounds().center();
-    for _ in 0..10 {
-        cx.update_window(h.handle, |_, window, cx| {
-            window.dispatch_event(
-                gpui_kit::InputEvent::to_platform_input(gpui_kit::ScrollEvent {
-                    position: at,
-                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-20_000.0))),
-                    modifiers: Modifiers::default(),
-                    touch_phase: gpui_kit::TouchPhase::Moved,
-                    source: Default::default(),
-                }),
-                cx,
-            );
+    assert_eq!(cells.len(), 66, "{cells:?}");
+    // Revelation's row, below the view, is built too.
+    let revelation = cx
+        .update_window(h.handle, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label() == Some("Revelation in KJV: 1"))
+                .map(|e| e.visible())
         })
         .unwrap();
-        frames(cx, &h, 2);
-    }
-    settle(cx, &h);
-    let cells = built(cx, " in KJV: 1");
-    assert!(
-        cells.contains(&"Revelation in KJV: 1".to_string()),
-        "{cells:?}"
-    );
-    assert!(
-        !cells.contains(&"Genesis in KJV: 1".to_string()),
-        "{cells:?}"
-    );
+    assert_eq!(revelation, Some(false));
     click(cx, &h, "Chart");
     settle(cx, &h);
     assert_eq!(obs_ui_gpui::search_views::observed::bars().len(), 66);
     let bars = built(cx, ": 1");
-    assert!(bars.contains(&"Genesis: 1".to_string()), "{bars:?}");
-    assert!(
-        !bars.contains(&"Revelation: 1".to_string()) && bars.len() < 66,
-        "{} of 66 bars built: {bars:?}",
-        bars.len()
-    );
+    assert_eq!(bars.len(), 66, "{bars:?}");
     close(cx, h);
 }
 

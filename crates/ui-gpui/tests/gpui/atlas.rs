@@ -797,11 +797,11 @@ fn going_back_to_a_passage_scrolls_the_atlas_list_back(cx: &mut TestAppContext) 
     close(cx, o);
 }
 
-/// #499: the place list builds only the rows near its viewport, the others keeping their
-/// height: Acts 13's list scrolled to its end no longer builds its first place's row, and back
-/// at the top no longer builds its last.
+/// #499's review (B4): the place list builds every place, in view or out, as egui's (a plain
+/// `ScrollArea::show`), so the keyboard and a screen reader reach each one: Acts 13's twelve
+/// located places, though the list shows only the first few.
 #[gpui_kit::test]
-fn the_atlas_list_builds_only_the_places_near_its_viewport(cx: &mut TestAppContext) {
+fn the_atlas_list_builds_every_place_in_view_or_out(cx: &mut TestAppContext) {
     let o = harness(cx, "list-rows", false);
     let atlas = open_atlas(cx, &o);
     until(cx, &o, "the place list", |cx, o| {
@@ -809,43 +809,24 @@ fn the_atlas_list_builds_only_the_places_near_its_viewport(cx: &mut TestAppConte
     });
     settle(cx, &o);
     // The rows built, in view or not, by their place in the list.
-    let built = |cx: &mut TestAppContext| -> Vec<usize> {
-        let prefix = format!("atlas-place-{}-", atlas.0);
-        let mut rows: Vec<usize> = cx
-            .update_window(o.handle, |_, window, cx| {
-                window.frame(cx);
-                window
-                    .elements()
-                    .into_iter()
-                    .filter_map(|e| {
-                        let id = format!("{:?}", e.path().last()?);
-                        let at = id.find(&prefix)? + prefix.len();
-                        id[at..].trim_end_matches(['"', ')']).parse().ok()
-                    })
-                    .collect()
-            })
-            .unwrap();
-        rows.sort_unstable();
-        rows.dedup();
-        rows
-    };
-    let top = built(cx);
-    assert!(top.first() == Some(&0) && top.len() < 12, "{top:?}");
-    let at = control_in(cx, &o, atlas, "Factbook").unwrap().center();
-    for _ in 0..10 {
-        wheel_down(cx, &o, at, 4000.0);
-    }
-    settle(cx, &o);
-    let end = built(cx);
-    assert!(
-        end.last() > top.last() && !end.contains(&0),
-        "top {top:?}, end {end:?}"
-    );
-    for _ in 0..10 {
-        wheel_down(cx, &o, at, -4000.0);
-    }
-    settle(cx, &o);
-    assert_eq!(built(cx), top);
+    let prefix = format!("atlas-place-{}-", atlas.0);
+    let mut built: Vec<usize> = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter_map(|e| {
+                    let id = format!("{:?}", e.path().last()?);
+                    let at = id.find(&prefix)? + prefix.len();
+                    id[at..].trim_end_matches(['"', ')']).parse().ok()
+                })
+                .collect()
+        })
+        .unwrap();
+    built.sort_unstable();
+    built.dedup();
+    assert_eq!(built, (0..12).collect::<Vec<_>>());
     close(cx, o);
 }
 
