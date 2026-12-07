@@ -229,6 +229,20 @@ pub struct SearchTool {
 }
 
 impl SearchTool {
+    /// The interactive Grid or Chart viewport and its vertical scroll position (#459).
+    #[cfg(feature = "bench")]
+    pub fn bench_viewport(
+        &self,
+        chart: bool,
+    ) -> (gpui_kit::Bounds<gpui_kit::Pixels>, gpui_kit::Pixels) {
+        let scroll = if chart {
+            &self.chart_scroll
+        } else {
+            &self.grid_scroll
+        };
+        (scroll.bounds(), scroll.offset().y)
+    }
+
     pub fn new(
         shell: WeakEntity<Shell>,
         tab: TabId,

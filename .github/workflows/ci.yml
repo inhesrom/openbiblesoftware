@@ -238,8 +238,6 @@ jobs:
             echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
             exit 1
           }
-      # The feature and action slowdowns are in the egui Shell's feature Tabs; the GPUI bench
-      # does not drive the Shell's feature scenarios yet ([gpui] not_yet in xtask/bench.toml).
       - name: Seeded feature work within a frame must fail the gate
         shell: bash
         run: |
@@ -262,3 +260,33 @@ jobs:
             echo "the seeded bench failed, but not on a threshold (a crash, a build error?)" >&2
             exit 1
           }
+      # GPUI's Shell-driven scenarios (#459): each one held must fail on its own synchronous
+      # budget, so one scenario's failure cannot stand in for another's.
+      - name: Seeded feature work within a frame must fail each GPUI scenario
+        shell: bash
+        run: |
+          if OBS_BENCH_FEATURE_SLOWDOWN_MS=3 cargo xtask bench --ui gpui 2>&1 | tee seeded.log; then
+            echo "the GPUI bench gate did not catch 3 ms of synchronous feature work a frame" >&2
+            exit 1
+          fi
+          grep -qF "performance threshold(s) exceeded" seeded.log
+          for scenario in get-resources text-size text-size-tools resource-text-size search-preview; do
+            grep -qF "bench (gpui): REGRESSION $scenario: synchronous work p99" seeded.log || {
+              echo "the GPUI bench gate did not catch the seeded feature work in $scenario" >&2
+              exit 1
+            }
+          done
+      - name: Seeded work only in an action's own frame must fail each GPUI scenario
+        shell: bash
+        run: |
+          if OBS_BENCH_ACTION_SLOWDOWN_MS=3 cargo xtask bench --ui gpui 2>&1 | tee seeded.log; then
+            echo "the GPUI bench gate did not catch 3 ms of synchronous work in an action's frame" >&2
+            exit 1
+          fi
+          grep -qF "performance threshold(s) exceeded" seeded.log
+          for scenario in get-resources search-preview; do
+            grep -qF "bench (gpui): REGRESSION $scenario: synchronous work p99" seeded.log || {
+              echo "the GPUI bench gate did not catch the seeded action work in $scenario" >&2
+              exit 1
+            }
+          done

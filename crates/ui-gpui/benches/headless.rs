@@ -12,13 +12,17 @@
 //! renderer, as egui's bench stops before the GPU.
 //!
 //! Scenarios, as egui's: `steady`, `fling`, `jumps` (Link-set routing through the engine's
-//! `Workspace`), then `interlinear`, `reading-layout`, `find`, `filters` and `resize`. The
-//! Shell-driven feature scenarios and the scale scenario are not here yet (`[gpui] not_yet` in
-//! `xtask/bench.toml`).
+//! `Workspace`), then `interlinear`, `reading-layout`, `find`, `filters` and `resize`. Then the
+//! Shell-driven feature scenarios (#459, `headless/feature.rs`): the real GPUI Shell over egui's
+//! fixtures and inputs, its feature Tab's own build, layout, prepaint and paint timed for the
+//! synchronous budget (`obs_ui_gpui::feature_bench`, as egui's `TimedTab`). Those not held yet
+//! are in `[gpui] not_yet` in `xtask/bench.toml`.
 //!
 //! `cargo bench -p obs-ui-gpui --bench headless -- [--hz N] [--quick] [--reduce-motion]
-//! [--json OUT]`; `cargo xtask bench --ui gpui` runs it and holds it to `xtask/bench.toml`.
-//! `OBS_BENCH_SLOWDOWN_MS` adds that much to every reading layout (the gate must fail).
+//! [--json OUT] [--only SCENARIO]`; `cargo xtask bench --ui gpui` runs it and holds it to
+//! `xtask/bench.toml`. `OBS_BENCH_SLOWDOWN_MS` adds that much to every reading layout,
+//! `OBS_BENCH_FEATURE_SLOWDOWN_MS` to every frame of a feature Tab and
+//! `OBS_BENCH_ACTION_SLOWDOWN_MS` to an action's own frame (the gate must fail on each).
 
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -34,6 +38,9 @@ use obs_ui_egui::bench::{BenchConfig, BenchReport, ScenarioReport};
 use obs_ui_gpui::filters::{FilterSource, OriginalBible};
 use obs_ui_gpui::reading::ReadingPane;
 
+#[path = "headless/feature.rs"]
+mod feature;
+
 /// Most frames an action may take to show its result before the bench gives up on it.
 const SETTLE_LIMIT: usize = 600;
 
@@ -43,11 +50,14 @@ const FIND_SPARSE: &str = "moses";
 fn main() -> ExitCode {
     let mut cfg = BenchConfig::default();
     let mut json: Option<String> = None;
+    // `--only NAME`: one Shell-driven feature scenario, for diagnostics, instead of the report.
+    let mut only = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--hz" => cfg.refresh_hz = it.next().and_then(|v| v.parse().ok()).unwrap_or(60.0),
             "--json" => json = it.next(),
+            "--only" => only = it.next(),
             "--quick" => {
                 cfg.steady_frames = 120;
                 cfg.flings = 1;
@@ -69,8 +79,42 @@ fn main() -> ExitCode {
         obs_reading::set_layout_slowdown(Duration::from_secs_f64(ms / 1000.0));
         eprintln!("bench (gpui): seeded slowdown of {ms} ms per layout");
     }
-    let report = run(obs_ui_egui::bench::synthetic_bible(), &cfg);
-    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    // The Shell-driven scenarios' seeds, as egui's bench reads them (`apps/openbible`).
+    for (var, seed) in [
+        ("OBS_BENCH_FEATURE_SLOWDOWN_MS", &mut cfg.feature_slowdown),
+        ("OBS_BENCH_ACTION_SLOWDOWN_MS", &mut cfg.action_slowdown),
+    ] {
+        if let Some(ms) = std::env::var(var)
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|ms| ms.is_finite() && (0.0..=1000.0).contains(ms))
+        {
+            *seed = Duration::from_secs_f64(ms / 1000.0);
+            eprintln!("bench (gpui): seeded {var} of {ms} ms");
+        }
+    }
+    let text = match only {
+        Some(name) => {
+            let (scenarios, errors) = feature::measure(&cfg, Some(&name));
+            if let Some(error) = errors.first() {
+                eprintln!("bench (gpui): {error}");
+                return ExitCode::FAILURE;
+            }
+            if scenarios.is_empty() {
+                eprintln!("bench (gpui): --only {name}: no such Shell-driven scenario");
+                return ExitCode::FAILURE;
+            }
+            serde_json::to_string_pretty(&scenarios)
+        }
+        None => {
+            let mut report = run(obs_ui_egui::bench::synthetic_bible(), &cfg);
+            let (scenarios, errors) = feature::measure(&cfg, None);
+            report.scenarios.extend(scenarios);
+            report.feature_errors.extend(errors);
+            serde_json::to_string_pretty(&report)
+        }
+    }
+    .unwrap_or_default();
     match json {
         Some(path) => {
             if let Err(e) = std::fs::write(&path, &text) {
@@ -128,6 +172,7 @@ struct Samples {
     sync: Vec<f64>,
     placeholder_frames: usize,
     settle: Vec<usize>,
+    action_ms: Vec<f64>,
 }
 
 fn percentile(v: &[f64], p: f64) -> f64 {
@@ -155,7 +200,7 @@ impl Samples {
             sync_layout_p99_ms: percentile(&self.sync, 0.99),
             sync_layout_max_ms: self.sync.iter().copied().fold(0.0, f64::max),
             settle_frames_max: self.settle.iter().copied().max(),
-            action_ms_max: None,
+            action_ms_max: self.action_ms.iter().copied().reduce(f64::max),
         }
     }
 }
