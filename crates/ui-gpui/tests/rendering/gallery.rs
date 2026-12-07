@@ -51,10 +51,6 @@ const FRONT_PAGE: &str = "the egui front page's library of real excerpts (`front
 const NOTE_FRONT_PAGE: &str = "GPUI's scene draws over the rendering test's fixtures, not the \
      egui front page's library of real excerpts (`front_page::library`); #483";
 
-/// Why `library-pane-searching` is not drawn yet.
-const WHY_LIBRARY_PANE_SEARCHING: &str = "the Library Launcher's pane is a menu of its items, with \
-     no search field (docs/dev/ui-gpui.md, The chrome, Not yet); #478";
-
 /// Why `reference-preview-shortened` is not drawn yet.
 const WHY_REFERENCE_PREVIEW_SHORTENED: &str = "needs the egui footnotes_ui long Psalm 119 fixture \
      and a hover on a footnote's reference link; no GPUI scene yet; #483";
@@ -286,14 +282,14 @@ pub fn surfaces() -> Vec<Surface> {
             "factbook-map-a-place-s-several-locations",
             Draw::Scene("factbook-map-a-place-s-several-locations-light-2x"),
         ),
-        surface("library-pane", Draw::Steps(&[Step::Press("alt-l")])),
+        surface("library-pane", Draw::Scene("library-pane-light-2x")),
         surface(
             "library-pane-searching",
-            Draw::Gap(WHY_LIBRARY_PANE_SEARCHING),
+            Draw::Scene("library-pane-searching-light-2x"),
         ),
-        surface("guides-pane", Draw::Steps(&[Step::Press("alt-g")])),
-        surface("tools-pane", Draw::Steps(&[Step::Press("alt-t")])),
-        surface("layouts-pane", Draw::Steps(&[Step::Press("alt-y")])),
+        surface("guides-pane", Draw::Scene("guides-pane-light-2x")),
+        surface("tools-pane", Draw::Scene("tools-pane-light-2x")),
+        surface("layouts-pane", Draw::Scene("layouts-pane-light-2x")),
         surface(
             "command-box",
             Draw::Steps(&[Step::Press("secondary-l"), Step::Type("gen 1")]),
@@ -303,7 +299,7 @@ pub fn surfaces() -> Vec<Surface> {
         surface("first-run-tour", Draw::Scene("first-run-tour-light-2x")),
         surface(
             "customize-toolbar",
-            Draw::Steps(&[Step::Run("view.toolbar_customize", "{}")]),
+            Draw::Scene("customize-toolbar-light-2x"),
         ),
         surface("fonts", Draw::Scene("fonts-light-2x")),
         surface("highlight-styles", Draw::Scene("highlight-styles-light-2x")),
