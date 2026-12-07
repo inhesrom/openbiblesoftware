@@ -1551,6 +1551,7 @@ fn shoot_note_preview(shortened: bool) -> RgbaImage {
             let at = link_at(cx).expect("the note's reference link");
             cx.update_window(handle, |_, window, cx| window.pointer_move(at, cx))
                 .expect("the gallery window");
+            // The preview is read on a worker and drawn under its ★ Bible's row (#496).
             frames_until(cx, handle, |cx| {
                 let laid = obs_ui_gpui::reading::observed::snippets()
                     .into_iter()
@@ -1558,13 +1559,17 @@ fn shoot_note_preview(shortened: bool) -> RgbaImage {
                         if shortened {
                             t.starts_with("Verse 1:") && t.contains("Verse 20:")
                         } else {
-                            t.ends_with("(KJV)")
+                            !t.is_empty()
                         }
                     });
                 laid && cx
                     .update_window(handle, |_, window, _| {
                         let texts = gpui_base::test_support::texts(window);
                         texts.iter().any(|t| t.visible() && t.text() == heading)
+                            && texts.iter().any(|t| {
+                                t.visible()
+                                    && format!("{:?}", t.path()).contains("preview-preferred-bible")
+                            })
                             && (!shortened
                                 || window.elements().into_iter().any(|e| {
                                     e.visible()
