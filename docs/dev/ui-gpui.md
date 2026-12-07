@@ -1841,8 +1841,9 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   `exegetical-guide-empty`, `-loading`, `-error`, `tab-topic-guide`, `topic-guide-empty`,
   `-loading`, `-error`, `guide-collection-chooser`, `front-page-exegetical-guide` and
   `passage-guide-in-a-side-panel`, each `-light-2x` (`text-comparison-beside-a-passage-guide`
-  is the Text Comparison's, #393). `guides-pane` is the chrome's (#478). Not yet:
-  `front-page-bible-commentary-and-word-study`.
+  is the Text Comparison's, #393). `guides-pane` is the chrome's (#478). The gallery draws
+  `front-page-bible-commentary-and-word-study` in a scene of its own over egui's front page
+  library (#483).
   - **New:** `the_topic_chooser_goes_back_with_cancel_or_esc`,
     `a_floated_passage_guide_takes_its_box_and_gets_its_sections_in_its_window`,
     `a_long_word_by_word_draws_only_the_rows_near_the_viewport`,

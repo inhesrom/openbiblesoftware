@@ -1945,33 +1945,7 @@ fn copying_across_a_marker_copies_clean_text(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
-/// Psalm 119:1-30 as one paragraph, with a cross-reference note on 119:1 to Ps 119:1-26.
-fn long_psalm_119() -> obs_model::Resource {
-    let mut usfm = String::from("\\id PSA\n\\c 119\n\\p\n");
-    for k in 1..=30 {
-        usfm.push_str(&format!(
-            "\\v {k} Verse {k}: blessed are the undefiled in the way, who walk in the law of the \
-             LORD and seek him with the whole heart."
-        ));
-        if k == 1 {
-            usfm.push_str("\\x - \\xo 119:1 \\xt Psalm 119:1-26\\x*");
-        }
-        usfm.push('\n');
-    }
-    let mut import = obs_formats::UsfmImport::new(obs_formats::UsfmOptions {
-        resource_id: "psalm-119".into(),
-        title: "Psalm 119 (test)".into(),
-        abbreviation: "PS119".into(),
-        language: "en".into(),
-        source_file: "PSA.usfm".into(),
-        tool_version: "test".into(),
-        ..Default::default()
-    });
-    import.add_book("PSA.usfm", usfm).unwrap();
-    let mut psalm = import.finish().unwrap().0;
-    psalm.manifest.license = "LicenseRef-PublicDomain".into();
-    psalm
-}
+use obs_engine::testing::front_page::long_psalm_119;
 
 /// SEARCH-7 (#308): a reference preview cut both at 20 Verses and at the popup's height says
 /// "Preview shortened" once, not once for each cut. A Footnote's link goes there on a click,

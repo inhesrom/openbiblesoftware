@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use obs_formats::sword_repo::{Fetch, FetchError, LocalFetch, MASTER_REPO_LIST_URL, Progress};
 
+pub mod front_page;
+
 /// The open-text SWORD test modules.
 pub fn sword_assets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats/tests/assets/sword")

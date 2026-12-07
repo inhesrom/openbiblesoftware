@@ -132,22 +132,24 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   `docs/previews/gallery.md` in its order (the test fails when the egui gallery has one it does
   not list), with how GPUI draws it: a scene of the rendering test, by its golden's name; the
   gallery's own steps from the egui gallery's launch (`Step`: commands, menu clicks, keys, typed
-  text); or not yet, and why. `crates/ui-gpui/goldens/gallery.md` is that list, written on
+  text); or a scene of the gallery's own. There is no "not yet": a surface the egui gallery adds
+  must be drawn here too (#483). `crates/ui-gpui/goldens/gallery.md` is that list, written on
   bless and checked on every run.
 - **The same Looks, sizes and fixtures:** Light, Dark and Sepia (the Light theme over the Sepia
   Page tone); the window 1400 × 900 points unless the egui image is another size (1280 × 800 for
-  the panel-fit cases, 690 × 900 for narrow Library rows, 1100 × 600 for More launchers; the
-  front page's scenes size their own); the egui launch's fixtures: the Starter subset, the BSB's
-  Genesis 1, Nave's topical index and the Theographic events, the mock SWORD repositories and
-  Starter release, the clock fixed at the gallery's time. The steps start from the default
-  layout, the pointer in the window's bottom-right corner, as egui's do. A scene of the
-  rendering test keeps its own start and fixtures. Where those make its image differ from
-  egui's, the surface carries a note, shown in the list and on the page. Ten surfaces have one:
-  three drawn from a different scenario (`reference-preview`, `parallel-resources-chooser`,
-  `library-search-in-a-side-panel`), the six front page images drawn over the rendering test's
-  fixtures rather than egui's `front_page::library`, and `library-rows-larger-interface-size`,
-  which is a different size. An image whose surface has no note must be the egui image's size;
-  otherwise the test fails, on Linux and macOS alike.
+  the panel-fit cases, 690 × 900 for narrow Library rows, 1100 × 600 for More launchers, 1000 ×
+  625 for the front page's feature images); the egui launch's fixtures: the Starter subset, the
+  BSB's Genesis 1, Nave's topical index and the Theographic events, the mock SWORD repositories
+  and Starter release, the clock fixed at the gallery's time. The steps start from the default
+  layout, the pointer in the window's bottom-right corner, as egui's do. A scene of the rendering
+  test keeps its own start and fixtures. Where those make its image differ from egui's, the
+  surface carries a note, shown in the list and on the page. One surface has one:
+  `library-rows-larger-interface-size`, which is a different size. The front page images are drawn
+  over egui's library of real excerpts, shared as `obs_engine::testing::front_page` (`library`,
+  and `long_psalm_119` for `reference-preview-shortened`), and `reference-preview`,
+  `parallel-resources-chooser` and `library-search-in-a-side-panel` in egui's scenarios (#483). An
+  image whose surface has no note must be the egui image's size; otherwise the test fails, on
+  Linux and macOS alike.
 - **1× and 2×:** each scene is drawn at 2× (GPUI's headless windows are), then the window's
   display scale is set to 1 and it is drawn again. gpui-pre 0.3.12 cannot change a headless
   window's scale, so the workspace carries gpui-pre with one added method,
@@ -161,21 +163,16 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   the test says so and passes. A scene of the gallery's own is drawn twice in Light and the two
   must be identical; the rendering test checks its scenes three times. Frames go to
   `ui-gpui-frames/gallery/` in the target folder, with `*-actual.png` for one off its golden.
-- **Not drawn yet (6 of 202):** five front page images and `reference-preview-shortened`, whose
-  egui fixtures are not ported (#483). The list says why for each. The surfaces of
-  the pull requests open at the freeze (Books and printed pages #351/#352, the historic-Book
-  collections #365/#366/#368, the Christian Open Library #363, Sync conflicts #402) are in
-  neither gallery yet: #414 ports them, and each adds its surfaces to both.
+- **All 202 drawn** (#483). The surfaces of the pull requests open at the freeze (Books and
+  printed pages #351/#352, the historic-Book collections #365/#366/#368, the Christian Open
+  Library #363, Sync conflicts #402) are in neither gallery yet: #414 ports them, and each adds
+  its surfaces to both.
 
 ### Differences seen side by side (#399)
 
 ADR 0025 rule 11 asks a port to list how it differs from egui. Comparing the two galleries
-side by side found these differences. Each is either intended, or Not yet with the issue that
-ports it:
+side by side found these differences. Each left is intended:
 
-- **Front page and aliased scenes:** five front page images and `reference-preview-shortened`
-  are not drawn. Six front page images are drawn over the rendering test's fixtures, and three
-  surfaces use a different scenario (see the notes above). Not yet: #483.
 - **Search's Word forms:** a switch in GPUI, a checkbox in egui. Intended (docs/dev/ui-gpui.md,
   Search).
 - **Larger Interface size:** egui's gallery enlarges its window (a 1750 × 1125 image for
@@ -193,7 +190,9 @@ and the Update notice band (#477), menu icons, marks and spacing (#479) and the 
 overflow (#480), all in #491; the Launcher panes and Customize toolbar (#478, in #492), so
 `library-pane-searching` is drawn, the six Launcher pane and Customize surfaces each by the
 rendering test's scene of its name; and a Tab opened beside another joining the row as egui's
-(#455, in #493).
+(#455, in #493). #483 drew the front page over egui's library of real excerpts,
+`reference-preview-shortened`, and `reference-preview`, `parallel-resources-chooser` and
+`library-search-in-a-side-panel` in egui's scenarios.
 
 ### The owner's side-by-side review (ADR 0020)
 
