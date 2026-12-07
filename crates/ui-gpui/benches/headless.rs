@@ -60,6 +60,8 @@ fn main() -> ExitCode {
             _ => {}
         }
     }
+    // What the tests read of each painted block is not the app's work.
+    obs_ui_gpui::reading::observed::record_paragraphs(false);
     if let Some(ms) = std::env::var("OBS_BENCH_SLOWDOWN_MS")
         .ok()
         .and_then(|v| v.parse::<f64>().ok())

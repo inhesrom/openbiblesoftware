@@ -94,7 +94,9 @@ macOS, cosmic-text over the bundled fonts on Linux), the counterpart of the egui
 and atlas quads. It runs on GPUI's `HeadlessAppContext` (its test platform with a real text
 system and no renderer), so, as egui's, it stops before the GPU. It is a bench target, not part
 of the app: it needs GPUI's test support and the egui bench's synthetic Bible, both
-dev-dependencies of `obs-ui-gpui`.
+dev-dependencies of `obs-ui-gpui`. It turns off what the reading panes record of each painted
+block for the tests (`reading::observed::record_paragraphs`): the app records nothing, and
+since each block's record lists its links (#494), it took about ten times the frame.
 
 - The scenarios: `steady`, `fling`, `jumps` (Link-set routing through the engine's
   `Workspace`, the origin jumping at once and the followers following off the UI thread, as

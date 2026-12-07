@@ -2184,16 +2184,18 @@ impl Element for ParaElement {
         #[cfg(feature = "bench")]
         bench_tally::painted(painted.len());
         #[cfg(feature = "test-support")]
-        observed::record(observed::Paragraph {
-            role: Role::Paragraph,
-            value: self.laid.text.clone(),
-            rtl: self.laid.rtl,
-            links: self.links(),
-            link_nodes: self.link_nodes(bounds.origin, window.scale_factor()),
-            bounds,
-            glyphs: painted.len(),
-            glyph_colors: painted,
-        });
+        if observed::recording_paragraphs() {
+            observed::record(observed::Paragraph {
+                role: Role::Paragraph,
+                value: self.laid.text.clone(),
+                rtl: self.laid.rtl,
+                links: self.links(),
+                link_nodes: self.link_nodes(bounds.origin, window.scale_factor()),
+                bounds,
+                glyphs: painted.len(),
+                glyph_colors: painted,
+            });
+        }
         let _ = painted;
     }
 
@@ -2626,7 +2628,7 @@ pub fn role_color(palette: &TonePalette, role: ColorRole) -> Hsla {
 /// its element writes it.
 #[cfg(feature = "test-support")]
 pub mod observed {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::LinkNode;
     use gpui_kit::{Bounds, Pixels, Role};
@@ -2674,6 +2676,19 @@ pub mod observed {
         static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
         static SNIPPETS: RefCell<Vec<(String, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
         static TINTS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+        static RECORDING_PARAGRAPHS: Cell<bool> = const { Cell::new(true) };
+    }
+
+    /// Whether the blocks painted on this thread record themselves for [`paragraphs`] (on
+    /// unless turned off). The headless bench (#384) turns it off: the app records nothing,
+    /// and a block's record (its links and their AccessKit nodes, made each frame) costs
+    /// many times the paint it describes.
+    pub fn record_paragraphs(on: bool) {
+        RECORDING_PARAGRAPHS.set(on);
+    }
+
+    pub(super) fn recording_paragraphs() -> bool {
+        RECORDING_PARAGRAPHS.get()
     }
 
     pub(super) fn begin() {
