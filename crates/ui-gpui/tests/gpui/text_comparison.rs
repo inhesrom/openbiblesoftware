@@ -1513,14 +1513,15 @@ fn a_text_comparison_draws_each_row_at_its_bibles_size_and_sizes_the_one_clicked
 
 /// Egui's `clicked()` takes any click on the pane: a click in the scroll bar's track beside a
 /// row makes that row's Bible the one clicked into, and does not scroll (its `click_and_drag`
-/// drags only past the click distance). The row is HEB's in the lowest block shown, where a
-/// jump of the thumb to the pointer would bring another part of the chapter under it.
+/// drags only past the click distance). At the chapter's first Verse the thumb is at the top
+/// of the track, and the row is HEB's in the lowest block shown, well below it, where a jump
+/// of the thumb to the pointer would bring another part of the chapter under it.
 #[gpui_kit::test]
 fn a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrolling(
     cx: &mut TestAppContext,
 ) {
     let (t, tb, cmp) = harness(cx, "track-click");
-    go(cx, &t, tb, "Gen 31:20");
+    go(cx, &t, tb, "Gen 31:1");
     let (pane, heb, before) = with_pane(cx, &t, cmp, |p| {
         let pane = p.bounds();
         let row = (p.row_bounds().into_iter())
@@ -1531,7 +1532,12 @@ fn a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrollin
         (pane, row, p.view().anchor())
     });
     // Use the actual pane and row edges: the HEB row moves when text wraps differently
-    // in narrower panels.
+    // in narrower panels. Its blocks are taller there, so the lowest whole HEB row is above
+    // the middle, but still far below the thumb.
+    assert!(
+        heb.top() > pane.top() + pane.size.height * 0.3,
+        "HEB's row {heb:?} sits low in the pane {pane:?}"
+    );
     let at = point(pane.right() - px(2.0), heb.top() + px(4.0));
     assert!(pane.contains(&at) && heb.top() <= at.y && at.y < heb.bottom());
     let resource = |cx: &mut TestAppContext| {

@@ -4551,12 +4551,26 @@ pub(crate) fn insert_view(
                             None => break,
                         }
                     }
+                    // gpui-base keeps a split at the root, even with one child: that child
+                    // is egui's root, which a walk stops at and a Panel goes beside.
+                    if *a == root.id()
+                        && let PaneRef::Split { children, .. } = root.kind()
+                        && let [only] = children
+                    {
+                        *a = only.id();
+                    }
                 }
                 // The anchor's row (or column): the new Panel joins it when it runs the same
                 // way, else wraps the anchor in its slot.
                 let placement = dock_side(side);
                 let reshare = root.zip(anchor).and_then(|(root, anchor)| {
-                    let parent = parent_of(root, anchor)?;
+                    let parent = parent_of(root, anchor);
+                    let node = tree.and_then(|t| t.find_node(anchor));
+                    if let Some(merge) = node.and_then(|n| merged_anchor(map, n, placement.axis()))
+                    {
+                        return Some(Reshare::Merge { row: parent, merge });
+                    }
+                    let parent = parent?;
                     let same_way = matches!(
                         tree.and_then(|t| t.find_node(parent)).map(|n| n.kind()),
                         Some(PaneRef::Split { axis, .. }) if axis == placement.axis()
@@ -4590,12 +4604,18 @@ pub(crate) fn insert_view(
         }
         let resized = match reshare {
             Some(Reshare::Join { row, anchor }) => {
-                sizes_with_new(d, map, row, anchor, id).map(|sizes| (row, sizes))
+                vec![sizes_with_new(d, map, row, anchor, id).map(|sizes| (row, sizes))]
             }
-            Some(Reshare::Wrap { row }) => sizes_with_wrapper(d, map, row, id).map(|s| (row, s)),
-            None => None,
+            Some(Reshare::Wrap { row }) => {
+                vec![sizes_with_wrapper(d, map, row, id).map(|s| (row, s))]
+            }
+            Some(Reshare::Merge { row, merge }) => vec![
+                sizes_merged(d, map, merge, id),
+                row.and_then(|row| sizes_with_wrapper(d, map, row, id).map(|s| (row, s))),
+            ],
+            None => Vec::new(),
         };
-        if let Some((row, sizes)) = resized {
+        for (row, sizes) in resized.into_iter().flatten() {
             d.set_split_sizes(row, sizes, window, cx);
         }
         d.select_panel(id, window, cx);
@@ -4618,6 +4638,73 @@ enum Reshare {
     Join { row: NodeId, anchor: NodeId },
     /// `row` runs the other way: the dock wrapped the anchor in a new split in its slot.
     Wrap { row: NodeId },
+    /// The anchor is a split running the new Panel's way, wrapped with it and merged into
+    /// the wrapper; `row` (none at the root) holds the wrapper's slot.
+    Merge {
+        row: Option<NodeId>,
+        merge: MergedAnchor,
+    },
+}
+
+/// A split anchor's children with their weights scaled to sum 1, and its extent: egui wraps
+/// such an anchor with the new Panel 1:1, and egui_tiles' simplify merges it into the
+/// wrapper at its slot's weight. gpui-base splices it too (rule 3), but leaves the new
+/// Panel's size unknown, so the known ones take the row.
+struct MergedAnchor {
+    weights: HashMap<NodeId, f32>,
+    extent: f32,
+}
+
+fn merged_anchor(map: &DockMap, node: &PaneNode, axis: Axis) -> Option<MergedAnchor> {
+    let PaneRef::Split {
+        axis: way,
+        children,
+        sizes,
+    } = node.kind()
+    else {
+        return None;
+    };
+    if way != axis || children.len() < 2 {
+        return None;
+    }
+    let extent = sizes
+        .iter()
+        .map(|s| s.map(f32::from))
+        .sum::<Option<f32>>()?;
+    let shares = map.split_shares(node.id(), children, sizes);
+    let total: f32 = shares.iter().sum();
+    (total > 0.0).then(|| MergedAnchor {
+        weights: (children.iter().map(PaneNode::id))
+            .zip(shares.iter().map(|w| w / total))
+            .collect(),
+        extent,
+    })
+}
+
+/// The row the new Panel and the merged anchor's children now share, weighted as egui's
+/// simplify leaves it: the anchor's scaled weights and 1.0 for the new Panel. The weights are
+/// remembered as the row's raw shares, as the row is new to the map.
+fn sizes_merged(
+    d: &DockArea,
+    map: &mut DockMap,
+    merge: MergedAnchor,
+    new: DockPanelId,
+) -> Option<(NodeId, Vec<Pixels>)> {
+    let tree = d.layout(DockPlacement::Center)?;
+    let row = parent_of(tree.root(), tree.find_panel_node(new)?)?;
+    let PaneRef::Split { children, .. } = tree.find_node(row)?.kind() else {
+        return None;
+    };
+    let weights: Vec<(NodeId, f32)> = children
+        .iter()
+        .map(|c| (c.id(), merge.weights.get(&c.id()).copied().unwrap_or(1.0)))
+        .collect();
+    let total: f32 = weights.iter().map(|(_, w)| w).sum();
+    let sizes = (weights.iter())
+        .map(|(_, w)| px(merge.extent * w / total))
+        .collect();
+    map.shares.insert(row, weights.into_iter().collect());
+    Some((row, sizes))
 }
 
 /// The egui Shell's `attach_beside` gives the new tile 1.0 without normalizing the

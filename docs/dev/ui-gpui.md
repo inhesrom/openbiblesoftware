@@ -158,10 +158,16 @@ transport and the OS language.
   the new one become a new row (or column) of two halves in the Panel's slot, and that slot
   weighs `1.0`, as egui's (its `replace_child` leaves the slot's share behind): Reopen closed
   Tab below a Panel holding `2` of a `2:1` row makes the row `1:1`
-  (`workspace::sizes_with_wrapper`). Closing keeps egui_tiles' simplify: a row closed down to
-  one Panel leaves no weight behind (the next Panel beside it gets half), and a row or column
-  closed down to one Panel hands its slot's weight to it, in the main window and in a
-  floating one (`DockMap::remember_split_shares`). A Tab opened beside another may write the
+  (`workspace::sizes_with_wrapper`). With nothing to open beside (no focused Tab) the new
+  Panel goes beside the whole dock, egui's root: the dock's one-child root split is not a
+  level of its own, its child is egui's root. When what the new Panel goes beside (the whole
+  dock, or where a `levels` walk stops) is a row running the new Panel's way, it is wrapped
+  with it and merged as egui_tiles' simplify merges it: its weights scaled to sum `1.0`, the
+  new Panel `1.0`, so a `2:1` row becomes `[0.667, 0.333, 1]` (`workspace::sizes_merged`;
+  the dock splices the row too, but leaves the new Panel unsized). Closing keeps egui_tiles'
+  simplify: a row closed down to one Panel leaves no weight behind (the next Panel beside it
+  gets half), and a row or column closed down to one Panel hands its slot's weight to it, in
+  the main window and in a floating one (`DockMap::remember_split_shares`). A Tab opened beside another may write the
   Last session more than once: the dock reports each of its edits (add, move, resize, select)
   as a layout change. A Text Comparison
   opened from a Guide in the reset layout gets a quarter of the row (about 320 points at
@@ -169,8 +175,9 @@ transport and the OS language.
   `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`,
   `equal_looking_saved_rows_keep_their_distinct_weights_when_splitting`,
   `closing_a_split_keeps_only_the_surviving_layout_weights`,
-  `promoting_a_row_after_two_closes_keeps_its_weights` and
-  `a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one`;
+  `promoting_a_row_after_two_closes_keeps_its_weights`,
+  `a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one` and
+  `a_tab_opened_beside_the_whole_dock_shares_it_as_egui_wraps_its_root`;
   `tests/gpui/floating_windows.rs`
   `closing_a_split_in_a_floating_window_keeps_only_the_surviving_layout_weights`; the widths in
   `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`

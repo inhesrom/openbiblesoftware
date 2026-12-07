@@ -5,10 +5,11 @@
 
 use crate::support;
 
-use gpui_kit::base::dock::{DockPlacement, InsertTarget, PanelId as DockPanelId};
+use gpui_kit::base::dock::{DockPlacement, InsertTarget, PaneRef, PanelId as DockPanelId};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TestAppContext, point, px, size,
+    AnyWindowHandle, AppContext as _, Axis, Bounds, Entity, InputEvent as _, Modifiers,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, TestAppContext, point, px,
+    size,
 };
 use obs_engine::persist::LayoutNode;
 use obs_engine::{TabId, TabKind};
@@ -430,6 +431,123 @@ fn equal_looking_saved_rows_keep_their_distinct_weights_when_splitting(cx: &mut 
             weights
                 .iter()
                 .zip([a, b, 1.0])
+                .all(|(actual, want)| (actual - want).abs() < 0.02),
+            "{name}: {weights:?}"
+        );
+        close(cx, handle, shell, lab);
+    }
+}
+
+/// The egui Shell's `attach_beside` with no Panel to go beside (no focused Tab) wraps the
+/// whole tree in a new 1:1 split, and egui_tiles' simplify merges a root that runs the same
+/// way into it: the old row's weights are scaled to sum 1 and the new Panel gets 1, so a
+/// saved 2:1 row becomes [2/3, 1/3, 1], drawn 1/3 : 1/6 : 1/2 (review of #493). The dock
+/// keeps a split at its root even with one child: under a one-child Column the row is
+/// still egui's root.
+#[gpui_kit::test]
+fn a_tab_opened_beside_the_whole_dock_shares_it_as_egui_wraps_its_root(cx: &mut TestAppContext) {
+    for one_child in [false, true] {
+        let name = if one_child {
+            "beside-one-child-root"
+        } else {
+            "beside-root"
+        };
+        let (mut session, lab) = support::session(name);
+        let mut open_tab = |id, split| {
+            TabId(
+                session
+                    .run("resource.open", &json!({"id": id, "split": split}))
+                    .unwrap()["tab"]
+                    .as_u64()
+                    .unwrap(),
+            )
+        };
+        let kjv = open_tab("kjv-strongs", false);
+        let bsb = open_tab("bsb", true);
+        let below = open_tab("tagnt-grace", true);
+        let panel = |tab: TabId| LayoutNode::Panel {
+            panel: session.workspace.panel_of(tab).unwrap().0,
+            tabs: vec![tab.0],
+            active: Some(tab.0),
+        };
+        let row = LayoutNode::Row {
+            children: vec![(panel(kjv), 2.0), (panel(bsb), 1.0)],
+        };
+        // Closing the Panel below the row leaves the dock's Column root with one child.
+        session.workspace.arrangement = Some(LayoutNode::Column {
+            children: vec![(row, 1.0), (panel(below), 1.0)],
+        });
+        session.run("layout.save", &json!({"name": name})).unwrap();
+        let (handle, shell) = open_with(cx, session);
+        settle(cx, handle);
+        run(cx, &shell, "layout.restore", json!({"name": name}));
+        settle(cx, handle);
+        // No focused Tab: `placement_for` puts a split beside nothing, the whole dock.
+        cx.update(|cx| {
+            shell.update(cx, |s, _| {
+                let ws = &mut s.session_mut().workspace;
+                let mut snap = ws.snapshot();
+                snap.focused = None;
+                ws.restore(snap);
+            })
+        });
+        settle(cx, handle);
+        run(cx, &shell, "tab.close", json!({"tab": below.0}));
+        settle(cx, handle);
+        if !one_child {
+            // Rebuilt from the saved arrangement, the row is the dock's root itself.
+            let rebuilt = cx.update(|cx| shell.read(cx).session().workspace.snapshot());
+            cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.restore(rebuilt)));
+            settle(cx, handle);
+        }
+        cx.update(|cx| {
+            let dock = shell.read(cx).dock().unwrap().read(cx);
+            let root = dock.layout(DockPlacement::Center).unwrap().root();
+            let PaneRef::Split { axis, children, .. } = root.kind() else {
+                panic!("{name}: the dock's root is a split");
+            };
+            let want = if one_child {
+                (Axis::Vertical, 1)
+            } else {
+                (Axis::Horizontal, 2)
+            };
+            assert_eq!((axis, children.len()), want, "{name}");
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).session().workspace.focused()),
+            None
+        );
+        let c = TabId(
+            run(
+                cx,
+                &shell,
+                "resource.open",
+                json!({"id": "tagnt-love", "split": true}),
+            )["tab"]
+                .as_u64()
+                .unwrap(),
+        );
+        settle(cx, handle);
+        let (after, width) = pane_lefts(cx, &shell, &[kjv, bsb, c]);
+        assert!(
+            (after[1] - after[0] - width / 3.0).abs() < 3.0,
+            "{name}: {after:?} of {width}"
+        );
+        assert!(
+            (after[2] - after[1] - width / 6.0).abs() < 3.0,
+            "{name}: {after:?} of {width}"
+        );
+        let weights = cx.update(|cx| match &shell.read(cx).session().workspace.arrangement {
+            Some(LayoutNode::Row { children }) => {
+                children.iter().map(|(_, s)| *s).collect::<Vec<_>>()
+            }
+            other => panic!("{name}: expected a row: {other:?}"),
+        });
+        assert_eq!(weights.len(), 3, "{name}");
+        assert!(
+            weights
+                .iter()
+                .zip([2.0 / 3.0, 1.0 / 3.0, 1.0])
                 .all(|(actual, want)| (actual - want).abs() < 0.02),
             "{name}: {weights:?}"
         );
