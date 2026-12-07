@@ -20,6 +20,8 @@ pub mod windowed;
 use std::sync::Arc;
 
 use crate::doc::ReadingDoc;
+#[cfg(not(target_arch = "wasm32"))]
+use obs_scripture::Book;
 
 pub use obs_reading::bench::{
     BenchConfig, BenchReport, SHELL_SCENARIOS, ScenarioReport, synthetic_bible,
@@ -28,6 +30,64 @@ pub use obs_reading::bench::{
 pub(crate) use obs_reading::bench::{FIND_SPARSE, synthetic_hebrew_bible};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use obs_reading::bench::{SETTLE_LIMIT, Samples, percentile, synthetic_bible_resource};
+
+/// Two whole Bibles for desktop text-size benchmarks, one with Strong's numbers.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn text_size_bench_bibles() -> Result<[obs_model::Resource; 2], String> {
+    text_size::whole_bibles()
+}
+
+/// Two whole Bibles and a whole-Bible Commentary for the desktop text-size benchmark.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn text_size_bench_resources() -> Result<[obs_model::Resource; 3], String> {
+    let [a, b] = text_size::whole_bibles()?;
+    let commentary = tools::built(scale::commentary("bench-commentary", 3), "Commentary")?;
+    Ok([a, b, commentary])
+}
+
+/// Shared Command box Search preview workload for both desktop UI benchmarks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn search_preview_fixture() -> Result<([obs_model::Resource; 2], [&'static str; 4]), String> {
+    Ok((text_size::whole_bibles()?, search_preview::QUERIES))
+}
+
+/// Three whole Bibles with hits in every book, for the desktop Grid and Chart benches.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn search_view_bench_resources() -> Result<Vec<obs_model::Resource>, String> {
+    [("bench-a", "BA"), ("bench-b", "BB"), ("bench-c", "BC")]
+        .into_iter()
+        .zip(1u64..)
+        .map(|((id, abbreviation), seed)| {
+            library::english_bible(id, abbreviation, &Book::ALL, 6..18, false, seed)
+                .ok_or_else(|| format!("building benchmark Bible {id} failed"))
+        })
+        .collect()
+}
+
+/// Hebrew Torah fixture resources and the (book, chapter, word count) workload.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ExegeticalFixture = ([obs_model::Resource; 3], [(Book, u16, usize); 4]);
+
+/// Topic Guide workload: two topical indexes, one dictionary, and the shared Torah.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn topic_bench_resources() -> Option<[obs_model::Resource; 4]> {
+    Some([
+        synthetic_bible_resource()?,
+        library::topical_index("nave")?,
+        library::topical_index("torrey")?,
+        library::dictionary()?,
+    ])
+}
+
+/// Shared (title, number of subtopics, passages per subtopic) benchmark inputs.
+#[cfg(not(target_arch = "wasm32"))]
+pub const TOPIC_BENCH_TOPICS: [(&str, usize, usize); 2] = library::LONG_TOPICS;
+
+/// The same synthetic SWORD catalog for both desktop Get Resources benchmarks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn get_resources_bench_catalog(fetched_at: u64) -> obs_engine::get_bibles::ResourceCatalog {
+    library::catalog(fetched_at)
+}
 
 /// Run the benchmark on a document: the reading scenarios ([`obs_reading::bench::run`]), then
 /// the Shell-driven ones of [`tools`].

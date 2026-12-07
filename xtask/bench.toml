@@ -133,9 +133,14 @@ max_settle_frames = 9
 max_action_ms = 150.0
 
 # The GPUI headless bench (#384) drives the reading panes' scenarios (steady, fling, jumps,
-# interlinear, reading-layout, find, filters, resize). The Shell-driven feature scenarios
-# below are not driven through GPUI yet (#459): the gate reports them and holds the rest. One
-# listed here that the GPUI bench measures fails the gate: take it out when it lands.
+# interlinear, reading-layout, find, filters, resize) and, through the GPUI Shell (#459),
+# get-resources, text-size, text-size-tools, resource-text-size and search-preview. Those below
+# are not held on GPUI yet: the gate reports them and holds the rest. One listed here that the
+# GPUI bench measures fails the gate: take it out when it lands.
+# - atlas: the GPUI Atlas (#456) is not on this bench's base yet.
+# - search-grid, search-chart, topic-guide: driven (`--only NAME`), over budget on Linux (Ryzen 7
+#   7840HS, 60 Hz): synchronous p99 5.15 ms, 3.74 ms and 56.4 ms (88% missed) a frame.
+# - exegetical-guide: its run does not see the Word by word counts on this base yet.
 [gpui]
 not_yet = [
     "atlas",
@@ -143,12 +148,12 @@ not_yet = [
     "search-chart",
     "exegetical-guide",
     "topic-guide",
-    "get-resources",
-    "text-size",
-    "text-size-tools",
-    "resource-text-size",
-    "search-preview",
 ]
+# `[scale]` budgets GPUI's scale run (`cargo xtask bench --scale`, #459) reports but is not held
+# to yet: the peak RSS (owner decision, #459: GPUI peaks over the cap before its Library
+# search) and the Library's frames (the GPUI run times its Filter keys and scrolls it, but does
+# not record its frames). One the run meets fails the gate: take it out then.
+scale_not_yet = ["max_peak_rss_mib", "library"]
 
 # The scale scenario (#227): `cargo xtask bench --scale`, a manual gate (its library needs
 # about 22 GB of disk, about 4 GB where files are cloned; docs/dev/bench.md). The app over a

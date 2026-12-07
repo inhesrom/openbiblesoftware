@@ -22,7 +22,7 @@ use obs_scripture::Book;
 use serde_json::json;
 
 use super::tools::{ActionWork, ShellBench, built};
-use super::{BenchConfig, Samples, library, scale};
+use super::{BenchConfig, Samples, library};
 
 /// Ctrl, as Linux and Windows report it (the shortcut is Command: ⌘ on macOS).
 const CTRL: Modifiers = Modifiers {
@@ -66,12 +66,7 @@ pub(super) fn whole_bibles() -> Result<[obs_model::Resource; 2], String> {
 /// The two whole Bibles and a whole-Bible Commentary (about JFB's size), opened side by side
 /// at Psalm 119.
 pub(crate) fn text_size(cfg: &BenchConfig) -> Result<Samples, String> {
-    let [a, b] = whole_bibles()?;
-    let resources = [
-        a,
-        b,
-        built(scale::commentary("bench-commentary", 3), "Commentary")?,
-    ];
+    let resources = super::text_size_bench_resources()?;
     let mut b = ShellBench::new(cfg, "text-size", &resources, |_, _| {})?;
     let first = b
         .tab_of(&TabKind::Resource("bench-a".into()))

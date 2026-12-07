@@ -8,7 +8,9 @@
 //! `cargo xtask bench --windowed` runs the windowed scenario instead ([`crate::bench_windowed`]).
 //!
 //! `cargo xtask bench --scale` runs the scale scenario (#227) instead: the app over a
-//! generated library of 2,000 Resources, held to `[scale]` in `xtask/bench.toml`.
+//! generated library of 2,000 Resources, held to `[scale]` in `xtask/bench.toml`, in egui
+//! (`openbible --bench --scale`) and in GPUI (`openbible --bench-scale-gpui`, #459; `--ui`
+//! as above).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +39,11 @@ pub struct GpuiLimits {
     /// A scenario listed here that the GPUI bench does measure fails the gate, so the list
     /// shrinks as they land.
     pub not_yet: Vec<String>,
+    /// `[scale]` budgets GPUI's scale run is not held to yet (`max_peak_rss_mib`, `library`):
+    /// reported, not held. One the GPUI run meets (a peak under its cap, the Library's frames
+    /// measured) fails the gate, so the list shrinks too.
+    #[serde(default)]
+    pub scale_not_yet: Vec<String>,
 }
 
 /// The UI a headless bench report is of.
@@ -89,7 +96,8 @@ pub struct ScaleLimits {
     pub min_panels: usize,
 }
 
-/// What `openbible --bench --scale` reports (`obs_ui_egui::bench::scale::ScaleReport`).
+/// What `openbible --bench --scale` reports (`obs_ui_egui::bench::scale::ScaleReport`), and
+/// `openbible --bench-scale-gpui` its fields GPUI measures (the Library's frames are not).
 #[derive(Debug, Deserialize)]
 pub struct ScaleReport {
     pub resources: usize,
@@ -335,8 +343,10 @@ fn feature_violations(name: &str, s: &Scenario, limits: &FeatureLimits) -> Vec<S
     out
 }
 
-/// Every `[scale]` budget the scale report breaks, as messages.
-pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits) -> Vec<String> {
+/// Every `[scale]` budget the scale report breaks, as messages. A budget named in `not_yet`
+/// (GPUI's `[gpui] scale_not_yet`) is not held, but one met fails, to be taken out of the list.
+pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) -> Vec<String> {
+    let held = |budget: &str| !not_yet.iter().any(|n| n == budget);
     let mut out: Vec<String> = r
         .errors
         .iter()
@@ -373,13 +383,25 @@ pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits) -> Vec<String> {
         r.peak_rss_mib > 0.0,
         "scale: peak RSS not measured on this platform".into(),
     );
-    check(
-        r.peak_rss_mib <= t.max_peak_rss_mib,
-        format!(
-            "scale: peak RSS {:.0} MiB (max {:.1} MiB)",
-            r.peak_rss_mib, t.max_peak_rss_mib
-        ),
-    );
+    if held("max_peak_rss_mib") {
+        check(
+            r.peak_rss_mib <= t.max_peak_rss_mib,
+            format!(
+                "scale: peak RSS {:.0} MiB (max {:.1} MiB)",
+                r.peak_rss_mib, t.max_peak_rss_mib
+            ),
+        );
+    } else {
+        // Met over a smaller library proves nothing.
+        check(
+            r.peak_rss_mib > t.max_peak_rss_mib || r.resources < t.resources,
+            format!(
+                "scale: peak RSS {:.0} MiB is within {:.1} MiB; take max_peak_rss_mib out of \
+                 [gpui] scale_not_yet",
+                r.peak_rss_mib, t.max_peak_rss_mib
+            ),
+        );
+    }
     check(
         r.panels >= t.min_panels,
         format!(
@@ -387,9 +409,13 @@ pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits) -> Vec<String> {
             r.panels, t.min_panels
         ),
     );
-    match &r.library {
-        Some(s) => out.extend(feature_violations("scale library", s, &t.library)),
-        None => out.push("scale library: not measured".into()),
+    match (&r.library, held("library")) {
+        (Some(s), true) => out.extend(feature_violations("scale library", s, &t.library)),
+        (None, true) => out.push("scale library: not measured".into()),
+        (Some(_), false) => {
+            out.push("scale library: measured; take library out of [gpui] scale_not_yet".into())
+        }
+        (None, false) => {}
     }
     out
 }
@@ -402,15 +428,17 @@ fn thresholds(root: &Path) -> Result<Thresholds> {
     .context("cannot parse xtask/bench.toml")
 }
 
-/// `cargo xtask bench --scale [--dir DIR] [--resources N] [--quick]`: the scale scenario
-/// (#227). The library is generated under `DIR` (default `target/bench-scale`) the first time
-/// and kept for later runs; it needs about 22 GB of disk, nearly none on a filesystem that
-/// clones files (APFS, Btrfs, XFS).
+/// `cargo xtask bench --scale [--ui egui|gpui|both] [--dir DIR] [--resources N] [--quick]`:
+/// the scale scenario (#227), in each UI asked for (both by default), over one library. It is
+/// generated under `DIR` (default `target/bench-scale`) the first time and kept for later
+/// runs; it needs about 22 GB of disk, nearly none on a filesystem that clones files (APFS,
+/// Btrfs, XFS). GPUI's run opens a real window (on Linux, a display: Xvfb will do). `--quick`
+/// shortens egui's Library and Get Resources frames; GPUI's run has no shorter form.
 pub fn run_scale(root: &Path, args: &[String]) -> Result<()> {
     let thresholds = thresholds(root)?;
-    let limits = &thresholds.scale;
     let mut dir = root.join("target/bench-scale");
     let mut extra: Vec<String> = Vec::new();
+    let mut rest: Vec<String> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -420,43 +448,101 @@ pub fn run_scale(root: &Path, args: &[String]) -> Result<()> {
                 extra.push(a.clone());
                 extra.push(it.next().context("--resources needs a number")?.clone());
             }
-            "--quick" => extra.push(a.clone()),
+            "--quick" => rest.push(a.clone()),
+            "--ui" => {
+                rest.push(a.clone());
+                rest.push(it.next().context("--ui needs egui, gpui or both")?.clone());
+            }
             other => bail!("bench --scale: unknown option {other}"),
         }
     }
-    let json = root.join("target/bench-scale-report.json");
+    let (uis, quick) = options(&rest)?;
+    let mut failed = Vec::new();
+    for ui in uis {
+        let report = run_scale_ui(root, ui, &thresholds, &dir, &extra, quick)?;
+        print_scale_report(ui, &report, &thresholds);
+        let not_yet: &[String] = match ui {
+            Ui::Egui => &[],
+            Ui::Gpui => &thresholds.gpui.scale_not_yet,
+        };
+        let v = scale_violations(&report, &thresholds.scale, not_yet);
+        if v.is_empty() {
+            eprintln!("bench --scale ({}): all thresholds met", ui.name());
+        }
+        for m in &v {
+            eprintln!("bench --scale ({}): REGRESSION {m}", ui.name());
+        }
+        failed.extend(v);
+    }
+    if failed.is_empty() {
+        return Ok(());
+    }
+    bail!("{} scale threshold(s) exceeded", failed.len())
+}
+
+/// Run `ui`'s scale bench over the library in `dir` and read its report.
+fn run_scale_ui(
+    root: &Path,
+    ui: Ui,
+    thresholds: &Thresholds,
+    dir: &Path,
+    extra: &[String],
+    quick: bool,
+) -> Result<ScaleReport> {
+    let json = target_dir(root).join(format!("bench-scale-report-{}.json", ui.name()));
+    let _ = std::fs::remove_file(&json);
+    if let Some(parent) = json.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let status = Command::new(&cargo)
-        .args([
-            "run",
-            "--release",
-            "--locked",
-            "--quiet",
-            "-p",
-            "openbible",
-            "--",
-            "--bench",
-            "--scale",
-            "--hz",
-        ])
-        .arg(thresholds.refresh_hz.to_string())
+    let mut cmd = Command::new(&cargo);
+    cmd.args(["run", "--release", "--locked", "--quiet", "-p", "openbible"]);
+    match ui {
+        Ui::Egui => {
+            cmd.args(["--", "--bench", "--scale", "--hz"])
+                .arg(thresholds.refresh_hz.to_string());
+            if quick {
+                cmd.arg("--quick");
+            }
+        }
+        // Every step, as egui's run takes them.
+        Ui::Gpui => {
+            cmd.args([
+                "--features",
+                "bench-windowed",
+                "--",
+                "--bench-scale-gpui",
+                "--six-panel-rss",
+                "--library",
+                "--get-resources",
+                "--library-search",
+                "--passage-guide",
+            ]);
+        }
+    }
+    let status = cmd
         .arg("--dir")
-        .arg(&dir)
-        .args(&extra)
+        .arg(dir)
+        .args(extra)
         .arg("--json")
         .arg(&json)
         .current_dir(root)
         .stdout(std::process::Stdio::null())
         .status()
-        .context("could not run the scale bench")?;
+        .with_context(|| format!("could not run the {} scale bench", ui.name()))?;
     if !status.success() {
-        bail!("the scale bench exited with {status}");
+        bail!("the {} scale bench exited with {status}", ui.name());
     }
-    let report: ScaleReport = serde_json::from_str(&std::fs::read_to_string(&json)?)
-        .context("cannot parse the scale bench report")?;
+    serde_json::from_str(&std::fs::read_to_string(&json)?)
+        .with_context(|| format!("cannot parse the {} scale bench report", ui.name()))
+}
+
+fn print_scale_report(ui: Ui, report: &ScaleReport, t: &Thresholds) {
     eprintln!(
-        "bench --scale at {} Hz, {} Resources:",
-        thresholds.refresh_hz, report.resources
+        "bench --scale ({}) at {} Hz, {} Resources:",
+        ui.name(),
+        t.refresh_hz,
+        report.resources
     );
     eprintln!(
         "  cold start {:.0} ms (launch {:.0} ms); Library filter max {:.1} ms, median {:.1} ms",
@@ -495,15 +581,12 @@ pub fn run_scale(root: &Path, args: &[String]) -> Result<()> {
         .map(|(step, mib)| format!("{step} {mib:.0}"))
         .collect();
     eprintln!("  RSS after each step, MiB: {}", steps.join(", "));
-    let v = scale_violations(&report, limits);
-    if v.is_empty() {
-        eprintln!("bench --scale: all thresholds met");
-        return Ok(());
+    if ui == Ui::Gpui && !t.gpui.scale_not_yet.is_empty() {
+        eprintln!(
+            "  not held on GPUI yet ([gpui] scale_not_yet): {}",
+            t.gpui.scale_not_yet.join(", ")
+        );
     }
-    for m in &v {
-        eprintln!("bench --scale: REGRESSION {m}");
-    }
-    bail!("{} scale threshold(s) exceeded", v.len())
 }
 
 /// The build's target folder: `CARGO_TARGET_DIR` when set, else the workspace's `target/`.
@@ -841,7 +924,10 @@ mod tests {
         // 500 MB, in MiB.
         assert!((t.max_peak_rss_mib - 500e6 / 1_048_576.0).abs() < 0.05);
         assert_eq!(t.min_panels, 6);
-        assert_eq!(scale_violations(&scale_report(), &t), Vec::<String>::new());
+        assert_eq!(
+            scale_violations(&scale_report(), &t, &[]),
+            Vec::<String>::new()
+        );
         let mut r = scale_report();
         r.resources = 120;
         r.cold_start_ms = 3200.0;
@@ -854,7 +940,7 @@ mod tests {
         r.errors
             .push("passage guide: never saw every section".into());
         assert_eq!(
-            scale_violations(&r, &t),
+            scale_violations(&r, &t, &[]),
             [
                 "scale step failed: passage guide: never saw every section",
                 "scale: the library has 120 Resources (needs 2000)",
@@ -867,7 +953,7 @@ mod tests {
         );
         r.library = None;
         assert!(
-            scale_violations(&r, &t)
+            scale_violations(&r, &t, &[])
                 .iter()
                 .any(|m| m == "scale library: not measured")
         );
@@ -875,8 +961,53 @@ mod tests {
         let mut r = scale_report();
         r.peak_rss_mib = 0.0;
         assert_eq!(
-            scale_violations(&r, &t),
+            scale_violations(&r, &t, &[]),
             ["scale: peak RSS not measured on this platform"]
+        );
+    }
+
+    /// GPUI's scale run (#459) is held to `[scale]` less `[gpui] scale_not_yet`: its peak RSS
+    /// and the Library's frames are reported, not held; one met fails until taken out.
+    #[test]
+    fn the_gpui_scale_run_is_held_to_the_scale_budgets_less_those_not_yet_on_gpui() {
+        let t = thresholds();
+        for budget in &t.gpui.scale_not_yet {
+            assert!(
+                ["max_peak_rss_mib", "library"].contains(&budget.as_str()),
+                "{budget} is not a scale budget [gpui] scale_not_yet can name"
+            );
+        }
+        let not_yet = ["max_peak_rss_mib".to_string(), "library".to_string()];
+        let mut r = scale_report();
+        r.library = None;
+        r.peak_rss_mib = 506.0;
+        assert_eq!(
+            scale_violations(&r, &t.scale, &not_yet),
+            Vec::<String>::new()
+        );
+        // The budgets still held are held as egui's.
+        r.cold_start_ms = 3200.0;
+        assert_eq!(
+            scale_violations(&r, &t.scale, &not_yet),
+            ["scale: cold start 3200 ms (max 3000)"]
+        );
+        // Met, a budget must leave the list.
+        let r = scale_report();
+        assert_eq!(
+            scale_violations(&r, &t.scale, &not_yet),
+            [
+                "scale: peak RSS 400 MiB is within 476.8 MiB; take max_peak_rss_mib out of \
+                 [gpui] scale_not_yet",
+                "scale library: measured; take library out of [gpui] scale_not_yet",
+            ]
+        );
+        // Under the cap over a smaller library proves nothing.
+        let mut r = scale_report();
+        r.resources = 48;
+        r.library = None;
+        assert_eq!(
+            scale_violations(&r, &t.scale, &not_yet),
+            ["scale: the library has 48 Resources (needs 2000)"]
         );
     }
 

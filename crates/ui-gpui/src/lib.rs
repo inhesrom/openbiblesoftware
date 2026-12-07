@@ -42,6 +42,8 @@ pub mod exegetical_guide;
 pub mod export;
 pub mod factbook;
 pub mod favorites;
+#[cfg(feature = "bench")]
+pub mod feature_bench;
 pub mod filters;
 pub mod find;
 pub mod floating;
@@ -1049,6 +1051,19 @@ pub fn run_with(
     system: SystemServices,
     started: Instant,
 ) -> Outcome {
+    run_observing(launch, options, system, started, |_, _, _| {})
+}
+
+/// [`run_with`], handing `opened` the Shell once its window is open, and whether the Last
+/// session was restored (GPUI's scale run, `windowed_bench::scale_startup`, #459).
+fn run_observing(
+    launch: Launch,
+    options: Options,
+    system: SystemServices,
+    started: Instant,
+    opened: impl FnOnce(&Entity<Shell>, bool, &mut App) + 'static,
+) -> Outcome {
+    let mut opened = Some(opened);
     let outcome: Rc<Cell<Option<Outcome>>> = Rc::new(Cell::new(None));
     let result = outcome.clone();
     let mut session = Some(launch.session);
@@ -1087,19 +1102,19 @@ pub fn run_with(
             }
             // The Workspace comes back as it was: the Last session, else the default one.
             // The launch Update check (#276) waits for the first frame, then a few seconds.
-            if !catalogue {
-                shell.update(cx, |s, _| {
-                    s.restore_at_launch();
+            let restored = !catalogue
+                && shell.update(cx, |s, _| {
+                    let restored = s.restore_workspace_at_launch();
                     // A Crash report from the last run is offered over the Workspace (#219).
                     s.offer_crash_report();
                     s.arm_launch_update_check();
+                    restored
                 });
-                // Smoke checks and screenshots (#400), as the egui app's.
-                if let Some(automation) = automation::Automation::from_env() {
-                    let _ = cx.update_window(handle, |_, window, cx| {
-                        automation::start(&shell, automation, window, cx)
-                    });
-                }
+            // Smoke checks and screenshots (#400), as the egui app's.
+            if !catalogue && let Some(automation) = automation::Automation::from_env() {
+                let _ = cx.update_window(handle, |_, window, cx| {
+                    automation::start(&shell, automation, window, cx)
+                });
             }
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {
@@ -1122,6 +1137,9 @@ pub fn run_with(
                 }
             })
             .detach();
+            if let Some(opened) = opened.take() {
+                opened(&shell, restored, cx);
+            }
             if options.smoke {
                 let result = result.clone();
                 cx.spawn(async move |cx| {
