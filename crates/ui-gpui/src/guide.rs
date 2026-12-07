@@ -78,6 +78,8 @@ pub struct TabPage {
     pub(crate) width: Rc<Cell<f32>>,
     /// Where each visible section was laid out in the last frame, for a dragged header's drop.
     pub(crate) sections: SectionPlaces,
+    #[cfg(feature = "bench")]
+    pub(crate) scale_paint: Rc<RefCell<Option<crate::windowed_bench::GuidePaint>>>,
     /// The section whose header is being dragged.
     pub(crate) dragging: Rc<Cell<Option<GuideSection>>>,
     /// The Strong's number the entries' and filters' state below is for: another number
@@ -769,9 +771,29 @@ impl Shell {
         }
     }
 
+    /// The Guide page's viewport and scroll offset for the Shell benchmark.
+    #[cfg(feature = "bench")]
+    pub fn bench_guide_viewport(&self, tab: TabId) -> Option<(Bounds<Pixels>, Pixels)> {
+        let scroll = &self.tab_pages.get(&tab)?.scroll.handle;
+        Some((scroll.bounds(), scroll.offset().y))
+    }
+
     /// `tab`'s page state, made on first use.
     pub(crate) fn tab_page(&mut self, tab: TabId) -> &mut TabPage {
         self.tab_pages.entry(tab).or_default()
+    }
+
+    #[cfg(feature = "bench")]
+    pub(crate) fn scale_guide_paint(
+        &self,
+        tab: TabId,
+    ) -> Option<crate::windowed_bench::GuidePaint> {
+        self.tab_pages.get(&tab)?.scale_paint.borrow().clone()
+    }
+
+    #[cfg(feature = "bench")]
+    pub(crate) fn scale_guide_viewport(&self, tab: TabId) -> Option<Bounds<Pixels>> {
+        Some(self.tab_pages.get(&tab)?.scroll.handle.bounds())
     }
 
     /// The width `tab`'s page was laid out at in the last frame (0 before its first).
@@ -890,6 +912,14 @@ impl Shell {
         let width = Rc::clone(&page.width);
         let drawn = Rc::clone(&page.sections);
         let scroll = page.scroll.clone();
+        #[cfg(feature = "bench")]
+        let mut paint = match key {
+            Key::Passage(passage) if guide == Guide::PassageGuide => Some((
+                Rc::clone(&page.scale_paint),
+                crate::windowed_bench::GuidePaint::new(*passage),
+            )),
+            _ => None,
+        };
         drawn.borrow_mut().clear();
         let mut body = self
             .page_scroll(("guide-scroll", tab.0), &scroll, cx)
@@ -903,6 +933,10 @@ impl Shell {
             let section = place.section;
             // Asked even when collapsed, so the header can show a count.
             let status = self.session.guide_section(key, section);
+            #[cfg(feature = "bench")]
+            if let Some((_, paint)) = &mut paint {
+                paint.section(&status);
+            }
             let header =
                 self.section_header(tab, guide, section, place.collapsed, &status, look, cx);
             let content = (!place.collapsed)
@@ -972,6 +1006,41 @@ impl Shell {
                 this.guide_act(tab, guide, Action::Move(d.section, to), cx);
             })
         };
+        #[cfg(feature = "bench")]
+        let paint_probe = paint.map(|(seen, mut paint)| {
+            let viewport = scroll.handle.clone();
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let clip = bounds
+                        .intersect(&window.content_mask().bounds)
+                        .intersect(&viewport.bounds());
+                    if clip.size.width > px(0.0) && clip.size.height > px(0.0) {
+                        paint.at = std::time::Instant::now();
+                        let mut seen = seen.borrow_mut();
+                        if seen.as_ref().is_none_or(|prior| !paint.same_state(prior)) {
+                            *seen = Some(paint);
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        let page = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(look.pt(space::XS)))
+            .child(head)
+            .child(body)
+            .child(measure(width));
+        // Observe after the sections paint, from outside their scrolled content. An
+        // absolute observer inside that content can scroll out of the visible viewport.
+        #[cfg(feature = "bench")]
+        let page = page.children(paint_probe);
         self.guide_frame(look)
             .relative()
             .on_drag_move::<DraggedSection>(|_, window, _| window.refresh())
@@ -983,18 +1052,7 @@ impl Shell {
                     cx.stop_propagation();
                 }
             })
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .gap(px(look.pt(space::XS)))
-                    .child(head)
-                    .child(body)
-                    .child(measure(width)),
-            )
+            .child(page)
             .children(line)
             .into_any_element()
     }

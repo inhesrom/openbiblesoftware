@@ -480,6 +480,26 @@ pub struct RowMenu {
     pub collections: bool,
 }
 
+/// The list as painted, not merely the text in the header's Filter box.
+#[cfg(feature = "bench")]
+pub(crate) struct LibraryPaint {
+    pub filter: String,
+    pub first_row: Option<String>,
+    pub matching_rows: usize,
+    /// Content offset of the results when the filtered section is out of view.
+    pub reveal_results: Option<Pixels>,
+    pub bounds: Bounds<Pixels>,
+    pub scroll_offset: Pixels,
+    pub rendered_offset: Pixels,
+    pub max_scroll: Pixels,
+    pub scroll: ScrollHandle,
+    pub wheel_reached_list: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    pub at: std::time::Instant,
+}
+
+#[cfg(feature = "bench")]
+pub(crate) type LibraryPaintProbe = std::rc::Rc<std::cell::RefCell<Option<LibraryPaint>>>;
+
 /// One Library Tab's filter, selection, drag and row menu.
 pub struct LibraryTab {
     shell: WeakEntity<Shell>,
@@ -505,6 +525,8 @@ pub struct LibraryTab {
     menu_focus: FocusHandle,
     menu_items: Vec<FocusHandle>,
     menu_len: usize,
+    #[cfg(feature = "bench")]
+    paint_probe: Option<LibraryPaintProbe>,
 }
 
 impl LibraryTab {
@@ -527,7 +549,19 @@ impl LibraryTab {
             menu_focus: cx.focus_handle(),
             menu_items: Vec::new(),
             menu_len: 0,
+            #[cfg(feature = "bench")]
+            paint_probe: None,
         }
+    }
+
+    #[cfg(feature = "bench")]
+    pub(crate) fn observe_paint(
+        &mut self,
+        probe: Option<LibraryPaintProbe>,
+        cx: &mut Context<Self>,
+    ) {
+        self.paint_probe = probe;
+        cx.notify();
     }
 
     /// The filter the list shows: the header's Filter box ([`Shell::tab_filter`]), the chips.
@@ -969,6 +1003,58 @@ impl Render for LibraryTab {
             .size_full()
         });
         let menu = self.row_menu(&look, cx);
+        #[cfg(feature = "bench")]
+        let paint_probe = self.paint_probe.as_ref().map(|probe| {
+            let probe = probe.clone();
+            let filter = shell.read(cx).tab_filter(self.tab).to_string();
+            let first_row = seen.shown.first().map(|row| row.id.clone());
+            let matching_rows = seen.spots.len();
+            let scroll = self.scroll.clone();
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let bounds = bounds.intersect(&window.content_mask().bounds);
+                    if bounds.size.width > px(0.0)
+                        && bounds.size.height > px(0.0)
+                        && (matching_rows == 0 || first_row.is_some())
+                    {
+                        let list_bounds = scroll.bounds().intersect(&window.content_mask().bounds);
+                        probe.replace(Some(LibraryPaint {
+                            filter,
+                            first_row,
+                            matching_rows,
+                            reveal_results: None,
+                            bounds: if matching_rows > 0 {
+                                list_bounds
+                            } else {
+                                bounds
+                            },
+                            scroll_offset: scroll.offset().y,
+                            rendered_offset: px(-offset * zoom),
+                            max_scroll: scroll.max_offset().y,
+                            scroll,
+                            wheel_reached_list: None,
+                            at: std::time::Instant::now(),
+                        }));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        let list = div()
+            .mt(px(look.pt(space::XS)))
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .child(list);
+        #[cfg(feature = "bench")]
+        let list = if let Some(probe) = paint_probe {
+            list.relative().child(probe)
+        } else {
+            list
+        };
         // egui's `library_body`: on the page white (`components::page_frame`, the field), the
         // chips and the Collections row egui's item spacing apart, `space::XS` more before the
         // list (#476).
@@ -982,15 +1068,7 @@ impl Render for LibraryTab {
             .on_key_down(cx.listener(Self::key_down))
             .child(chips)
             .child(bar)
-            .child(
-                div()
-                    .mt(px(look.pt(space::XS)))
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(list),
-            )
+            .child(list)
             .children(drag)
             .children(menu)
             .into_any_element()

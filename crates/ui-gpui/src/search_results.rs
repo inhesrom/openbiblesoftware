@@ -91,6 +91,12 @@ pub struct ResultsList {
     pub(crate) snippets: SnippetCache,
     /// What the last frame drew.
     pub last: SearchFrame,
+    /// Text size measured from the actual painted snippets (#459).
+    #[cfg(feature = "bench")]
+    pub bench_text_paint: crate::reading::SnippetPaintProbe,
+    /// Generation and first complete result paint for the scale benchmark.
+    #[cfg(feature = "bench")]
+    pub(crate) library_painted: std::cell::Cell<Option<(u64, std::time::Instant)>>,
     /// Where each row in view was drawn last frame, in window points.
     pub row_rects: Vec<(usize, Bounds<Pixels>)>,
     /// Where each hit in view was drawn last frame.
@@ -114,6 +120,10 @@ impl ResultsList {
             reveal: None,
             snippets: SnippetCache::default(),
             last: SearchFrame::default(),
+            #[cfg(feature = "bench")]
+            bench_text_paint: Default::default(),
+            #[cfg(feature = "bench")]
+            library_painted: Default::default(),
             row_rects: Vec::new(),
             targets: Vec::new(),
             bounds: Bounds::default(),
@@ -715,14 +725,42 @@ impl Element for ResultsElement {
             for r in &pp.placeholders {
                 window.paint_quad(fill(*r, pp.wash).corner_radii(px(crate::tokens::radius::XS)));
             }
+            #[cfg(feature = "bench")]
+            self.tool.read(cx).list.bench_text_paint.begin();
             for el in &mut pp.children {
                 el.paint(window, cx);
+            }
+            #[cfg(feature = "bench")]
+            {
+                let list = &self.tool.read(cx).list;
+                list.bench_text_paint
+                    .finish(list.last.drawn > 0 && list.last.placeholders == 0);
             }
             if let Some(t) = pp.thumb {
                 window
                     .paint_quad(fill(t, pp.thumb_color).corner_radii(px((SCROLLBAR - 4.0) / 2.0)));
             }
         });
+        #[cfg(feature = "bench")]
+        if let Shown::Search(search) = &self.shown
+            && search.library_results.is_some()
+            && !search.running
+            && bounds.intersect(&window.content_mask().bounds).size.width > px(0.0)
+            && bounds.intersect(&window.content_mask().bounds).size.height > px(0.0)
+        {
+            let list = &self.tool.read(cx).list;
+            let generation = search.generation();
+            if list.last.drawn > 0
+                && list.last.placeholders == 0
+                && list
+                    .library_painted
+                    .get()
+                    .is_none_or(|(prior, _)| prior != generation)
+            {
+                list.library_painted
+                    .set(Some((generation, std::time::Instant::now())));
+            }
+        }
     }
 }
 

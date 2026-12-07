@@ -266,6 +266,13 @@ pub struct ReadingPane {
     bounds: Bounds<Pixels>,
     /// What the last frame cost.
     last_frame: Option<FrameStats>,
+    /// First paint that emitted reading glyphs, not just the pane's chrome or placeholders.
+    #[cfg(feature = "bench")]
+    pub(crate) first_text_paint: std::cell::Cell<Option<std::time::Instant>>,
+    #[cfg(feature = "bench")]
+    observe_body_size: bool,
+    #[cfg(feature = "bench")]
+    last_body_paint: std::cell::Cell<Option<(f32, std::time::Instant)>>,
     /// A left press on the text that has not come up: where it went down, and whether it has
     /// moved past [`CLICK_SLOP`] (a drag selecting) since.
     pressed: Option<(Point<Pixels>, bool)>,
@@ -358,6 +365,12 @@ impl ReadingPane {
             user_moved: false,
             bounds: Bounds::default(),
             last_frame: None,
+            #[cfg(feature = "bench")]
+            first_text_paint: std::cell::Cell::new(None),
+            #[cfg(feature = "bench")]
+            observe_body_size: false,
+            #[cfg(feature = "bench")]
+            last_body_paint: std::cell::Cell::new(None),
             pressed: None,
             drag_at: None,
             pointer: None,
@@ -894,6 +907,19 @@ impl ReadingPane {
 
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    /// Opt into recording actual glyph sizes for the text-size benchmark.
+    #[cfg(feature = "bench")]
+    pub fn observe_body_size(&mut self) {
+        self.observe_body_size = true;
+    }
+
+    /// Size and draw time of the first visible body glyph in the pane's last paint.
+    /// This is the laid glyph's size, not the current Text size setting.
+    #[cfg(feature = "bench")]
+    pub fn last_body_paint(&self) -> Option<(f32, std::time::Instant)> {
+        self.last_body_paint.get()
     }
 
     /// What the last frame cost: its synchronous layout, and the blocks still placeholders.
@@ -1970,8 +1996,25 @@ impl Element for PaneElement {
             for r in &o.selection {
                 window.paint_quad(fill(*r, o.colors.selection));
             }
+            #[cfg(feature = "bench")]
+            let before = {
+                bench_tally::begin_body_size(self.pane.read(cx).observe_body_size);
+                bench_tally::glyphs()
+            };
             for el in &mut pp.paras {
                 el.paint(window, cx);
+            }
+            #[cfg(feature = "bench")]
+            {
+                let pane = self.pane.read(cx);
+                if bench_tally::glyphs() > before && pane.first_text_paint.get().is_none() {
+                    pane.first_text_paint.set(Some(std::time::Instant::now()));
+                }
+                if pane.observe_body_size {
+                    pane.last_body_paint.set(
+                        bench_tally::take_body_size().map(|size| (size, std::time::Instant::now())),
+                    );
+                }
             }
             for r in &o.underline {
                 window.paint_quad(fill(*r, o.colors.underline));
@@ -2305,7 +2348,15 @@ pub mod bench_tally {
         pub glyphs: usize,
     }
 
+    #[derive(Clone, Copy)]
+    enum BodySize {
+        Off,
+        Waiting,
+        Drawn(f32),
+    }
+
     thread_local! {
+        static BODY_SIZE: Cell<BodySize> = const { Cell::new(BodySize::Off) };
         static TALLY: Cell<Tally> = const {
             Cell::new(Tally { sync_layout: Duration::ZERO, glyphs: 0 })
         };
@@ -2323,9 +2374,70 @@ pub mod bench_tally {
         TALLY.set(t);
     }
 
+    pub(super) fn glyphs() -> usize {
+        TALLY.get().glyphs
+    }
+
+    pub(super) fn begin_body_size(observe: bool) {
+        BODY_SIZE.set(if observe {
+            BodySize::Waiting
+        } else {
+            BodySize::Off
+        });
+    }
+
+    pub(super) fn needs_body_size() -> bool {
+        matches!(BODY_SIZE.get(), BodySize::Waiting)
+    }
+
+    pub(super) fn set_body_size(size: f32) {
+        BODY_SIZE.set(BodySize::Drawn(size));
+    }
+
+    pub(super) fn take_body_size() -> Option<f32> {
+        match BODY_SIZE.replace(BodySize::Off) {
+            BodySize::Drawn(size) => Some(size),
+            _ => None,
+        }
+    }
+
     /// Every pane's since the last take; the tally starts again.
     pub fn take() -> Tally {
         TALLY.take()
+    }
+}
+
+/// Opt-in observation of tool snippets, scoped to a single pane's paint pass.
+#[cfg(feature = "bench")]
+#[derive(Default)]
+pub struct SnippetPaintProbe {
+    enabled: bool,
+    last: std::cell::Cell<Option<(f32, Instant)>>,
+}
+
+#[cfg(feature = "bench")]
+impl SnippetPaintProbe {
+    pub fn enable(&mut self) {
+        self.enabled = true;
+    }
+
+    /// Size and time of a visible body glyph in the last complete paint.
+    pub fn last(&self) -> Option<(f32, Instant)> {
+        self.last.get()
+    }
+
+    pub(crate) fn begin(&self) {
+        if self.enabled {
+            bench_tally::begin_body_size(true);
+        }
+    }
+
+    pub(crate) fn finish(&self, complete: bool) {
+        if self.enabled {
+            let size = bench_tally::take_body_size();
+            self.last
+                .set(size.filter(|_| complete).map(|size| (size, Instant::now())));
+        }
     }
 }
 
@@ -2345,6 +2457,8 @@ fn paint_laid(
     let ox = f32::from(origin.x);
     let oy = f32::from(origin.y);
     let mut painted = Vec::new();
+    #[cfg(feature = "bench")]
+    let mut body_mask = bench_tally::needs_body_size().then(|| window.content_mask().bounds);
     for (line, item, x, y, glyph) in laid.glyphs() {
         let size = item.style.size;
         // A line's ink can reach past its box (marks, descenders): a text size of slack.
@@ -2374,6 +2488,14 @@ fn paint_laid(
             .is_ok()
         {
             painted.push((at, rgb));
+            #[cfg(feature = "bench")]
+            if item.style.role == ColorRole::Ink
+                && item.style.raise == 0.0
+                && body_mask.is_some_and(|mask| mask.contains(&at))
+            {
+                bench_tally::set_body_size(size);
+                body_mask = None;
+            }
         }
     }
     painted

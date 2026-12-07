@@ -6,7 +6,9 @@
 //! `openbible --bench --scale [--dir DIR] [--resources N] [--quick] [--json OUT]` runs the
 //! scale scenario over a generated library (`cargo xtask bench --scale`, #227). Built with
 //! the `bench-windowed` feature, `openbible --bench-windowed --ui gpui|egui …` runs the
-//! windowed bench's scenario in a real window (`cargo xtask bench --windowed`, #384).
+//! windowed bench's scenario in a real window (`cargo xtask bench --windowed`, #384), and
+//! `openbible --bench-scale-gpui --dir DIR …` the scale scenario in the GPUI app
+//! (`cargo xtask bench --scale`, #459).
 //!
 //! The UI is chosen when the app is built (ADR 0025, rule 2): egui by default, the GPUI UI
 //! being built (#371) with `--features gpui`, which then wins if both are compiled in. The GPUI
@@ -21,6 +23,9 @@ use std::sync::Arc;
 #[cfg(feature = "egui")]
 use obs_ui_egui::bench::{BenchConfig, run, scale, synthetic_bible};
 
+// The scale scenario in the GPUI app (#459), with the windowed bench's GPUI hooks.
+#[cfg(feature = "bench-windowed")]
+mod bench_scale_gpui;
 // The windowed bench (#384): both UIs' runs of its scenario.
 #[cfg(feature = "bench-windowed")]
 mod bench_windowed;
@@ -290,6 +295,8 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("--bench-windowed") => return bench_windowed::run(started, &args[1..]),
         Some("--bench-windowed-prepare") => return bench_windowed::prepare(&args[1..]),
+        Some("--bench-scale-gpui") => return bench_scale_gpui::run(&args[1..]),
+        Some("--bench-scale-gpui-child") => return bench_scale_gpui::child(started, &args[1..]),
         _ => {}
     }
     #[cfg(feature = "egui")]

@@ -2581,10 +2581,14 @@ impl Render for TabView {
         };
         // Word Info and the Word Study draw with the Session at hand (#390).
         let tab = self.tab;
+        #[cfg(feature = "bench")]
+        let started = crate::feature_bench::start_body(tab);
         let content = shell
             .update(cx, |s, cx| s.tool_content(tab, &look, window, cx))
             .unwrap_or_else(|| tab_content(shell.read(cx), &self.shell, self.tab, &look, cx));
         let content = crate::contents::beside(content, &self.shell, self.tab, &look, window, cx);
+        #[cfg(feature = "bench")]
+        let content = crate::feature_bench::wrap_body(tab, started, content);
         div()
             .id(("tab-view", self.tab.0))
             .track_focus(&self.focus)
@@ -3233,6 +3237,11 @@ impl Shell {
     /// at launch" is on (#178), and the First-run tour at the first launch (#218). The dock is
     /// built from it by the first frame.
     pub fn restore_at_launch(&mut self) {
+        self.restore_workspace_at_launch();
+    }
+
+    /// Whether startup restored a Last session rather than constructing a fresh Workspace.
+    pub(crate) fn restore_workspace_at_launch(&mut self) -> bool {
         let restored = self.session.restore_last_session();
         if !restored {
             self.reset_engine_layout();
@@ -3245,6 +3254,7 @@ impl Shell {
         }
         // The First-run tour (#218), over Home, at the first launch with this User database.
         self.session.start_tour_at_first_launch();
+        restored
     }
 
     /// Make the dock, once: it needs the window.

@@ -2962,8 +2962,8 @@ the main window and in a floating one.
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
   shown in their Panels (`Workspace::active_in`; a floating window shows a Tab as it draws). One
   behind another Tab reads no Bible and makes no Verse blocks until it shows.
-- **Not yet:** the Text size bench's Text Comparison Tab (#459; `ComparisonView::drew_all_text`
-  is there for it).
+- **Bench:** `text-size-tools` (#459) changes the Text size over a Text Comparison until its
+  glyphs are drawn at the new size (`ComparisonPane::bench_text_paint`, feature `bench`).
 - **Scenes** (`tests/rendering.rs`, `COMPARISON`): `tab-text-comparison`,
   `text-comparison-add-a-bible`, `text-comparison-error`, `front-page-text-comparison`
   (1000×625, the front page's KJV, WEB and TAHOT) and `text-comparison-beside-a-passage-guide`

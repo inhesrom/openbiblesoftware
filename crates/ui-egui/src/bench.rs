@@ -25,6 +25,64 @@ pub(crate) mod tools;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod windowed;
 
+/// Two whole Bibles for desktop text-size benchmarks, one with Strong's numbers.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn text_size_bench_bibles() -> Result<[obs_model::Resource; 2], String> {
+    text_size::whole_bibles()
+}
+
+/// Two whole Bibles and a whole-Bible Commentary for the desktop text-size benchmark.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn text_size_bench_resources() -> Result<[obs_model::Resource; 3], String> {
+    let [a, b] = text_size::whole_bibles()?;
+    let commentary = tools::built(scale::commentary("bench-commentary", 3), "Commentary")?;
+    Ok([a, b, commentary])
+}
+
+/// Shared Command box Search preview workload for both desktop UI benchmarks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn search_preview_fixture() -> Result<([obs_model::Resource; 2], [&'static str; 4]), String> {
+    Ok((text_size::whole_bibles()?, search_preview::QUERIES))
+}
+
+/// Three whole Bibles with hits in every book, for the desktop Grid and Chart benches.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn search_view_bench_resources() -> Result<Vec<obs_model::Resource>, String> {
+    [("bench-a", "BA"), ("bench-b", "BB"), ("bench-c", "BC")]
+        .into_iter()
+        .zip(1u64..)
+        .map(|((id, abbreviation), seed)| {
+            library::english_bible(id, abbreviation, &Book::ALL, 6..18, false, seed)
+                .ok_or_else(|| format!("building benchmark Bible {id} failed"))
+        })
+        .collect()
+}
+
+/// Hebrew Torah fixture resources and the (book, chapter, word count) workload.
+#[cfg(not(target_arch = "wasm32"))]
+pub type ExegeticalFixture = ([obs_model::Resource; 3], [(Book, u16, usize); 4]);
+
+/// Topic Guide workload: two topical indexes, one dictionary, and the shared Torah.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn topic_bench_resources() -> Option<[obs_model::Resource; 4]> {
+    Some([
+        synthetic_bible_resource()?,
+        library::topical_index("nave")?,
+        library::topical_index("torrey")?,
+        library::dictionary()?,
+    ])
+}
+
+/// Shared (title, number of subtopics, passages per subtopic) benchmark inputs.
+#[cfg(not(target_arch = "wasm32"))]
+pub const TOPIC_BENCH_TOPICS: [(&str, usize, usize); 2] = library::LONG_TOPICS;
+
+/// The same synthetic SWORD catalog for both desktop Get Resources benchmarks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn get_resources_bench_catalog(fetched_at: u64) -> obs_engine::get_bibles::ResourceCatalog {
+    library::catalog(fetched_at)
+}
+
 /// The Shell-driven feature scenarios, in report order.
 pub const SHELL_SCENARIOS: [&str; 10] = [
     "atlas",
@@ -724,7 +782,7 @@ pub fn synthetic_bible() -> Arc<ReadingDoc> {
 }
 
 /// [`synthetic_bible`] as a Resource (`bench-bible`), for the feature scenarios' libraries.
-pub(crate) fn synthetic_bible_resource() -> Option<obs_model::Resource> {
+pub fn synthetic_bible_resource() -> Option<obs_model::Resource> {
     synthetic_tagged_bible("bench-bible", "Bench Bible", "BB", "en", false)
 }
 
