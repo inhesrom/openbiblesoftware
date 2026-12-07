@@ -20,7 +20,9 @@ use obs_scripture::Passage;
 
 use crate::Shell;
 use crate::components::{TipLine, WithTip as _};
-use crate::guide::{Action, label, label_for, labelled, link, new_tab, row_margin, wrapped};
+use crate::guide::{
+    Action, label, label_for, labelled, laid_offset, link, new_tab, row_margin, wrapped,
+};
 use crate::passage_guide::{ROWS_SHOWN, short};
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, text};
@@ -62,7 +64,7 @@ impl Shell {
         // is, the first rows of the section are drawn. The rows out of view between two drawn
         // are one box (#499).
         let view = scroll.handle.bounds();
-        let offset = scroll.handle.offset().y;
+        let offset = laid_offset(&scroll.handle);
         let content_top = view.top().as_f32() + offset.as_f32();
         let (view_top, view_bottom) = (view.top().as_f32(), view.bottom().as_f32());
         let margin = row_margin(look);

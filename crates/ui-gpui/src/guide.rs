@@ -267,7 +267,7 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
             self.rows.borrow_mut().clear();
             self.measure = Some(measure);
         }
-        self.chosen.set((scroll.bounds().size, scroll.offset().y));
+        self.chosen.set((scroll.bounds().size, laid_offset(scroll)));
     }
 
     /// Forget every row (the list shows another Key).
@@ -280,7 +280,7 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
     pub(crate) fn skipped(&self, key: &K, scroll: &ScrollHandle, margin: f32) -> Option<f32> {
         let (top, height) = *self.rows.borrow().get(key)?;
         let view = scroll.bounds();
-        let y = view.top().as_f32() + scroll.offset().y.as_f32() + top;
+        let y = view.top().as_f32() + laid_offset(scroll).as_f32() + top;
         let near =
             y + height >= view.top().as_f32() - margin && y <= view.bottom().as_f32() + margin;
         (!near).then_some(height)
@@ -317,6 +317,14 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
         .left_0()
         .size_full()
     }
+}
+
+/// `scroll`'s offset as its next layout will have it: within the content as the last layout
+/// measured it (a wheel past either end moves the offset there, and GPUI clamps it back only
+/// while laying out). Rows chosen by it need no frame more at the ends.
+pub(crate) fn laid_offset(scroll: &ScrollHandle) -> Pixels {
+    let max = scroll.max_offset().y;
+    scroll.offset().y.clamp(-max, px(0.0))
 }
 
 /// How far beyond a page's viewport the rows of its long lists are still built
