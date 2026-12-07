@@ -136,11 +136,10 @@ max_action_ms = 150.0
 # interlinear, reading-layout, find, filters, resize) and, through the GPUI Shell (#459),
 # get-resources, text-size, text-size-tools, resource-text-size and search-preview. Those below
 # are not held on GPUI yet: the gate reports them and holds the rest. One listed here that the
-# GPUI bench measures fails the gate: take it out when it lands.
-# - atlas: the GPUI Atlas (#456) is not on this bench's base yet.
-# - search-grid, search-chart, topic-guide: driven (`--only NAME`), over budget on Linux (Ryzen 7
-#   7840HS, 60 Hz): synchronous p99 5.15 ms, 3.74 ms and 56.4 ms (88% missed) a frame.
-# - exegetical-guide: its run does not see the Word by word counts on this base yet.
+# GPUI bench measures fails the gate: take it out when it lands. Each is driven (`--only NAME`)
+# and over budget on Linux (Ryzen 7 7840HS, 60 Hz), synchronous p99 a frame:
+# - atlas 7.03 ms (1.6% missed), exegetical-guide 8.40 ms,
+# - search-grid 4.68 ms, search-chart 3.54 ms, topic-guide 55.4 ms (88% missed).
 [gpui]
 not_yet = [
     "atlas",

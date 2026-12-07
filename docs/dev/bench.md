@@ -122,12 +122,12 @@ since each block's record lists its links (#494), it took about ten times the fr
   milliseconds as egui's. Held: `get-resources`, `text-size`, `text-size-tools`,
   `resource-text-size` and `search-preview`.
 - Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`,
-  each with its reason there): `atlas` (the GPUI Atlas, #456, is not on this bench's base),
-  `search-grid`, `search-chart` and `topic-guide` (driven, `--only NAME`, but over budget:
-  synchronous p99 5.15, 3.74 and 56.4 ms a frame on Linux) and `exegetical-guide`; and the
-  text GPU memory (GPUI's sprite atlas is its own; the headless test platform does not tell
-  its size; [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI
-  bench measures fails the gate, so the list shrinks as they land.
+  with the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
+  `topic-guide` (driven, `--only NAME`, but over budget: synchronous p99 7.03, 8.40, 4.68,
+  3.54 and 55.4 ms a frame on Linux); and the text GPU memory (GPUI's sprite atlas is its
+  own; the headless test platform does not tell its size;
+  [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench
+  measures fails the gate, so the list shrinks as they land.
 
 ### Text GPU memory on GPUI (#459)
 
@@ -180,7 +180,8 @@ xtask: 9 performance threshold(s) exceeded
   `--no-shell-scenarios` leaves out the feature scenarios, `--json OUT` writes the report.
 - `cargo bench -p obs-ui-gpui --bench headless -- --quick [--json OUT] [--reduce-motion]`:
   GPUI's, the same way; `--only NAME` runs one Shell-driven scenario alone (one not held
-  too: `search-grid`, `search-chart`, `topic-guide`) and prints its report.
+  too: `atlas`, `exegetical-guide`, `search-grid`, `search-chart`, `topic-guide`) and prints
+  its report.
 - `cargo test -p obs-ui-egui -- every_shell_scenario`: every feature scenario sets up and
   shows its feature (unpaced, a few frames each).
 - `cargo test -p obs-ui-egui -- get_resources_holds`: catalog filtering frames count toward

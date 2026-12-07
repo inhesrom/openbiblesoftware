@@ -12,12 +12,13 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent,
     TouchPhase, point, px, size,
 };
-use obs_engine::{JobMode, Session, TabId};
+use obs_engine::{JobMode, Session, TabId, TabKind};
 use obs_model::Resource;
-use obs_scripture::Book;
+use obs_scripture::{Book, Passage, RefStyle, Standard, format_passage};
 use obs_ui_egui::bench::{
-    BenchConfig, ScenarioReport, TOPIC_BENCH_TOPICS, get_resources_bench_catalog,
-    search_preview_fixture, search_view_bench_resources, topic_bench_resources,
+    BenchConfig, ScenarioReport, TOPIC_BENCH_TOPICS, atlas_bench_resources,
+    exegetical_bench_resources, get_resources_bench_catalog, search_preview_fixture,
+    search_view_bench_resources, topic_bench_resources,
 };
 use obs_ui_gpui::{
     Shell,
@@ -33,11 +34,14 @@ type Measure = fn(&BenchConfig) -> Result<Vec<Samples>, String>;
 /// The Shell-driven feature scenarios (#183) driven through the GPUI Shell (#459): the names
 /// each run reports, in report order; whether the report has it (held by the gate), or it
 /// runs only with `--only` until it meets its budgets (`[gpui] not_yet` in
-/// `xtask/bench.toml`); and the run. Not here: the Atlas (the GPUI Atlas, #456, is not on this
-/// branch's base) and the Exegetical Guide (#459).
-const SHELL_SCENARIOS: [(&[&str], bool, Measure); 7] = [
+/// `xtask/bench.toml`); and the run.
+const SHELL_SCENARIOS: [(&[&str], bool, Measure); 9] = [
+    (&["atlas"], false, |cfg| atlas(cfg).map(|s| vec![s])),
     (&["search-grid", "search-chart"], false, |cfg| {
         search_views(cfg).map(|(grid, chart)| vec![grid, chart])
+    }),
+    (&["exegetical-guide"], false, |cfg| {
+        exegetical(cfg).map(|s| vec![s])
     }),
     (&["topic-guide"], false, |cfg| {
         topic_guide(cfg).map(|s| vec![s])
@@ -333,6 +337,43 @@ impl<'a> Driver<'a> {
         Ok(())
     }
 
+    /// Whether the Exegetical Guide shows `book` `chapter`: no Guide work pending, the
+    /// chapter's first verse and (when given) its Word by word count drawn in their sections,
+    /// and some of the page in view. The page keeps its scroll offset from one chapter to the
+    /// next, so the verse and the count may be drawn scrolled past, as egui's check reads its
+    /// frame's text wherever it is.
+    fn guide_ready(&mut self, tab: TabId, book: Book, chapter: u16, words: Option<usize>) -> bool {
+        if self
+            .cx
+            .update(|cx| self.shell.read(cx).session().guides.is_busy())
+        {
+            return false;
+        }
+        let verse = format!("{} {chapter}:1 (BHOT)", book.name());
+        let word_by_word = format!(
+            "section-{}-{}",
+            tab.0,
+            obs_engine::GuideSection::WordByWord.id()
+        );
+        let page = gpui_kit::ElementId::NamedInteger("guide-scroll".into(), tab.0);
+        self.cx
+            .update_window(self.window, |_, window, _| {
+                let texts = gpui_base::test_support::texts(window);
+                let has_verse = texts.iter().any(|t| t.text() == verse);
+                let has_count = words.is_none_or(|words| {
+                    let count = words.to_string();
+                    texts.iter().any(|t| {
+                        t.text() == count && t.path().iter().any(|id| {
+                            matches!(id, gpui_kit::ElementId::Name(name) if name.as_ref() == word_by_word)
+                        })
+                    })
+                });
+                let in_view = (texts.iter()).any(|t| t.visible() && t.path().contains(&page));
+                has_verse && has_count && in_view
+            })
+            .unwrap_or(false)
+    }
+
     fn scroll_guide(
         &mut self,
         tab: TabId,
@@ -423,6 +464,104 @@ impl<'a> Driver<'a> {
             .ok()
             .flatten()
     }
+
+    fn map_view(&mut self, tab: TabId) -> Result<obs_engine::MapView, String> {
+        self.cx
+            .update(|cx| {
+                self.shell
+                    .read(cx)
+                    .atlas_ui(tab)
+                    .and_then(|atlas| atlas.map().view)
+            })
+            .ok_or_else(|| "the Atlas has no map view".into())
+    }
+
+    fn map_ready(&mut self, tab: TabId, chapter: Passage) -> bool {
+        self.cx.update(|cx| {
+            let shell = self.shell.read(cx);
+            shell.session().workspace.tab(tab).is_some_and(|t| {
+                t.history
+                    .current()
+                    .is_some_and(|verse| chapter.start() <= verse && verse <= chapter.end())
+            }) && shell
+                .atlas_ui(tab)
+                .is_some_and(|atlas| !atlas.map().drawn.places.is_empty())
+        }) && self
+            .cx
+            .update_window(self.window, |_, window, _| {
+                // The summary is only emitted after the new passage's place data arrived.
+                let prefix = format!("{} · ", format_passage(chapter, &Standard, RefStyle::Short));
+                gpui_base::test_support::snapshots(window).iter().any(|e| {
+                    e.visible()
+                        && e.label().is_some_and(|label| label.starts_with(&prefix))
+                        && e.path().contains(&gpui_kit::ElementId::NamedInteger(
+                            "atlas-status".into(),
+                            tab.0,
+                        ))
+                })
+            })
+            .unwrap_or(false)
+    }
+}
+
+pub(super) fn exegetical(cfg: &BenchConfig) -> Result<Samples, String> {
+    let (resources, chapters) =
+        exegetical_bench_resources().ok_or("building the Exegetical fixture failed")?;
+    let mut driver = Driver::new(cfg, "exegetical", &resources)?;
+    let bible = driver
+        .cx
+        .update(|cx| {
+            driver
+                .shell
+                .read(cx)
+                .session()
+                .workspace
+                .tabs()
+                .find_map(|t| (t.kind == TabKind::Resource("bench-bible".into())).then_some(t.id))
+        })
+        .ok_or("no Bible Tab")?;
+    driver.command("tab.go", &json!({"tab": bible.0, "text": "Gen 24:1"}))?;
+    let tab = driver.command(
+        "guide.exegetical_guide",
+        &json!({"passage": "Gen 24", "split": true}),
+    )?["tab"]
+        .as_u64()
+        .map(TabId)
+        .ok_or("no Exegetical Guide Tab")?;
+    driver.wait_for("Genesis 24 word by word", |d| {
+        d.guide_ready(tab, Book::Genesis, 24, None)
+    })?;
+    let mut samples = Samples::default();
+    driver.scroll_guide(tab, &mut samples, -60.0, cfg.tool_frames, true)?;
+    driver.scroll_guide(tab, &mut samples, 60.0, cfg.tool_frames / 2, true)?;
+    for &(book, chapter, words) in chapters.iter().cycle().take(cfg.tool_steps) {
+        let passage =
+            Passage::chapter(&Standard, book, chapter).ok_or("invalid benchmark chapter")?;
+        let text = format_passage(passage, &Standard, RefStyle::Short);
+        driver.sample(
+            tab,
+            &mut samples,
+            None,
+            |d| {
+                d.command("tab.go", &json!({"tab": tab.0, "text": text}))
+                    .map(|_| ())
+            },
+            true,
+        )?;
+        let mut waited = 0;
+        while !driver.guide_ready(tab, book, chapter, Some(words)) {
+            if waited == SETTLE_LIMIT {
+                return Err(format!(
+                    "{text}: Exegetical Guide did not draw {words} words"
+                ));
+            }
+            driver.sample(tab, &mut samples, None, |_| Ok(()), true)?;
+            waited += 1;
+        }
+        samples.settle.push(waited);
+        driver.scroll_guide(tab, &mut samples, -60.0, cfg.tool_frames / 4, false)?;
+    }
+    Ok(samples)
 }
 
 pub(super) fn topic_guide(cfg: &BenchConfig) -> Result<Samples, String> {
@@ -1057,4 +1196,182 @@ pub(super) fn search_views(cfg: &BenchConfig) -> Result<(Samples, Samples), Stri
         driver.frame(None, None, |_| Ok(()))?;
     }
     Ok((grid, chart))
+}
+
+pub(super) fn atlas(cfg: &BenchConfig) -> Result<Samples, String> {
+    let (resources, busy) = atlas_bench_resources().ok_or("building the Atlas fixture failed")?;
+    let mut driver = Driver::new(cfg, "atlas", &resources)?;
+    let bible = driver
+        .cx
+        .update(|cx| {
+            driver
+                .shell
+                .read(cx)
+                .session()
+                .workspace
+                .tabs()
+                .find_map(|t| (t.kind == TabKind::Resource("bench-bible".into())).then_some(t.id))
+        })
+        .ok_or("no Bible Tab")?;
+    driver.command(
+        "tab.go",
+        &json!({ "tab": bible.0, "text": format!("Gen {busy}:1") }),
+    )?;
+    let tab = driver.command("tool.atlas", &json!({"split": true}))?["tab"]
+        .as_u64()
+        .map(TabId)
+        .ok_or("no Atlas Tab")?;
+    driver.command("tab.link", &json!({"tab": tab.0, "set": "A"}))?;
+    let chapter = |book, number| {
+        Passage::chapter(&Standard, book, number).ok_or("invalid Atlas benchmark chapter")
+    };
+    let initial = chapter(Book::Genesis, busy)?;
+    for _ in 0..SETTLE_LIMIT {
+        driver.frame(None, None, |_| Ok(()))?;
+        if driver.map_ready(tab, initial) {
+            break;
+        }
+    }
+    if !driver.map_ready(tab, initial) {
+        return Err("the initial Atlas places did not appear".into());
+    }
+    let bounds = driver
+        .cx
+        .update(|cx| {
+            driver
+                .shell
+                .read(cx)
+                .atlas_ui(tab)
+                .and_then(|atlas| atlas.map().drawn.bounds)
+        })
+        .ok_or("the Atlas map was not drawn")?;
+    let center = point(bounds.left() + bounds.size.width * 0.35, bounds.center().y);
+    let mut samples = Samples::default();
+    let mut at = center;
+    let modifiers = Modifiers::default();
+    fn noop(_: &mut Driver<'_>) -> Result<(), String> {
+        Ok(())
+    }
+    driver.frame(
+        None,
+        Some(
+            MouseMoveEvent {
+                position: center,
+                pressed_button: None,
+                modifiers,
+            }
+            .to_platform_input(),
+        ),
+        noop,
+    )?;
+    let unpanned = driver.map_view(tab)?.center;
+    driver.sample(
+        tab,
+        &mut samples,
+        Some(
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: center,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        ),
+        noop,
+        false,
+    )?;
+    for frame in 0..cfg.tool_frames {
+        let dx = if (frame / 30) % 2 == 0 { 3.0 } else { -3.0 };
+        at.x += px(dx);
+        at.y += px(dx * 0.5);
+        driver.sample(
+            tab,
+            &mut samples,
+            Some(
+                MouseMoveEvent {
+                    position: at,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers,
+                }
+                .to_platform_input(),
+            ),
+            noop,
+            false,
+        )?;
+        if frame == cfg.tool_frames.min(30).saturating_sub(1)
+            && driver.map_view(tab)?.center == unpanned
+        {
+            return Err("the Atlas did not pan when dragged".into());
+        }
+    }
+    driver.sample(
+        tab,
+        &mut samples,
+        Some(
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers,
+                click_count: 1,
+            }
+            .to_platform_input(),
+        ),
+        noop,
+        false,
+    )?;
+    for dy in [40.0, -40.0] {
+        let before = driver.map_view(tab)?.scale;
+        for _ in 0..cfg.tool_frames / 4 {
+            driver.sample(
+                tab,
+                &mut samples,
+                Some(
+                    ScrollEvent {
+                        position: center,
+                        delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+                        modifiers,
+                        touch_phase: TouchPhase::Moved,
+                        source: Default::default(),
+                    }
+                    .to_platform_input(),
+                ),
+                noop,
+                false,
+            )?;
+        }
+        if cfg.tool_frames >= 4 && driver.map_view(tab)?.scale == before {
+            return Err(format!("the Atlas did not zoom for wheel delta {dy}"));
+        }
+    }
+    let chapters = [
+        (Book::Genesis, 1),
+        (Book::Exodus, busy),
+        (Book::Leviticus, 3),
+        (Book::Numbers, busy),
+        (Book::Deuteronomy, 2),
+        (Book::Genesis, busy),
+    ];
+    for &(book, number) in chapters.iter().cycle().take(cfg.tool_steps) {
+        let passage = chapter(book, number)?;
+        let text = format!("{} {number}:1", book.name());
+        driver.sample(
+            tab,
+            &mut samples,
+            None,
+            |driver| {
+                driver
+                    .command("tab.go", &json!({"tab": bible.0, "text": text}))
+                    .map(|_| ())
+            },
+            true,
+        )?;
+        let mut waited = 0;
+        while waited < SETTLE_LIMIT && !driver.map_ready(tab, passage) {
+            driver.sample(tab, &mut samples, None, noop, true)?;
+            waited += 1;
+        }
+        samples.settle.push(waited);
+    }
+    Ok(samples)
 }

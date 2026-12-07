@@ -45,6 +45,16 @@ pub fn search_preview_fixture() -> Result<([obs_model::Resource; 2], [&'static s
     Ok((text_size::whole_bibles()?, search_preview::QUERIES))
 }
 
+/// The Atlas workload for both desktop UI benches: the shared Torah and the place index, and
+/// the chapter naming 120 places.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn atlas_bench_resources() -> Option<([obs_model::Resource; 2], u16)> {
+    Some((
+        [synthetic_bible_resource()?, library::places()?],
+        library::BUSY_CHAPTER,
+    ))
+}
+
 /// Three whole Bibles with hits in every book, for the desktop Grid and Chart benches.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn search_view_bench_resources() -> Result<Vec<obs_model::Resource>, String> {
@@ -61,6 +71,24 @@ pub fn search_view_bench_resources() -> Result<Vec<obs_model::Resource>, String>
 /// Hebrew Torah fixture resources and the (book, chapter, word count) workload.
 #[cfg(not(target_arch = "wasm32"))]
 pub type ExegeticalFixture = ([obs_model::Resource; 3], [(Book, u16, usize); 4]);
+
+/// The Exegetical Guide workload for both desktop UI benches: the shared Torah, a Hebrew Bible
+/// and a Lexicon, and each chapter moved to with its Word by word count.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn exegetical_bench_resources() -> Option<ExegeticalFixture> {
+    let hebrew = library::hebrew_bible()?;
+    let chapters = [
+        (Book::Numbers, 7),
+        (Book::Exodus, 20),
+        (Book::Genesis, 1),
+        (Book::Deuteronomy, 28),
+    ]
+    .map(|(book, chapter)| (book, chapter, library::tagged_words(&hebrew, book, chapter)));
+    Some((
+        [synthetic_bible_resource()?, hebrew, library::lexicon()?],
+        chapters,
+    ))
+}
 
 /// Topic Guide workload: two topical indexes, one dictionary, and the shared Torah.
 #[cfg(not(target_arch = "wasm32"))]
