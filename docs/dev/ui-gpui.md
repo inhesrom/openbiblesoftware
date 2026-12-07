@@ -15,7 +15,9 @@ cargo run -p openbible --no-default-features --features gpui   # the GPUI app, n
 cargo run -p openbible --features gpui -- --smoke              # open, draw a frame, quit
 ```
 
-With both features on, the GPUI app opens. The benchmarks (`openbible --bench`) need egui.
+With both features on, the GPUI app opens. The benchmarks (`openbible --bench`) need egui; GPUI's
+headless bench is `cargo bench -p obs-ui-gpui --bench headless`, and the windowed bench needs
+both UIs (`--features bench-windowed`; docs/dev/bench.md).
 `--smoke` prints how long after start the first frame was drawn and exits with 0, or exits
 with 1 if no frame is drawn within a minute; CI runs it on Linux, macOS and Windows (the
 `gpui-smoke` job).
@@ -261,8 +263,11 @@ transport and the OS language.
   - Lexicon and Dictionary followers lay their entry out on the UI thread
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
     `obs_reading` change, with its ticket;
-  - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
-    #384. Until then the 3-frame target is checked by `tests/gpui/link_sets.rs` only.
+  - the Link-set follow time on a real display: `cargo xtask bench --windowed` (#384) times
+    the followers frame by frame and holds GPUI to 3 frames, a manual gate run on the owner's
+    desktop (docs/dev/bench.md). In CI the 3-frame target is checked by
+    `tests/gpui/link_sets.rs`, `tests/gpui/windowed_bench.rs` and the headless bench's `jumps`
+    (`cargo xtask bench --ui gpui`).
 
 System motion and the rich clipboard are handed to the egui Shell only: their traits live in
 `obs-ui-egui` and move down when a GPUI surface needs them. The system fonts have their own
@@ -2957,7 +2962,7 @@ the main window and in a floating one.
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
   shown in their Panels (`Workspace::active_in`; a floating window shows a Tab as it draws). One
   behind another Tab reads no Bible and makes no Verse blocks until it shows.
-- **Not yet:** the Text size bench's Text Comparison Tab (#384; `ComparisonView::drew_all_text`
+- **Not yet:** the Text size bench's Text Comparison Tab (#459; `ComparisonView::drew_all_text`
   is there for it).
 - **Scenes** (`tests/rendering.rs`, `COMPARISON`): `tab-text-comparison`,
   `text-comparison-add-a-bible`, `text-comparison-error`, `front-page-text-comparison`

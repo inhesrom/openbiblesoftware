@@ -1771,7 +1771,12 @@ impl Element for PaneElement {
                     finding = bar.is_finding();
                 }
                 let drag_scrolled = pane.drag_scroll();
-                let frame = pane.view.frame(height, Some(SYNC_BUDGET));
+                let frame = pane.view.frame(height, Some(sync_budget()));
+                #[cfg(feature = "bench")]
+                {
+                    bench_budget::spend(frame.stats.sync_layout);
+                    bench_tally::laid_out(frame.stats.sync_layout);
+                }
                 if drag_scrolled {
                     pane.follow_drag();
                 }
@@ -2176,17 +2181,21 @@ impl Element for ParaElement {
             Some(&self.colors),
             window,
         );
+        #[cfg(feature = "bench")]
+        bench_tally::painted(painted.len());
         #[cfg(feature = "test-support")]
-        observed::record(observed::Paragraph {
-            role: Role::Paragraph,
-            value: self.laid.text.clone(),
-            rtl: self.laid.rtl,
-            links: self.links(),
-            link_nodes: self.link_nodes(bounds.origin, window.scale_factor()),
-            bounds,
-            glyphs: painted.len(),
-            glyph_colors: painted,
-        });
+        if observed::recording_paragraphs() {
+            observed::record(observed::Paragraph {
+                role: Role::Paragraph,
+                value: self.laid.text.clone(),
+                rtl: self.laid.rtl,
+                links: self.links(),
+                link_nodes: self.link_nodes(bounds.origin, window.scale_factor()),
+                bounds,
+                glyphs: painted.len(),
+                glyph_colors: painted,
+            });
+        }
         let _ = painted;
     }
 
@@ -2235,6 +2244,88 @@ impl ParaElement {
                 (link.span, node)
             })
             .collect()
+    }
+}
+
+/// What a pane may lay out on the UI thread this frame: [`SYNC_BUDGET`], or what is left of
+/// the headless bench's shared budget ([`bench_budget`]).
+fn sync_budget() -> std::time::Duration {
+    #[cfg(feature = "bench")]
+    if let Some(left) = bench_budget::left() {
+        return left;
+    }
+    SYNC_BUDGET
+}
+
+/// The headless bench's frame budget (#384): one [`SYNC_BUDGET`] a frame shared by every pane,
+/// as the egui bench shares it between its panes, so the two benches measure alike. The app
+/// gives each pane its own. Only built with the `bench` feature, and only in effect while the
+/// bench has [`share`]d a budget.
+#[cfg(feature = "bench")]
+pub mod bench_budget {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    thread_local! {
+        static LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    /// Before a frame: what every pane drawn in it may lay out together (`None`: each its own
+    /// [`super::SYNC_BUDGET`], as in the app).
+    pub fn share(budget: Option<Duration>) {
+        LEFT.set(budget);
+    }
+
+    pub(super) fn left() -> Option<Duration> {
+        LEFT.get()
+    }
+
+    pub(super) fn spend(spent: Duration) {
+        if let Some(left) = LEFT.get() {
+            LEFT.set(Some(left.saturating_sub(spent)));
+        }
+    }
+}
+
+/// The windowed bench's tally (#384): what every reading pane laid out on the UI thread and
+/// the glyphs they painted since the bench last [`take`]s it (it takes it at each frame's
+/// start, so one frame's, all panes together: the app's real UI-thread layout a frame, each
+/// pane with its own budget, and the frame's text load). Only built with the `bench` feature.
+#[cfg(feature = "bench")]
+pub mod bench_tally {
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// One frame's, every reading pane's together.
+    #[derive(Debug, Clone, Copy, Default, PartialEq)]
+    pub struct Tally {
+        /// Laid out on the UI thread.
+        pub sync_layout: Duration,
+        /// Glyphs painted.
+        pub glyphs: usize,
+    }
+
+    thread_local! {
+        static TALLY: Cell<Tally> = const {
+            Cell::new(Tally { sync_layout: Duration::ZERO, glyphs: 0 })
+        };
+    }
+
+    pub(super) fn laid_out(spent: Duration) {
+        let mut t = TALLY.get();
+        t.sync_layout += spent;
+        TALLY.set(t);
+    }
+
+    pub(super) fn painted(glyphs: usize) {
+        let mut t = TALLY.get();
+        t.glyphs += glyphs;
+        TALLY.set(t);
+    }
+
+    /// Every pane's since the last take; the tally starts again.
+    pub fn take() -> Tally {
+        TALLY.take()
     }
 }
 
@@ -2537,7 +2628,7 @@ pub fn role_color(palette: &TonePalette, role: ColorRole) -> Hsla {
 /// its element writes it.
 #[cfg(feature = "test-support")]
 pub mod observed {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use super::LinkNode;
     use gpui_kit::{Bounds, Pixels, Role};
@@ -2585,6 +2676,19 @@ pub mod observed {
         static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
         static SNIPPETS: RefCell<Vec<(String, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
         static TINTS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+        static RECORDING_PARAGRAPHS: Cell<bool> = const { Cell::new(true) };
+    }
+
+    /// Whether the blocks painted on this thread record themselves for [`paragraphs`] (on
+    /// unless turned off). The headless bench (#384) turns it off: the app records nothing,
+    /// and a block's record (its links and their AccessKit nodes, made each frame) costs
+    /// many times the paint it describes.
+    pub fn record_paragraphs(on: bool) {
+        RECORDING_PARAGRAPHS.set(on);
+    }
+
+    pub(super) fn recording_paragraphs() -> bool {
+        RECORDING_PARAGRAPHS.get()
     }
 
     pub(super) fn begin() {

@@ -3,6 +3,7 @@
 mod assets;
 mod atlas_basemap;
 mod bench;
+mod bench_windowed;
 mod gallery;
 mod language_names;
 mod layers;
@@ -37,8 +38,11 @@ screenshots:
            (`--bless` accepts the new ones; docs/dev/screenshot-gallery.md)
 
 performance:
-  bench    headless reading-pane and feature benchmark; fails past the thresholds in xtask/bench.toml
-           (`--scale`: the app over a generated 2,000-Resource library, a manual gate; docs/dev/bench.md)
+  bench    headless reading-pane and feature benchmark of the egui and GPUI UIs (`--ui egui|gpui`);
+           fails past the thresholds in xtask/bench.toml
+           (`--scale`: the app over a generated 2,000-Resource library, a manual gate;
+           `--windowed`: the 4-Panel scenario in a real window, both UIs, a manual gate on the
+           display's refresh rate; docs/dev/bench.md)
 
 starter library:
   starter  build dist/starter/*.obr from starter/sources.toml (`cargo xtask starter --help`)
@@ -79,8 +83,10 @@ fn run() -> Result<()> {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             if rest.iter().any(|a| a == "--scale") {
                 bench::run_scale(&root, &rest)
+            } else if rest.iter().any(|a| a == "--windowed") {
+                bench_windowed::run(&root, &rest)
             } else {
-                bench::run(&root)
+                bench::run(&root, &rest)
             }
         }
         "gallery" => {
@@ -185,9 +191,10 @@ fn clippy(root: &Path) -> Result<()> {
             "warnings",
         ],
     )?;
-    // The app with the GPUI UI (ADR 0025, rule 2): beside egui, then on its own.
+    // The app with the GPUI UI (ADR 0025, rule 2): beside egui (with the windowed bench,
+    // #384, which needs both), then on its own.
     for features in [
-        &["--features", "gpui"][..],
+        &["--features", "gpui,bench-windowed"][..],
         &["--no-default-features", "--features", "gpui"],
     ] {
         let mut args = vec!["clippy", "-p", "openbible", "--all-targets", "--locked"];
