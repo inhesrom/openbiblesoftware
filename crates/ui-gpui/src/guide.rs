@@ -29,7 +29,7 @@ use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, Stateful, Window, canvas, div, point, px,
+    Render, Role, ScrollHandle, SharedString, Size, Stateful, Window, canvas, div, point, px,
 };
 use obs_engine::{
     ArticleLink, CommentaryRow, Guide, GuideSection, MissingResource, SectionData, SectionStatus,
@@ -204,14 +204,16 @@ impl TabPage {
     }
 }
 
-/// What a row's height was measured with: the page's width and the interface font and size
-/// (a row of chrome text wraps by them).
+/// What a row's height was measured with: the page's width, the interface font and size (a
+/// row of chrome text wraps by them) and the focus ring's width (a link's box is that much
+/// more each side: heavier in High contrast).
 #[derive(Clone, PartialEq)]
 struct RowMeasure {
     width: f32,
     zoom: f32,
     family: String,
     weight: f32,
+    focus_width: f32,
 }
 
 /// Where each row of a long list on a Guide's page was laid out, in the page's content
@@ -221,9 +223,13 @@ struct RowMeasure {
 /// measured yet is built.
 pub(crate) struct RowPlaces<K> {
     rows: Rc<RefCell<HashMap<K, (f32, f32)>>>,
-    /// What the rows were measured with: another width, interface font or size measures them
-    /// again (egui's `forget_topic_row_heights`).
+    /// What the rows were measured with: another width, interface font or size, or focus ring
+    /// measures them again (egui's `forget_topic_row_heights`).
     measure: Option<RowMeasure>,
+    /// The viewport's size and the scroll offset this frame chose its rows by: GPUI clamps the
+    /// offset into shorter content while laying it out, and a viewport can change its height
+    /// alone, either of which can bring rows chosen as out of view into it.
+    chosen: Rc<Cell<(Size<Pixels>, Pixels)>>,
 }
 
 impl<K> Default for RowPlaces<K> {
@@ -231,6 +237,7 @@ impl<K> Default for RowPlaces<K> {
         Self {
             rows: Rc::default(),
             measure: None,
+            chosen: Rc::default(),
         }
     }
 }
@@ -240,23 +247,27 @@ impl<K> Clone for RowPlaces<K> {
         Self {
             rows: Rc::clone(&self.rows),
             measure: self.measure.clone(),
+            chosen: Rc::clone(&self.chosen),
         }
     }
 }
 
 impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
-    /// Start a frame of the list at `width` in `look`; rows measured otherwise are forgotten.
-    pub(crate) fn begin(&mut self, width: f32, look: &Look) {
+    /// Start a frame of the list in `scroll`'s content at `width` in `look`; rows measured
+    /// otherwise are forgotten.
+    pub(crate) fn begin(&mut self, scroll: &ScrollHandle, width: f32, look: &Look) {
         let measure = RowMeasure {
             width,
             zoom: look.zoom,
             family: look.interface_family.clone(),
             weight: look.interface_weight.0,
+            focus_width: look.focus_width(),
         };
         if self.measure.as_ref() != Some(&measure) {
             self.rows.borrow_mut().clear();
             self.measure = Some(measure);
         }
+        self.chosen.set((scroll.bounds().size, scroll.offset().y));
     }
 
     /// Forget every row (the list shows another Key).
@@ -276,19 +287,26 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
     }
 
     /// An empty canvas the size of its parent, row `key` of `scroll`'s content: notes where it
-    /// is laid out and how tall it is, a frame more when that changed (the rows to build were
-    /// decided by the old place).
+    /// is laid out and how tall it is, a frame more when that changed, or when the viewport's
+    /// size or the offset differ from those the rows were chosen by (the rows to build were
+    /// decided by the old ones).
     pub(crate) fn record(&self, key: K, scroll: &ScrollHandle) -> impl IntoElement + use<K> {
         let rows = Rc::clone(&self.rows);
+        let chosen = Rc::clone(&self.chosen);
         let scroll = scroll.clone();
         canvas(
             move |b, window, _| {
                 let view = scroll.bounds();
-                let top = b.top().as_f32() - view.top().as_f32() - scroll.offset().y.as_f32();
+                let offset = scroll.offset().y;
+                let top = b.top().as_f32() - view.top().as_f32() - offset.as_f32();
                 let height = b.size.height.as_f32();
                 let mut rows = rows.borrow_mut();
                 let was = rows.insert(key, (top, height));
-                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5) {
+                let (size, by) = chosen.get();
+                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5)
+                    || view.size != size
+                    || (offset - by).abs().as_f32() > 0.5
+                {
                     window.request_animation_frame();
                 }
             },
@@ -302,8 +320,9 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
 }
 
 /// How far beyond a page's viewport the rows of its long lists are still built
-/// ([`RowPlaces`]): a row's worth (`size::ROW_TRIPLE`), so the control the keyboard moves to
-/// next, just out of view, is there to take the focus.
+/// ([`RowPlaces`]): a row's worth (`size::ROW_TRIPLE`), so Tab usually finds the next row's
+/// control built just out of view. The next row further down than that (past a row's open
+/// previews) is not built, and Tab goes past it, as in egui, which builds no row out of view.
 pub(crate) fn row_margin(look: &Look) -> f32 {
     look.pt(size::ROW_TRIPLE)
 }

@@ -3224,61 +3224,77 @@ fn a_long_word_by_word_draws_only_the_rows_near_the_viewport(cx: &mut TestAppCon
     close(cx, o);
 }
 
-/// A topical index laid out as Nave's (`→` subtopics) with one long topic, PRAYER: 60
-/// subtopics ("Subtopic 0" …) of 20 Passages each (egui's bench `LONG_TOPICS`).
-fn long_topical_index() -> obs_model::Resource {
-    use obs_model::{Key, KeyScheme, Manifest, ResourceBuilder, ResourceType, SpanKind, UnitId};
-    use obs_scripture::{RefStyle, Standard, format_passage};
-    let mut m = Manifest::new(
-        "nave",
-        "Long Topical Bible",
-        "LNave",
-        ResourceType::Dictionary,
-        "en",
-    );
-    m.key_schemes = vec![KeyScheme::Headword];
-    m.license = "LicenseRef-PD".into();
-    let mut b = ResourceBuilder::new(m);
-    let mut text = String::new();
-    let mut spans = Vec::new();
-    for s in 0..60u16 {
-        text.push_str(&format!("→ Subtopic {s}"));
-        for p in 0..20u16 {
-            text.push_str(if p == 0 { " " } else { "; " });
-            let passage = Passage::verse(Verse::new(Book::Psalms, 1 + s, 1 + p % 6));
-            let start = text.len();
-            text.push_str(&format_passage(passage, &Standard, RefStyle::Short));
-            spans.push((
-                start..text.len(),
-                SpanKind::ScriptureRef {
-                    targets: vec![passage].into(),
-                },
-            ));
-        }
-        text.push('\n');
-    }
-    let unit = UnitId::new("prayer").unwrap();
-    b.add_unit(
-        unit.clone(),
-        obs_model::UnitKind::Entry,
-        Some("PRAYER".into()),
-        text,
-    );
-    for (r, kind) in spans {
-        b.add_span(&unit, r, kind);
-    }
-    b.add_key(Key::Headword("PRAYER".into()), &unit, None, false);
-    b.build().unwrap()
-}
-
-/// #499 (egui #183's `topic_rows` on GPUI): a long topic shown in full draws only the subtopic
-/// rows near the viewport, the others keeping their height; wheeled to the end, it shows the
-/// last subtopic, and once each row is measured it asks for no more frames.
+/// #499's review (P2): the Word by word rows out of view between two drawn are one box as
+/// tall as those rows: wheeled down a step at a time, every row in view moves by the wheel's
+/// step and no more, so the rows above that leave the view (and join the box) keep its place.
 #[gpui_kit::test]
-fn a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport(
+fn a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view(
     cx: &mut TestAppContext,
 ) {
-    let o = setup_with(cx, "topic-long", &[long_topical_index()], JobMode::Inline);
+    let o = setup_with(cx, "eg-long-place", &[long_hebrew()], JobMode::Inline);
+    let out = run(
+        cx,
+        &o,
+        "guide.exegetical_guide",
+        json!({ "passage": "Ps 119:1-60", "split": true }),
+    );
+    let guide = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "the first Verse", |s| {
+        find(s, "Psalms 119:1 (LHB)").is_some()
+    });
+    settle(cx, &o);
+    // Where each word row in view is, by its Strong's number.
+    let rows = |cx: &mut TestAppContext| -> std::collections::BTreeMap<String, f32> {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.visible())
+                .filter_map(|e| {
+                    let n = e
+                        .label()?
+                        .strip_prefix("Word Study on ")?
+                        .split(' ')
+                        .next()?;
+                    Some((n.to_string(), f32::from(e.bounds().top())))
+                })
+                .collect()
+        })
+        .unwrap()
+    };
+    let middle = page_middle(cx, &o, guide);
+    let step = 150.0;
+    let first = rows(cx);
+    let mut last = first.clone();
+    let mut compared = 0;
+    for _ in 0..40 {
+        wheel(cx, &o, middle, step);
+        still(cx, &o);
+        let now = rows(cx);
+        for (n, top) in &now {
+            if let Some(was) = last.get(n) {
+                assert!(
+                    (was - step - top).abs() < 0.5,
+                    "{n} moved from {was} to {top}, not by {step}"
+                );
+                compared += 1;
+            }
+        }
+        last = now;
+    }
+    assert!(compared > 100, "{compared} rows compared");
+    assert!(
+        last.keys().all(|n| !first.contains_key(n)),
+        "{first:?} then {last:?}"
+    );
+    close(cx, o);
+}
+
+/// A Topic Guide on [`support::long_topical_index`]'s PRAYER with Show all clicked, its page
+/// where the click left it, and the middle of its page.
+fn long_topic_in_full(cx: &mut TestAppContext, name: &str) -> (Open, TabId, Point<Pixels>) {
+    let o = setup_with(cx, name, &[support::long_topical_index()], JobMode::Inline);
     let out = run(
         cx,
         &o,
@@ -3295,18 +3311,51 @@ fn a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport(
     still(cx, &o);
     click_label(cx, &o, "Show all 60 subtopics");
     settle(cx, &o);
-    // Built rows, in view or out (a text's record is kept whether or not it is in view).
-    let built = |cx: &mut TestAppContext| -> Vec<u16> {
-        cx.update_window(o.handle, |_, window, cx| {
-            window.frame(cx);
+    (o, topic, middle)
+}
+
+/// The Topic Guide's Key Passages collapsed.
+fn collapse_key_passages(cx: &mut TestAppContext, o: &Open) {
+    run(
+        cx,
+        o,
+        "guide.collapse_section",
+        json!({ "guide": "topic_guide", "section": "topic_passages", "collapsed": true }),
+    );
+    settle(cx, o);
+}
+
+/// The subtopic rows ("Subtopic N") the last frame built, in view or out (a text's record is
+/// kept whether or not it is in view), or (`in_view`) only those showing in the window. `draw`:
+/// a frame first; else the window's last frame as it was.
+fn subtopic_rows(cx: &mut TestAppContext, o: &Open, draw: bool, in_view: bool) -> Vec<u16> {
+    cx.run_until_parked();
+    let mut rows: Vec<u16> = cx
+        .update_window(o.handle, |_, window, cx| {
+            if draw {
+                window.frame(cx);
+            }
             gpui_base::test_support::texts(window)
                 .iter()
+                .filter(|t| !in_view || t.visible())
                 .filter_map(|t| t.text().strip_prefix("Subtopic ")?.parse().ok())
                 .collect()
         })
-        .unwrap()
-    };
-    let rows = built(cx);
+        .unwrap();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// #499 (egui #183's `topic_rows` on GPUI): a long topic shown in full draws only the subtopic
+/// rows near the viewport, the others keeping their height; wheeled to the end, it shows the
+/// last subtopic, and once each row is measured it asks for no more frames.
+#[gpui_kit::test]
+fn a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport(
+    cx: &mut TestAppContext,
+) {
+    let (o, topic, middle) = long_topic_in_full(cx, "topic-long");
+    let rows = subtopic_rows(cx, &o, true, false);
     assert!(
         !rows.is_empty() && rows.len() < 30,
         "{} of 60 subtopic rows built: {rows:?}",
@@ -3326,12 +3375,190 @@ fn a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport(
         wheel(cx, &o, middle, -60.0);
     }
     assert!(find_in(cx, &o, topic, "Subtopic 59").is_some());
-    let rows = built(cx);
+    let rows = subtopic_rows(cx, &o, true, false);
     assert!(rows.contains(&59) && !rows.contains(&0), "{rows:?}");
     assert!(
         scheduled_frames(cx, &o).is_some(),
         "the Topic Guide kept asking for frames"
     );
+    close(cx, o);
+}
+
+/// #499's review (B1): Show all, to the end, Show fewer. The frame after the click chooses its
+/// rows by the page's deep offset, which GPUI pulls back within the shorter content only while
+/// laying it out: the rows that brings into view, the last subtopic shown among them, are built
+/// in the frames the window asks for itself, not left as boxes of their height.
+#[gpui_kit::test]
+fn show_fewer_at_a_long_topics_end_builds_the_subtopic_rows_it_brings_into_view(
+    cx: &mut TestAppContext,
+) {
+    let (o, topic, middle) = long_topic_in_full(cx, "topic-fewer");
+    // Key Passages' one-line previews ask for a frame of their own when the view changes.
+    collapse_key_passages(cx, &o);
+    for _ in 0..10 {
+        wheel(cx, &o, middle, 20_000.0);
+    }
+    settle(cx, &o);
+    for _ in 0..60 {
+        if find_in(cx, &o, topic, "Show fewer").is_some() {
+            break;
+        }
+        wheel(cx, &o, middle, -60.0);
+    }
+    still(cx, &o);
+    let at = find_in(cx, &o, topic, "Show fewer").unwrap().center();
+    // The click, with no frame drawn after it but the one it asks for.
+    cx.update_window(o.handle, |_, window, cx| {
+        for e in [
+            MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+        ] {
+            window.dispatch_event(e, cx);
+        }
+    })
+    .unwrap();
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the Topic Guide kept asking for frames"
+    );
+    let shown = subtopic_rows(cx, &o, false, true);
+    let fresh = subtopic_rows(cx, &o, true, true);
+    assert!(fresh.contains(&11), "{fresh:?}");
+    assert_eq!(shown, fresh);
+    close(cx, o);
+}
+
+/// #499's review (B1): a window made taller, its width kept, brings more of a long topic's
+/// subtopic rows into the Topic Guide's view; the frames the window asks for build them.
+#[gpui_kit::test]
+fn a_taller_window_builds_the_subtopic_rows_it_brings_into_view(cx: &mut TestAppContext) {
+    let (o, _, middle) = long_topic_in_full(cx, "topic-taller");
+    // Key Passages' one-line previews ask for a frame of their own when the view changes.
+    collapse_key_passages(cx, &o);
+    for _ in 0..20 {
+        wheel(cx, &o, middle, -20_000.0);
+    }
+    settle(cx, &o);
+    let before = subtopic_rows(cx, &o, true, true);
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(size(
+        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        px(obs_ui_gpui::tokens::WINDOW_HEIGHT * 1.5),
+    ));
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the Topic Guide kept asking for frames"
+    );
+    let shown = subtopic_rows(cx, &o, false, true);
+    let fresh = subtopic_rows(cx, &o, true, true);
+    assert!(fresh.len() > before.len(), "{before:?} then {fresh:?}");
+    assert_eq!(shown, fresh);
+    close(cx, o);
+}
+
+/// #499's review (P2): a High contrast theme's focus ring is heavier, and a subtopic's Passage
+/// links' boxes with it, so its rows can wrap otherwise: the rows measured in the last theme are
+/// forgotten, and the first frame in the new one builds each row, in view or out, to measure it
+/// (as an Interface font or size does, egui's `forget_topic_row_heights`).
+#[gpui_kit::test]
+fn a_high_contrast_theme_remeasures_topic_rows_out_of_view(cx: &mut TestAppContext) {
+    let (o, _, _) = long_topic_in_full(cx, "topic-contrast");
+    let rows = subtopic_rows(cx, &o, true, false);
+    assert!(rows.len() < 60, "{rows:?}");
+    // The Look in High contrast, and the one frame it asks for. (`view.theme` makes that Look
+    // current while drawing, a frame more before the test could see the first.)
+    cx.update(|cx| {
+        let look = obs_ui_gpui::theme::look(cx);
+        obs_ui_gpui::theme::set_look(
+            obs_ui_gpui::theme::Look {
+                chrome: obs_ui_gpui::tokens::HIGH_CONTRAST_LIGHT,
+                ..look
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        subtopic_rows(cx, &o, false, false),
+        (0..60).collect::<Vec<_>>()
+    );
+    settle(cx, &o);
+    assert!(subtopic_rows(cx, &o, true, false).len() < 60);
+    close(cx, o);
+}
+
+/// #499's review (P2): a Passage link's popup shows while the pointer is on it. Wheeled out of
+/// view, its row is not built, so it never hears that the pointer left; back in view, its popup
+/// does not come back where the pointer no longer is.
+#[gpui_kit::test]
+fn a_subtopic_links_popup_does_not_come_back_with_its_row(cx: &mut TestAppContext) {
+    let (o, topic, middle) = long_topic_in_full(cx, "topic-hover");
+    for _ in 0..10 {
+        wheel(cx, &o, middle, -20_000.0);
+    }
+    settle(cx, &o);
+    let id = format!("\"subtopic-passage-{}-0-0-0\"", topic.0);
+    let link = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.visible() && format!("{:?}", e.path().last()).contains(&id))
+                .map(|e| e.bounds().center())
+        })
+        .unwrap()
+        .expect("Subtopic 0's first Passage link in view");
+    cx.update_window(o.handle, |_, window, cx| window.pointer_move(link, cx))
+        .unwrap();
+    frames(cx, &o, 3);
+    assert!(has_label(cx, &o, "Reference preview"));
+    // The wheel at the page's right edge, off the link and its popup.
+    let page = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let scope = format!("\"guide-scroll\", {})", topic.0);
+            window
+                .elements()
+                .into_iter()
+                .find(|e| {
+                    e.path()
+                        .last()
+                        .is_some_and(|i| format!("{i:?}").contains(&scope))
+                })
+                .map(|e| e.bounds())
+                .unwrap()
+        })
+        .unwrap();
+    let edge = point(page.right() - px(8.0), middle.y);
+    for _ in 0..3 {
+        wheel(cx, &o, edge, 20_000.0);
+    }
+    settle(cx, &o);
+    assert!(!subtopic_rows(cx, &o, true, false).contains(&0));
+    for _ in 0..3 {
+        wheel(cx, &o, edge, -20_000.0);
+    }
+    settle(cx, &o);
+    assert!(subtopic_rows(cx, &o, true, true).contains(&0));
+    assert!(!has_label(cx, &o, "Reference preview"));
     close(cx, o);
 }
 

@@ -86,7 +86,15 @@ impl Shell {
             self.tab_page(tab).chooser.begin();
             return self.topic_chooser_page(tab, &t, look, window, cx);
         }
-        self.tab_page(tab).scroll.begin();
+        let page = self.tab_page(tab);
+        page.scroll.begin();
+        // A link's popup goes when the pointer leaves it, which a link not drawn (its subtopic
+        // row out of view, #499) never hears: the popup of a link the last frame did not draw
+        // does not come back with it.
+        if (page.hover.as_ref()).is_some_and(|(id, _)| page.scroll.focus_of(id.as_ref()).is_none())
+        {
+            page.hover = None;
+        }
         let key = (self.session.workspace.tab(tab)).and_then(|t| t.entry_history.current());
         let Some(Key::Headword(topic)) = key else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Forgiveness" }));
@@ -278,7 +286,7 @@ impl Shell {
         let all = page.expanded.contains(&GuideSection::TopicalEntries);
         let open_previews = page.topic_previews.clone();
         let scroll = page.scroll.clone();
-        page.topic_rows.begin(width, look);
+        page.topic_rows.begin(&scroll.handle, width, look);
         let places = page.topic_rows.clone();
         let margin = row_margin(look);
         let mut longest = 0;

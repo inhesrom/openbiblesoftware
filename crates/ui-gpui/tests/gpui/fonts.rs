@@ -10,7 +10,7 @@ use crate::support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use obs_fonts::{FaceId, FaceSet, ReadingFaces, ReadingScript};
 use obs_ui_gpui::Shell;
 use obs_ui_gpui::fonts::{FontFile, InstalledFamily, SystemFonts, TITLE};
@@ -664,6 +664,113 @@ fn the_fonts_window_is_centred(cx: &mut TestAppContext) {
     assert!(
         f32::from(dialog.size.height) <= h,
         "{dialog:?} in {viewport:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// The Topic Guide's subtopic row heights (#183; `guide::RowPlaces`, #499), measured in the old
+/// interface font, are forgotten when the font changes, even when the rows keep their width:
+/// every row, in view or not, is measured again in the new face (built in its first frame), so
+/// the Guide's scroll height never mixes the two.
+#[gpui_kit::test]
+fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppContext) {
+    let (mut session, lab) = session("fonts-topic");
+    support::add_resource(&mut session, &lab, &support::long_topical_index());
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = with_fonts(cx, session, true);
+    let out = shell.update(cx, |s, cx| {
+        let out = s.run(
+            "guide.topic_guide",
+            &json!({ "topic": "Prayer", "split": true }),
+        );
+        cx.notify();
+        out
+    });
+    let tab = obs_engine::TabId(out.unwrap()["tab"].as_u64().unwrap());
+    let show_all = "Show all 60 subtopics";
+    // The Guide's sections, read by the jobs (inline here) and laid out.
+    let jobs = |cx: &mut TestAppContext| {
+        for _ in 0..60 {
+            shell.read_with(cx, |s, _| s.session().jobs().pump(16));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            settle(cx, handle);
+        }
+    };
+    jobs(cx);
+    let scope = format!("\"guide-scroll\", {})", tab.0);
+    let page = with_window(cx, handle, |w, _| {
+        (w.elements().into_iter())
+            .find(|e| (e.path().last()).is_some_and(|i| format!("{i:?}").contains(&scope)))
+            .expect("the Topic Guide's page")
+            .bounds()
+            .center()
+    });
+    let down = |dy: f32| {
+        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-dy)))
+    };
+    for _ in 0..60 {
+        if shows(cx, handle, show_all) {
+            break;
+        }
+        wheel(cx, handle, page, down(60.0));
+    }
+    // Well inside the page, not at its clipped edge.
+    wheel(cx, handle, page, down(120.0));
+    click_label(cx, handle, show_all);
+    jobs(cx);
+    assert!(
+        shows(cx, handle, "Subtopic 12"),
+        "the rest of the subtopics"
+    );
+    for _ in 0..10 {
+        wheel(cx, handle, page, down(-20_000.0));
+    }
+    // The subtopic rows built in the last frame, in view or out.
+    let built = |cx: &mut TestAppContext| -> usize {
+        cx.run_until_parked();
+        let rows: BTreeSet<String> = cx
+            .update_window(handle, |_, w, _| {
+                gpui_base::test_support::texts(w)
+                    .iter()
+                    .map(|t| t.text().to_string())
+                    .filter(|t| t.starts_with("Subtopic "))
+                    .collect()
+            })
+            .unwrap();
+        rows.len()
+    };
+    settle(cx, handle);
+    assert!(built(cx) < 60, "only the rows near the view are built");
+    // The Look in the font, and the one frame it asks for: every row measured again.
+    // (`view.font` makes that Look current while drawing, a frame more before the test could
+    // see the first.)
+    cx.update(|cx| {
+        let look = obs_ui_gpui::theme::look(cx);
+        obs_ui_gpui::theme::set_look(
+            obs_ui_gpui::theme::Look {
+                interface_family: "Test Serif".into(),
+                ..look
+            },
+            cx,
+        );
+    });
+    assert_eq!(built(cx), 60);
+    settle(cx, handle);
+    run(
+        cx,
+        &shell,
+        "view.font",
+        json!({ "slot": "interface", "family": "Test Serif" }),
+    );
+    settle(cx, handle);
+    assert_eq!(
+        cx.update(|cx| obs_ui_gpui::theme::look(cx).interface_family),
+        "Test Serif"
+    );
+    assert!(
+        built(cx) < 60,
+        "measured, the rows out of view are boxes again"
     );
     close(cx, handle, shell, lab);
 }

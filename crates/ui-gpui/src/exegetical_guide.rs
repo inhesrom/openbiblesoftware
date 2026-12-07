@@ -62,7 +62,8 @@ impl Shell {
         // is, the first rows of the section are drawn. The rows out of view between two drawn
         // are one box (#499).
         let view = scroll.handle.bounds();
-        let content_top = view.top().as_f32() + scroll.handle.offset().y.as_f32();
+        let offset = scroll.handle.offset().y;
+        let content_top = view.top().as_f32() + offset.as_f32();
         let (view_top, view_bottom) = (view.top().as_f32(), view.bottom().as_f32());
         let margin = row_margin(look);
         let known = tops.borrow().clone();
@@ -115,8 +116,12 @@ impl Shell {
                         if t[vi].is_nan() || (t[vi] - top).abs() > 0.5 {
                             t[vi] = top;
                             window.request_animation_frame();
-                        } else if now.size != view.size {
-                            // The viewport the rows were chosen by is not this frame's.
+                        } else if now.size != view.size
+                            || (handle.offset().y - offset).abs().as_f32() > 0.5
+                        {
+                            // The viewport or the offset the rows were chosen by is not this
+                            // frame's (GPUI clamps the offset into shorter content as it lays
+                            // it out).
                             window.request_animation_frame();
                         }
                     },

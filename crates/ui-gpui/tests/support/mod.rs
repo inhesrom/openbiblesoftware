@@ -192,6 +192,53 @@ pub fn add_resource(session: &mut Session, lab: &Lab, r: &obs_model::Resource) {
     session.library.add_file(&path).unwrap();
 }
 
+/// A topical index laid out as Nave's (`→` subtopics) with one long topic, PRAYER: 60
+/// subtopics ("Subtopic 0" …) of 20 Passages each (egui's bench `LONG_TOPICS`).
+pub fn long_topical_index() -> obs_model::Resource {
+    use obs_model::{Key, KeyScheme, Manifest, ResourceBuilder, ResourceType, SpanKind, UnitId};
+    use obs_scripture::{RefStyle, Standard, format_passage};
+    let mut m = Manifest::new(
+        "nave",
+        "Long Topical Bible",
+        "LNave",
+        ResourceType::Dictionary,
+        "en",
+    );
+    m.key_schemes = vec![KeyScheme::Headword];
+    m.license = "LicenseRef-PD".into();
+    let mut b = ResourceBuilder::new(m);
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for s in 0..60u16 {
+        text.push_str(&format!("→ Subtopic {s}"));
+        for p in 0..20u16 {
+            text.push_str(if p == 0 { " " } else { "; " });
+            let passage = Passage::verse(Verse::new(Book::Psalms, 1 + s, 1 + p % 6));
+            let start = text.len();
+            text.push_str(&format_passage(passage, &Standard, RefStyle::Short));
+            spans.push((
+                start..text.len(),
+                SpanKind::ScriptureRef {
+                    targets: vec![passage].into(),
+                },
+            ));
+        }
+        text.push('\n');
+    }
+    let unit = UnitId::new("prayer").unwrap();
+    b.add_unit(
+        unit.clone(),
+        obs_model::UnitKind::Entry,
+        Some("PRAYER".into()),
+        text,
+    );
+    for (r, kind) in spans {
+        b.add_span(&unit, r, kind);
+    }
+    b.add_key(Key::Headword("PRAYER".into()), &unit, None, false);
+    b.build().unwrap()
+}
+
 /// Bibles with Matthew 3:13-14, so a Text Comparison has text in each (the egui narrow
 /// Panels' `matthew_bibles`; #393's narrow-Panel test and scene).
 pub fn matthew_bibles() -> Vec<obs_model::Resource> {
