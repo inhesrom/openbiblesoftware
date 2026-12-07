@@ -602,6 +602,85 @@ fn promoting_a_row_after_two_closes_keeps_its_weights(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// egui's `attach_beside` wraps a Panel whose row runs the other way in a new column, which
+/// takes the Panel's place in the row with egui_tiles' default weight of 1.0: the Panel's
+/// own weight is not carried over. Reopen closed Tab puts a Tab closed from a column back
+/// below its neighbour, so a row of 2:1 becomes 1:1.
+#[gpui_kit::test]
+fn a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one(cx: &mut TestAppContext) {
+    let (mut session, lab) = support::session("wrap-below");
+    let mut add = |id| {
+        TabId(
+            session
+                .run("resource.open", &json!({"id": id, "split": true}))
+                .unwrap()["tab"]
+                .as_u64()
+                .unwrap(),
+        )
+    };
+    let (a, x, b) = (add("kjv-strongs"), add("bsb"), add("tagnt-grace"));
+    let panel = |tab: TabId| LayoutNode::Panel {
+        panel: session.workspace.panel_of(tab).unwrap().0,
+        tabs: vec![tab.0],
+        active: Some(tab.0),
+    };
+    let column = LayoutNode::Column {
+        children: vec![(panel(a), 1.0), (panel(x), 1.0)],
+    };
+    session.workspace.arrangement = Some(LayoutNode::Row {
+        children: vec![(column, 2.0), (panel(b), 1.0)],
+    });
+    session
+        .run("layout.save", &json!({"name": "Wrap"}))
+        .unwrap();
+    let (handle, shell) = open_with(cx, session);
+    settle(cx, handle);
+    run(cx, &shell, "layout.restore", json!({"name": "Wrap"}));
+    settle(cx, handle);
+    run(cx, &shell, "tab.close", json!({"tab": x.0}));
+    settle(cx, handle);
+    let arrangement = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).session().workspace.arrangement.clone())
+    };
+    let weights = |node: &LayoutNode| match node {
+        LayoutNode::Row { children } | LayoutNode::Column { children } => {
+            children.iter().map(|(_, w)| *w).collect::<Vec<_>>()
+        }
+        LayoutNode::Panel { .. } => Vec::new(),
+    };
+    let check = |actual: Vec<f32>, want: &[f32]| {
+        assert_eq!(actual.len(), want.len(), "{actual:?}");
+        assert!(
+            actual.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02),
+            "{actual:?}, expected {want:?}"
+        );
+    };
+    check(weights(&arrangement(cx).unwrap()), &[2.0, 1.0]);
+    run(cx, &shell, "tab.reopen_closed", json!({}));
+    settle(cx, handle);
+    let x = tab_of(cx, &shell, TabKind::Resource("bsb".into()));
+    let row = arrangement(cx).unwrap();
+    let LayoutNode::Row { children } = &row else {
+        panic!("expected a row: {row:?}");
+    };
+    check(weights(&row), &[1.0, 1.0]);
+    assert!(
+        matches!(&children[0].0, LayoutNode::Column { .. }),
+        "{children:?}"
+    );
+    check(weights(&children[0].0), &[1.0, 1.0]);
+    let (left, width) = pane_lefts(cx, &shell, &[a, x, b]);
+    assert!(
+        (left[1] - left[0]).abs() < 1.0,
+        "{left:?}: one above the other"
+    );
+    assert!(
+        (left[2] - left[0] - width / 2.0).abs() < 3.0,
+        "{left:?} of {width}: half the row"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// Port of recently_closed_tests `close_then_reopen_restores_tab_in_its_panel`: the Tab's ×
 /// closes it (the engine is told, and Recently closed has it); Reopen closed Tab brings it
 /// back into the dock.

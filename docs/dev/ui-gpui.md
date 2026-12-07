@@ -155,10 +155,24 @@ transport and the OS language.
   a Linear given a child: the new Panel gets weight `1.0`, and the others keep their raw
   weights. For example, the reset layout's `2:1` becomes `2:1:1`, not an extra third
   (`workspace::sizes_with_new` undoes the dock's half-anchor sizing). Otherwise the Panel and
-  the new one become a new row (or column) of two halves, as egui's. A Text Comparison
+  the new one become a new row (or column) of two halves in the Panel's slot, and that slot
+  weighs `1.0`, as egui's (its `replace_child` leaves the slot's share behind): Reopen closed
+  Tab below a Panel holding `2` of a `2:1` row makes the row `1:1`
+  (`workspace::sizes_with_wrapper`). Closing keeps egui_tiles' simplify: a row closed down to
+  one Panel leaves no weight behind (the next Panel beside it gets half), and a row or column
+  closed down to one Panel hands its slot's weight to it, in the main window and in a
+  floating one (`DockMap::remember_split_shares`). A Tab opened beside another may write the
+  Last session more than once: the dock reports each of its edits (add, move, resize, select)
+  as a layout change. A Text Comparison
   opened from a Guide in the reset layout gets a quarter of the row (about 320 points at
   1280), as egui's. Tests: `tests/gpui/workspace.rs`
-  `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`; the widths in
+  `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`,
+  `equal_looking_saved_rows_keep_their_distinct_weights_when_splitting`,
+  `closing_a_split_keeps_only_the_surviving_layout_weights`,
+  `promoting_a_row_after_two_closes_keeps_its_weights` and
+  `a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one`;
+  `tests/gpui/floating_windows.rs`
+  `closing_a_split_in_a_floating_window_keeps_only_the_surviving_layout_weights`; the widths in
   `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`
   `a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped` and
   `text_comparison.rs` `a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text`.

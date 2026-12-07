@@ -4523,7 +4523,7 @@ pub(crate) fn insert_view(
     let id = DockPanelId::from(view.entity_id());
     map.views.insert(tab, view.clone());
     map.tabs.insert(id, tab);
-    let (target, new_panel, joins) = {
+    let (target, new_panel, reshare) = {
         let d = dock.read(cx);
         let tree = d.layout(DockPlacement::Center);
         let empty = tree.is_none_or(|t| t.panels().next().is_none());
@@ -4555,16 +4555,23 @@ pub(crate) fn insert_view(
                         }
                     }
                 }
-                // The row (or column) the new Panel joins: the anchor's parent, when it runs
-                // the same way.
+                // The anchor's row (or column): the new Panel joins it when it runs the same
+                // way, else wraps the anchor in its slot.
                 let placement = dock_side(side);
-                let joins = root.zip(anchor).and_then(|(root, a)| {
-                    let parent = parent_of(root, a)?;
+                let reshare = root.zip(anchor).and_then(|(root, anchor)| {
+                    let parent = parent_of(root, anchor)?;
                     let same_way = matches!(
                         tree.and_then(|t| t.find_node(parent)).map(|n| n.kind()),
                         Some(PaneRef::Split { axis, .. }) if axis == placement.axis()
                     );
-                    same_way.then_some((parent, a))
+                    Some(if same_way {
+                        Reshare::Join {
+                            row: parent,
+                            anchor,
+                        }
+                    } else {
+                        Reshare::Wrap { row: parent }
+                    })
                 });
                 (
                     anchor.map(|node| InsertTarget::Split {
@@ -4573,7 +4580,7 @@ pub(crate) fn insert_view(
                         size: None,
                     }),
                     Some(panel),
-                    joins,
+                    reshare,
                 )
             }
             Placement::NewPanel { panel, .. } => (None, Some(panel), None),
@@ -4584,9 +4591,14 @@ pub(crate) fn insert_view(
         if let Some(target) = target {
             d.move_panel(id, target, window, cx);
         }
-        if let Some((row, anchor)) = joins
-            && let Some(sizes) = sizes_with_new(d, map, row, anchor, id)
-        {
+        let resized = match reshare {
+            Some(Reshare::Join { row, anchor }) => {
+                sizes_with_new(d, map, row, anchor, id).map(|sizes| (row, sizes))
+            }
+            Some(Reshare::Wrap { row }) => sizes_with_wrapper(d, map, row, id).map(|s| (row, s)),
+            None => None,
+        };
+        if let Some((row, sizes)) = resized {
             d.set_split_sizes(row, sizes, window, cx);
         }
         d.select_panel(id, window, cx);
@@ -4600,6 +4612,15 @@ pub(crate) fn insert_view(
     {
         map.groups.entry(node).or_insert(panel);
     }
+}
+
+/// How `insert_view` re-divides the anchor's row (or column) after the dock's insert, as
+/// the egui Shell's `attach_beside` shares it.
+enum Reshare {
+    /// The new Panel joined `row`, beside `anchor`.
+    Join { row: NodeId, anchor: NodeId },
+    /// `row` runs the other way: the dock wrapped the anchor in a new split in its slot.
+    Wrap { row: NodeId },
 }
 
 /// The egui Shell's `attach_beside` gives the new tile 1.0 without normalizing the
@@ -4644,6 +4665,43 @@ fn sizes_with_new(
     }
     sizes[at] = px(extent / (total + 1.0));
     Some(sizes)
+}
+
+/// The egui Shell's `attach_beside` swaps the split wrapping an anchor into the anchor's
+/// slot with its own `replace_child`, which leaves the slot's share behind: the wrapper
+/// weighs egui_tiles' default 1.0, the others keep theirs. The dock keeps the anchor's size
+/// for it instead, so re-divide `row` by those weights.
+fn sizes_with_wrapper(
+    d: &DockArea,
+    map: &DockMap,
+    row: NodeId,
+    new: DockPanelId,
+) -> Option<Vec<Pixels>> {
+    let tree = d.layout(DockPlacement::Center)?;
+    let wrapper = parent_of(tree.root(), tree.find_panel_node(new)?)?;
+    let PaneRef::Split {
+        children, sizes, ..
+    } = tree.find_node(row)?.kind()
+    else {
+        return None;
+    };
+    if children.len() < 2 || children.iter().all(|c| c.id() != wrapper) {
+        return None;
+    }
+    let held = map.shares.get(&row);
+    let weights: Vec<f32> = children
+        .iter()
+        .map(|c| match c.id() {
+            id if id == wrapper => 1.0,
+            id => held.and_then(|s| s.get(&id)).copied().unwrap_or(1.0),
+        })
+        .collect();
+    let extent: f32 = sizes
+        .iter()
+        .map(|s| s.map(f32::from))
+        .sum::<Option<f32>>()?;
+    let total: f32 = weights.iter().sum();
+    Some(weights.iter().map(|w| px(extent * w / total)).collect())
 }
 
 /// The Tab each tab group below `root` shows now (its active one), added to `shown`.

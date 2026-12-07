@@ -1506,6 +1506,107 @@ fn scroll_speed_scales_wheel_and_trackpad_in_a_floating_window(cx: &mut TestAppC
     }
 }
 
+/// #455, as `workspace::closing_a_split_keeps_only_the_surviving_layout_weights` in a
+/// floating window's own dock: closing its row down to one Panel leaves no weight behind
+/// (egui collapses the row, so the next Panel beside it gets half), and a column closed
+/// down to one Panel hands its slot's weight to it (egui_tiles' simplify).
+#[gpui_kit::test]
+fn closing_a_split_in_a_floating_window_keeps_only_the_surviving_layout_weights(
+    cx: &mut TestAppContext,
+) {
+    use obs_engine::persist::LayoutNode;
+    for nested in [false, true] {
+        let name = if nested {
+            "float-nested-close"
+        } else {
+            "float-root-close"
+        };
+        let (mut session, lab) = session(name);
+        let mut open = |id: &str, split: bool| {
+            TabId(
+                session
+                    .run("resource.open", &json!({ "id": id, "split": split }))
+                    .unwrap()["tab"]
+                    .as_u64()
+                    .unwrap(),
+            )
+        };
+        let main = open("kjv-strongs", false);
+        let a = open("bsb", true);
+        let b = open("tagnt-grace", true);
+        let c = nested.then(|| open("tagnt-love", true));
+        assert!(session.workspace.float(a, None).is_some());
+        let panel = |tab: TabId| LayoutNode::Panel {
+            panel: session.workspace.panel_of(tab).unwrap().0,
+            tabs: vec![tab.0],
+            active: Some(tab.0),
+        };
+        let row = if let Some(c) = c {
+            vec![
+                (
+                    LayoutNode::Column {
+                        children: vec![(panel(a), 1.0), (panel(b), 1.0)],
+                    },
+                    2.0,
+                ),
+                (panel(c), 1.0),
+            ]
+        } else {
+            vec![(panel(a), 2.0), (panel(b), 1.0)]
+        };
+        let row = LayoutNode::Row { children: row };
+        session.workspace.arrangement = Some(panel(main));
+        session.workspace.floating[0].arrangement = Some(row);
+        let _ = session.workspace.take_effects();
+        let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), false);
+        frames(cx, handle, &shell, 3);
+        assert_eq!(dock_groups(cx, &shell), engine_groups(cx, &shell));
+        run(cx, &shell, "tab.close", json!({ "tab": b.0 }));
+        frames(cx, handle, &shell, 3);
+        let weights = |cx: &mut TestAppContext| {
+            cx.update(
+                |cx| match &shell.read(cx).session().workspace.floating[0].arrangement {
+                    Some(LayoutNode::Row { children }) => {
+                        children.iter().map(|(_, share)| *share).collect::<Vec<_>>()
+                    }
+                    Some(LayoutNode::Panel { .. }) => Vec::new(),
+                    other => panic!("{name}: unexpected arrangement: {other:?}"),
+                },
+            )
+        };
+        let check = |actual: Vec<f32>, want: &[f32]| {
+            assert_eq!(actual.len(), want.len(), "{name}: {actual:?}");
+            assert!(
+                actual.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02),
+                "{name}: {actual:?}, expected {want:?}"
+            );
+        };
+        check(weights(cx), if nested { &[2.0, 1.0] } else { &[] });
+        cx.update(|cx| shell.update(cx, |s, _| s.session_mut().workspace.user_focused(a)));
+        let new = open_tab(cx, &shell, json!({ "id": "test-bible", "split": true }));
+        frames(cx, handle, &shell, 3);
+        let w = window_id(cx, &shell, 0);
+        assert!(
+            cx.update(|cx| shell
+                .read(cx)
+                .floating_dock_map(w)
+                .unwrap()
+                .views
+                .contains_key(&new)),
+            "{name}: opened in the floating window"
+        );
+        check(
+            weights(cx),
+            if nested {
+                &[2.0, 1.0, 1.0]
+            } else {
+                &[1.0, 1.0]
+            },
+        );
+        close(cx, handle, shell, lab);
+    }
+}
+
 /// GPUI (#388, replacing #385's stop-gap): a floating window of a Last session or Layout opens
 /// as a window of its own, each Tab shown once, in the window the engine has it in; a Tab
 /// floated while running leaves the main window for its own.
