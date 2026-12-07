@@ -1040,6 +1040,12 @@ fn key_words_lead_with_rare_words_and_a_click_opens_a_word_study(cx: &mut TestAp
         "Jn 3:16",
         GuideSection::KeyWords,
     );
+    // This test checks full gloss text, not narrow-panel elision. Keep the Guide's
+    // quarter-width slot wide enough to draw the words without shortening them.
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(gpui_kit::size(
+        px(1720.0),
+        px(obs_ui_gpui::tokens::WINDOW_HEIGHT),
+    ));
     until(cx, &o, "the Key words rows", |s| {
         find(s, "agapao").is_some() && find(s, "kosmos").is_some()
     });

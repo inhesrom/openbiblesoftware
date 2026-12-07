@@ -141,16 +141,41 @@ transport and the OS language.
   Tools, in that Panel (Ctrl/Cmd-click: a new split beside it), as egui's (#432).
 - **Layouts** are engine data: save (the name dialog), restore, rename and delete run the
   `layout.*` commands; a Layout saved by the egui app restores in GPUI, in its proportions.
-  A split's shares are its slots' sizes scaled to average 1, as egui_tiles' are.
+  Each split preserves its raw saved weights. Resizing changes their proportions without
+  changing their total.
 - **The Last session:** the GPUI app restores it at launch, but writes it only with
   `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
   must not overwrite the egui app's Last session with a Workspace whose Tools are
   placeholders.
-- **Not yet:** a Tab opened on a side of another Panel halves that Panel
-  (`InsertTarget::Split` on its group), where egui's `attach_beside` adds the new Panel to the
-  row (or column) the Panel is in when it runs the same way: a Text Comparison opened beside a
-  Guide that shares a row with a Bible gets about a third of the row in egui, half the Guide's
-  share here (#455).
+- **A Tab opened beside another** (Ctrl/Cmd-click in the + menu or the Library pane, a
+  Command box or Guide `split`, the Library drag's right quarter, a Parallel passage's Text
+  Comparison, Reopen closed Tab beside its neighbour; every `Placement::NewPanel`) goes in as
+  egui's `attach_beside` puts it (#455): when the row (or column) holding the Panel it opens
+  beside runs the same way, the new Panel joins it, and the row is shared as egui_tiles shares
+  a Linear given a child: the new Panel gets weight `1.0`, and the others keep their raw
+  weights. For example, the reset layout's `2:1` becomes `2:1:1`, not an extra third
+  (`workspace::sizes_with_new` undoes the dock's half-anchor sizing). Otherwise the Panel and
+  the new one become a new row (or column) of two halves in the Panel's slot, and that slot
+  weighs `1.0`, as egui's (its `replace_child` leaves the slot's share behind): Reopen closed
+  Tab below a Panel holding `2` of a `2:1` row makes the row `1:1`
+  (`workspace::sizes_with_wrapper`). Closing keeps egui_tiles' simplify: a row closed down to
+  one Panel leaves no weight behind (the next Panel beside it gets half), and a row or column
+  closed down to one Panel hands its slot's weight to it, in the main window and in a
+  floating one (`DockMap::remember_split_shares`). A Tab opened beside another may write the
+  Last session more than once: the dock reports each of its edits (add, move, resize, select)
+  as a layout change. A Text Comparison
+  opened from a Guide in the reset layout gets a quarter of the row (about 320 points at
+  1280), as egui's. Tests: `tests/gpui/workspace.rs`
+  `a_tab_opened_beside_a_panel_in_a_row_gets_a_share_of_the_row`,
+  `equal_looking_saved_rows_keep_their_distinct_weights_when_splitting`,
+  `closing_a_split_keeps_only_the_surviving_layout_weights`,
+  `promoting_a_row_after_two_closes_keeps_its_weights` and
+  `a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one`;
+  `tests/gpui/floating_windows.rs`
+  `closing_a_split_in_a_floating_window_keeps_only_the_surviving_layout_weights`; the widths in
+  `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`
+  `a_resource_dragged_out_of_the_library_pane_docks_where_it_is_dropped` and
+  `text_comparison.rs` `a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text`.
 
 ## Link sets, Parallel resources and keyboard navigation (#386)
 
@@ -2901,9 +2926,7 @@ the main window and in a floating one.
   Up/Down with the pointer over them); the Differences switch is `components::toggle`'s switch
   (egui's checkbox, as every egui toggle on GPUI); the error state is GPUI's (`could_not_open`'s
   look) rather than egui's framed box; "— not in this Bible —" and "31:55 is shown at 32:1"
-  wrap in the text column (egui paints them on one line): a Panel opened beside another is
-  narrower here (the dock halves the Panel it splits, where egui_tiles adds a Panel to the row,
-  #455), and the Text Comparison a Parallel passage opens beside a Guide is too narrow for them.
+  wrap in the text column when it is narrower than they are (egui paints them on one line).
 - **Shown Tabs only:** the Shell compares each frame only the Text Comparisons shown, as egui
   compares as it draws: those their dock shows (`Shell::dock_shown_tabs`, as the reading panes'
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
@@ -2936,7 +2959,8 @@ the main window and in a floating one.
   `a_text_comparison_beside_a_guide_wraps_…` (egui's case: the Text Comparison a Passage
   Guide's Parallel passage opens in a side Panel; egui's checks, the ASV, WEB and TAHOT chips
   inside its right edge and nothing drawn past it, plus the KJV, TAGNT and range chips too,
-  each chip's left edge, the range chip under the first and no text cut short);
+  each chip's left edge, the range chip under the first, no text cut short, and the side
+  Panel a quarter of the reset layout, as egui's, #455);
   `guide_tests::parallel_passages_…`'s check that the Text Comparison's page shows Matthew 3:13
   under its range chip (in `tests/gpui/guides.rs`); and the Text Comparison parts of `pane_states_tests.rs`'
   `error_states_hide_the_error_until_details_and_retry_asks_again` and

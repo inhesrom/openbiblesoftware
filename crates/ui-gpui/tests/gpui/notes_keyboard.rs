@@ -346,17 +346,15 @@ fn every_notes_surface_names_its_controls(cx: &mut TestAppContext) {
     found.extend(unnamed(cx, &t, "editing"));
     press(cx, &t, "escape");
     // The popup Note editor and its Notebook list.
+    // The click on the card above can land on its "Gen 1:3" link in the narrower Notes Panel
+    // (#455), which takes Link set A there: so back to Genesis 1:1, and a click in its text
+    // wherever the Panel's width wraps it.
     let kjv = tab_of(cx, &t, &TabKind::Resource("kjv-strongs".into())).unwrap();
-    let pane = cx.update(|cx| {
-        t.shell
-            .read(cx)
-            .pane(kjv)
-            .unwrap()
-            .read(cx)
-            .bounds()
-            .center()
-    });
-    click_at(cx, &t, pane);
+    run_ok(cx, &t, "tab.go", json!({ "tab": kjv.0, "text": "Gen 1:1" }));
+    settle(cx, &t);
+    let pane = cx.update(|cx| t.shell.read(cx).pane(kjv).unwrap().clone());
+    let beginning = support::pane::word_spot_in(cx, &pane, "beginning", 0);
+    click_at(cx, &t, beginning);
     press(cx, &t, "shift-f10");
     tab_to(cx, &t, "Verse: Gen 1:1");
     tab_to(cx, &t, "Add Note on verse");

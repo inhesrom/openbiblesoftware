@@ -163,7 +163,16 @@ fn a_cross_references_popover_names_its_passage_in_lapis_regular() {
         .collect();
     assert_eq!(parts.len(), 1, "{label:?} named in its popover: {parts:?}");
     let frame = painted(&mut cx, &o);
-    let glyphs = chrome_glyphs(&frame, &parts[0]);
+    let glyphs: Vec<_> = chrome_glyphs(&frame, &parts[0])
+        .into_iter()
+        // The narrower dock can place the popover over other chrome. The recorder
+        // keeps those covered glyphs, but they are not part of the popover text.
+        .filter(|g| {
+            !frame.fills.iter().any(|f| {
+                f.order > g.order && f.color.a == 1.0 && f.bounds.contains(&g.bounds.center())
+            })
+        })
+        .collect();
     assert!(!glyphs.is_empty(), "{label:?} painted at {:?}", parts[0]);
     for g in glyphs {
         assert!(

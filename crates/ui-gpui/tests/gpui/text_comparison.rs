@@ -1308,10 +1308,11 @@ fn wheel_exposes_the_bottom_of_a_final_block_taller_than_the_viewport(cx: &mut T
         .find(|(name, ..)| name.starts_with("B5 — Genesis 31:55"))
         .expect("the last Bible's row is published after the wheel");
     assert!(text.ends_with('.'), "its text");
+    // In a narrow slot the last row can itself be taller than the viewport. Its end,
+    // not necessarily its start, must be in view after scrolling to the bottom.
     assert!(
-        row.origin.y >= bounds.origin.y - px(0.5)
-            && row.origin.y + row.size.height <= bounds.origin.y + bounds.size.height + px(0.5),
-        "{row:?} in {bounds:?}"
+        row.bottom() > bounds.top() && row.bottom() <= bounds.bottom() + px(0.5),
+        "last row's end {row:?} in {bounds:?}"
     );
     close(cx, t);
 }
@@ -1529,22 +1530,15 @@ fn a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrollin
             .unwrap();
         (pane, row, p.view().anchor())
     });
-    assert!(
-        heb.origin.y > pane.origin.y + pane.size.height * 0.6,
-        "HEB's row {heb:?} sits low in the pane {pane:?}"
-    );
+    // Use the actual pane and row edges: the HEB row moves when text wraps differently
+    // in narrower panels.
+    let at = point(pane.right() - px(2.0), heb.top() + px(4.0));
+    assert!(pane.contains(&at) && heb.top() <= at.y && at.y < heb.bottom());
     let resource = |cx: &mut TestAppContext| {
         cx.update(|cx| t.shell.read(cx).session().text_size_resource(cmp))
     };
     assert_ne!(resource(cx).as_deref(), Some("heb-test"));
-    click_at(
-        cx,
-        &t,
-        point(
-            pane.origin.x + pane.size.width - px(2.0),
-            heb.origin.y + px(4.0),
-        ),
-    );
+    click_at(cx, &t, at);
     assert_eq!(resource(cx).as_deref(), Some("heb-test"));
     let after = with_pane(cx, &t, cmp, |p| p.view().anchor());
     assert_eq!(after, before, "a click in the track does not scroll");
@@ -1747,9 +1741,13 @@ fn a_text_comparison_beside_a_guide_wraps_its_chips_and_each_bibles_text(cx: &mu
         right > window * 0.9,
         "{panel:?} is not at the window's right"
     );
-    // GPUI's dock halves the Guide's Panel here, where egui's adds a third Panel to the row
-    // (#455), so this bound holds either way; tighten it to egui's third once #455 lands.
-    assert!(panel.size.width < window * 0.5, "{panel:?} is not narrow");
+    // One fourth of reset's 2:1 row: egui adds weight 1.0 beside the Guide rather
+    // than halving its slot (#455). The reading pane is inset from its slot edges.
+    let quarter = window / 4.0;
+    assert!(
+        panel.size.width > quarter - px(24.0) && panel.size.width <= quarter,
+        "{panel:?} is not a fourth of the window"
+    );
     let header = cx
         .update_window(t.handle, |_, window, _| {
             let guide_view = gpui_kit::ElementId::NamedInteger("tab-view".into(), guide.0);
