@@ -1964,6 +1964,11 @@ fn a_formatted_note_renders_its_heading_list_and_a_live_reference(cx: &mut TestA
         previewed,
         Some(vec![("Rom 5:8".to_string(), Some("KJV".to_string()))])
     );
+    // The preview names its Bible after a filled star: the first in Preferred order.
+    assert_eq!(
+        pane::preview_star_rows(cx, o.handle),
+        ["[star-filled]", "KJV"]
+    );
     // Clicking it goes there in the most recent Bible Tab, and is not an edit.
     let at = |cx: &mut TestAppContext| {
         o.shell.read_with(cx, |s, _| {
