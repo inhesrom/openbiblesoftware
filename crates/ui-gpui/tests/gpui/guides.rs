@@ -3291,6 +3291,93 @@ fn a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view(
     close(cx, o);
 }
 
+/// #499's review (P2-2): Word by word wheeled to the end of a page whose Lexicon summaries
+/// below it are taller than the view, then those collapsed: GPUI clamps the offset into the
+/// shorter page as it lays it out, bringing Word by word's last rows (chosen by the deeper
+/// offset as out of view) into the view; the frame they ask for builds them.
+#[gpui_kit::test]
+fn collapsing_the_sections_under_a_long_word_by_word_builds_the_rows_it_brings_into_view(
+    cx: &mut TestAppContext,
+) {
+    let numbers: Vec<String> = (1..=20).map(|n| format!("H{n}")).collect();
+    let entries: Vec<(&str, &str, &str)> = numbers
+        .iter()
+        .map(|n| (n.as_str(), "דבר", "word, saying, matter"))
+        .collect();
+    let lexicon = obs_engine::testing::lexicon("long-lex", "LLX", &entries);
+    let o = setup_with(
+        cx,
+        "eg-long-clamp",
+        &[long_hebrew(), lexicon],
+        JobMode::Inline,
+    );
+    let out = run(
+        cx,
+        &o,
+        "guide.exegetical_guide",
+        json!({ "passage": "Ps 119:1-60", "split": true }),
+    );
+    let guide = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "the first Verse", |s| {
+        find(s, "Psalms 119:1 (LHB)").is_some()
+    });
+    settle(cx, &o);
+    let middle = page_middle(cx, &o, guide);
+    for _ in 0..10 {
+        wheel(cx, &o, middle, 20_000.0);
+    }
+    settle(cx, &o);
+    assert!(
+        find(&shown(cx, &o), "LLX").is_some(),
+        "the Lexicon summaries were not at the page's end"
+    );
+    let words = |cx: &mut TestAppContext, draw: bool| -> Vec<String> {
+        cx.update_window(o.handle, |_, window, cx| {
+            if draw {
+                window.frame(cx);
+            }
+            let mut words: Vec<String> = (window.elements().into_iter())
+                .filter(|e| e.visible())
+                .filter_map(|e| {
+                    e.label()?
+                        .strip_prefix("Word Study on ")
+                        .map(str::to_string)
+                })
+                .collect();
+            words.sort();
+            words
+        })
+        .unwrap()
+    };
+    assert!(
+        !words(cx, true).iter().any(|w| w.starts_with("H1200 ")),
+        "Word by word's end was in view before the collapse"
+    );
+    // The collapse, with no frame drawn after it but those the window asks for.
+    obs_ui_gpui::guide::observed::take_rechosen();
+    o.shell.update(cx, |s, cx| {
+        s.run(
+            "guide.collapse_section",
+            &json!({ "guide": "exegetical_guide", "section": "lexicon_summaries", "collapsed": true }),
+        )
+        .unwrap();
+        cx.notify();
+    });
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the Exegetical Guide kept asking for frames"
+    );
+    assert!(
+        obs_ui_gpui::guide::observed::take_rechosen() > 0,
+        "no frame asked for the rows chosen by the deeper offset"
+    );
+    let shown = words(cx, false);
+    let fresh = words(cx, true);
+    assert!(fresh.iter().any(|w| w.starts_with("H1200 ")), "{fresh:?}");
+    assert_eq!(shown, fresh);
+    close(cx, o);
+}
+
 /// A Topic Guide on [`support::long_topical_index`]'s PRAYER with Show all clicked, its page
 /// where the click left it, and the middle of its page.
 fn long_topic_in_full(cx: &mut TestAppContext, name: &str) -> (Open, TabId, Point<Pixels>) {
@@ -3459,10 +3546,18 @@ fn a_taller_window_builds_the_subtopic_rows_it_brings_into_view(cx: &mut TestApp
     }
     settle(cx, &o);
     let before = subtopic_rows(cx, &o, true, true);
+    obs_ui_gpui::guide::observed::take_rechosen();
     gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(size(
         px(obs_ui_gpui::tokens::WINDOW_WIDTH),
         px(obs_ui_gpui::tokens::WINDOW_HEIGHT * 1.5),
     ));
+    // The TestPlatform draws the resized window twice, the second frame choosing its rows by
+    // the taller viewport, so the rows shown alone would not tell: the rows chosen by the
+    // shorter one ask for the frame that chooses them again.
+    assert!(
+        obs_ui_gpui::guide::observed::take_rechosen() > 0,
+        "no frame asked for the rows chosen by the shorter viewport"
+    );
     assert!(
         scheduled_frames(cx, &o).is_some(),
         "the Topic Guide kept asking for frames"

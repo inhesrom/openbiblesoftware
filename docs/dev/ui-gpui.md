@@ -1871,7 +1871,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a_taller_window_builds_the_subtopic_rows_it_brings_into_view`,
     `a_high_contrast_theme_remeasures_topic_rows_out_of_view`,
     `a_subtopic_links_popup_does_not_come_back_with_its_row`,
-    `a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view`;
+    `a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view`,
+    `collapsing_the_sections_under_a_long_word_by_word_builds_the_rows_it_brings_into_view`
+    (with the taller window's, it reads `guide::observed::take_rechosen`: the frames asked
+    for because rows were chosen by another viewport size or offset);
     `a_chapter_passage_guide_with_many_previews_settles` (and
     `references::tests::more_previews_than_kept_are_each_read_once`,
     `references::tests::previews_not_asked_for_are_dropped_past_the_kept_count`),

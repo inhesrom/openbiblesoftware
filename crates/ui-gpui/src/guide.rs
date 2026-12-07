@@ -303,10 +303,11 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
                 let mut rows = rows.borrow_mut();
                 let was = rows.insert(key, (top, height));
                 let (size, by) = chosen.get();
-                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5)
-                    || view.size != size
-                    || (offset - by).abs().as_f32() > 0.5
-                {
+                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5) {
+                    window.request_animation_frame();
+                } else if view.size != size || (offset - by).abs().as_f32() > 0.5 {
+                    #[cfg(feature = "test-support")]
+                    observed::note_rechoose();
                     window.request_animation_frame();
                 }
             },
@@ -1878,6 +1879,28 @@ pub fn guide_menu_items(
         json!({ "guide": guide.id() }),
     ));
     items
+}
+
+/// Tests (#499's review): how often a long list's rows were chosen again because the viewport's
+/// size or the scroll offset was not the one they had been chosen by ([`RowPlaces::record`],
+/// Word by word's own check).
+#[cfg(feature = "test-support")]
+pub mod observed {
+    use std::cell::Cell;
+
+    thread_local! {
+        static RECHOSEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn note_rechoose() {
+        RECHOSEN.set(RECHOSEN.get() + 1);
+    }
+
+    /// The frames asked for since the last call, each because a list's rows were chosen by
+    /// another viewport size or offset than the one laid out.
+    pub fn take_rechosen() -> usize {
+        RECHOSEN.replace(0)
+    }
 }
 
 #[cfg(test)]

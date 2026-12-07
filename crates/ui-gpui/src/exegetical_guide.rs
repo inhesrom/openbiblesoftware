@@ -124,6 +124,8 @@ impl Shell {
                             // The viewport or the offset the rows were chosen by is not this
                             // frame's (GPUI clamps the offset into shorter content as it lays
                             // it out).
+                            #[cfg(feature = "test-support")]
+                            crate::guide::observed::note_rechoose();
                             window.request_animation_frame();
                         }
                     },
