@@ -555,6 +555,165 @@ fn a_tab_opened_beside_the_whole_dock_shares_it_as_egui_wraps_its_root(cx: &mut 
     }
 }
 
+/// Each split of the dock, outermost first: its axis and its children's sizes in points.
+fn split_sizes(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Vec<(Axis, Vec<f32>)> {
+    fn walk(n: &gpui_kit::base::dock::PaneNode, out: &mut Vec<(Axis, Vec<f32>)>) {
+        if let PaneRef::Split {
+            axis,
+            children,
+            sizes,
+        } = n.kind()
+        {
+            out.push((
+                axis,
+                sizes.iter().map(|s| s.map_or(0.0, f32::from)).collect(),
+            ));
+            for c in children {
+                walk(c, out);
+            }
+        }
+    }
+    cx.update(|cx| {
+        let dock = shell.read(cx).dock().unwrap().read(cx);
+        let mut out = Vec::new();
+        walk(dock.layout(DockPlacement::Center).unwrap().root(), &mut out);
+        out
+    })
+}
+
+/// The #494 review's P2 4, the egui Shell's `attach_beside` one level out: Reopen closed Tab
+/// brings a Panel back on the right of the row its neighbour `b` is now in, Column[Row[a, b],
+/// c]. The walk stops at that row, which runs the new Panel's way: egui wraps the row with the
+/// Panel 1:1 in the row's slot of the column (`replace_child`, so the slot weighs egui_tiles'
+/// default 1.0 and `c` keeps its 1.0), and simplify merges the row into the wrapper, a 2:1 row
+/// becoming [2/3, 1/3, 1]. A 3:1 column is then 1:1 (`Reshare::Merge` with a row holding the
+/// wrapper, `sizes_with_wrapper`), rather than keeping the row's three quarters.
+#[gpui_kit::test]
+fn a_tab_reopened_beside_a_row_a_level_out_shares_it_as_egui_wraps_and_merges(
+    cx: &mut TestAppContext,
+) {
+    let name = "reopen-beside-row";
+    let (mut session, lab) = support::session(name);
+    let mut open_tab = |id, split| {
+        TabId(
+            session
+                .run("resource.open", &json!({"id": id, "split": split}))
+                .unwrap()["tab"]
+                .as_u64()
+                .unwrap(),
+        )
+    };
+    let a = open_tab("kjv-strongs", false);
+    let b = open_tab("bsb", true);
+    let c = open_tab("tagnt-grace", true);
+    let x = open_tab("tagnt-love", true);
+    let panel = |ws: &obs_engine::Workspace, tab: TabId| LayoutNode::Panel {
+        panel: ws.panel_of(tab).unwrap().0,
+        tabs: vec![tab.0],
+        active: Some(tab.0),
+    };
+    // `x` on the right of a column ending in `b`: Recently closed remembers it beside `b`, a
+    // level out.
+    let ws = &session.workspace;
+    let arrangement = LayoutNode::Row {
+        children: vec![
+            (
+                LayoutNode::Column {
+                    children: vec![
+                        (
+                            LayoutNode::Row {
+                                children: vec![(panel(ws, a), 1.0), (panel(ws, c), 1.0)],
+                            },
+                            1.0,
+                        ),
+                        (panel(ws, b), 1.0),
+                    ],
+                },
+                1.0,
+            ),
+            (panel(ws, x), 1.0),
+        ],
+    };
+    session.workspace.arrangement = Some(arrangement);
+    session.run("layout.save", &json!({"name": name})).unwrap();
+    let (handle, shell) = open_with(cx, session);
+    settle(cx, handle);
+    run(cx, &shell, "layout.restore", json!({"name": name}));
+    settle(cx, handle);
+    run(cx, &shell, "tab.close", json!({"tab": x.0}));
+    settle(cx, handle);
+    // Then `b` is beside `a` in a 2:1 row, over `c` in a 3:1 column.
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            let ws = &mut s.session_mut().workspace;
+            let mut snap = ws.snapshot();
+            snap.layout = Some(LayoutNode::Column {
+                children: vec![
+                    (
+                        LayoutNode::Row {
+                            children: vec![(panel(ws, a), 2.0), (panel(ws, b), 1.0)],
+                        },
+                        3.0,
+                    ),
+                    (panel(ws, c), 1.0),
+                ],
+            });
+            ws.restore(snap);
+        })
+    });
+    settle(cx, handle);
+    let near = |sizes: &[f32], want: &[f32]| {
+        let total: f32 = sizes.iter().sum();
+        sizes.len() == want.len()
+            && (sizes.iter().zip(want)).all(|(s, w)| (s / total - w).abs() < 0.01)
+    };
+    let splits = split_sizes(cx, &shell);
+    assert!(
+        matches!(&splits[..], [(Axis::Vertical, column), (Axis::Horizontal, _)]
+            if near(column, &[0.75, 0.25])),
+        "the column is 3:1 first: {splits:?}"
+    );
+    run(cx, &shell, "tab.reopen_closed", json!({}));
+    settle(cx, handle);
+    let x = cx.update(|cx| shell.read(cx).session().workspace.focused().unwrap());
+    let (lefts, width) = pane_lefts(cx, &shell, &[a, b, x]);
+    assert!(
+        (lefts[1] - lefts[0] - width / 3.0).abs() < 3.0,
+        "{lefts:?} of {width}"
+    );
+    assert!(
+        (lefts[2] - lefts[1] - width / 6.0).abs() < 3.0,
+        "{lefts:?} of {width}"
+    );
+    // The row merged into the wrapper, [2/3, 1/3, 1]; the wrapper's slot of the column 1.0,
+    // as `c`'s.
+    let splits = split_sizes(cx, &shell);
+    assert!(
+        matches!(&splits[..], [(Axis::Vertical, column), (Axis::Horizontal, row)]
+            if near(column, &[0.5, 0.5]) && near(row, &[1.0 / 3.0, 1.0 / 6.0, 0.5])),
+        "{splits:?}"
+    );
+    let (row, column) = cx.update(|cx| match &shell.read(cx).session().workspace.arrangement {
+        Some(LayoutNode::Column { children }) => match children.as_slice() {
+            [
+                (LayoutNode::Row { children: row }, r),
+                (LayoutNode::Panel { .. }, c),
+            ] => (row.iter().map(|(_, s)| *s).collect::<Vec<_>>(), (*r, *c)),
+            other => panic!("expected Column[Row, c]: {other:?}"),
+        },
+        other => panic!("expected a column: {other:?}"),
+    });
+    assert!(
+        row.iter()
+            .zip([2.0 / 3.0, 1.0 / 3.0, 1.0])
+            .all(|(actual, want)| (actual - want).abs() < 0.02)
+            && row.len() == 3,
+        "{row:?}"
+    );
+    assert!((column.0 / column.1 - 1.0).abs() < 0.02, "{column:?}");
+    close(cx, handle, shell, lab);
+}
+
 /// A dock wrapper is not a weighted split. A nested split replaced by its only child,
 /// on the other hand, keeps its slot in the outer row and must keep that slot's weight.
 #[gpui_kit::test]

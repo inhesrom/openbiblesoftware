@@ -1607,6 +1607,68 @@ fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppCo
     pane::close(cx, o);
 }
 
+/// A Note card's Bible reference previews as a reference in the text does (the #494 review's
+/// P2 1): its Passage read on a worker (`PassagePreviews`, egui's `preview_body`), never on the
+/// UI thread, and drawn as egui's, the ★ Bible on a row of its own above the text rather than
+/// "text (TB)".
+#[gpui_kit::test]
+fn a_note_card_reference_s_preview_is_read_on_a_worker_under_its_star_bible_row(
+    cx: &mut TestAppContext,
+) {
+    let o = open_tb(cx, "notes-link-worker");
+    run(
+        cx,
+        &o,
+        "library.move",
+        json!({ "id": "test-bible", "to": 0 }),
+    );
+    note(cx, &o, "Gen 33:4", "Compare Gen 32:24 here.");
+    open_notes(cx, &o);
+    let reads =
+        |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.passage_previews().reads());
+    let before = reads(cx);
+    let link = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .elements()
+                .into_iter()
+                .find(|e| e.label() == Some("Gen 32:24") && e.role() == Some(gpui_kit::Role::Link))
+                .map(|e| e.bounds().center())
+        })
+        .unwrap()
+        .expect("the reference is a link");
+    pane::dispatch_move(cx, &o, link);
+    let text = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            s.reference_preview()
+                .and_then(|p| p.parts.first())
+                .and_then(|p| p.preview.as_ref().ok())
+                .map(|p| p.text.clone())
+        })
+    };
+    for _ in 0..300 {
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        if let Some(t) = text(cx)
+            && obs_ui_gpui::reading::observed::snippets().contains(&t)
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(reads(cx), before + 1, "the reference is read on a worker");
+    let read = text(cx).expect("the preview is read");
+    let drawn = obs_ui_gpui::reading::observed::snippets();
+    assert!(drawn.contains(&read), "{read:?} in {drawn:?}");
+    assert!(!drawn.iter().any(|t| t.ends_with("(TB)")), "{drawn:?}");
+    assert_eq!(
+        pane::preview_star_rows(cx, o.handle),
+        ["[star-filled]", "TB"]
+    );
+    pane::close(cx, o);
+}
+
 /// A Highlight card shows its style's swatch: as the style looks, named by it. (egui reads
 /// the swatch's painted colour; GPUI's chrome is not read back, so the swatch's name says which
 /// style it draws.)

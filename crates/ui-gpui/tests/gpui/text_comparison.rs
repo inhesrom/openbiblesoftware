@@ -1531,6 +1531,9 @@ fn a_click_in_the_scroll_bar_beside_a_row_clicks_into_its_bible_without_scrollin
             .unwrap();
         (pane, row, p.view().anchor())
     });
+    // The view is at its top, so the thumb is too: a pane that jumped to the pointer or paged
+    // would move the view (the #494 review's P2 7).
+    assert_eq!(before, (0, 0.0), "the view starts at its top");
     // Use the actual pane and row edges: the HEB row moves when text wraps differently
     // in narrower panels. Its blocks are taller there, so the lowest whole HEB row is above
     // the middle, but still far below the thumb.

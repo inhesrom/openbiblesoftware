@@ -453,6 +453,73 @@ fn a_reference_preview_follows_the_pointer_in_the_frames_gpui_draws(cx: &mut Tes
     pane::close(cx, o);
 }
 
+/// The library changing under a resting pointer (the #494 review's P2 3): the preview already
+/// read is dropped with the old library's results (`Shell::poll_jobs_now`), so the pane's next
+/// hit-test makes it again and the ★ Bible is read again, its new text shown rather than the
+/// old library's, as egui's `References::refresh` clears its previews.
+#[gpui_kit::test]
+fn a_resting_reference_preview_is_read_again_when_the_library_changes(cx: &mut TestAppContext) {
+    use obs_engine::testing::bibles::bible;
+    use obs_scripture::{Book, Verse};
+    let gen_1_1 = Verse::new(Book::Genesis, 1, 1);
+    let before = bible(
+        "star",
+        "STAR",
+        &[(
+            gen_1_1,
+            "In the beginning God created the heaven and the earth.",
+        )],
+        None,
+        &[],
+    );
+    let (mut session, lab) = support::session("reference-preview-library");
+    support::only(
+        &mut session,
+        &lab,
+        &[before.clone(), support::commentary_citing_genesis_1_1()],
+    );
+    session.appearance.reduce_motion = true;
+    let o = pane::open_session(cx, session, lab, "refs-test", "John 1:1");
+    let reads =
+        |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.passage_previews().reads());
+    let shown = |text: &str| {
+        obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|t| t.starts_with(text))
+    };
+    let at = pane::word_spot(cx, &o, "Genesis", 0);
+    pane::dispatch_move(cx, &o, at);
+    pane::scheduled_frames(cx, &o);
+    assert!(shown("In the beginning God created"));
+    assert_eq!(reads(cx), 1);
+    // A new revision of the ★ Bible, with other words, joins the library; the pointer rests.
+    let mut after = bible(
+        "star",
+        "STAR",
+        &[(gen_1_1, "At first the Lord made the sky and the land.")],
+        None,
+        &[],
+    );
+    after.manifest.revision = before.manifest.revision + 1;
+    after.manifest.content_hash = after.content_hash();
+    let path = o.lab.root.join("star-update.obr");
+    obs_store::write_obr(&after, &path).unwrap();
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().library.add_file(&path).unwrap();
+        cx.notify();
+    });
+    // Only the frames GPUI asks for: the change's, then the preview's own.
+    pane::scheduled_frames(cx, &o);
+    assert_eq!(reads(cx), 2, "read again from the new library");
+    assert!(
+        shown("At first the Lord made"),
+        "{:?}",
+        obs_ui_gpui::reading::observed::snippets()
+    );
+    assert!(!shown("In the beginning God created"));
+    pane::close(cx, o);
+}
+
 /// The Strong's number of the Tagged word `w` of `o`'s pane.
 fn strongs_of(cx: &mut TestAppContext, o: &Open, w: &obs_ui_gpui::reading::WordHit) -> String {
     o.pane.read_with(cx, |p, _| {

@@ -785,8 +785,6 @@ impl Shell {
                 crate::references::footnote_link_span(i),
                 at,
                 targets,
-                &self.session.library,
-                &mut self.preview_cache,
             );
             self.footnotes.preview = Some(((tab, i), preview));
         }

@@ -562,6 +562,17 @@ fn every_laid_block_in_view_is_a_paragraph_node_with_its_links(cx: &mut TestAppC
             assert!(x1 > x0 && y1 > y0, "{l:?} has a box");
         }
     }
+    // Each is described by its Strong's number, as egui's `a11y::links` describes it, on the
+    // AccessKit node handed to GPUI (#494 review P2 2).
+    let grace: Vec<_> = (paragraphs.iter())
+        .flat_map(|p| &p.link_nodes)
+        .filter(|(_, n)| n.label() == Some("χάριτος"))
+        .collect();
+    assert!(!grace.is_empty());
+    for (_, node) in grace {
+        assert_eq!(node.role(), gpui_kit::accesskit::Role::Link);
+        assert_eq!(node.description(), Some("Strong's G5485"));
+    }
     close(cx, o);
 }
 
