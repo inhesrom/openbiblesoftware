@@ -107,6 +107,8 @@ pub struct TabPage {
     pub(crate) passage_scroll: PassageScroll,
     /// The Topic Guide's subtopics whose Passages show inline (the egui `topic_previews`).
     pub(crate) topic_previews: BTreeSet<crate::topic_guide::SubtopicId>,
+    /// Where the Topic Guide's subtopic rows were laid out (the egui `topic_rows`).
+    pub(crate) topic_rows: RowPlaces<crate::topic_guide::SubtopicId>,
     /// The control the pointer is on whose hover popup shows (a Commentary row, a Passage
     /// link), and where the pointer came onto it.
     pub(crate) hover: Option<(SharedString, Point<Pixels>)>,
@@ -184,6 +186,7 @@ impl TabPage {
             self.expanded.clear();
             self.expanded_references.clear();
             self.topic_previews.clear();
+            self.topic_rows.clear();
             self.hover = None;
             self.collection_menu = None;
             self.word_rows.borrow_mut().clear();
@@ -199,6 +202,110 @@ impl TabPage {
         self.show_key(key);
         self.expanded = expanded;
     }
+}
+
+/// What a row's height was measured with: the page's width and the interface font and size
+/// (a row of chrome text wraps by them).
+#[derive(Clone, PartialEq)]
+struct RowMeasure {
+    width: f32,
+    zoom: f32,
+    family: String,
+    weight: f32,
+}
+
+/// Where each row of a long list on a Guide's page was laid out, in the page's content
+/// (0 at its top, so a scroll does not move it), and how tall it was: a row out of view keeps
+/// that height without being built (#183, #499; the egui Topic Guide's `topic_rows`, which
+/// leaves a row out of view as the space it took when last drawn at this width). A row not
+/// measured yet is built.
+pub(crate) struct RowPlaces<K> {
+    rows: Rc<RefCell<HashMap<K, (f32, f32)>>>,
+    /// What the rows were measured with: another width, interface font or size measures them
+    /// again (egui's `forget_topic_row_heights`).
+    measure: Option<RowMeasure>,
+}
+
+impl<K> Default for RowPlaces<K> {
+    fn default() -> Self {
+        Self {
+            rows: Rc::default(),
+            measure: None,
+        }
+    }
+}
+
+impl<K> Clone for RowPlaces<K> {
+    fn clone(&self) -> Self {
+        Self {
+            rows: Rc::clone(&self.rows),
+            measure: self.measure.clone(),
+        }
+    }
+}
+
+impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
+    /// Start a frame of the list at `width` in `look`; rows measured otherwise are forgotten.
+    pub(crate) fn begin(&mut self, width: f32, look: &Look) {
+        let measure = RowMeasure {
+            width,
+            zoom: look.zoom,
+            family: look.interface_family.clone(),
+            weight: look.interface_weight.0,
+        };
+        if self.measure.as_ref() != Some(&measure) {
+            self.rows.borrow_mut().clear();
+            self.measure = Some(measure);
+        }
+    }
+
+    /// Forget every row (the list shows another Key).
+    pub(crate) fn clear(&mut self) {
+        self.rows.borrow_mut().clear();
+    }
+
+    /// The height row `key` keeps when it is out of `scroll`'s viewport (and `margin` more
+    /// either side), or `None` when it is to be built: near the viewport, or not measured.
+    pub(crate) fn skipped(&self, key: &K, scroll: &ScrollHandle, margin: f32) -> Option<f32> {
+        let (top, height) = *self.rows.borrow().get(key)?;
+        let view = scroll.bounds();
+        let y = view.top().as_f32() + scroll.offset().y.as_f32() + top;
+        let near =
+            y + height >= view.top().as_f32() - margin && y <= view.bottom().as_f32() + margin;
+        (!near).then_some(height)
+    }
+
+    /// An empty canvas the size of its parent, row `key` of `scroll`'s content: notes where it
+    /// is laid out and how tall it is, a frame more when that changed (the rows to build were
+    /// decided by the old place).
+    pub(crate) fn record(&self, key: K, scroll: &ScrollHandle) -> impl IntoElement + use<K> {
+        let rows = Rc::clone(&self.rows);
+        let scroll = scroll.clone();
+        canvas(
+            move |b, window, _| {
+                let view = scroll.bounds();
+                let top = b.top().as_f32() - view.top().as_f32() - scroll.offset().y.as_f32();
+                let height = b.size.height.as_f32();
+                let mut rows = rows.borrow_mut();
+                let was = rows.insert(key, (top, height));
+                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5) {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+}
+
+/// How far beyond a page's viewport the rows of its long lists are still built
+/// ([`RowPlaces`]): a row's worth (`size::ROW_TRIPLE`), so the control the keyboard moves to
+/// next, just out of view, is there to take the focus.
+pub(crate) fn row_margin(look: &Look) -> f32 {
+    look.pt(size::ROW_TRIPLE)
 }
 
 /// The focus handles of a page's controls, by element id.
@@ -666,7 +773,8 @@ pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &
         .border_color(gpui_kit::transparent_black())
         .hover(|s| s.underline())
         .focus_visible(move |s| s.border_color(ring))
-        .child(div().child(t.clone()).test_text(t))
+        // The text itself, with no box of its own: a Topic Guide row has dozens (#499).
+        .child(t.clone().test_text(t))
 }
 
 /// How far a [`link`]'s text is inside its box: its padding and its focus ring's room. egui's

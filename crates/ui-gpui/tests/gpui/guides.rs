@@ -3224,6 +3224,117 @@ fn a_long_word_by_word_draws_only_the_rows_near_the_viewport(cx: &mut TestAppCon
     close(cx, o);
 }
 
+/// A topical index laid out as Nave's (`→` subtopics) with one long topic, PRAYER: 60
+/// subtopics ("Subtopic 0" …) of 20 Passages each (egui's bench `LONG_TOPICS`).
+fn long_topical_index() -> obs_model::Resource {
+    use obs_model::{Key, KeyScheme, Manifest, ResourceBuilder, ResourceType, SpanKind, UnitId};
+    use obs_scripture::{RefStyle, Standard, format_passage};
+    let mut m = Manifest::new(
+        "nave",
+        "Long Topical Bible",
+        "LNave",
+        ResourceType::Dictionary,
+        "en",
+    );
+    m.key_schemes = vec![KeyScheme::Headword];
+    m.license = "LicenseRef-PD".into();
+    let mut b = ResourceBuilder::new(m);
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for s in 0..60u16 {
+        text.push_str(&format!("→ Subtopic {s}"));
+        for p in 0..20u16 {
+            text.push_str(if p == 0 { " " } else { "; " });
+            let passage = Passage::verse(Verse::new(Book::Psalms, 1 + s, 1 + p % 6));
+            let start = text.len();
+            text.push_str(&format_passage(passage, &Standard, RefStyle::Short));
+            spans.push((
+                start..text.len(),
+                SpanKind::ScriptureRef {
+                    targets: vec![passage].into(),
+                },
+            ));
+        }
+        text.push('\n');
+    }
+    let unit = UnitId::new("prayer").unwrap();
+    b.add_unit(
+        unit.clone(),
+        obs_model::UnitKind::Entry,
+        Some("PRAYER".into()),
+        text,
+    );
+    for (r, kind) in spans {
+        b.add_span(&unit, r, kind);
+    }
+    b.add_key(Key::Headword("PRAYER".into()), &unit, None, false);
+    b.build().unwrap()
+}
+
+/// #499 (egui #183's `topic_rows` on GPUI): a long topic shown in full draws only the subtopic
+/// rows near the viewport, the others keeping their height; wheeled to the end, it shows the
+/// last subtopic, and once each row is measured it asks for no more frames.
+#[gpui_kit::test]
+fn a_long_topic_shown_in_full_draws_only_the_subtopic_rows_near_the_viewport(
+    cx: &mut TestAppContext,
+) {
+    let o = setup_with(cx, "topic-long", &[long_topical_index()], JobMode::Inline);
+    let out = run(
+        cx,
+        &o,
+        "guide.topic_guide",
+        json!({ "topic": "Prayer", "split": true }),
+    );
+    let topic = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "the subtopics", |s| {
+        find(s, "Show all 60 subtopics").is_some() || find(s, "Subtopic 0").is_some()
+    });
+    settle(cx, &o);
+    let middle = page_middle(cx, &o, topic);
+    wheel_to(cx, &o, topic, middle, "Show all 60 subtopics");
+    still(cx, &o);
+    click_label(cx, &o, "Show all 60 subtopics");
+    settle(cx, &o);
+    // Built rows, in view or out (a text's record is kept whether or not it is in view).
+    let built = |cx: &mut TestAppContext| -> Vec<u16> {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            gpui_base::test_support::texts(window)
+                .iter()
+                .filter_map(|t| t.text().strip_prefix("Subtopic ")?.parse().ok())
+                .collect()
+        })
+        .unwrap()
+    };
+    let rows = built(cx);
+    assert!(
+        !rows.is_empty() && rows.len() < 30,
+        "{} of 60 subtopic rows built: {rows:?}",
+        rows.len()
+    );
+    assert!(!rows.contains(&59), "{rows:?}");
+    // The page keeps the whole list's height: wheeled to its end, it shows the last subtopic.
+    for _ in 0..10 {
+        wheel(cx, &o, middle, 20_000.0);
+    }
+    settle(cx, &o);
+    // The sections below the list may fill the end of the page: back up to its last row.
+    for _ in 0..60 {
+        if find_in(cx, &o, topic, "Subtopic 59").is_some() {
+            break;
+        }
+        wheel(cx, &o, middle, -60.0);
+    }
+    assert!(find_in(cx, &o, topic, "Subtopic 59").is_some());
+    let rows = built(cx);
+    assert!(rows.contains(&59) && !rows.contains(&0), "{rows:?}");
+    assert!(
+        scheduled_frames(cx, &o).is_some(),
+        "the Topic Guide kept asking for frames"
+    );
+    close(cx, o);
+}
+
 /// Only the frames GPUI itself schedules (no forced redraw): those the window asked for with
 /// `request_animation_frame`, one at a time, until it asks for none. Returns how many there
 /// were, or `None` if it kept asking.
