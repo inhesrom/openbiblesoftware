@@ -2324,8 +2324,7 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
     Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
     search to a Collection) came with #395 (`tests/gpui/library.rs`); their Passage Guide half is
-    in `tests/gpui/guides.rs` (#391);
-  - the Library Tab's ground, row spacing and ← → as egui's (#476).
+    in `tests/gpui/guides.rs` (#391).
 - **Narrow Panels:** the gallery (#399) draws `library-rows-narrow-panel` and
   `library-rows-filter-match-in-a-cut-title` in egui's 690-point window, and
   `tests/gpui/library.rs` checks both behaviours at that width.

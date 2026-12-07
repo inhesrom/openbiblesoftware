@@ -161,9 +161,8 @@ port). So the same gallery is drawn by GPUI too, beside egui's:
   the test says so and passes. A scene of the gallery's own is drawn twice in Light and the two
   must be identical; the rendering test checks its scenes three times. Frames go to
   `ui-gpui-frames/gallery/` in the target folder, with `*-actual.png` for one off its golden.
-- **Not drawn yet (7 of 202):** five front page images and `reference-preview-shortened`, whose
-  egui fixtures are not ported (#483); `library-pane-searching` (the Library Launcher's pane is a
-  menu, #478). The list says why for each. The surfaces of
+- **Not drawn yet (6 of 202):** five front page images and `reference-preview-shortened`, whose
+  egui fixtures are not ported (#483). The list says why for each. The surfaces of
   the pull requests open at the freeze (Books and printed pages #351/#352, the historic-Book
   collections #365/#366/#368, the Christian Open Library #363, Sync conflicts #402) are in
   neither gallery yet: #414 ports them, and each adds its surfaces to both.
@@ -174,25 +173,6 @@ ADR 0025 rule 11 asks a port to list how it differs from egui. Comparing the two
 side by side found these differences. Each is either intended, or Not yet with the issue that
 ports it:
 
-- **Tab header:** GPUI puts the Resource's abbreviation after the reference box, where egui puts
-  its title ("KJV (test)") before ‹ chooser ▾ ›. GPUI's chooser has no ▾, and it has no
-  Link-set-coloured bar at the header's left. Not yet: #475.
-- **Library Tab:** GPUI draws the body on the Panel ground (egui: the page's white), its rows
-  start higher and sit tighter, and it shows ← →. Not yet: #476.
-- **Window chrome:** egui's windows (Highlight styles, Theme editor, …) have a tinted title band
-  with a centred title and ×, and the Update notice has a tinted heading band; GPUI's are plain.
-  Not yet: #477.
-- **Launcher panes and Customize toolbar:** GPUI's Launcher panes are menus (no search field,
-  no Recent or Preferred, no thumbnails), so `library-pane-searching` is not drawn. The
-  Customize toolbar is a different dialog, with switches and arrows and no Position, Expanded
-  or Auto-hide sections. Not yet: #478.
-- **Menus:** no item icons, › where egui has ▸, and different item spacing. Not yet: #479.
-- **Menu bar:** GPUI adds a search icon before the Command box and a Quit button (for screen
-  readers). At 1400 pt they push the Layouts Launcher into », where egui shows all four
-  Launchers. Not yet: #480.
-- **Panel widths:** a Tab opened beside another halves that Panel in GPUI's dock; egui adds a
-  Panel to the row, so e.g. `tab-cross-references` has three Panels of other widths. Not yet:
-  #455.
 - **Front page and aliased scenes:** five front page images and `reference-preview-shortened`
   are not drawn. Six front page images are drawn over the rendering test's fixtures, and three
   surfaces use a different scenario (see the notes above). Not yet: #483.
@@ -207,7 +187,13 @@ shows the Library, the link chip is a pill in its Link set's colour, and a long 
 an About page is drawn. Three more were fixed in #485: the Tab switcher is over its Panel
 (#481), empty states are at the top left with their Button under the text, or on its row in
 Get Resources (#472), and the Page tone hint is ported, so `page-tone-hint` is drawn (#482; its
-width cap is an intended difference, docs/dev/ui-gpui.md, The Page tone hint).
+width cap is an intended difference, docs/dev/ui-gpui.md, The Page tone hint). The rest were
+fixed on master since: the Tab header (#475, in #490), the Library Tab (#476), window chrome
+and the Update notice band (#477), menu icons, marks and spacing (#479) and the menu bar's
+overflow (#480), all in #491; the Launcher panes and Customize toolbar (#478, in #492), so
+`library-pane-searching` is drawn, the six Launcher pane and Customize surfaces each by the
+rendering test's scene of its name; and a Tab opened beside another joining the row as egui's
+(#455, in #493).
 
 ### The owner's side-by-side review (ADR 0020)
 
