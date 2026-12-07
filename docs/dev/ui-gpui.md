@@ -278,8 +278,9 @@ transport and the OS language.
     `obs_reading` change, with its ticket;
   - the Link-set follow time on a real display: `cargo xtask bench --windowed` (#384) times
     the followers frame by frame and holds GPUI to 3 frames, a manual gate run on the owner's
-    desktop (docs/dev/bench.md). In CI the 3-frame target is checked by `tests/gpui/link_sets.rs`,
-    `tests/gpui/windowed_bench.rs` and the headless bench's `jumps` (`cargo xtask bench --ui gpui`).
+    desktop (docs/dev/bench.md). In CI the 3-frame target is checked by
+    `tests/gpui/link_sets.rs`, `tests/gpui/windowed_bench.rs` and the headless bench's `jumps`
+    (`cargo xtask bench --ui gpui`).
 
 System motion is handed to the egui Shell only: its trait lives in `obs-ui-egui` and moves
 down when a GPUI surface needs it. The system fonts and the rich clipboard have their own
