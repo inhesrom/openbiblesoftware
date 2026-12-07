@@ -120,8 +120,8 @@ pub struct TabPage {
     /// shut with the button's click, not shut and open again.
     pub(crate) collection_pressed: bool,
     /// Where each Verse's word rows of the Exegetical Guide's Word by word began in the last
-    /// frame (window coordinates; NaN before it is drawn): only the rows near the viewport are
-    /// drawn (#183).
+    /// frame (in the page's content, 0 at its top; NaN before it is drawn): only the rows near
+    /// the viewport are drawn (#183).
     pub(crate) word_rows: Rc<RefCell<Vec<f32>>>,
     /// Where each one-line Passage preview was drawn in the last frame (window coordinates),
     /// by its id: only those near the viewport are read (the egui `preview_body`'s).

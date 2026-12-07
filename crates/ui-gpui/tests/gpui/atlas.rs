@@ -797,6 +797,58 @@ fn going_back_to_a_passage_scrolls_the_atlas_list_back(cx: &mut TestAppContext) 
     close(cx, o);
 }
 
+/// #499: the place list builds only the rows near its viewport, the others keeping their
+/// height: Acts 13's list scrolled to its end no longer builds its first place's row, and back
+/// at the top no longer builds its last.
+#[gpui_kit::test]
+fn the_atlas_list_builds_only_the_places_near_its_viewport(cx: &mut TestAppContext) {
+    let o = harness(cx, "list-rows", false);
+    let atlas = open_atlas(cx, &o);
+    until(cx, &o, "the place list", |cx, o| {
+        control_in(cx, o, atlas, "Factbook").is_some()
+    });
+    settle(cx, &o);
+    // The rows built, in view or not, by their place in the list.
+    let built = |cx: &mut TestAppContext| -> Vec<usize> {
+        let prefix = format!("atlas-place-{}-", atlas.0);
+        let mut rows: Vec<usize> = cx
+            .update_window(o.handle, |_, window, cx| {
+                window.frame(cx);
+                window
+                    .elements()
+                    .into_iter()
+                    .filter_map(|e| {
+                        let id = format!("{:?}", e.path().last()?);
+                        let at = id.find(&prefix)? + prefix.len();
+                        id[at..].trim_end_matches(['"', ')']).parse().ok()
+                    })
+                    .collect()
+            })
+            .unwrap();
+        rows.sort_unstable();
+        rows.dedup();
+        rows
+    };
+    let top = built(cx);
+    assert!(top.first() == Some(&0) && top.len() < 12, "{top:?}");
+    let at = control_in(cx, &o, atlas, "Factbook").unwrap().center();
+    for _ in 0..10 {
+        wheel_down(cx, &o, at, 4000.0);
+    }
+    settle(cx, &o);
+    let end = built(cx);
+    assert!(
+        end.last() > top.last() && !end.contains(&0),
+        "top {top:?}, end {end:?}"
+    );
+    for _ in 0..10 {
+        wheel_down(cx, &o, at, -4000.0);
+    }
+    settle(cx, &o);
+    assert_eq!(built(cx), top);
+    close(cx, o);
+}
+
 /// egui's map takes clicks and drags (`Sense::click_and_drag`): a press that moves less than
 /// `max_click_dist` is still a click, so a jittery click on Iconium's marker opens its
 /// Factbook and leaves the map where it was; past it the press is a drag, which keeps panning

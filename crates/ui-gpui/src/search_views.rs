@@ -22,6 +22,7 @@ use obs_layout::ColorRole;
 use serde_json::{Value, json};
 
 use crate::components::{self, WithTip};
+use crate::guide::row_margin;
 use crate::icons::Icon;
 use crate::reading::SnippetElement;
 use crate::search::{Popup, SearchTool, labelled, selectable};
@@ -150,6 +151,11 @@ impl SearchTool {
             return div().id(("search-grid", tab.0));
         };
         let grid = HitGrid::new(&results);
+        self.rows_shown_for(st);
+        let width = self.grid_scroll.bounds().size.width.as_f32();
+        self.grid_rows.begin(width, look);
+        let places = self.grid_rows.clone();
+        let margin = row_margin(look);
         let (cell_w, cell_h) = (look.pt(chart::CELL.0), look.pt(chart::CELL.1));
         let label_w = look.pt(size::LABEL_COLUMN_WIDE);
         let mut head = div()
@@ -184,6 +190,17 @@ impl SearchTool {
         #[cfg(feature = "test-support")]
         observed::begin_grid();
         for (i, book) in grid.books.iter().enumerate() {
+            // Sixty-six books by each Bible: a row out of view keeps its height without being
+            // built (#499).
+            if let Some(h) = places.skipped(&i, &self.grid_scroll, margin) {
+                #[cfg(feature = "test-support")]
+                for (j, count) in grid.counts[i].iter().copied().enumerate() {
+                    let label = format!("{} in {}: {count}", book.name(), grid.bibles[j]);
+                    observed::record_cell(&label, grid.heat(count));
+                }
+                table = table.child(row_space(h, places.record(i, &self.grid_scroll)));
+                continue;
+            }
             let osis = book.osis();
             let mut row = div()
                 .flex()
@@ -249,7 +266,7 @@ impl SearchTool {
                 .child(count.to_string());
                 row = row.child(cell);
             }
-            table = table.child(row);
+            table = table.child(row.relative().child(places.record(i, &self.grid_scroll)));
         }
         div()
             .id(("search-grid", tab.0))
@@ -263,6 +280,17 @@ impl SearchTool {
                     .py(px(look.pt(tokens::inset::BAND.1)))
                     .child(table),
             )
+    }
+
+    /// The Grid's and the Chart's rows were laid out for this search and Chart: another
+    /// measures them again.
+    fn rows_shown_for(&mut self, st: &SearchTab) {
+        let shown = Some((st.generation(), st.chart));
+        if self.rows_for != shown {
+            self.rows_for = shown;
+            self.grid_rows.clear();
+            self.chart_rows.clear();
+        }
     }
 
     /// The Chart: a bar per Bible book with a hit, or per chapter of one book; a bar shows
@@ -351,12 +379,22 @@ impl SearchTool {
             .gap(px(look.pt(space::XS)))
             .px(px(look.pt(tokens::inset::BAND.0)))
             .py(px(look.pt(tokens::inset::BAND.1)));
+        self.rows_shown_for(st);
+        let list_width = self.chart_scroll.bounds().size.width.as_f32();
+        self.chart_rows.begin(list_width, look);
+        let places = self.chart_rows.clone();
+        let margin = row_margin(look);
         #[cfg(feature = "test-support")]
         observed::begin_bars();
         for (k, bar) in bars.iter().enumerate() {
             let w = room * bar.count as f32 / max as f32;
             #[cfg(feature = "test-support")]
             observed::record_bar(&bar.label, w);
+            // A bar out of view keeps its height without being built (#499).
+            if let Some(h) = places.skipped(&k, &self.chart_scroll, margin) {
+                list = list.child(row_space(h, places.record(k, &self.chart_scroll)));
+                continue;
+            }
             let count = bar.count;
             let f = bar.filter;
             let mut params: Value = json!({ "tab": tab.0, "book": f.book.osis() });
@@ -407,7 +445,7 @@ impl SearchTool {
                         .text_color(rgba(ch.muted))
                         .child(count.to_string()),
                 );
-            list = list.child(row);
+            list = list.child(row.relative().child(places.record(k, &self.chart_scroll)));
         }
         vec![
             head.into_any_element(),
@@ -877,4 +915,10 @@ pub mod observed {
     pub fn bars() -> Vec<(String, f32)> {
         BARS.with(|c| c.borrow().clone())
     }
+}
+
+/// A row of a list out of view: the box of its height `h` (as last laid out), still noting
+/// where it is (`record`, [`crate::guide::RowPlaces::record`]).
+fn row_space(h: f32, record: impl IntoElement) -> Div {
+    div().h(px(h)).flex_none().relative().child(record)
 }
