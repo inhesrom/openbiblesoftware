@@ -772,6 +772,51 @@ fn a_reference_in_a_footnote_previews_its_passage(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
+/// A Footnote link's preview is read as a reference in the text is (the #494 review's P2 1):
+/// on a worker (`PassagePreviews`, egui's `preview_body` reading through its `previews` queue),
+/// never on the UI thread, and drawn as egui's: the ★ Bible on a row of its own above the text,
+/// not "text (BSB)".
+#[gpui_kit::test]
+fn a_footnote_link_s_preview_is_read_on_a_worker_under_its_star_bible_row(cx: &mut TestAppContext) {
+    let o = bsb(cx, "link-worker", "Jn 1:19");
+    let (_, at) = marker(cx, &o.pane, "Isaiah 40:3");
+    pane::pointer_move(cx, &o, at);
+    dwell(cx, &o);
+    laid_out(cx, &o);
+    let reads =
+        |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.passage_previews().reads());
+    assert_eq!(reads(cx), 0);
+    let (link, _) = element(cx, &o, "Isaiah 40:3").expect("the link");
+    for p in [at, point(at.x, link.center().y), link.center()] {
+        pane::pointer_move(cx, &o, p);
+    }
+    let isaiah = "A voice of one calling";
+    let drawn = || {
+        obs_ui_gpui::reading::observed::snippets()
+            .into_iter()
+            .filter(|t| t.contains(isaiah))
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..300 {
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        if !drawn().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(previewing(cx, &o).as_deref(), Some("Isa 40:3"));
+    assert_eq!(reads(cx), 1, "the link's Passage is read on a worker");
+    let text = drawn();
+    assert_eq!(text.len(), 1, "{text:?}");
+    assert!(!text[0].contains("(BSB)"), "{:?}", text[0]);
+    assert_eq!(
+        pane::preview_star_rows(cx, o.handle),
+        ["[star-filled]", "BSB"]
+    );
+    pane::close(cx, o);
+}
+
 /// Clicking a marker pins its popover: it stays when the pointer leaves, until Esc, its ×, a
 /// click elsewhere or another click on the marker.
 #[gpui_kit::test]

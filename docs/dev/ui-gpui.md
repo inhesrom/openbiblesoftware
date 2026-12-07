@@ -164,7 +164,10 @@ transport and the OS language.
   dock, or where a `levels` walk stops) is a row running the new Panel's way, it is wrapped
   with it and merged as egui_tiles' simplify merges it: its weights scaled to sum `1.0`, the
   new Panel `1.0`, so a `2:1` row becomes `[0.667, 0.333, 1]` (`workspace::sizes_merged`;
-  the dock splices the row too, but leaves the new Panel unsized). Closing keeps egui_tiles'
+  the dock splices the row too, but leaves the new Panel unsized); when that row is itself
+  in a column, the wrapper's slot of the column weighs `1.0`, as egui's `replace_child` leaves
+  it (Reopen closed Tab beside `b` a level out of Column[Row[a, b], c] makes a `3:1` column
+  `1:1`). Closing keeps egui_tiles'
   simplify: a row closed down to one Panel leaves no weight behind (the next Panel beside it
   gets half), and a row or column closed down to one Panel hands its slot's weight to it, in
   the main window and in a floating one (`DockMap::remember_split_shares`). A Tab opened beside another may write the
@@ -177,7 +180,8 @@ transport and the OS language.
   `closing_a_split_keeps_only_the_surviving_layout_weights`,
   `promoting_a_row_after_two_closes_keeps_its_weights`,
   `a_tab_opened_below_a_panel_in_a_row_wraps_it_in_a_column_of_weight_one` and
-  `a_tab_opened_beside_the_whole_dock_shares_it_as_egui_wraps_its_root`;
+  `a_tab_opened_beside_the_whole_dock_shares_it_as_egui_wraps_its_root`, and
+  `a_tab_reopened_beside_a_row_a_level_out_shares_it_as_egui_wraps_and_merges`;
   `tests/gpui/floating_windows.rs`
   `closing_a_split_in_a_floating_window_keeps_only_the_surviving_layout_weights`; the widths in
   `overlays.rs` `the_plus_menu_opens_under_its_panels_plus_and_runs_there`, `toolbar.rs`
@@ -867,7 +871,11 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
 - **Accessibility:** the pane is one element with `Role::Document`, named by its Resource's
   title, as the egui pane publishes it. Each laid block in view is one element with
   `Role::Paragraph`, its text and its direction. Its Tagged words and references are synthetic
-  `Role::Link` children, with bounds relative to the window in device pixels.
+  `Role::Link` children, with bounds relative to the window in device pixels, described as
+  egui's `a11y::links` describes them: a Tagged word "Strong's G5485" (its numbers, joined by
+  commas), a reference "Go to <references>". Each node's synthetic id is made from its span's
+  index, unique in its paragraph; the tests read the nodes the paragraph hands GPUI
+  (`reading::observed::Paragraph::link_nodes`), as GPUI's test windows build no AccessKit tree.
 - **Not yet:**
   - the Note margin (#210, below);
   - faces loaded from the computer (#138) are drawn only when GPUI resolves the chosen family
@@ -945,18 +953,26 @@ menu do, on the same reading core:
   shown in the engine's Word Info, which keeps it when the pointer leaves (sticky). A click
   pins it (`WordInfo::pin`); Esc unpins (`word_info.unpin`). A click on a Strong's link outside
   a Bible opens its Word Study. The Word Info Tab draws it (#390, below).
-- **Reference previews** (`references.rs`): the pointer on a Scripture reference shows the ★
-  Bible's text of its Standard targets (`cross_references::preferred_preview_cached`), laid
-  out by our pipeline on the layout workers (`obs_reading::SnippetCache` on the Shell; a faint
-  bar, and another frame asked for, until a worker has laid it out) and painted with
-  `paint_glyph` (`reading::SnippetElement`), as ADR 0004 asks of hover popups. Each part's
-  text shows in whole lines up to the popover's height (`size::POPOVER`, the egui
-  `whole_lines_height`, #308), and a part cut short adds "Preview shortened". A part that
-  could not be read says so as egui's `preview_body` does (#223): with no Bible, "Add a Bible
-  to your library to see previews."; else "The preview could not be read." in the warn
-  colour, the error on hover (and as its AccessKit description). It is kept
-  inside the window (`anchored().snap_to_window()`), and shows and goes in the frame drawn for
-  the pointer's move.
+- **Reference previews** (`references.rs`): the pointer on a Scripture reference shows its
+  Standard targets at once, each with a faint bar (and another frame asked for) until
+  `PassagePreviews` has read the ★ Bible's text of it on a worker
+  (`cross_references::preferred_preview_cached`, egui's `preview_body` through its `previews`
+  queue; #471) and the layout workers have laid it out (`obs_reading::SnippetCache` on the
+  Shell); then it is painted with `paint_glyph` (`reading::SnippetElement`), as ADR 0004 asks
+  of hover popups. Over each part's text, the filled star and the ★ Bible's abbreviation on a
+  row of their own, as egui's `preview_body` draws every full preview. Each part's text shows
+  in whole lines up to the popover's height (`size::POPOVER`, the egui `whole_lines_height`,
+  #308), and a part cut short adds "Preview shortened". A part that could not be read says so
+  as egui's `preview_body` does (#223): with no Bible, "Add a Bible to your library to see
+  previews."; else "The preview could not be read." in the warn colour, the error on hover
+  (and as its AccessKit description). A library change drops a preview already read, so a
+  resting pointer reads it again (`Shell::poll_jobs_now`; `selection.rs`
+  `a_resting_reference_preview_is_read_again_when_the_library_changes`). It is kept inside the
+  window (`anchored().snap_to_window()`), and shows and goes in the frame drawn for the
+  pointer's move; a floating window's popover reads in that window's own frames
+  (`cross_references.rs` `a_cold_reading_hover_finishes_in_its_floating_window`). Inline
+  markers at the same byte each have their own hover hit and AccessKit Link with its own
+  bounds and `Go to <reference>` description.
 - **The pointer and scrolling:** the pane hit-tests the pointer again in each frame's prepaint,
   as the egui pane does with `hover_pos`, so text scrolled under a pointer that rests (the
   wheel, a key, a Find step, a drag past the edge) moves the underline, Word Info's dwell and
@@ -974,11 +990,6 @@ menu do, on the same reading core:
   it and gives the keyboard back to the pane; with nothing to act on it does not open. Tab and
   Shift+Tab stay in it (a focus trap); the keyboard on a target chooses it, and a resting
   pointer does not take it back. It is kept inside the window (`anchored().snap_to_window()`).
-- **Reading reference previews (#471):** hovering shows the target immediately, with a faint
-  bar until `PassagePreviews` reads the ★ Bible on a worker and the layout worker lays out its
-  text. The filled star and Bible abbreviation appear above the excerpt. Inline markers at
-  the same byte each have their own hover hit and AccessKit Link with its own bounds and
-  `Go to <reference>` description.
 - **Not yet:**
   - a drag that carries a reference or the selection out of the pane (#216); the Menu key
     (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field reports only
@@ -1106,8 +1117,11 @@ its pane's flash:
     shown on hover, "Click the marker to keep this open". Its Bible references (marked by the
     importer, or found in its text) are read in the Bible's own numbering for the books it has
     and in the Standard for the others, item by item; each is a `Link`: the pointer or the
-    keyboard on it previews it (as a reference in the text does), and a click, Enter or Space
-    goes there (the Tab's Link set follows, else a Bible opens there) and closes the popover;
+    keyboard on it previews it as a reference in the text does (read on a worker, the ★ Bible
+    on its own row over the text, as egui's `preview_body`; #495,
+    `a_footnote_link_s_preview_is_read_on_a_worker_under_its_star_bible_row`), and a click,
+    Enter or Space goes there (the Tab's Link set follows, else a Bible opens there) and
+    closes the popover;
     with Ctrl held, or Cmd on macOS (`command_held`, egui's `command || ctrl`), a new Tab
     opens there. A link's preview cut short says egui's whole line, "Preview shortened —
     click the reference to read" (#472; `a_shortened_reference_preview_says_so_once`).
@@ -2131,18 +2145,20 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
   the rows near the viewport) and laid out by the layout workers; with no Bible, "Add a Bible
   to your library to see previews."; a failed read, "The preview could not be read.", the
   error on hover. The pointer on a target shows its popover: "<set> · N votes" (egui's
-  tooltip), then the target and the ★ Bible's text of it; with no Bible, "Add a Bible to your
-  library to see previews."; a failed read, "The preview could not be read." in the warn
-  colour, the error on hover (egui's `preview_body`, never the raw error); cut short, "Preview
-  shortened — click the reference to read" (egui's line: a click on a target goes there).
-  Since #468 that popover's Passage is
-  read on a worker too (`PassagePreviews`, as egui's `reference_popup` reads through its
-  `previews` queue), a faint bar where the text goes until it is in, so no frame reads a
-  Resource; asked each frame while the pointer rests there, it is read again when the library
-  changes, as egui's `refresh` clears its previews (#468 review N3). This changes every Guide
-  link's popover (the Passage Guide's Cross-references and
-  Parallel passages, the Topic Guide's Passages), which #391 read on the UI thread once per
-  link hovered. Reading-pane hovers also use `PassagePreviews` (#471).
+  tooltip), then the target, the ★ Bible on a row of its own (the filled star and its
+  abbreviation, as egui's `preview_body`; before #495 a suffix, "text (KJV)";
+  `a_targets_popover_names_the_star_bible_above_its_text`) and its text; with no Bible, "Add a
+  Bible to your library to see previews."; a failed read, "The preview could not be read." in
+  the warn colour, the error on hover (egui's `preview_body`, never the raw error); cut short,
+  "Preview shortened — click the reference to read" (egui's line: a click on a target goes
+  there). Since #468 that popover's Passage is read on a worker too (`PassagePreviews`, as
+  egui's `reference_popup` reads through its `previews` queue), a faint bar where the text goes
+  until it is in, so no frame reads a Resource; asked each frame while the pointer rests
+  there, it is read again when the library changes, as egui's `refresh` clears its previews
+  (#468 review N3). This changes every Guide link's popover (the Passage Guide's
+  Cross-references and Parallel passages, the Topic Guide's Passages), which #391 read on the
+  UI thread once per link hovered. Reading-pane hovers also use `PassagePreviews` (#471), and
+  Footnote popover links and Note card references since #495.
 - **The right-click menu:** a Verse's Cross-references (`MenuAction::CrossReferences`, #381)
   opens the Tool at that Verse, from a reading pane, a Text Comparison block or a Search result
   row; a Cross-reference set's Resource Tab's Show John 3:16 opens it too (#383).
@@ -3011,7 +3027,9 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   formatting, the reading pane's `SnippetCache`) and painted with `paint_glyph`; a faint bar
   stands in until a card's lines come back. A card's reference follows its anchor (Ctrl/Cmd: a
   new Tab); its links and Bible references are buttons over their text (a reference previews
-  its Passage, as the reading pane's); a Highlight card shows its style's swatch. Its … button
+  its Passage as the reading pane's does, read on a worker with the ★ Bible on its own row,
+  #495: `a_note_card_reference_s_preview_is_read_on_a_worker_under_its_star_bible_row`); a
+  Highlight card shows its style's swatch. Its … button
   and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
   selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
   Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every

@@ -226,8 +226,6 @@ pub struct Shell {
     context_menu: Option<context_menu::ContextMenu>,
     /// The preview of the Scripture reference under the pointer (#381).
     reference_preview: Option<references::ReferencePreview>,
-    /// The ★ Bible's Verse map and books, kept between previews.
-    preview_cache: obs_engine::cross_references::BiblePreviewCache,
     /// The previews' text, laid out by the layout workers (ADR 0004: never on the UI thread
     /// outside a frame's budget).
     snippets: obs_reading::SnippetCache,
@@ -330,7 +328,6 @@ impl Shell {
             dwell: None,
             context_menu: None,
             reference_preview: None,
-            preview_cache: Default::default(),
             snippets: Default::default(),
             focus_after: None,
             tour_ui: tour::TourUi::default(),

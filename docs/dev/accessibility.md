@@ -291,6 +291,14 @@ detail.
   without `.test_support()` is not seen. `components.rs`' controls all record themselves;
   a raw `div().role(…)` must too. The shape of the AccessKit tree (parents, `labelled_by`,
   actions) cannot be checked headlessly (#374); the screen-reader passes below check it.
+  The reading pane's synthetic Link nodes (its Tagged words and references) are checked as
+  the AccessKit nodes the paragraph hands GPUI's subtree builder
+  (`reading::observed::Paragraph::link_nodes`: role, name, description, bounds in device
+  pixels, and the key its synthetic id is made from, unique in the paragraph); the builder,
+  which hashes that key with the paragraph's id, is GPUI's own and cannot be made outside it,
+  and test windows never turn AccessKit on (`cross_references.rs`
+  `scripture_ref_and_zero_width_xref_hover_draw_worker_previews`, `reading.rs`
+  `every_laid_block_in_view_is_a_paragraph_node_with_its_links`).
 - **#414's surfaces** (Books, the historic-Book collections, the Christian Open Library, Sync
   conflicts) are not on GPUI yet. A new Tab kind will not build until `every_tab_kind` opens it;
   a new window or menu is added to `every_overlay`.

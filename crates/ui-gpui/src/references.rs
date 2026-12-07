@@ -1,9 +1,11 @@
 //! Scripture references in a reading pane (#381): what a reference span points at in the
 //! Standard versification, and the preview shown while the pointer is on it (the egui Shell's
-//! `references.rs`, `reference_popup`). The preview is read from the ★ Bible
-//! on a worker ([`PassagePreviews`]) and laid out by our text pipeline on the layout workers (`obs_reading::SnippetCache`), then
-//! painted with `paint_glyph` ([`crate::reading::SnippetElement`]), as ADR 0004 asks of hover
-//! popups: a faint bar shows where the text goes until a worker has laid it out.
+//! `references.rs`, `reference_popup`). Every preview (a reading pane's, a Guide's or Tool's
+//! link, a Footnote popover's link, a Note card's reference) is read from the ★ Bible on a
+//! worker ([`PassagePreviews`]) and laid out by our text pipeline on the layout workers
+//! (`obs_reading::SnippetCache`), then painted with `paint_glyph`
+//! ([`crate::reading::SnippetElement`]), as ADR 0004 asks of hover popups: a faint bar shows
+//! where the text goes until it is read and laid out.
 
 use gpui_kit::{Pixels, Point};
 use obs_engine::TabId;
@@ -90,7 +92,7 @@ pub fn standard_targets(doc: &ReadingDoc, written: &PassageList, native: bool) -
 pub struct PreviewPart {
     pub label: String,
     pub preview: Result<BiblePreview, String>,
-    /// Worker read still needed. Synchronous Note and Footnote parts have no queued read.
+    /// The Passage whose worker read is still to come in; none once it has.
     queued: Option<Passage>,
 }
 
@@ -173,32 +175,21 @@ impl ReferencePreview {
         }
     }
 
-    /// The preview of `targets` (Standard Passage lists), known as `span` in Tab `tab`.
+    /// The preview of `targets` (Standard Passage lists), known as `span` in Tab `tab` (a
+    /// Footnote popover's link, a Note card's reference): its parts read on a worker as a
+    /// reading pane's are, which the popover collects ([`Self::poll_parts`]).
     pub fn of_targets(
         tab: TabId,
         span: (usize, usize),
         at: Point<Pixels>,
         targets: &[PassageList],
-        library: &obs_engine::Library,
-        cache: &mut BiblePreviewCache,
     ) -> Self {
-        let (passages, mut shortened) = preview_passages(targets);
-        let parts = passages
-            .map(|passage| {
-                let preview = cross_references::preferred_preview_cached(library, passage, cache);
-                shortened |= preview.as_ref().is_ok_and(|p| p.truncated);
-                PreviewPart {
-                    label: format_passage(passage, &Standard, RefStyle::Short),
-                    preview,
-                    queued: None,
-                }
-            })
-            .collect();
+        let (passages, shortened) = preview_passages(targets);
         Self {
             tab,
             span,
             at,
-            parts,
+            parts: passages.map(PreviewPart::queued).collect(),
             shortened,
             unmapped: targets.iter().all(|t| t.is_empty()),
         }
@@ -324,11 +315,11 @@ impl crate::Shell {
             }
             body = match &part.preview {
                 Ok(preview) => {
-                    let text = if p.opens_on_click() {
-                        format!("{} ({})", preview.text, preview.abbreviation)
-                    } else {
-                        let abbr = preview.abbreviation.clone();
-                        body = body.child(
+                    // egui's `preview_body` names the ★ Bible on a row of its own above the
+                    // text, in every full preview.
+                    let abbr = preview.abbreviation.clone();
+                    body =
+                        body.child(
                             div()
                                 .id(("preview-preferred-bible", i))
                                 .flex()
@@ -342,12 +333,10 @@ impl crate::Shell {
                                 .with_tip("The first Bible in your Preferred order")
                                 .test_support(),
                         );
-                        preview.text.clone()
-                    };
                     let rtl = preview.direction == obs_model::Direction::Rtl;
                     match self
                         .snippets
-                        .get(&text, ColorRole::Ink, rtl, width, &settings)
+                        .get(&preview.text, ColorRole::Ink, rtl, width, &settings)
                     {
                         Some(laid) => {
                             let snippet =

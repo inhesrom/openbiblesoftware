@@ -3187,12 +3187,7 @@ impl Shell {
             Some(p) if p.tab == tab && p.span == span => p.at = at,
             _ => {
                 self.reference_preview = Some(crate::references::ReferencePreview::of_targets(
-                    tab,
-                    span,
-                    at,
-                    &targets,
-                    &self.session.library,
-                    &mut self.preview_cache,
+                    tab, span, at, &targets,
                 ));
             }
         }

@@ -2062,9 +2062,17 @@ impl ParaElement {
             if out.len() >= MAX_LINKS {
                 break;
             }
-            let targets = match &span.kind {
-                SpanKind::ScriptureRef { targets } | SpanKind::Xref { targets } => Some(targets),
-                SpanKind::TaggedWord { .. } => None,
+            // A reference says where it goes; a Tagged word its Strong's numbers (egui's
+            // `a11y::links`).
+            let (targets, strongs) = match &span.kind {
+                SpanKind::ScriptureRef { targets } | SpanKind::Xref { targets } => {
+                    (Some(targets), None)
+                }
+                SpanKind::TaggedWord { parts } => {
+                    let numbers: Vec<String> =
+                        parts.iter().map(|p| p.strongs.to_string()).collect();
+                    (None, Some(format!("Strong's {}", numbers.join(", "))))
+                }
                 _ => continue,
             };
             let (us, ue) = (span.start as usize, span.end as usize);
@@ -2098,7 +2106,7 @@ impl ParaElement {
                     } else {
                         shown.to_string()
                     },
-                    description: refs.map(|refs| format!("Go to {refs}")),
+                    description: refs.map(|refs| format!("Go to {refs}")).or(strongs),
                     rect,
                     span: index,
                 },
@@ -2174,6 +2182,7 @@ impl Element for ParaElement {
             value: self.laid.text.clone(),
             rtl: self.laid.rtl,
             links: self.links(),
+            link_nodes: self.link_nodes(bounds.origin, window.scale_factor()),
             bounds,
             glyphs: painted.len(),
             glyph_colors: painted,
@@ -2193,27 +2202,39 @@ impl Element for ParaElement {
     }
 
     fn a11y_synthetic_children(&mut self, pp: &mut ParaPrepaint, builder: &mut A11ySubtreeBuilder) {
-        // Bounds as GPUI gives its own element nodes: relative to the window's content, in
-        // device pixels (ADR 0004, #372 amendment).
-        let ox = f32::from(pp.bounds.origin.x);
-        let oy = f32::from(pp.bounds.origin.y);
-        let s = pp.scale;
-        for link in self.links() {
-            let mut node = accesskit::Node::new(Role::Link);
-            node.set_label(link.label);
-            if let Some(description) = link.description {
-                node.set_description(description);
-            }
-            let (x0, y0, x1, y1) = link.rect;
-            node.set_bounds(accesskit::Rect {
-                x0: f64::from((ox + x0) * s),
-                y0: f64::from((oy + y0) * s),
-                x1: f64::from((ox + x1) * s),
-                y1: f64::from((oy + y1) * s),
-            });
-            let id = builder.synthetic_node_id(link.span);
+        for (key, node) in self.link_nodes(pp.bounds.origin, pp.scale) {
+            let id = builder.synthetic_node_id(key);
             builder.push_child(id, node);
         }
+    }
+}
+
+impl ParaElement {
+    /// The block's `Role::Link` nodes, drawn at `origin` (window points) at `scale`, each with
+    /// the key its synthetic node id is made from: its span's index, unique in the block.
+    fn link_nodes(&self, origin: Point<Pixels>, scale: f32) -> Vec<(usize, accesskit::Node)> {
+        // Bounds as GPUI gives its own element nodes: relative to the window's content, in
+        // device pixels (ADR 0004, #372 amendment).
+        let ox = f32::from(origin.x);
+        let oy = f32::from(origin.y);
+        let s = scale;
+        (self.links().into_iter())
+            .map(|link| {
+                let mut node = accesskit::Node::new(Role::Link);
+                node.set_label(link.label);
+                if let Some(description) = link.description {
+                    node.set_description(description);
+                }
+                let (x0, y0, x1, y1) = link.rect;
+                node.set_bounds(accesskit::Rect {
+                    x0: f64::from((ox + x0) * s),
+                    y0: f64::from((oy + y0) * s),
+                    x1: f64::from((ox + x1) * s),
+                    y1: f64::from((oy + y1) * s),
+                });
+                (link.span, node)
+            })
+            .collect()
     }
 }
 
@@ -2528,6 +2549,11 @@ pub mod observed {
         pub value: String,
         pub rtl: bool,
         pub links: Vec<LinkNode>,
+        /// The AccessKit nodes of `links` as `a11y_synthetic_children` hands them to GPUI,
+        /// each with the key its synthetic node id is made from. (GPUI's test windows never
+        /// turn AccessKit on, and its subtree builder is GPUI's own, so the tree itself is
+        /// not read.)
+        pub link_nodes: Vec<(usize, gpui_kit::accesskit::Node)>,
         pub bounds: Bounds<Pixels>,
         /// Glyphs painted.
         pub glyphs: usize,

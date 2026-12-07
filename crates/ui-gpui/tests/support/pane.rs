@@ -534,6 +534,20 @@ pub fn drawn_labels(cx: &mut TestAppContext, o: &Open) -> Vec<String> {
     labels(cx, o)
 }
 
+/// The text of each reference-preview part's ★ row in the frame last drawn of window
+/// `handle` (egui's `preview_body` names the ★ Bible above the text): the filled star's
+/// `[star-filled]` and the Bible's abbreviation.
+pub fn preview_star_rows(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
+    cx.update_window(handle, |_, window, _| {
+        gpui_base::test_support::texts(window)
+            .iter()
+            .filter(|t| format!("{:?}", t.path()).contains("preview-preferred-bible"))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
 /// Where the element labelled `label` was in the frame last drawn, without drawing one.
 pub fn drawn_center(cx: &mut TestAppContext, o: &Open, label: &str) -> Point<Pixels> {
     cx.update_window(o.handle, |_, window, _| {

@@ -7,7 +7,7 @@
 //! keyboard, a restored Workspace starting the Tool afresh and the Tool floated into a window
 //! of its own (#388); from the #468 review, a target's popover as egui's `reference_popup`
 //! draws it (a failed read said plainly, the whole shortened line, read again when the library
-//! changes), each Passage's scroll place kept, a file moved as a library change, no frames on
+//! changes, the ★ Bible on a row of its own, #495), each Passage's scroll place kept, a file moved as a library change, no frames on
 //! the hint, missing-resource and error pages, the hint at the top left and the targets flush
 //! with their heading; and `reference_tests.rs`' popover test of a reference in a Bible's text
 //! (`range_and_split_map_reference_popups_keep_one_preview_per_written_target`).
@@ -164,6 +164,36 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
                 })),
             "separate Link at {at:?} for {label}"
         );
+        // The AccessKit nodes handed to GPUI's subtree builder (#494 review P2 5): reference
+        // `i`'s is a Link at the same place, in device pixels, keyed by its own span, and no
+        // two nodes of a paragraph share a key, so their synthetic ids differ (GPUI hashes the
+        // key with the paragraph's id; the markers on one byte are two nodes).
+        let scale = cx
+            .update_window(o.handle, |_, window, _| window.scale_factor())
+            .unwrap();
+        let paragraphs = observed::paragraphs();
+        for p in &paragraphs {
+            let keys: std::collections::BTreeSet<usize> =
+                p.link_nodes.iter().map(|(key, _)| *key).collect();
+            assert_eq!(keys.len(), p.link_nodes.len(), "{:?}", p.link_nodes);
+        }
+        let (x, y) = (
+            f64::from(f32::from(at.x) * scale),
+            f64::from(f32::from(at.y) * scale),
+        );
+        let node = (paragraphs.iter())
+            .flat_map(|p| &p.link_nodes)
+            .find(|(key, _)| *key == first + i)
+            .map(|(_, node)| node)
+            .unwrap_or_else(|| panic!("no node for {label}"));
+        let r = node.bounds().expect("its bounds");
+        assert_eq!(node.role(), gpui_kit::accesskit::Role::Link);
+        assert_eq!(node.description(), Some(description.as_str()));
+        assert_eq!(node.label(), Some(if i == 0 { "the" } else { label }));
+        assert!(
+            (r.x0..=r.x1).contains(&x) && (r.y0..=r.y1).contains(&y),
+            "{label}'s node at {r:?} covers {at:?} ×{scale}"
+        );
         cx.update_window(o.handle, |_, window, _| {
             let texts = gpui_base::test_support::texts(window);
             let center = |text| {
@@ -199,6 +229,7 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
 /// A cold hover in a floating pane must finish from that window's requested frames alone.
 #[gpui_kit::test]
 fn a_cold_reading_hover_finishes_in_its_floating_window(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
     use support::pane;
     let (mut session, lab) = support::session_with("floating-reference-hover", JobMode::Threads(1));
     support::add_resource(
@@ -219,15 +250,45 @@ fn a_cold_reading_hover_finishes_in_its_floating_window(cx: &mut TestAppContext)
         o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
         0
     );
-    pane::dispatch_move(cx, &o, at);
-    assert_eq!(
-        o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
-        1
-    );
-    assert!(
+    cx.update_window(o.handle, |_, window, cx| {
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    // Only the frames the floating window asks for, waiting for the worker as the main
+    // window's test does (at most 300 × 5 ms) rather than `pane::scheduled_frames`' 400
+    // back-to-back frames, which a slow worker on a loaded machine could outlast.
+    let drawn = || {
         obs_ui_gpui::reading::observed::snippets()
             .iter()
             .any(|text| text.starts_with("In the beginning God created"))
+    };
+    for _ in 0..300 {
+        cx.run_until_parked();
+        let asked = cx
+            .update_window(o.handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        if drawn() {
+            break;
+        }
+        assert!(
+            asked > 0,
+            "the window stopped asking for frames before the preview"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(drawn(), "the preview is drawn in its window");
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
+        1
     );
     o.handle = main;
     pane::close(cx, o);
@@ -1071,6 +1132,51 @@ fn a_shortened_targets_popover_says_click_the_reference_to_read(cx: &mut TestApp
         "{labels:?}"
     );
     assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
+    close(cx, o);
+}
+
+/// A target's popover names the ★ Bible on a row of its own above the text, as egui's
+/// `preview_body` does in every full preview, not as "text (KJV)" (the #494 review's P2 1).
+#[gpui_kit::test]
+fn a_targets_popover_names_the_star_bible_above_its_text(cx: &mut TestAppContext) {
+    let mut refs = references(false);
+    refs.cross_references.push(obs_model::CrossReference {
+        from: Passage::verse(john(16)),
+        to: Passage::verse(john(17)),
+        votes: 1000,
+    });
+    refs.cross_references.sort();
+    refs.manifest.content_hash = refs.content_hash();
+    let o = setup_with(
+        cx,
+        "xrefs-popover-star",
+        &[obs_store::sample_resource(), refs],
+        JobMode::Inline,
+    );
+    let tool = open_tab(
+        cx,
+        &o,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16", "split": true }),
+    );
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 3:17").is_some()
+    });
+    still(cx, &o);
+    hover_target(cx, &o, tool, "John 3:17");
+    let popover = |cx: &mut TestAppContext, o: &Open| {
+        obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|t| t.starts_with("For God sent not"))
+            && !support::pane::preview_star_rows(cx, o.handle).is_empty()
+    };
+    until(cx, &o, "the popover's text", popover);
+    assert_eq!(
+        support::pane::preview_star_rows(cx, o.handle),
+        ["[star-filled]", "KJV"]
+    );
+    let drawn = obs_ui_gpui::reading::observed::snippets();
+    assert!(!drawn.iter().any(|t| t.ends_with("(KJV)")), "{drawn:?}");
     close(cx, o);
 }
 
