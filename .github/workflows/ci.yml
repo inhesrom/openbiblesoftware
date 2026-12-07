@@ -116,42 +116,57 @@ jobs:
   # Update now end to end (#276): vN installed from a Release archive updates itself to vN+1
   # served from a mock release source on localhost, restarts into it and keeps the user's data.
   # Update now and Restart now are clicked with pointer events; the screenshots (the notice,
-  # the download's progress, the installed update, the restarted app) are uploaded.
+  # the download's progress, the installed update, the restarted app) are uploaded. Both UIs
+  # until the cutover (ADR 0025, #400): the egui app and the GPUI app (`--gpui`).
   update-e2e:
-    name: update e2e (${{ matrix.os }})
+    name: update e2e (${{ matrix.os }}, ${{ matrix.ui }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        ui: [egui, gpui]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # A cache per UI: the two builds share no feature set, so one shared cache would leave
+      # one of them building cold.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.ui }}
       - name: A display for the app (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
-      # The Windows runner's OpenGL is GDI's 1.1 and the app needs 2.0+: Mesa's software
+      # GPUI's build dependencies, and Vulkan for its wgpu renderer (Mesa's lavapipe).
+      - name: GPUI's build dependencies (Linux)
+        if: runner.os == 'Linux' && matrix.ui == 'gpui'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libvulkan1 mesa-vulkan-drivers
+      # The Windows runner's OpenGL is GDI's 1.1 and the egui app needs 2.0+: Mesa's software
       # renderer (llvmpipe), deployed system-wide, so the relaunched app gets it too.
       - name: OpenGL for the app (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.ui == 'egui'
         uses: ssciwr/setup-mesa-dist-win@v3
       - name: cargo xtask update-e2e
         shell: bash
         run: |
+          ui=()
+          if [[ "${{ matrix.ui }}" == gpui ]]; then ui=(--gpui); fi
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a -s "-screen 0 1280x800x24" cargo xtask update-e2e
+            xvfb-run -a -s "-screen 0 1280x800x24" cargo xtask update-e2e "${ui[@]}"
           else
-            cargo xtask update-e2e
+            cargo xtask update-e2e "${ui[@]}"
           fi
       - name: Screenshots and log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: update-e2e-${{ matrix.os }}
+          name: update-e2e-${{ matrix.os }}-${{ matrix.ui }}
           path: |
             target/update-e2e/shots/
             target/update-e2e/data/logs/
@@ -159,6 +174,9 @@ jobs:
 
   # The GPUI UI being built beside egui (ADR 0025, #377): the app built with `--features gpui`
   # opens its window, draws a frame and quits (`--smoke`), with its data in a scratch folder.
+  # A forced panic's Crash report is checked in the GPUI build. On Linux, under Xvfb, it then
+  # opens every surface, one launch each, and photographs it (`cargo xtask gpui-smoke`, #400;
+  # the screenshots are uploaded).
   gpui-smoke:
     name: GPUI smoke run (${{ matrix.os }})
     strategy:
@@ -195,6 +213,20 @@ jobs:
           else
             target/debug/openbible --smoke
           fi
+      # A forced panic writes a Crash report the next launch offers (#219, #249), in the GPUI
+      # build as in the egui build (`cargo xtask test` runs it for the default build).
+      - name: Crash report (GPUI build)
+        run: cargo test --locked -p openbible --no-default-features --features gpui --test crash_report
+      - name: cargo xtask gpui-smoke (every surface, Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1280x800x24" cargo xtask gpui-smoke
+      - name: Every surface's screenshot
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-smoke-shots
+          path: target/gpui-smoke/shots/
+          if-no-files-found: warn
 
   bench:
     name: xtask bench

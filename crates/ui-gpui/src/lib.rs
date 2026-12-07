@@ -24,6 +24,7 @@ pub mod about;
 pub mod annotate;
 pub mod app_menu;
 pub mod atlas;
+pub mod automation;
 pub mod backups;
 pub mod catalogue;
 pub mod command_box;
@@ -286,6 +287,8 @@ pub struct Shell {
     /// The Atlas and Timeline Tabs' views between frames (#392): where each looks, its search.
     pub(crate) maps: std::collections::BTreeMap<obs_engine::TabId, atlas::AtlasUi>,
     pub(crate) timelines: std::collections::BTreeMap<obs_engine::TabId, timeline::TimelineUi>,
+    /// `OBS_SCRIPT`, `OBS_INPUT`, `OBS_STEPS` and `OBS_SHOT` in the main window (#400).
+    pub(crate) automation: Option<automation::Automation>,
 }
 
 /// How often the window is drawn while a slow background job (a Search index build, an
@@ -355,6 +358,7 @@ impl Shell {
             tool_queries: Default::default(),
             maps: std::collections::BTreeMap::new(),
             timelines: std::collections::BTreeMap::new(),
+            automation: None,
         }
     }
 
@@ -794,6 +798,8 @@ impl Render for Shell {
         if touring {
             overlays.extend(self.coach_mark(&look, window, cx));
         }
+        // `OBS_SCRIPT` and the rest run on the frame just drawn, before the next (#400).
+        self.ask_automation(window, cx);
         div()
             .track_focus(&root_focus)
             .relative()
@@ -1037,6 +1043,12 @@ pub fn run_with(
                     s.offer_crash_report();
                     s.arm_launch_update_check();
                 });
+                // Smoke checks and screenshots (#400), as the egui app's.
+                if let Some(automation) = automation::Automation::from_env() {
+                    let _ = cx.update_window(handle, |_, window, cx| {
+                        automation::start(&shell, automation, window, cx)
+                    });
+                }
             }
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {

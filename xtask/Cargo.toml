@@ -12,7 +12,8 @@ publish.workspace = true
 anyhow = "1"
 cargo_metadata = "0.23"
 globset = "0.4"
-obs-engine.workspace = true
+# `testing`: the fixture library `gpui-smoke` opens every surface on (#400).
+obs-engine = { workspace = true, features = ["test-support"] }
 obs-formats.workspace = true
 obs-scripture.workspace = true
 earcut = "0.4"
