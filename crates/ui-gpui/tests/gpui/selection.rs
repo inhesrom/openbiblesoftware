@@ -375,8 +375,8 @@ fn hovering_a_scripture_reference_previews_its_text(cx: &mut TestAppContext) {
         "John 1:1",
     );
     let at = pane::word_spot(cx, &o, "Genesis", 0);
-    pane::pointer_move(cx, &o, at);
-    pane::frames(cx, o.handle, 1);
+    pane::dispatch_move(cx, &o, at);
+    pane::scheduled_frames(cx, &o);
     let preview = o
         .shell
         .read_with(cx, |s, _| s.reference_preview().cloned())
@@ -441,7 +441,7 @@ fn a_reference_preview_follows_the_pointer_in_the_frames_gpui_draws(cx: &mut Tes
     assert!(
         painted
             .iter()
-            .any(|t| t.starts_with("In the beginning God created") && t.ends_with("(KJV)")),
+            .any(|t| t.starts_with("In the beginning God created")),
         "{painted:?}"
     );
     pane::dispatch_move(cx, &o, off);
@@ -587,6 +587,7 @@ fn a_long_reference_preview_shows_whole_lines_within_the_popover(cx: &mut TestAp
     let o = pane::open_session(cx, session, lab, "refs-test", "John 1:1");
     let at = pane::word_spot(cx, &o, "Ps 119:1-20", 0);
     pane::dispatch_move(cx, &o, at);
+    pane::scheduled_frames(cx, &o);
     let preview = o
         .shell
         .read_with(cx, |s, _| s.reference_preview().cloned())

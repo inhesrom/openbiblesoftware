@@ -1,8 +1,7 @@
 //! Scripture references in a reading pane (#381): what a reference span points at in the
 //! Standard versification, and the preview shown while the pointer is on it (the egui Shell's
 //! `references.rs`, `reference_popup`). The preview is read from the ★ Bible
-//! ([`obs_engine::cross_references::preferred_preview_cached`]) once per reference hovered and
-//! laid out by our text pipeline on the layout workers (`obs_reading::SnippetCache`), then
+//! on a worker ([`PassagePreviews`]) and laid out by our text pipeline on the layout workers (`obs_reading::SnippetCache`), then
 //! painted with `paint_glyph` ([`crate::reading::SnippetElement`]), as ADR 0004 asks of hover
 //! popups: a faint bar shows where the text goes until a worker has laid it out.
 
@@ -91,6 +90,8 @@ pub fn standard_targets(doc: &ReadingDoc, written: &PassageList, native: bool) -
 pub struct PreviewPart {
     pub label: String,
     pub preview: Result<BiblePreview, String>,
+    /// Worker read still needed. Synchronous Note and Footnote parts have no queued read.
+    queued: Option<Passage>,
 }
 
 /// The preview of the reference under the pointer in one Tab's pane.
@@ -106,9 +107,6 @@ pub struct ReferencePreview {
     pub shortened: bool,
     /// The reference has no Standard equivalent.
     pub unmapped: bool,
-    /// The ★ Bible's text is still being read on a worker (a Guide's or Tool's Passage link,
-    /// [`crate::Shell::passage_link_preview`]): a faint bar shows where it goes.
-    pub pending: bool,
 }
 
 /// The span of a Guide's or the Cross-references Tool's Passage link's preview
@@ -138,17 +136,41 @@ impl ReferencePreview {
         self.span.0 == PASSAGE_LINK_SPAN.0 || self.span.0 == NOTE_LINK_UNIT
     }
 
-    /// The preview of reference `span` of `doc`, read from the ★ Bible of `library`.
-    pub fn read(
+    /// A reading pane's targets. Only resolved once per hover; the text is read by workers.
+    pub(crate) fn reading(
         tab: TabId,
         doc: &ReadingDoc,
         span: (usize, usize),
         at: Point<Pixels>,
-        library: &obs_engine::Library,
-        cache: &mut BiblePreviewCache,
     ) -> Self {
         let targets = reference_targets(doc, span.0, span.1);
-        Self::of_targets(tab, span, at, &targets, library, cache)
+        let (passages, shortened) = preview_passages(&targets);
+        Self {
+            tab,
+            span,
+            at,
+            parts: passages.map(PreviewPart::queued).collect(),
+            shortened,
+            unmapped: targets.iter().all(|t| t.is_empty()),
+        }
+    }
+
+    /// Submit or collect the outstanding reads, leaving already painted parts alone.
+    pub(crate) fn poll_parts(
+        &mut self,
+        previews: &mut PassagePreviews,
+        library: &obs_engine::Library,
+        threaded: bool,
+    ) {
+        for part in &mut self.parts {
+            if let Some(passage) = part.queued
+                && let Some(result) = previews.get(library, passage, threaded)
+            {
+                part.queued = None;
+                part.preview = result.map(|text| (*text).clone());
+                self.shortened |= part.preview.as_ref().is_ok_and(|p| p.truncated);
+            }
+        }
     }
 
     /// The preview of `targets` (Standard Passage lists), known as `span` in Tab `tab`.
@@ -160,31 +182,48 @@ impl ReferencePreview {
         library: &obs_engine::Library,
         cache: &mut BiblePreviewCache,
     ) -> Self {
-        let mut parts = Vec::new();
-        let mut shortened = targets.len() > PREVIEW_TARGETS;
-        for passage in targets.iter().take(PREVIEW_TARGETS).flat_map(|t| t.iter()) {
-            if parts.len() >= PREVIEW_TARGETS {
-                shortened = true;
-                break;
-            }
-            let preview = cross_references::preferred_preview_cached(library, *passage, cache);
-            shortened |= preview.as_ref().is_ok_and(|p| p.truncated);
-            parts.push(PreviewPart {
-                label: format_passage(*passage, &Standard, RefStyle::Short),
-                preview,
-            });
-        }
-        let unmapped = targets.iter().all(|t| t.is_empty());
+        let (passages, mut shortened) = preview_passages(targets);
+        let parts = passages
+            .map(|passage| {
+                let preview = cross_references::preferred_preview_cached(library, passage, cache);
+                shortened |= preview.as_ref().is_ok_and(|p| p.truncated);
+                PreviewPart {
+                    label: format_passage(passage, &Standard, RefStyle::Short),
+                    preview,
+                    queued: None,
+                }
+            })
+            .collect();
         Self {
             tab,
             span,
             at,
             parts,
             shortened,
-            unmapped,
-            pending: false,
+            unmapped: targets.iter().all(|t| t.is_empty()),
         }
     }
+}
+
+impl PreviewPart {
+    fn queued(passage: Passage) -> Self {
+        Self {
+            label: format_passage(passage, &Standard, RefStyle::Short),
+            preview: Err(String::new()),
+            queued: Some(passage),
+        }
+    }
+}
+
+fn preview_passages(targets: &[PassageList]) -> (impl Iterator<Item = Passage> + '_, bool) {
+    let passages = || {
+        targets
+            .iter()
+            .take(PREVIEW_TARGETS)
+            .flat_map(|t| t.iter().copied())
+    };
+    let shortened = targets.len() > PREVIEW_TARGETS || passages().nth(PREVIEW_TARGETS).is_some();
+    (passages().take(PREVIEW_TARGETS), shortened)
 }
 
 /// The first Verse a reference points at in the Standard versification, with its label.
@@ -209,6 +248,11 @@ impl crate::Shell {
 
         use crate::tokens::space;
         let mut p = self.reference_preview.take()?;
+        p.poll_parts(
+            &mut self.passage_previews,
+            &self.session.library,
+            self.session.jobs().is_threaded(),
+        );
         let body = self.preview_popover(&mut p, None, look, window, cx);
         let at = point(
             p.at.x + px(look.pt(space::M)),
@@ -239,6 +283,8 @@ impl crate::Shell {
         use gpui_kit::{div, px};
         use obs_layout::ColorRole;
 
+        use crate::components::WithTip;
+        use crate::icons::Icon;
         use crate::tokens::{self, size, space, text};
         let ch = look.chrome;
         let palette = crate::reading::palette_for(&self.session, look);
@@ -271,14 +317,33 @@ impl crate::Shell {
                     .child(part.label.clone())
                     .test_text(part.label.clone()),
             );
-            if p.pending {
+            if part.queued.is_some() {
                 pending = true;
                 body = body.child(bar());
                 continue;
             }
             body = match &part.preview {
                 Ok(preview) => {
-                    let text = format!("{} ({})", preview.text, preview.abbreviation);
+                    let text = if p.opens_on_click() {
+                        format!("{} ({})", preview.text, preview.abbreviation)
+                    } else {
+                        let abbr = preview.abbreviation.clone();
+                        body = body.child(
+                            div()
+                                .id(("preview-preferred-bible", i))
+                                .flex()
+                                .items_center()
+                                .gap(px(look.pt(space::XS)))
+                                .child(Icon::StarFilled.element_with_alt(
+                                    look.pt(size::ICON_SMALL),
+                                    tokens::rgba(ch.gilt),
+                                ))
+                                .child(div().test_text(abbr.clone()).child(abbr))
+                                .with_tip("The first Bible in your Preferred order")
+                                .test_support(),
+                        );
+                        preview.text.clone()
+                    };
                     let rtl = preview.direction == obs_model::Direction::Rtl;
                     match self
                         .snippets
@@ -374,22 +439,20 @@ impl crate::Shell {
         passage: Passage,
         at: Point<Pixels>,
     ) -> ReferencePreview {
-        let threaded = self.session.jobs().is_threaded();
-        let got = (self.passage_previews).get(&self.session.library, passage, threaded);
-        let pending = got.is_none();
-        let preview = got.map_or_else(|| Err(String::new()), |r| r.map(|p| (*p).clone()));
-        ReferencePreview {
+        let mut preview = ReferencePreview {
             tab,
             span: PASSAGE_LINK_SPAN,
             at,
-            shortened: preview.as_ref().is_ok_and(|p| p.truncated),
-            parts: vec![PreviewPart {
-                label: format_passage(passage, &Standard, RefStyle::Short),
-                preview,
-            }],
+            shortened: false,
+            parts: vec![PreviewPart::queued(passage)],
             unmapped: false,
-            pending,
-        }
+        };
+        preview.poll_parts(
+            &mut self.passage_previews,
+            &self.session.library,
+            self.session.jobs().is_threaded(),
+        );
+        preview
     }
 }
 
@@ -490,13 +553,14 @@ impl PassagePreviews {
     /// [`PREVIEWS_KEPT`] forget the previews the last frame did not ask for (the egui query
     /// cache keeps those in use; clearing them all would read the rows on screen again, and
     /// again, on a page with more).
-    pub(crate) fn begin_frame(&mut self, library: &obs_engine::Library) {
-        self.refresh(library);
+    pub(crate) fn begin_frame(&mut self, library: &obs_engine::Library) -> bool {
+        let changed = self.refresh(library);
         if self.ready.len() > PREVIEWS_KEPT {
             let asked = &self.asked;
             self.ready.retain(|p, _| asked.contains(p));
         }
         self.asked.clear();
+        changed
     }
 
     /// Forget the reads that failed, so the next ask reads again (Retry, #223).
@@ -516,9 +580,9 @@ impl PassagePreviews {
     }
 
     /// Start again when the library changed (a Resource added, removed or updated).
-    fn refresh(&mut self, library: &obs_engine::Library) {
+    fn refresh(&mut self, library: &obs_engine::Library) -> bool {
         if !self.library_key.changed(library) {
-            return;
+            return false;
         }
         if let Some(jobs) = &self.jobs {
             for id in self.pending.keys() {
@@ -527,9 +591,10 @@ impl PassagePreviews {
         }
         self.pending.clear();
         self.ready.clear();
-        if let Ok(mut text) = self.text.lock() {
-            *text = BiblePreviewCache::default();
-        }
+        // A worker may still be reading the old library while holding its cache. Do not
+        // wait for it on the UI thread or let it populate the new library's cache.
+        self.text = Default::default();
+        true
     }
 }
 
