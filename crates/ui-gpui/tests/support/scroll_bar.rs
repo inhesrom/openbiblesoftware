@@ -87,7 +87,8 @@ fn handle_of(b: &Bar) -> Bounds<Pixels> {
 /// - the handle dragged follows the pointer, held where it was pressed, and scrolls the page;
 /// - a press on the track beside the handle puts the handle's middle there at once;
 /// - no frame asked for once the pointer has gone;
-/// - with motion, the handle at 60 % at once going from the bar back onto the page.
+/// - with motion, the handle at 60 % at once going from the bar back onto the page, and
+///   fading in from nothing going onto the page from a bar the pointer came to from outside.
 pub fn behaves_as_eguis(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str) {
     // Only what this window draws from here on.
     observed::clear();
@@ -234,5 +235,43 @@ fn page_hover_stays_over_the_bar(cx: &mut TestAppContext, handle: AnyWindowHandl
         (alpha(&back) - 0.6).abs() < 0.02,
         "back over the page from the bar, the handle at 60 % at once: {back:?}"
     );
+    page_hover_waits_while_over_the_bar(cx, handle, name);
     cx.update(|cx| set_reduce_motion_preference(ReduceMotionPreference::Reduce, cx));
+}
+
+/// #508 review, motion on: the pointer coming onto the bar's strip straight from outside the
+/// page and then onto the page finds the handle fading in from nothing, one frame on: egui
+/// does not ease the page's opacity while the bar is hovered (held, not stepped), and its
+/// first step after that moves one frame's time, not the time the bar was hovered.
+fn page_hover_waits_while_over_the_bar(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    name: &str,
+) {
+    let alpha = |b: &Bar| b.handle_color.map_or(0.0, |c| c.a);
+    pointer_to(cx, handle, point(px(1.0), px(1.0)));
+    let away = eased_frames(cx, handle, name, 0.5);
+    assert!(!away.visible(), "faded out away from the page: {away:?}");
+    let (view, strip) = (
+        away.view,
+        away.strip.expect("the content is taller than the page"),
+    );
+    pointer_to(cx, handle, point(strip.center().x, view.center().y));
+    let wide = eased_frames(cx, handle, name, 0.5);
+    assert!(
+        close(wide.width(), 10.0) && (alpha(&wide) - 1.0).abs() < 0.01,
+        "over the bar from outside the page: {wide:?}"
+    );
+    pointer_to(
+        cx,
+        handle,
+        point(view.center().x - px(40.0), view.center().y),
+    );
+    // The frame the pointer moved in: one frame (1/60 s of 0.12 s) of the fade in.
+    let next = bar(cx, handle, name);
+    let a = alpha(&next);
+    assert!(
+        a > 0.15 && a < 0.3,
+        "onto the page from the bar, one frame of the fade in from nothing: {next:?}"
+    );
 }

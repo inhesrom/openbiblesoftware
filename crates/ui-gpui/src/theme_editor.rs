@@ -184,9 +184,6 @@ pub struct ThemeEditor {
     /// The colour picker open beside a role's hex field (#504), by its role.
     popups: Popups<ThemeRole>,
     picker: ColourPicker,
-    /// The role whose colour the picker is being dragged in: shown at once, saved when the
-    /// pointer is let go, even after the picker has closed (egui's `dragging`).
-    dragging: Option<ThemeRole>,
 }
 
 impl HasPopups for ThemeEditor {
@@ -205,8 +202,8 @@ impl PicksColours for ThemeEditor {
         let Some(role) = self.popups.open().copied() else {
             return;
         };
-        if held {
-            self.dragging = Some(role);
+        if held && let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |s, _| s.settings_ui.theme_dragging = Some(role));
         }
         self.run(
             "theme.set_color",
@@ -215,26 +212,12 @@ impl PicksColours for ThemeEditor {
         );
     }
 
-    /// egui's `save_dragged_color`.
+    /// egui's `save_dragged_color`, kept on the Shell (`Shell::save_dragged_color`).
     fn let_go(&mut self, cx: &mut Context<Self>) {
-        let Some(role) = self.dragging.take() else {
-            return;
-        };
-        let Some(shell) = self.shell.upgrade() else {
-            return;
-        };
-        let color = shell
-            .read(cx)
-            .session()
-            .custom_theme
-            .colors
-            .get(&role)
-            .map(Rgb::to_string);
-        self.run(
-            "theme.set_color",
-            &json!({ "role": role.id(), "color": color }),
-            cx,
-        );
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |s, cx| s.save_dragged_color(cx));
+        }
+        cx.notify();
     }
 }
 
@@ -249,7 +232,6 @@ impl ThemeEditor {
             left: Vec::new(),
             popups: Popups::default(),
             picker: ColourPicker::default(),
-            dragging: None,
         }
     }
 
@@ -706,33 +688,47 @@ impl Render for ThemeEditor {
                     .gap(px(look.pt(space::S)))
                     .children(body),
             )
-            .when(self.dragging.is_some(), |d| {
-                d.child(self.save_when_let_go(cx))
-            })
             .test_support()
             .track_focus(&self.focus)
             .into_any_element()
     }
 }
 
-impl ThemeEditor {
+impl Shell {
+    /// egui's `save_dragged_color`: the colour of the role a picker was dragged in, saved once
+    /// the pointer is let go.
+    pub(crate) fn save_dragged_color(&mut self, cx: &mut Context<Self>) {
+        let Some(role) = self.settings_ui.theme_dragging.take() else {
+            return;
+        };
+        let color = (self.session().custom_theme.colors.get(&role)).map(Rgb::to_string);
+        self.run_in(
+            cx,
+            "theme.set_color",
+            &json!({ "role": role.id(), "color": color }),
+        );
+    }
+
     /// While a picker's colour is held unsaved: the pointer let go anywhere saves it, though
-    /// the picker (and its own listeners) closed meanwhile, as egui saves it at the first frame
-    /// the pointer is up.
-    fn save_when_let_go(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.weak_entity();
-        canvas(
+    /// the picker (and its own listeners) or the Theme editor itself closed meanwhile, as egui
+    /// saves it at the first frame the pointer is up whether or not the editor is open.
+    pub(crate) fn save_dragged_color_when_let_go(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.settings_ui.theme_dragging?;
+        let shell = cx.weak_entity();
+        let listener = canvas(
             |_, _, _| (),
             move |_, (), window, _| {
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble && e.button == MouseButton::Left {
-                        let _ = view.update(cx, |this, cx| this.let_go(cx));
+                        let _ = shell.update(cx, |s, cx| s.save_dragged_color(cx));
                     }
                 });
             },
-        )
-        .absolute()
-        .size_0()
+        );
+        Some(listener.absolute().size_0().into_any_element())
     }
 }
 

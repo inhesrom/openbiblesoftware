@@ -61,7 +61,10 @@ struct Eased {
 }
 
 /// The time egui gives a frame that comes after an idle one (its `predicted_dt`): a step
-/// starting after a pause moves this far, not the whole pause.
+/// starting after a pause moves this far, not the whole pause. A step on the way moves the
+/// time since the last one, but no more than this: egui moves an animation by at most a
+/// frame's time (`stable_dt`) however long it was not asked for, so a bar not drawn for a
+/// while mid-ease (its Tab switched away) moves on by one frame when it is drawn again.
 const IDLE_FRAME: f32 = 1.0 / 60.0;
 
 impl Eased {
@@ -69,7 +72,9 @@ impl Eased {
     fn step(&mut self, on: bool, now: std::time::Instant, reduce: bool) -> (f32, bool) {
         let time = tokens::motion::POPOVER as f32;
         let dt = match self.at {
-            Some(at) if self.moving => now.saturating_duration_since(at).as_secs_f32(),
+            Some(at) if self.moving => {
+                (now.saturating_duration_since(at).as_secs_f32()).min(IDLE_FRAME)
+            }
             _ => IDLE_FRAME,
         };
         let first = self.at.is_none();
@@ -554,5 +559,40 @@ pub mod observed {
     /// Forget every bar drawn (a test's new window).
     pub fn clear() {
         BARS.with(|b| b.borrow_mut().clear());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// #508 review: a step on the way moves at most a frame's time (egui's `stable_dt`), so
+    /// a bar not drawn for a while mid-ease moves on by one frame, not the whole gap.
+    #[test]
+    fn a_moving_step_is_capped_at_a_frame() {
+        let mut eased = Eased::default();
+        let start = Instant::now();
+        let frame = Duration::from_secs_f32(IDLE_FRAME);
+        let time = tokens::motion::POPOVER as f32;
+        assert_eq!(eased.step(false, start, false), (0.0, false));
+        let (_, moving) = eased.step(true, start + frame, false);
+        assert!(moving);
+        let one = eased.linear;
+        assert!((one - IDLE_FRAME / time).abs() < 1e-4, "{one}");
+        // Not drawn for a second, then drawn again: one frame further on.
+        let (_, moving) = eased.step(true, start + frame + Duration::from_secs(1), false);
+        assert!(moving, "still on its way: {eased:?}");
+        assert!(
+            (eased.linear - 2.0 * IDLE_FRAME / time).abs() < 1e-4,
+            "one frame on: {eased:?}"
+        );
+        // Frames as they come, a frame apart: at the target after the animation time.
+        let mut at = start + frame + Duration::from_secs(1);
+        while eased.step(true, at, false).1 {
+            at += frame;
+        }
+        assert_eq!(eased.value(), 1.0);
     }
 }
