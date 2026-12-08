@@ -225,14 +225,19 @@ impl SearchTool {
                 let name = SharedString::from(format!("search-grid-cell-{i}-{j}"));
                 let id = ElementId::Name(name.clone());
                 // A cell with no Verses is a disabled Button; the others (most of a large
-                // search's, as many as 66 books by three Bibles) are lighter (#499).
+                // search's, as many as 66 books by three Bibles) are lighter (#499). Both take
+                // the keyboard with the same handle, so a cell that has it keeps it when its
+                // count drops to 0, as egui's (whatever its count) does: a disabled Button
+                // holds a handle only while it has the keyboard, and is no Tab stop (#502).
+                let focus = self.view_focus.handle_for(&name, cx);
                 let cell = if count == 0 {
-                    let cell = gpui_kit::base::Button::new(id).disabled(true);
+                    let cell = gpui_kit::base::Button::new(id)
+                        .disabled(true)
+                        .track_focus(&focus);
                     grid_cell(cell, (cell_w, cell_h), fill, ink, count, look)
                         .accessibility_label(label)
                         .into_any_element()
                 } else {
-                    let focus = self.view_focus.handle_for(&name, cx);
                     let cell = LightButton::new(id).track_focus(&focus);
                     grid_cell(cell, (cell_w, cell_h), fill, ink, count, look)
                         .accessibility_label(label)
@@ -369,7 +374,9 @@ impl SearchTool {
             }
             let label = format!("{}: {}", bar.label, bar.count);
             let id = ElementId::from(("search-chart-bar", k));
-            // A bar with no Verses is a disabled Button; the others are lighter (#499).
+            // A bar with no Verses is a disabled Button; the others are lighter (#499). One
+            // that had the keyboard lets it go, as egui's (sensing only the pointer) does
+            // (#502).
             let row = if count == 0 {
                 let bar_ = gpui_kit::base::Button::new(id).disabled(true);
                 chart_bar(bar_, &bar.label, w, count, look)

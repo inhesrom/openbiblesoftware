@@ -432,6 +432,8 @@ fn a_light_button_is_a_button_to_screen_readers_the_keyboard_and_the_pointer(
         ("Gen 1:1 (light)", "light-link"),
         ("Framed", "button-framed"),
         ("Framed (light)", "light-framed"),
+        ("Described", "button-described"),
+        ("Described (light)", "light-described"),
     ];
     for (label, name) in names {
         clicks.borrow_mut().clear();
@@ -483,4 +485,101 @@ fn a_light_button_is_a_button_to_screen_readers_the_keyboard_and_the_pointer(
         );
     })
     .unwrap();
+}
+
+/// A gpui-base Button and a [`c::LightButton`], each given a hover style twice.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct HoveredTwice;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl HoveredTwice {
+    const FIRST: gpui_kit::Hsla = gpui_kit::Hsla {
+        h: 0.0,
+        s: 1.0,
+        l: 0.5,
+        a: 1.0,
+    };
+    const SECOND: gpui_kit::Hsla = gpui_kit::Hsla {
+        h: 1.0 / 3.0,
+        s: 1.0,
+        l: 0.25,
+        a: 1.0,
+    };
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Render for HoveredTwice {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        let white = gpui_kit::white();
+        let focus = cx.focus_handle();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .p(px(20.))
+            .bg(white)
+            .child(
+                gpui_kit::base::Button::new("hovered-button")
+                    .accessibility_label("Button")
+                    .w(px(100.))
+                    .h(px(40.))
+                    .bg(white)
+                    .hover(|s| s.bg(Self::FIRST))
+                    .hover(|s| s.bg(Self::SECOND)),
+            )
+            .child(
+                c::LightButton::new("hovered-light")
+                    .accessibility_label("LightButton")
+                    .track_focus(&focus)
+                    .w(px(100.))
+                    .h(px(40.))
+                    .bg(white)
+                    .hover(|s| s.bg(Self::FIRST))
+                    .hover(|s| s.bg(Self::SECOND)),
+            )
+    }
+}
+
+/// The #501 review's P2 (#502): a [`c::LightButton`]'s hover style, set twice, is the second,
+/// as a Button's is: Div's own `hover` asserts it is set once.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_light_buttons_second_hover_style_replaces_the_first_as_a_buttons_does() {
+    use gpui_kit::InputEvent as _;
+    let mut cx = support::paint::context();
+    let window = cx
+        .open_window(size(px(300.), px(200.)), |_, cx| cx.new(|_| HoveredTwice))
+        .unwrap();
+    let handle: gpui_kit::AnyWindowHandle = window.into();
+    for label in ["Button", "LightButton"] {
+        let at = cx
+            .update_window(handle, |_, window, cx| {
+                window.frame(cx);
+                let at = window.find_by_label(label).bounds().center();
+                window.dispatch_event(
+                    gpui_kit::MouseMoveEvent {
+                        position: at,
+                        pressed_button: None,
+                        modifiers: gpui_kit::Modifiers::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.frame(cx);
+                at
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.capture_screenshot(handle).unwrap();
+        let frame = support::paint::last_frame();
+        let at = gpui_kit::point(f32::from(at.x), f32::from(at.y));
+        let fill = (frame.fills.iter())
+            .filter(|f| f.bounds.contains(&at))
+            .max_by_key(|f| f.order)
+            .unwrap_or_else(|| panic!("{label}: no fill"));
+        assert_eq!(fill.color, HoveredTwice::SECOND, "{label}");
+    }
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
 }

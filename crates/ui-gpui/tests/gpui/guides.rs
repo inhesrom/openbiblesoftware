@@ -2979,9 +2979,23 @@ fn a_subtopics_passage_link_is_a_tab_stop_that_enter_and_space_follow(cx: &mut T
         let mine = format!("\"tab-view\", {})", topic.0);
         assert!(format!("{:?}", focused.path()).contains(&mine));
         assert!(format!("{:?}", focused.path()).contains("subtopic-passage"));
-        // Shift+Tab goes back to the control before it, and Tab comes back to it.
+        // Shift+Tab goes back to the control before it, its row's ▸, and Tab comes back to it.
+        let id_in = |e: &gpui_base::test_support::ElementSnapshot, kind: &str| {
+            let path = format!("{:?}", e.path());
+            let at = path
+                .find(kind)
+                .unwrap_or_else(|| panic!("no {kind} in {path}"));
+            let rest = &path[at + kind.len()..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        // The passage's id is its row's and its place in the row.
+        let passage = id_in(&focused, "subtopic-passage-");
+        let row = passage.rsplit_once('-').unwrap().0.to_string();
         press(cx, &o, "shift-tab");
         assert!(link(cx, "Gen 33:4").is_none());
+        let toggle = link(cx, obs_ui_gpui::topic_guide::SHOW_PASSAGES)
+            .expect("Shift+Tab from the link reached no ▸");
+        assert_eq!(id_in(&toggle, "subtopic-toggle-"), row);
         press(cx, &o, "tab");
         assert!(link(cx, "Gen 33:4").is_some());
         press(cx, &o, key);

@@ -1050,6 +1050,93 @@ fn the_grid_cells_and_chart_bars_are_tab_stops_that_enter_and_space_press(cx: &m
     close(cx, h);
 }
 
+/// The Search Tab's results with only the hits `keep` keeps, as a search run again finding
+/// fewer would show them (no Results filter, so the list's results are all of them).
+fn keep_hits(
+    cx: &mut TestAppContext,
+    h: &H,
+    tab: TabId,
+    keep: impl Fn(&obs_engine::VerseRow, &obs_engine::RowHit) -> bool,
+) {
+    cx.update(|cx| {
+        h.shell.update(cx, |s, cx| {
+            let st = &mut s.session_mut().workspace.tab_mut(tab).unwrap().search;
+            let mut results = (**st.results.as_ref().expect("results")).clone();
+            for row in &mut results.rows {
+                let all = std::mem::take(&mut row.hits);
+                let kept = all.iter().filter(|hit| keep(row, hit)).cloned().collect();
+                row.hits = kept;
+            }
+            results.rows.retain(|row| !row.hits.is_empty());
+            st.results = Some(std::sync::Arc::new(results));
+            cx.notify();
+        })
+    });
+    frames(cx, h, 3);
+}
+
+/// The #501 review's P2 (#502): a Grid cell that has the keyboard keeps it when its count
+/// drops to 0 (a search run again), as egui's cell, which takes the keyboard whatever its
+/// count, does; Tab and Shift+Tab then go on from it, passing over it.
+#[gpui_kit::test]
+fn a_focused_grid_cell_keeps_the_keyboard_when_its_count_drops_to_0(cx: &mut TestAppContext) {
+    let (h, tab) = agape_search(cx, "grid-cell-to-0");
+    click(cx, &h, "Grid");
+    settle(cx, &h);
+    tab_to(cx, &h, "John in TGNT: 1");
+    let tgnt = (st(cx, &h, tab).all_results().unwrap().bibles.iter())
+        .position(|b| b.abbreviation == "TGNT")
+        .unwrap();
+    keep_hits(cx, &h, tab, |row, hit| {
+        hit.bible != tgnt || row.position().map(|v| v.book) != Some(Book::John)
+    });
+    let cell = button_named(cx, &h, "John in TGNT: 0");
+    assert_eq!(cell.disabled(), Some(true));
+    assert_eq!(cell.focused(), Some(true), "the cell let the keyboard go");
+    frames(cx, &h, 3);
+    assert_eq!(focused_label(cx, &h).as_deref(), Some("John in TGNT: 0"));
+    press(cx, &h, "tab");
+    assert_eq!(focused_label(cx, &h).as_deref(), Some("Romans"));
+    press(cx, &h, "shift-tab");
+    assert_eq!(focused_label(cx, &h).as_deref(), Some("John in KJV: 4"));
+    close(cx, h);
+}
+
+/// A Chart bar that has the keyboard lets it go when its count drops to 0 (a search run
+/// again), as egui's does: egui's bar with no Verses only senses the pointer, so it takes no
+/// keyboard (#502).
+#[gpui_kit::test]
+fn a_focused_chart_bar_lets_the_keyboard_go_when_its_count_drops_to_0(cx: &mut TestAppContext) {
+    let (h, tab) = agape_search(cx, "chart-bar-to-0");
+    click(cx, &h, "Chart");
+    settle(cx, &h);
+    run(
+        cx,
+        &h,
+        "search.chart",
+        json!({ "tab": tab.0, "value": Book::John.osis() }),
+    );
+    let bar = |cx: &mut TestAppContext, chapter: &str| {
+        frame(cx, &h);
+        (obs_ui_gpui::search_views::observed::bars().into_iter())
+            .map(|(l, _)| l)
+            .find(|l| l.ends_with(chapter))
+            .unwrap_or_else(|| panic!("no bar for chapter {chapter}"))
+    };
+    let fifteen = format!("{}: 2", bar(cx, " 15"));
+    tab_to(cx, &h, &fifteen);
+    keep_hits(cx, &h, tab, |row, _| {
+        row.position().map(|v| (v.book, v.chapter)) != Some((Book::John, 15))
+    });
+    let emptied = format!("{}: 0", bar(cx, " 15"));
+    let bar = button_named(cx, &h, &emptied);
+    assert_eq!(bar.disabled(), Some(true));
+    assert_ne!(bar.focused(), Some(true));
+    frames(cx, &h, 3);
+    assert_eq!(focused_label(cx, &h), None);
+    close(cx, h);
+}
+
 /// Ports `search_tests.rs::analysis_table_sorts_by_each_column_header_and_opens_a_row`.
 #[gpui_kit::test]
 fn analysis_table_sorts_by_each_column_header_and_opens_a_row(cx: &mut TestAppContext) {
