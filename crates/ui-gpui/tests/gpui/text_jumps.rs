@@ -81,7 +81,9 @@ fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
-/// Frames until every pane's layouts and follows are done (the egui tests' `settle_all`).
+/// Frames until every shown pane's layouts and follows are done (the egui tests' `settle_all`).
+/// A pane not shown (its Tab behind another in its Panel) is not waited for: it draws nothing,
+/// so the layouts it asked for before it was hidden, and a follow, wait until it shows.
 fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
     for _ in 0..400 {
         frame(cx, handle);
@@ -89,10 +91,12 @@ fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell
             let s = shell.read(cx);
             let ws = &s.session().workspace;
             ws.tabs().any(|t| {
-                s.pane(t.id).is_some_and(|p| {
-                    let view = p.read(cx).view();
-                    view.has_pending() || view.is_following() || view.is_gliding()
-                })
+                let shown = ws.panel_of(t.id).and_then(|p| ws.active_in(p)) == Some(t.id);
+                shown
+                    && s.pane(t.id).is_some_and(|p| {
+                        let view = p.read(cx).view();
+                        view.has_pending() || view.is_following() || view.is_gliding()
+                    })
             })
         });
         if !busy {
@@ -1086,17 +1090,8 @@ fn a_reopened_tab_not_yet_drawn_shows_where_its_link_set_went_since_not_where_it
     });
     assert_eq!(links, (Some('A'), Some('A')));
 
-    // The first TB goes to Gen 33:5; the second follows it before it is ever drawn (a pane
-    // not shown takes its follow's layout when it draws, so it is not waited for here).
-    run(
-        cx,
-        &shell,
-        "tab.go",
-        json!({ "tab": tb.0, "text": "Gen 33:5" }),
-    );
-    for _ in 0..4 {
-        frame(cx, handle);
-    }
+    // The first TB goes to Gen 33:5; the second follows it before it is ever drawn.
+    go(cx, handle, &shell, tb, "Gen 33:5");
     cx.update(|cx| {
         shell.update(cx, |s, cx| {
             s.session_mut().workspace.focus(tb2);

@@ -498,7 +498,9 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   Contents pane's highlighted line), a closed Tab reopening scrolled where it closed whatever
   happens after (a restart and a Layout too), and a reopened Tab not yet drawn following its
   Link set. Also: a jump into a hidden pane's text waiting until it is shown, and the jump
-  flash on a Library hit's paragraph and a revealed anchor's Verse (#383).
+  flash on a Library hit's paragraph and a revealed anchor's Verse (#383). Their `settle` waits
+  only for the panes shown (each Panel's active Tab): a pane behind another draws nothing, so
+  layouts it asked for before it was hidden stay pending until it shows.
 - **Keyboard navigation tests** (`tests/gpui/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the menu bar, the Toolbar (or its » button when
