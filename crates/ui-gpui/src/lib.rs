@@ -203,6 +203,8 @@ pub struct Shell {
     pub(crate) traffic_lights_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// The menu bar's menu that is open (an index into `obs_engine::MENUS`).
     pub(crate) menu_bar_open: Option<usize>,
+    /// Where F6 stops in the main window besides its Panels: the menu bar and the Toolbar.
+    pub(crate) areas: keyboard::AreaStops,
     /// The Layout-name prompt, while it is open.
     layout_prompt: Option<workspace::LayoutPrompt>,
     /// The Command box on the menu bar (#139) and its dropdown.
@@ -321,6 +323,7 @@ impl Shell {
             unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
             traffic_lights_at: None,
             menu_bar_open: None,
+            areas: keyboard::AreaStops::default(),
             layout_prompt: None,
             command_box: command_box::CommandBox::default(),
             toolbar: toolbar::Toolbar::default(),
@@ -729,6 +732,8 @@ impl Render for Shell {
             self.notes_after_frame(cx);
             self.release_hidden_card_editor(window, cx);
         }
+        // F6's Toolbar stop is drawn again this frame (not at all while Auto-hidden).
+        self.areas.toolbar_drawn = false;
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
         let side_room = size.height.as_f32() - look.pt(tokens::TITLE_BAR_HEIGHT);
@@ -812,7 +817,11 @@ impl Render for Shell {
                 cx.listener(|s, ev, window, cx| s.capture_key_down(None, ev, window, cx)),
             )
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
-            .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
+            .on_modifiers_changed(
+                cx.listener(|s, ev, window, cx| s.main_modifiers_changed(ev, window, cx)),
+            )
+            // A click with Alt down (Alt+drag) is not Alt alone.
+            .capture_any_mouse_down(cx.listener(|s, _, _, _| s.alt_used()))
             // A Resource file dropped on the window from the system joins the library (#389).
             .on_drop(cx.listener(|s, paths: &gpui_kit::ExternalPaths, _, cx| {
                 s.files_dropped(paths.paths(), cx);
@@ -952,6 +961,8 @@ fn open_shell(
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
                 if !window.is_window_active() {
                     s.tab_switcher_window_left(None, cx);
+                    // Alt+Tab away is not Alt alone.
+                    s.alt_used();
                 }
                 if window.is_window_active() {
                     s.window_gained_keyboard(None, window, cx);

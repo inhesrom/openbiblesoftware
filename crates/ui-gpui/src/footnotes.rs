@@ -11,8 +11,10 @@
 //! text did into events for each Tab's popover ([`next`], the same state machine as the egui
 //! app's) and draws the one shown.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,7 +22,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Role, SharedString, Task, Window, anchored, canvas, div, point, px,
+    Role, ScrollHandle, SharedString, Task, Window, anchored, canvas, div, point, px,
 };
 use obs_engine::{TabId, TabKind, WindowId};
 use obs_layout::{LaidBlock, UnitPos};
@@ -265,6 +267,10 @@ pub struct TabFootnote {
     /// Each link's keyboard focus, in its body's `links` order, and the ×'s.
     links: Vec<FocusHandle>,
     close: Option<FocusHandle>,
+    /// The note's scroll, and the link last scrolled into view when it took the keyboard
+    /// ([`follow_focused_link`]).
+    scroll: ScrollHandle,
+    shown_link: Rc<Cell<Option<usize>>>,
 }
 
 impl TabFootnote {
@@ -838,11 +844,12 @@ impl Shell {
         true
     }
 
-    /// Go to a Footnote link's first Passage (the egui Shell's `reference_navigate`): the
-    /// opener's Link set follows it; else the most recent Bible goes there; else a new Tab of
-    /// a Bible opens there once its Resource is read. Ctrl or Cmd opens a new Tab. A Guide's
-    /// Passage links go the same way (#391).
-    pub(crate) fn reference_navigate(
+    /// Go to a Passage clicked in Tab `opener` (the egui Shell's `reference_navigate`): the
+    /// opener's Link set follows it; else, from a Guide or Tool, the most recent Bible goes
+    /// there; else a new Tab of the ★ Bible opens there once its Resource is read. Ctrl or Cmd
+    /// (`new_tab`) opens a new Tab. A Footnote's links, a Guide's or Tool's Passage links and
+    /// a reference in a Resource's text (#504) go this way.
+    pub fn reference_navigate(
         &mut self,
         opener: TabId,
         passage: Passage,
@@ -935,6 +942,10 @@ impl Shell {
         let pinned = f.state.phase.pinned();
         let links = f.links.clone();
         let close_focus = f.close.clone();
+        let scroll = f.scroll.clone();
+        let shown_link = Rc::clone(&f.shown_link);
+        // Where the link with the keyboard is drawn this frame, for `follow_focused_link`.
+        let focused_link = FocusedLink::default();
         let at = point(
             marker.rect.origin.x - px(look.pt(space::M)),
             marker.rect.bottom() + px(look.pt(space::XXS)),
@@ -1074,29 +1085,45 @@ impl Shell {
                         let link = if j == 0
                             && let Some(focus) = links.get(i)
                         {
-                            link.role(Role::Link)
-                                .aria_label(SharedString::from(written.clone()))
-                                .test_support()
-                                .track_focus(focus)
-                                .rounded(px(look.pt(tokens::radius::XS)))
-                                .focus_visible(|s| {
-                                    s.border(px(look.focus_width()))
-                                        .border_color(tokens::rgba(ch.lapis))
-                                })
-                                .on_key_down(move |ev: &KeyDownEvent, _, cx| {
-                                    if activates(ev) {
-                                        cx.stop_propagation();
-                                        let new_tab =
-                                            crate::workspace::command_held(&ev.keystroke.modifiers);
-                                        if let Some(s) = on_key.upgrade() {
-                                            s.update(cx, |s, cx| {
-                                                s.footnote_follow_link(tab, i, new_tab, cx);
-                                                cx.notify();
-                                            });
+                            let noted = Rc::clone(&focused_link);
+                            let has_it = focus.clone();
+                            link.child(
+                                canvas(
+                                    move |b, window, _| {
+                                        if has_it.is_focused(window) {
+                                            noted.set(Some((i, b)));
                                         }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full(),
+                            )
+                            .role(Role::Link)
+                            .aria_label(SharedString::from(written.clone()))
+                            .test_support()
+                            .track_focus(focus)
+                            .rounded(px(look.pt(tokens::radius::XS)))
+                            .focus_visible(|s| {
+                                s.border(px(look.focus_width()))
+                                    .border_color(tokens::rgba(ch.lapis))
+                            })
+                            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                                if activates(ev) {
+                                    cx.stop_propagation();
+                                    let new_tab =
+                                        crate::workspace::command_held(&ev.keystroke.modifiers);
+                                    if let Some(s) = on_key.upgrade() {
+                                        s.update(cx, |s, cx| {
+                                            s.footnote_follow_link(tab, i, new_tab, cx);
+                                            cx.notify();
+                                        });
                                     }
-                                })
-                                .into_any_element()
+                                }
+                            })
+                            .into_any_element()
                         } else {
                             link.into_any_element()
                         };
@@ -1151,8 +1178,10 @@ impl Shell {
             .child(
                 div()
                     .id(("footnote-body", tab.0))
+                    .relative()
                     .max_h(px(max_body))
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     // The page-coloured box reaches `XS` past the text into the frame's
                     // padding (the egui popover's page fill, `rect.expand(XS)`), so the text
                     // fits inside it.
@@ -1160,7 +1189,12 @@ impl Shell {
                     .p(px(look.pt(space::XS)))
                     .rounded(px(look.pt(tokens::radius::S)))
                     .bg(tokens::rgba(palette.page))
-                    .child(text_el),
+                    .child(text_el)
+                    .child(follow_focused_link(
+                        scroll.clone(),
+                        focused_link,
+                        shown_link,
+                    )),
             )
             .when(!pinned, |d| {
                 d.child(
@@ -1196,6 +1230,53 @@ impl Shell {
                 .into_any_element(),
         )
     }
+}
+
+/// The popover link with the keyboard this frame and where it is drawn, noted as it is laid
+/// out for [`follow_focused_link`].
+type FocusedLink = Rc<Cell<Option<(usize, Bounds<Pixels>)>>>;
+
+/// The last child of a popover's scrolled note: once it is laid out, a link that has just
+/// taken the keyboard (Tab, or Enter on the marker) outside the note's view is scrolled into it
+/// the least distance, as egui's scroll area brings a focused widget into view. Only once per
+/// link, so the wheel still moves the note while the link keeps the keyboard.
+fn follow_focused_link(
+    scroll: ScrollHandle,
+    focused: FocusedLink,
+    shown: Rc<Cell<Option<usize>>>,
+) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            let Some((i, b)) = focused.take() else {
+                shown.set(None);
+                return;
+            };
+            if shown.replace(Some(i)) == Some(i) {
+                return;
+            }
+            // A little room round it, for its focus ring.
+            let b = b.dilate(px(space::XS));
+            let view = scroll.bounds();
+            let dy = if b.top() < view.top() || b.size.height > view.size.height {
+                view.top() - b.top()
+            } else if b.bottom() > view.bottom() {
+                view.bottom() - b.bottom()
+            } else {
+                return;
+            };
+            let offset = scroll.offset();
+            let y = (offset.y + dy).clamp(-scroll.max_offset().y, px(0.0));
+            if y != offset.y {
+                scroll.set_offset(point(offset.x, y));
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0()
 }
 
 /// Enter or Space with no modifier: a control's activation keys.

@@ -457,8 +457,16 @@ impl Shell {
             ToolbarPosition::Right => Anchor::RightCenter,
         };
         let host = self.host(cx);
+        // F6's Toolbar stop (#504): the first Launcher, else the » button when every Launcher
+        // overflows, else (at a side) the pop-out control.
+        let f6 = self.areas.toolbar(cx);
+        let stop_on_launcher = fitting > 0;
+        let stop_on_more = !stop_on_launcher && fitting < shown.len();
+        let stop_on_pop_out = !stop_on_launcher && !stop_on_more && vertical;
+        self.areas.toolbar_drawn |= stop_on_launcher || stop_on_more || stop_on_pop_out;
         let mut strip = div()
             .id("toolbar")
+            .key_context(crate::keyboard::TOOLBAR_CONTEXT)
             .role(gpui_kit::Role::Toolbar)
             .aria_label(SharedString::from("Toolbar"))
             .relative()
@@ -484,8 +492,9 @@ impl Shell {
             )
             .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
         );
-        for which in &shown[..fitting] {
-            strip = strip.child(self.launcher(*which, anchor, &settings, look, window, cx));
+        for (i, which) in shown[..fitting].iter().enumerate() {
+            let f6 = (i == 0).then_some(&f6);
+            strip = strip.child(self.launcher(*which, anchor, &settings, f6, look, window, cx));
         }
         let rest: Vec<Launcher> = shown[fitting..].to_vec();
         // A Launcher overflowed or hidden opens its pane from the » button or the toolbar's
@@ -496,6 +505,7 @@ impl Shell {
                 .filter(|w| self.toolbar.open != Some(*w))
                 .collect();
             let more = menus::trigger("toolbar-more", MORE_LABEL, look)
+                .when(stop_on_more, |b| b.track_focus(&f6))
                 .relative()
                 .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)))
                 // The pane of one open drops from the edge laid over it (below).
@@ -551,9 +561,10 @@ impl Shell {
             strip = strip.child(pane);
         }
         if vertical {
-            strip = strip
-                .child(div().flex_1())
-                .child(self.pop_out_control(&settings, look, cx));
+            strip = strip.child(div().flex_1()).child(
+                self.pop_out_control(&settings, look, cx)
+                    .when(stop_on_pop_out, |b| b.track_focus(&f6)),
+            );
         }
         strip.test_support().into_any_element()
     }
@@ -604,12 +615,15 @@ impl Shell {
         }
     }
 
-    /// A Launcher's button and its pane.
+    /// A Launcher's button and its pane; `f6`, the focus handle of F6's Toolbar stop for the
+    /// first.
+    #[allow(clippy::too_many_arguments)]
     fn launcher(
         &mut self,
         which: Launcher,
         anchor: Anchor,
         settings: &ToolbarSettings,
+        f6: Option<&FocusHandle>,
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -633,6 +647,7 @@ impl Shell {
             which.title(),
             look,
         )
+        .when_some(f6, |b, f| b.track_focus(f))
         .h(px(look.pt(size::LAUNCHER)))
         .gap(px(look.pt(space::S)))
         .with_tip(tip)

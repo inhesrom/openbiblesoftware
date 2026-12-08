@@ -442,3 +442,94 @@ fn the_guide_search_typed_in_then_floated_keeps_its_text_and_searches_in_its_win
     assert_eq!(filter(cx), "@aorist");
     close(cx, t);
 }
+
+/// #504: a Bible reference in a page shows egui's reference preview while the pointer is on
+/// it (the egui `note_link`'s `reference_popup`, as a Note card's reference does): the
+/// Passage, then the ★ Bible's text of it, and no tooltip of its own. Off it, the preview goes.
+#[gpui_kit::test]
+fn a_bible_reference_in_a_page_shows_its_reference_preview(cx: &mut TestAppContext) {
+    use gpui_kit::AppContext as _;
+    use support::Driver as _;
+    let root = scratch("guide-reference-preview");
+    write_library(
+        &root.join("library"),
+        &[bible(
+            "tb",
+            "TB",
+            &[(v(Book::John, 3, 16), "For God so loved the world.")],
+            None,
+            &[],
+        )],
+    );
+    let t = launch(cx, &root, &["tb"]);
+    menu_command(cx, &t, "Help", "User guide");
+    run_ok(
+        cx,
+        &t,
+        "help.user_guide",
+        json!({ "page": "getting-started" }),
+    );
+    settle_guide(cx, &t);
+    let page = lowest(cx, &t, "User guide pages").bounds();
+    let side = gpui_kit::point(
+        page.origin.x + page.size.width + gpui_kit::px(200.0),
+        page.center().y,
+    );
+    let mut at = None;
+    for _ in 0..200 {
+        frame(cx, &t);
+        if let Some(l) = link(cx, &t, "Jn 3:16") {
+            at = Some(l.bounds().center());
+            break;
+        }
+        wheel(cx, &t, side, -60.0);
+    }
+    let at = at.unwrap_or_else(|| panic!("Jn 3:16 never scrolled into view: {:?}", labels(cx, &t)));
+    cx.update_window(t.handle, |_, window, cx| window.pointer_move(at, cx))
+        .unwrap();
+    let preview =
+        |cx: &mut TestAppContext| cx.update(|cx| t.shell.read(cx).reference_preview().cloned());
+    for _ in 0..300 {
+        frame(cx, &t);
+        if obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|s| s.starts_with("For God so loved"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let p = preview(cx).expect("the reference preview");
+    assert_eq!(
+        p.parts
+            .iter()
+            .map(|part| part.label.as_str())
+            .collect::<Vec<_>>(),
+        ["John 3:16"]
+    );
+    assert!(
+        labels(cx, &t).iter().any(|l| l == "Reference preview"),
+        "{:?}",
+        labels(cx, &t)
+    );
+    assert!(
+        obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|s| s.starts_with("For God so loved")),
+        "the ★ Bible's text of it is drawn"
+    );
+    assert!(
+        !shown_texts(cx, &t)
+            .iter()
+            .any(|s| s.contains("Ctrl/Cmd-click: in a new Tab")),
+        "no tooltip of its own"
+    );
+    // Off the reference, onto the page list: the preview goes.
+    cx.update_window(t.handle, |_, window, cx| {
+        window.pointer_move(page.center(), cx)
+    })
+    .unwrap();
+    frames(cx, &t, 2);
+    assert!(preview(cx).is_none());
+    close(cx, t);
+}

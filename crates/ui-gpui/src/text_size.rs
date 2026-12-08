@@ -266,14 +266,14 @@ pub fn row(
     };
     let reset = {
         let shell = shell.clone();
-        components::button(
+        crate::settings::link(
             ElementId::Name(format!("text-size-reset-{}", tab.0).into()),
             "Reset",
+            own,
             look,
         )
         .accessibility_label(format!("Reset the Text size of {name}"))
         .track_focus(&focus[3])
-        .disabled(!own)
         .with_tip(if own {
             tips[2].clone()
         } else {

@@ -32,8 +32,10 @@ fn john(n: u16) -> Verse {
     Verse::new(Book::John, 3, n)
 }
 
-/// Hover and accessibility half of egui's port. The click half waits for reading-pane reference
-/// activation (#381). Name the four cases by span index: two inline objects share one anchor.
+/// Ports the egui test: each reference's hover draws its own worker preview and AccessKit
+/// Link, and a click on it goes where its preview shows (#504's click half: the Bible's Link
+/// set moves there, the Cross-references Tool opened beside it with it, as egui's `setup`
+/// opens it). Name the four cases by span index: two inline objects share one anchor.
 #[gpui_kit::test]
 fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestAppContext) {
     use gpui_kit::point;
@@ -74,6 +76,29 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
     only(&mut session, &lab, &[resource]);
     session.appearance.reduce_motion = true;
     let o = pane::open_session(cx, session, lab, "kjv-sample", "Jn 3:16");
+    // The Tool watches the Bible's Link set, as in the egui `setup`.
+    pane::run(cx, &o, "tab.link", json!({ "tab": o.tab.0, "set": "A" }));
+    let tool = o.shell.update(cx, |s, cx| {
+        cx.notify();
+        s.run("tool.cross_references", &json!({ "split": true }))
+            .and_then(|v| v["tab"].as_u64())
+            .map(TabId)
+            .expect("the Tool")
+    });
+    let at_of = |cx: &mut TestAppContext, tab: TabId| {
+        o.shell.read_with(cx, |s, _| {
+            s.session().workspace.tab(tab).unwrap().history.current()
+        })
+    };
+    pane::settle(cx, &o);
+    assert!(
+        o.shell.read_with(cx, |s, _| {
+            let ws = &s.session().workspace;
+            ws.tab(tool).unwrap().link.is_some()
+                && ws.tab(tool).unwrap().link == ws.tab(o.tab).unwrap().link
+        }),
+        "the Tool is in the Bible's Link set"
+    );
     let (spots, after) = o.pane.read_with(cx, |p, _| {
         let view = p.view();
         let [ox, oy] = view.text_origin;
@@ -212,6 +237,20 @@ fn scripture_ref_and_zero_width_xref_hover_draw_worker_previews(cx: &mut TestApp
             assert!(star.x < name.x && (star.y - name.y).abs() < px(6.0));
         })
         .unwrap();
+        pane::click(cx, &o, at);
+        pane::settle(cx, &o);
+        assert_eq!(
+            at_of(cx, tool),
+            Some(john(if label.ends_with(":17") { 17 } else { 16 })),
+            "click navigates the same target as the preview"
+        );
+        pane::run(
+            cx,
+            &o,
+            "tab.go",
+            json!({ "tab": o.tab.0, "text": "Jn 3:16" }),
+        );
+        pane::settle(cx, &o);
     }
     assert_eq!(
         o.shell.read_with(cx, |s, _| s.passage_previews().reads()),
@@ -451,6 +490,307 @@ fn reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map(cx: &mu
     assert_eq!(link_of(cx, &o, new), Some('A'));
     assert_eq!(verse_of(cx, &o, new), Some(john(17)));
     close(cx, o);
+}
+
+/// Where reference span `span` (of its unit) is drawn in Tab `tab`'s pane, in window points
+/// (the egui `reference_spot`).
+fn reference_spot(
+    cx: &mut TestAppContext,
+    o: &Open,
+    tab: TabId,
+    span: usize,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    let pane = o
+        .shell
+        .read_with(cx, |s, _| s.pane(tab).cloned())
+        .expect("a reading pane");
+    pane.read_with(cx, |p, _| {
+        let view = p.view();
+        let [ox, oy] = view.text_origin;
+        for (_, top, laid) in view.laid_in_view(f32::from(p.bounds().size.height)) {
+            for line in &laid.lines {
+                for item in &line.items {
+                    for (_, x0, x1) in item.clusters() {
+                        let x = (x0 + x1) / 2.0;
+                        let y = top + (line.top + line.bottom) / 2.0;
+                        if view.reference_at(x, y).is_some_and(|(_, s)| s == span) {
+                            return gpui_kit::point(px(ox + x), px(oy + y));
+                        }
+                    }
+                }
+            }
+        }
+        panic!("reference glyph not laid out");
+    })
+}
+
+/// A Lexicon whose one entry cites John 3:17 (the egui tests' Abbott-Smith fixture), and that
+/// reference's span.
+fn reference_lexicon() -> (obs_model::Resource, usize) {
+    let (resource, _) = obs_formats::import_abbott_smith(
+        &obs_formats::LexiconOptions {
+            resource_id: "reference-lexicon".into(),
+            ..Default::default()
+        },
+        r#"<TEI><body><entry n="test|G1"><ref osisRef="John.3.17">John 3:17</ref></entry></body></TEI>"#,
+    )
+    .unwrap();
+    let span = resource.units[0]
+        .spans
+        .iter()
+        .position(|s| matches!(s.kind, obs_model::SpanKind::ScriptureRef { .. }))
+        .unwrap();
+    (resource, span)
+}
+
+/// The egui `setup` with the reference Lexicon in the library too, opened in a new Tab from
+/// the Bible (so in its Link set): the window, the Bible, the Tool, the Lexicon and its
+/// reference's span.
+fn setup_lexicon(cx: &mut TestAppContext, name: &str) -> (Open, TabId, TabId, TabId, usize) {
+    let (lexicon, span) = reference_lexicon();
+    let o = setup_with(
+        cx,
+        name,
+        &[obs_store::sample_resource(), references(false), lexicon],
+        JobMode::Inline,
+    );
+    let bible = tab_of(cx, &o, &TabKind::Resource("kjv-sample".into())).expect("the Bible");
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Jn 3:16" }),
+    );
+    let tool = open_tab(cx, &o, "tool.cross_references", json!({ "split": true }));
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().workspace.focus(bible);
+        cx.notify();
+    });
+    let lexicon = open_tab(
+        cx,
+        &o,
+        "resource.open",
+        json!({ "id": "reference-lexicon" }),
+    );
+    still(cx, &o);
+    (o, bible, tool, lexicon, span)
+}
+
+/// Ports `reference_tests.rs::linked_lexicon_reference_click_moves_bible_without_moving_lexicon`:
+/// a click on a Scripture reference in a linked Lexicon's entry moves its Link set (the Bible
+/// and the Tool), not the Lexicon, and opens no Tab.
+#[gpui_kit::test]
+fn linked_lexicon_reference_click_moves_bible_without_moving_lexicon(cx: &mut TestAppContext) {
+    let (o, bible, tool, lexicon, span) = setup_lexicon(cx, "xrefs-lexicon-click");
+    assert_eq!(link_of(cx, &o, lexicon), Some('A'));
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| s
+            .session()
+            .workspace
+            .tab(lexicon)
+            .unwrap()
+            .key_schemes
+            .clone()),
+        [
+            obs_model::KeyScheme::StrongsNumber,
+            obs_model::KeyScheme::Lemma
+        ]
+    );
+    let location = (verse_of(cx, &o, lexicon), key_of(cx, &o, lexicon));
+    let count = tabs(cx, &o);
+    let spot = reference_spot(cx, &o, lexicon, span);
+    click_at(cx, &o, spot, Modifiers::default());
+    settle(cx, &o);
+    assert_eq!(verse_of(cx, &o, bible), Some(john(17)));
+    assert_eq!(verse_of(cx, &o, tool), Some(john(17)));
+    assert_eq!(
+        (verse_of(cx, &o, lexicon), key_of(cx, &o, lexicon)),
+        location
+    );
+    assert_eq!(tabs(cx, &o), count);
+    close(cx, o);
+}
+
+/// Ports `reference_tests.rs::a_pending_reference_click_does_not_move_a_restored_layout`, in
+/// part: GPUI resolves a reference's targets as it is clicked (the egui click waits for its
+/// worker, `pending_clicks`), so a click lands at once and nothing of it is left to move the
+/// Layout restored after it; the restored Tab that took the Lexicon's id stays where the
+/// snapshot put it.
+#[gpui_kit::test]
+fn a_pending_reference_click_does_not_move_a_restored_layout(cx: &mut TestAppContext) {
+    let (o, bible, _tool, lexicon, span) = setup_lexicon(cx, "xrefs-restore-click");
+    assert_eq!(verse_of(cx, &o, bible), Some(john(16)));
+    // The Layout as saved: the linked Bible at John 3:16.
+    let saved = o
+        .shell
+        .read_with(cx, |s, _| s.session().workspace.snapshot());
+    let spot = reference_spot(cx, &o, lexicon, span);
+    click_at(cx, &o, spot, Modifiers::default());
+    assert_eq!(
+        verse_of(cx, &o, bible),
+        Some(john(17)),
+        "the click lands at once"
+    );
+    o.shell.update(cx, |s, cx| {
+        s.session_mut().workspace.restore(saved);
+        cx.notify();
+    });
+    settle(cx, &o);
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.session().workspace.tab(lexicon).is_some())
+    );
+    assert_eq!(
+        verse_of(cx, &o, bible),
+        Some(john(16)),
+        "a click made before the restore must not move the restored Layout"
+    );
+    close(cx, o);
+}
+
+/// Ports `reference_tests.rs::descending_scripture_reference_click_keeps_first_written_target`:
+/// a reference written "John 3:17, 16" in a Bible with a Verse map goes to its first written
+/// target, 3:17, which the Bible and the Tool show.
+#[gpui_kit::test]
+fn descending_scripture_reference_click_keeps_first_written_target(cx: &mut TestAppContext) {
+    use obs_scripture::{Standard, VerseMap, VerseMapEntry};
+    let mut resource = obs_store::sample_resource();
+    resource.verse_map = Some(VerseMap::new(
+        [16, 17]
+            .map(|n| VerseMapEntry {
+                verse: john(n),
+                last: n,
+                standard: Some(Passage::verse(john(n))),
+            })
+            .into(),
+        vec![],
+        &Standard,
+    ));
+    let unit = resource
+        .units
+        .iter_mut()
+        .find(|u| u.id == obs_model::UnitId::book(Book::John))
+        .unwrap();
+    unit.spans.push(obs_model::Span {
+        start: 0,
+        end: 3,
+        kind: obs_model::SpanKind::ScriptureRef {
+            targets: vec![Passage::verse(john(17)), Passage::verse(john(16))].into(),
+        },
+    });
+    let span = unit.spans.len() - 1;
+    // As the egui test, the Bible is read so (its Verse map not one a file could hold).
+    let (mut session, lab) = support::session_with("xrefs-descending-click", JobMode::Inline);
+    only(
+        &mut session,
+        &lab,
+        &[obs_store::sample_resource(), references(false)],
+    );
+    let o = open_session(cx, session, lab);
+    o.shell.update(cx, |s, _| {
+        s.set_resource_doc(
+            "kjv-sample",
+            std::sync::Arc::new(obs_reading::ReadingDoc::from_resource(resource)),
+        );
+    });
+    run(cx, &o, "layout.reset", json!({}));
+    let bible = tab_of(cx, &o, &TabKind::Resource("kjv-sample".into())).expect("the Bible");
+    run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": bible.0, "text": "Jn 3:16" }),
+    );
+    let tool = open_tab(cx, &o, "tool.cross_references", json!({ "split": true }));
+    until(cx, &o, "the Cross-references", |cx, o| {
+        find_in(cx, o, tool, "John 11:25-26").is_some()
+    });
+    still(cx, &o);
+    let spot = reference_spot(cx, &o, bible, span);
+    click_at(cx, &o, spot, Modifiers::default());
+    settle(cx, &o);
+    for tab in [bible, tool] {
+        assert_eq!(verse_of(cx, &o, tab), Some(john(17)));
+    }
+    close(cx, o);
+}
+
+/// Ports `reference_tests.rs::reference_clicks_preserve_standard_target_with_non_reversible_maps`:
+/// going to John 3:17 from a Bible whose Verse map has it Absent, merged into 3:16, or with no
+/// Verse before it moves the Link set (the Tool) to the Standard 3:17, while the Bible stays at
+/// the Verse it can show; a Ctrl/Cmd-click on the Tool's John 3:17 opens a ★ Bible so mapped,
+/// which opens at 3:16 (or its first Verse when none is before 3:17) without moving the Link
+/// set off 3:17.
+#[gpui_kit::test]
+fn reference_clicks_preserve_standard_target_with_non_reversible_maps(cx: &mut TestAppContext) {
+    use obs_scripture::{Standard, VerseMap, VerseMapEntry};
+    for case in ["absent", "merged", "no-preceding"] {
+        for new_tab in [false, true] {
+            let name = format!("xrefs-{case}-{new_tab}");
+            let (o, bible, tool) = setup(cx, &name, true, JobMode::Inline);
+            let native = john(if case == "no-preceding" { 18 } else { 16 });
+            let map = VerseMap::new(
+                vec![VerseMapEntry {
+                    verse: native,
+                    last: native.verse,
+                    standard: Some(if case == "merged" {
+                        Passage::new(native, john(17)).unwrap()
+                    } else {
+                        Passage::verse(native)
+                    }),
+                }],
+                if case == "merged" {
+                    vec![]
+                } else {
+                    vec![john(17)]
+                },
+                &Standard,
+            );
+            let destination = if new_tab {
+                // The open Bible stays identity-numbered; the ★ Bible opened next is read
+                // with an Absent or merged 3:17, so its own Verse must not be broadcast.
+                let mut resource = obs_store::sample_resource();
+                resource.verse_map = Some(map);
+                o.shell.update(cx, |s, _| {
+                    s.set_resource_doc(
+                        "kjv-sample",
+                        std::sync::Arc::new(obs_reading::ReadingDoc::from_resource(resource)),
+                    );
+                });
+                still(cx, &o);
+                let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
+                click_text(cx, &o, tool, "John 3:17", secondary);
+                settle(cx, &o);
+                focused(cx, &o).unwrap()
+            } else {
+                o.shell.update(cx, |s, cx| {
+                    s.session_mut().workspace.tab_mut(bible).unwrap().verse_map =
+                        Some(std::sync::Arc::new(map));
+                    s.reference_navigate(bible, Passage::verse(john(17)), false, cx);
+                    cx.notify();
+                });
+                settle(cx, &o);
+                bible
+            };
+            assert_eq!(link_of(cx, &o, destination), Some('A'), "{name}");
+            // No preceding Verse leaves a new view at its first Verse; an existing view
+            // stays at its location. Neither fallback becomes the Link set's target.
+            let expected = if case == "no-preceding" && new_tab {
+                Verse::new(Book::Psalms, 3, 0)
+            } else {
+                john(16)
+            };
+            assert_eq!(verse_of(cx, &o, destination), Some(expected), "{name}");
+            assert_eq!(verse_of(cx, &o, tool), Some(john(17)), "{name}");
+            if new_tab {
+                assert_eq!(verse_of(cx, &o, bible), Some(john(17)), "{name}");
+            }
+            close(cx, o);
+        }
+    }
 }
 
 /// Hovering a target shows its popover: the egui link's tooltip ("<set> · N votes") first, then
@@ -1100,7 +1440,7 @@ fn a_targets_popover_with_no_bible_says_to_add_one(cx: &mut TestAppContext) {
 /// reference to read": a click on a Tool's target goes there.
 #[gpui_kit::test]
 fn a_shortened_targets_popover_says_click_the_reference_to_read(cx: &mut TestAppContext) {
-    use obs_ui_gpui::references::{LINK_PREVIEW_SHORTENED, PREVIEW_SHORTENED};
+    use obs_ui_gpui::references::PREVIEW_SHORTENED;
     let mut long = references(false);
     long.cross_references.push(obs_model::CrossReference {
         from: Passage::verse(john(16)),
@@ -1127,11 +1467,11 @@ fn a_shortened_targets_popover_says_click_the_reference_to_read(cx: &mut TestApp
     still(cx, &o);
     hover_target(cx, &o, tool, "John 3:1-25");
     let labels: Vec<String> = described(cx, &o).into_iter().map(|(l, _)| l).collect();
+    assert!(labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     assert!(
-        labels.iter().any(|l| l == LINK_PREVIEW_SHORTENED),
+        !labels.iter().any(|l| l == "Preview shortened"),
         "{labels:?}"
     );
-    assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     close(cx, o);
 }
 

@@ -1784,6 +1784,99 @@ fn each_theme_and_tone(
     }
 }
 
+/// Ports high_contrast_tests
+/// `the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links`, its links
+/// (#504): in Light a link is not underlined at rest; in High contrast light and dark every
+/// link is, as egui's `components::link` draws it: Home's Open the Library, a Guide's Passage
+/// link (the Cross-references Tool's) and the missing-resource state's Import a file…. (The
+/// Themes' colours and the heavy focus ring are `every_surface_meets_wcag_aa_contrast_…`'s and
+/// `tests/gpui/components.rs`'.)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links() {
+    let mut cx = support::paint::context();
+    let underlined = |cx: &mut gpui_kit::HeadlessAppContext, a: &A, label: &str| {
+        let link = (elements(cx, a).into_iter())
+            .filter(|e| e.visible() && e.label() == Some(label))
+            .map(|e| e.bounds())
+            .next()
+            .unwrap_or_else(|| panic!("no {label}"));
+        let (x0, x1) = (f32::from(link.left()), f32::from(link.right()));
+        let (y0, y1) = (f32::from(link.top()), f32::from(link.bottom()));
+        let frame = painted(cx, a);
+        frame.underlines.iter().any(|u| {
+            let b = u.bounds;
+            b.origin.x < x1
+                && b.origin.x + b.size.width > x0
+                && b.origin.y >= y0
+                && b.origin.y <= y1
+        })
+    };
+    let a = launch(&mut cx, "hc-links", false);
+    run(&mut cx, &a, "home.open", json!({}));
+    frames(&mut cx, &a, 3);
+    assert!(
+        !underlined(&mut cx, &a, "Open the Library"),
+        "Light underlines links only when hovered"
+    );
+    for id in ["high_contrast_light", "high_contrast_dark"] {
+        run(&mut cx, &a, "view.theme", json!({ "value": id }));
+        frames(&mut cx, &a, 2);
+        assert!(
+            underlined(&mut cx, &a, "Open the Library"),
+            "{id}: Open the Library is not underlined"
+        );
+    }
+    run(&mut cx, &a, "view.theme", json!({ "value": "light" }));
+    run(&mut cx, &a, "layout.reset", json!({}));
+    run(
+        &mut cx,
+        &a,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    frames(&mut cx, &a, 3);
+    let target = (elements(&mut cx, &a).into_iter())
+        .find(|e| {
+            e.visible()
+                && e.role() == Some(gpui_kit::Role::Link)
+                && format!("{:?}", e.path()).contains("xref-")
+        })
+        .and_then(|e| e.label().map(str::to_string))
+        .expect("a Cross-reference's link");
+    let target = target.as_str();
+    assert!(!underlined(&mut cx, &a, target), "Light: {target} at rest");
+    run(
+        &mut cx,
+        &a,
+        "view.theme",
+        json!({ "value": "high_contrast_dark" }),
+    );
+    frames(&mut cx, &a, 2);
+    assert!(underlined(&mut cx, &a, target), "High contrast: {target}");
+    close(&mut cx, a);
+    // An empty Library's Cross-references: the missing-resource state's Import a file….
+    let a = launch(&mut cx, "hc-links-empty", true);
+    run(
+        &mut cx,
+        &a,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    frames(&mut cx, &a, 3);
+    let import = obs_ui_gpui::missing::IMPORT_FILE;
+    assert!(!underlined(&mut cx, &a, import), "Light: {import} at rest");
+    run(
+        &mut cx,
+        &a,
+        "view.theme",
+        json!({ "value": "high_contrast_light" }),
+    );
+    frames(&mut cx, &a, 2);
+    assert!(underlined(&mut cx, &a, import), "High contrast: {import}");
+    close(&mut cx, a);
+}
+
 /// Acceptance (#182, #398): no text on any Tab kind, toolbar pane, menu or window is below
 /// WCAG AA in Light or Dark with any Page tone; nor below AAA in High contrast light or dark
 /// (#224).

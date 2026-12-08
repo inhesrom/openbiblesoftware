@@ -1568,7 +1568,7 @@ fn references_in_a_note_body_are_links_with_popups_and_cards_follow_their_anchor
 /// popover's link do (#485 review N1).
 #[gpui_kit::test]
 fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppContext) {
-    use obs_ui_gpui::references::{LINK_PREVIEW_SHORTENED, PREVIEW_SHORTENED};
+    use obs_ui_gpui::references::PREVIEW_SHORTENED;
     let o = open_tb(cx, "notes-link-shortened");
     run(
         cx,
@@ -1599,11 +1599,11 @@ fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppCo
         .read_with(cx, |s, _| s.reference_preview().map(|p| p.shortened));
     assert_eq!(shortened, Some(true));
     let labels = pane::labels(cx, &o);
+    assert!(labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     assert!(
-        labels.iter().any(|l| l == LINK_PREVIEW_SHORTENED),
+        !labels.iter().any(|l| l == "Preview shortened"),
         "{labels:?}"
     );
-    assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     pane::close(cx, o);
 }
 

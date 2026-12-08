@@ -188,7 +188,8 @@ fn place(
     }
 }
 
-/// The Skip tour link: lapis and underlined, as the egui `components::link`.
+/// The Skip tour link: lapis, underlined while the pointer is on it and at rest in High
+/// contrast, as the egui `components::link`.
 fn link(id: &'static str, label: &'static str, look: &Look) -> Button {
     let ch = look.chrome;
     let ring = rgba(ch.lapis);
@@ -200,7 +201,12 @@ fn link(id: &'static str, label: &'static str, look: &Look) -> Button {
         .border(px(look.focus_width()))
         .border_color(gpui_kit::transparent_black())
         .focus_visible(move |s| s.border_color(ring))
-        .child(div().underline().child(label).test_text(label))
+        .hover(|s| s.underline())
+        .child(
+            crate::components::link_underline(div(), look)
+                .child(label)
+                .test_text(label),
+        )
 }
 
 impl Shell {

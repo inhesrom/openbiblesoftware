@@ -14,14 +14,9 @@ use obs_model::SpanKind;
 use obs_reading::ReadingDoc;
 use obs_scripture::{Passage, PassageList, RefStyle, Standard, Verse, format_passage};
 
-/// The line under a reference's preview in a Resource's text that leaves text out. (The egui
-/// app adds "click the reference to read": a click on a reference in the GPUI pane does not go
-/// there yet.)
-pub const PREVIEW_SHORTENED: &str = "Preview shortened";
-
-/// The line under a link's preview that leaves text out, a link whose click goes there (a
-/// Guide's, the Cross-references Tool's or a Footnote popover's): the egui app's whole line.
-pub const LINK_PREVIEW_SHORTENED: &str = "Preview shortened — click the reference to read";
+/// The line under a preview that leaves text out (the egui `preview_body`'s): a click on the
+/// reference or link previewed goes there, a reference in a Resource's text too (#504).
+pub const PREVIEW_SHORTENED: &str = "Preview shortened — click the reference to read";
 
 /// The most written targets a preview shows.
 const PREVIEW_TARGETS: usize = 3;
@@ -131,13 +126,6 @@ pub(crate) fn note_link_span(key: usize) -> (usize, usize) {
 }
 
 impl ReferencePreview {
-    /// Whether it previews a link whose click goes there: a Guide's, the Cross-references
-    /// Tool's, a Footnote popover's or a Note card's (not a reference in a reading pane's
-    /// text).
-    pub fn opens_on_click(&self) -> bool {
-        self.span.0 == PASSAGE_LINK_SPAN.0 || self.span.0 == NOTE_LINK_UNIT
-    }
-
     /// A reading pane's targets. Only resolved once per hover; the text is read by workers.
     pub(crate) fn reading(
         tab: TabId,
@@ -361,20 +349,15 @@ impl crate::Shell {
             body = body.child("No Standard equivalent");
         }
         if p.shortened {
-            let shortened = if p.opens_on_click() {
-                LINK_PREVIEW_SHORTENED
-            } else {
-                PREVIEW_SHORTENED
-            };
             body = body.child(
                 div()
                     .id("preview-shortened")
                     .role(gpui_kit::Role::Label)
-                    .aria_label(shortened)
+                    .aria_label(PREVIEW_SHORTENED)
                     .test_support()
                     .text_size(px(look.pt(text::SMALL)))
                     .text_color(tokens::rgba(ch.muted))
-                    .child(shortened),
+                    .child(PREVIEW_SHORTENED),
             );
         }
         body.into_any_element()

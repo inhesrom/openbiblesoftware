@@ -1665,7 +1665,8 @@ fn f6_reaches_a_panel_in_a_floating_window(cx: &mut TestAppContext) {
     let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-f6");
     click_pane(cx, handle, &shell, tb);
     let mut at_heb = false;
-    for _ in 0..3 {
+    // Past the menu bar's and the Toolbar's stops too (#504).
+    for _ in 0..6 {
         cx.update_window(handle, |_, window, cx| window.press("f6", cx))
             .unwrap();
         frames(cx, handle, &shell, 2);

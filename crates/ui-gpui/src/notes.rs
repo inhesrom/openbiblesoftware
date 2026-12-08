@@ -174,8 +174,8 @@ pub struct NotesUi {
     now: Option<Instant>,
     /// Messages for the user from a save made without a context, shown at the next tick.
     toasts: Vec<String>,
-    /// The link or Bible reference in a Note card under the pointer: its Tab, which one, its
-    /// Passages and where the pointer is.
+    /// The Bible reference under the pointer in a Note card or a User guide page (#504): its
+    /// Tab, which one, its Passages and where the pointer is.
     link: Option<(
         TabId,
         usize,
@@ -851,8 +851,9 @@ impl Shell {
         self.note_editor.is_none() && self.notes.editing.is_none()
     }
 
-    /// The pointer or keyboard on a link or Bible reference in a Note card: its preview, as a
-    /// reference in the text shows one (the egui `note_link`). `None`: the pointer left it.
+    /// The pointer on a Bible reference in a Note card or a User guide page (whose lines are
+    /// drawn as a Note's): its preview, as a reference in the text shows one (the egui
+    /// `note_link`). `None`: the pointer left it.
     pub(crate) fn note_link_hovered(
         &mut self,
         hovered: Option<(
@@ -1104,8 +1105,7 @@ fn link_button(id: impl Into<ElementId>, label: &str, look: &Look) -> Button {
         .hover(move |s| s.underline())
         .focus_visible(move |s| s.border_color(ring))
         .child(
-            div()
-                .when(ch.high_contrast, |d| d.underline())
+            crate::components::link_underline(div(), look)
                 .child(label.clone())
                 .test_text(label),
         )
@@ -3206,8 +3206,9 @@ impl Render for NotesView {
 
 impl Shell {
     /// Each frame of a window (`in_window`; none: the main one), after its panes have said
-    /// what the pointer is on: the preview of a Note card's Bible reference under the pointer
-    /// (it replaces the panes' none), and the selections saved Notes were on cleared.
+    /// what the pointer is on: the preview of a Note card's or a User guide page's Bible
+    /// reference under the pointer (it replaces the panes' none), and the selections saved
+    /// Notes were on cleared.
     pub(crate) fn notes_frame(
         &mut self,
         in_window: Option<obs_engine::WindowId>,

@@ -153,12 +153,12 @@ fn hyperlink(id: impl Into<SharedString>, label: &str, url: &str, look: &Look) -
     let tip = url.clone();
     let ring = rgba(look.chrome.lapis);
     let l: SharedString = label.to_string().into();
-    Button::new(id.into())
+    crate::components::link_underline(Button::new(id.into()), look)
         .role(Role::Link)
         .accessibility_label(l.clone())
         .flex_none()
         .text_color(rgba(look.chrome.lapis))
-        .underline()
+        .hover(|s| s.underline())
         .border(px(look.focus_width()))
         .border_color(gpui_kit::transparent_black())
         .focus_visible(move |s| s.border_color(ring))

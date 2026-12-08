@@ -303,6 +303,9 @@ pub struct ReadingPane {
     /// The Tagged word clicked since the Shell last asked (Word Info pins it), and whether
     /// Ctrl or Cmd was held.
     clicked_word: Option<(WordHit, bool)>,
+    /// The Scripture reference clicked since the Shell last asked (unit and span indexes; the
+    /// Shell goes there), and whether Ctrl or Cmd was held.
+    clicked_reference: Option<((usize, usize), bool)>,
     /// The right-click menu asked for since the Shell last asked.
     menu_request: Option<MenuRequest>,
     /// The Tab's Find bar, while it is open (#175).
@@ -388,6 +391,7 @@ impl ReadingPane {
             hovered_word: None,
             hovered_reference: None,
             clicked_word: None,
+            clicked_reference: None,
             menu_request: None,
             find: None,
             pending_jump: None,
@@ -579,6 +583,12 @@ impl ReadingPane {
     /// The Tagged word clicked since this was last asked, and whether Ctrl or Cmd was held.
     pub fn take_clicked_word(&mut self) -> Option<(WordHit, bool)> {
         self.clicked_word.take()
+    }
+
+    /// The Scripture reference clicked since this was last asked (unit and span indexes), and
+    /// whether Ctrl or Cmd was held.
+    pub fn take_clicked_reference(&mut self) -> Option<((usize, usize), bool)> {
+        self.clicked_reference.take()
     }
 
     /// The right-click menu asked for since this was last asked.
@@ -829,10 +839,11 @@ impl ReadingPane {
     }
 
     /// The left button came up at `p`, with Ctrl or Cmd held or not (`command`). A press that
-    /// never moved is a click: it clears the selection; on a Note marker in the text it opens the
-    /// Note; on an interlinear line it opens its Tagged word's right-click menu, acting on the
-    /// whole word (#143, #142); on a Tagged word it is that word's click (Word Info pins it). A
-    /// drag let go makes a selection.
+    /// never moved is a click: on a Scripture reference it goes there (Ctrl or Cmd: a new
+    /// Tab); it clears the selection; on a Note marker in the text it opens the Note; on an
+    /// interlinear line it opens its Tagged word's right-click menu, acting on the whole word
+    /// (#143, #142); on a Tagged word it is that word's click (Word Info pins it). A drag let
+    /// go makes a selection.
     pub fn release(&mut self, p: Point<Pixels>, command: bool) {
         self.drag_at = None;
         if let Some(m) = self.pressed_marker.take() {
@@ -854,6 +865,12 @@ impl ReadingPane {
         if moved {
             self.made_selection();
             return;
+        }
+        // A click on a Scripture reference goes there (the egui pane's `reference_clicked`),
+        // whatever else is under it.
+        let (x, y) = self.text_point(p);
+        if let Some(span) = self.view.reference_at(x, y) {
+            self.clicked_reference = Some((span, command));
         }
         // A marker beside a verse number (a Note made in another Resource) only previews, as
         // in egui.
@@ -1740,6 +1757,8 @@ struct PanePrepaint {
     placeholder_color: Option<Hsla>,
     thumb_color: Option<Hsla>,
     overlay: Overlay,
+    /// The pane's own hitbox: the pointer is a hand over a Scripture reference, as egui's.
+    hitbox: Option<gpui_kit::Hitbox>,
 }
 
 /// What a pane paints with its text, in window points: the Find bar's matches and the
@@ -1949,6 +1968,8 @@ impl Element for PaneElement {
             overlay,
             ..PanePrepaint::default()
         };
+        // Under the paragraphs and markers laid out next, which keep their own pointer.
+        out.hitbox = Some(window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal));
         for b in blocks {
             let origin = point(bounds.origin.x + px(left), bounds.origin.y + px(b.top));
             match b.laid {
@@ -2090,6 +2111,11 @@ impl Element for PaneElement {
                 window.paint_quad(fill(thumb, color).corner_radii(px(SCROLLBAR / 2.0)));
             }
         });
+        if let Some(hitbox) = &pp.hitbox
+            && self.pane.read(cx).hovered_reference.is_some()
+        {
+            window.set_cursor_style(gpui_kit::CursorStyle::PointingHand, hitbox);
+        }
     }
 }
 
