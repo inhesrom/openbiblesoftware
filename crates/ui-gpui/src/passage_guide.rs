@@ -42,10 +42,10 @@ use obs_scripture::{Passage, RefStyle, Standard, StrongsNumber, format_passage};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components::{self, TipLine, WithTip as _};
+use crate::components::{self, LightButton, TipLine, WithTip as _};
 use crate::guide::{
-    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, link_inset,
-    new_tab, placeholder_line, small_button, wrapped,
+    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link_inset, new_tab,
+    placeholder_line, small_button, wrapped,
 };
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, stroke, text};
@@ -115,7 +115,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.tab_page(tab).scroll.begin();
+        self.tab_page(tab).scroll.begin(window, cx);
         let passage = (self.session.workspace.tab(tab)).and_then(|t| t.shown_passage());
         let Some(passage) = passage else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Jn 3:16-18" }));
@@ -177,13 +177,13 @@ impl Shell {
 
     /// `button`, control `id` of Tab `tab`'s page, noting while the pointer is on it (its hover
     /// popup shows, [`Self::hovered_at`]).
-    pub(crate) fn hoverable(
+    pub(crate) fn hoverable<B: StatefulInteractiveElement>(
         &mut self,
         tab: TabId,
         id: SharedString,
-        button: Button,
+        button: B,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> B {
         button.on_hover(cx.listener(move |this, on: &bool, window, cx| {
             let page = this.tab_page(tab);
             let mine = page.hover.as_ref().is_some_and(|(h, _)| *h == id);
@@ -219,9 +219,10 @@ impl Shell {
         look: &Look,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> LightButton {
         let scroll = self.tab_page(tab).scroll.clone();
-        let button = link(id.clone(), short(passage), look)
+        let button = scroll
+            .link(id.clone(), short(passage), look, cx)
             .flex_none()
             .whitespace_nowrap()
             .on_click(cx.listener(move |this, e, _, cx| {
@@ -235,7 +236,7 @@ impl Shell {
             let body = self.preview_popover(&mut preview, lead.as_deref(), look, window, cx);
             popup_at(at, look, body)
         });
-        scroll.keep(id, button, cx).children(popup)
+        button.children(popup)
     }
 
     /// Resource text on a Guide's page, at most `lines` lines, `width` wide.
@@ -861,7 +862,8 @@ impl Shell {
             let usual = row.usual_name.as_deref().unwrap_or(&row.name).to_string();
             let entity = row.entity.clone();
             let id = SharedString::from(format!("person-{}-{r}", tab.0));
-            let name = link(id.clone(), row.name.clone(), look)
+            let name = scroll
+                .link(id.clone(), row.name.clone(), look, cx)
                 .accessibility_label(format!("Factbook: {usual}"))
                 .with_tip(format!(
                     "Open the Factbook on {usual} · Ctrl/Cmd-click opens a new Tab"
@@ -869,7 +871,7 @@ impl Shell {
                 .on_click(cx.listener(move |this, e, _, cx| {
                     this.page_click(tab, Action::Factbook(entity.clone(), new_tab(e)), e, cx);
                 }));
-            let mut line = wrapped(look).child(scroll.keep(id, name, cx));
+            let mut line = wrapped(look).child(name);
             if let Some(u) = &row.usual_name {
                 line = line.child(label_for(
                     SharedString::from(format!("person-usual-{}-{r}", tab.0)),
@@ -961,22 +963,23 @@ impl Shell {
         a: &ArticleLink,
         look: &Look,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> LightButton {
         let scroll = self.tab_page(tab).scroll.clone();
         let article = a.clone();
-        let button = link(
-            id.clone(),
-            format!("{}: {}", a.abbreviation, a.headword),
-            look,
-        )
-        .with_tip(format!(
-            "Open {} at “{}” · Ctrl/Cmd-click opens a new Tab",
-            a.title, a.headword
-        ))
-        .on_click(cx.listener(move |this, e, _, cx| {
-            this.page_click(tab, Action::Article(article.clone(), new_tab(e)), e, cx);
-        }));
-        scroll.keep(id, button, cx)
+        scroll
+            .link(
+                id.clone(),
+                format!("{}: {}", a.abbreviation, a.headword),
+                look,
+                cx,
+            )
+            .with_tip(format!(
+                "Open {} at “{}” · Ctrl/Cmd-click opens a new Tab",
+                a.title, a.headword
+            ))
+            .on_click(cx.listener(move |this, e, _, cx| {
+                this.page_click(tab, Action::Article(article.clone(), new_tab(e)), e, cx);
+            }))
     }
 
     /// Apply a Passage, Exegetical or Topic Guide row's action (the egui guide page's, and

@@ -290,3 +290,197 @@ fn the_catalogue_marks_the_look_it_opens_in_in_every_look(cx: &mut TestAppContex
         .unwrap();
     }
 }
+
+/// #499: Buttons and their lighter twins ([`c::LightButton`]) side by side, each pair built
+/// alike (a link, a framed button, a button with a description), with the clicks and keyboard
+/// clicks each takes.
+struct Twins {
+    light_focus: Vec<gpui_kit::FocusHandle>,
+    clicks: std::rc::Rc<std::cell::RefCell<Vec<(&'static str, bool)>>>,
+}
+
+impl Render for Twins {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+        let look = theme::look(cx);
+        let on = |name: &'static str| {
+            let clicks = std::rc::Rc::clone(&self.clicks);
+            move |e: &gpui_kit::ClickEvent, _: &mut Window, _: &mut gpui_kit::App| {
+                clicks
+                    .borrow_mut()
+                    .push((name, matches!(e, gpui_kit::ClickEvent::Keyboard(_))));
+            }
+        };
+        let mut row = div().flex().flex_col().gap(px(8.)).p(px(20.));
+        // A link.
+        row = row
+            .child(
+                gpui_kit::base::Button::new("button-link")
+                    .role(Role::Link)
+                    .accessibility_label("Gen 1:1")
+                    .px(px(4.))
+                    .border(px(2.))
+                    .hover(|s| s.underline())
+                    .child("Gen 1:1")
+                    .on_click(on("button-link")),
+            )
+            .child(
+                c::LightButton::new("light-link")
+                    .role(Role::Link)
+                    .accessibility_label("Gen 1:1 (light)")
+                    .track_focus(&self.light_focus[0])
+                    .px(px(4.))
+                    .border(px(2.))
+                    .hover(|s| s.underline())
+                    .child("Gen 1:1")
+                    .on_click(on("light-link")),
+            );
+        // A framed button, and one described.
+        row = row
+            .child(c::button("button-framed", "Framed", &look).on_click(on("button-framed")))
+            .child(
+                c::light_button(
+                    "light-framed",
+                    "Framed (light)",
+                    &self.light_focus[1],
+                    &look,
+                )
+                .on_click(on("light-framed")),
+            )
+            .child(
+                gpui_kit::base::Button::new("button-described")
+                    .accessibility_label("Described")
+                    .aria_description("What it does")
+                    .child("Described")
+                    .on_click(on("button-described")),
+            )
+            .child(
+                c::LightButton::new("light-described")
+                    .accessibility_label("Described (light)")
+                    .aria_description("What it does")
+                    .track_focus(&self.light_focus[2])
+                    .child("Described")
+                    .on_click(on("light-described")),
+            );
+        row
+    }
+}
+
+/// #499: a [`c::LightButton`] is what gpui-base's Button is to a screen reader, the keyboard
+/// and the pointer: the same AccessKit role, name, description and actions, the same box, a
+/// Tab stop in its place in the Tab order, and a click from the pointer, Enter or Space.
+#[gpui_kit::test]
+fn a_light_button_is_a_button_to_screen_readers_the_keyboard_and_the_pointer(
+    cx: &mut TestAppContext,
+) {
+    let clicks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (handle, _) = open(cx, |_, cx| {
+        let clicks = std::rc::Rc::clone(&clicks);
+        cx.new(|cx| Twins {
+            light_focus: (0..3).map(|_| cx.focus_handle()).collect(),
+            clicks,
+        })
+    });
+    let pairs = [
+        ("Gen 1:1", "Gen 1:1 (light)"),
+        ("Framed", "Framed (light)"),
+        ("Described", "Described (light)"),
+    ];
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        for (button, light) in pairs {
+            let (b, l) = (window.find_by_label(button), window.find_by_label(light));
+            assert_eq!(b.role(), l.role(), "{light}");
+            assert_eq!(b.description(), l.description(), "{light}");
+            assert_eq!(b.disabled(), l.disabled(), "{light}");
+            assert_eq!(b.selected(), l.selected(), "{light}");
+            assert_eq!(b.focused(), Some(false), "{button}");
+            assert_eq!(l.focused(), Some(false), "{light}");
+            assert_eq!(b.bounds().size, l.bounds().size, "{light}");
+        }
+        assert_eq!(
+            window.find_by_label("Gen 1:1 (light)").role(),
+            Some(Role::Link)
+        );
+        assert_eq!(
+            window.find_by_label("Described (light)").description(),
+            Some("What it does")
+        );
+        // Tab goes through them in the order they are drawn, Shift+Tab back.
+        let order: Vec<&str> = pairs.iter().flat_map(|(b, l)| [*b, *l]).collect();
+        let focused = |window: &mut Window, cx: &mut gpui_kit::App| -> Option<String> {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .find(|e| e.focused() == Some(true))
+                .and_then(|e| e.label().map(str::to_string))
+        };
+        window.click_label(order[0], cx);
+        assert_eq!(focused(window, cx).as_deref(), Some(order[0]));
+        for label in &order[1..] {
+            window.press("tab", cx);
+            assert_eq!(focused(window, cx).as_deref(), Some(*label));
+        }
+        for label in order.iter().rev().skip(1) {
+            window.press("shift-tab", cx);
+            assert_eq!(focused(window, cx).as_deref(), Some(*label));
+        }
+    })
+    .unwrap();
+    // Enter and Space click the focused one from the keyboard; the pointer clicks it too.
+    let names = [
+        ("Gen 1:1", "button-link"),
+        ("Gen 1:1 (light)", "light-link"),
+        ("Framed", "button-framed"),
+        ("Framed (light)", "light-framed"),
+    ];
+    for (label, name) in names {
+        clicks.borrow_mut().clear();
+        cx.update_window(handle, |_, window, cx| {
+            window.click_label(label, cx);
+            window.frame(cx);
+            assert_eq!(window.find_by_label(label).focused(), Some(true), "{label}");
+            window.press("enter", cx);
+            window.press("space", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            *clicks.borrow(),
+            [(name, false), (name, true), (name, true)],
+            "{label}"
+        );
+    }
+    // The AccessKit nodes they write: role, name, description and actions alike.
+    cx.update_window(handle, |_, window, cx| {
+        use gpui_kit::{
+            Element as _, IntoElement as _, RenderOnce as _, StatefulInteractiveElement as _,
+        };
+        let focus = cx.focus_handle();
+        let node = |e: &dyn Fn(&mut gpui_kit::accesskit::Node)| {
+            let mut node = gpui_kit::accesskit::Node::new(gpui_kit::accesskit::Role::Unknown);
+            e(&mut node);
+            node
+        };
+        let button = gpui_kit::base::Button::new("node-button")
+            .role(Role::Link)
+            .accessibility_label("Gen 1:1")
+            .aria_description("Read it")
+            .track_focus(&focus)
+            .on_click(|_, _, _| {})
+            .render(window, cx)
+            .into_element();
+        let light = c::LightButton::new("node-light")
+            .role(Role::Link)
+            .accessibility_label("Gen 1:1")
+            .aria_description("Read it")
+            .track_focus(&focus)
+            .on_click(|_, _, _| {})
+            .into_element();
+        assert_eq!(button.a11y_role(), light.a11y_role());
+        assert_eq!(
+            node(&|n| button.write_a11y_info(n)),
+            node(&|n| light.write_a11y_info(n))
+        );
+    })
+    .unwrap();
+}

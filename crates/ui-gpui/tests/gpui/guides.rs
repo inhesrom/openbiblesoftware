@@ -2918,6 +2918,83 @@ fn keyboard_only_topic_guide(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
+/// #499: a subtopic's Passage links (lighter than a Button since #499) are Links named for
+/// their Passage, Tab stops in the row's order after its ▸, and Enter or Space on one moves the
+/// Link set there, as a click does.
+#[gpui_kit::test]
+fn a_subtopics_passage_link_is_a_tab_stop_that_enter_and_space_follow(cx: &mut TestAppContext) {
+    use obs_engine::testing::bibles::{bible, v};
+    use obs_engine::testing::topical_index;
+    let kjv = bible(
+        "kjv",
+        "KJV",
+        &[
+            (v(Book::Genesis, 33, 4), "And Esau ran to meet him."),
+            (
+                v(Book::Luke, 23, 34),
+                "Then said Jesus, Father, forgive them.",
+            ),
+        ],
+        None,
+        &[],
+    );
+    let o = setup_with(
+        cx,
+        "topic-link-keys",
+        &[kjv, topical_index("nave")],
+        JobMode::Inline,
+    );
+    let bible_tab = bible_in_layout(cx, &o, "kjv", "Luke 23:34");
+    let out = run(
+        cx,
+        &o,
+        "guide.topic_guide",
+        json!({ "topic": "Forgiveness", "split": true }),
+    );
+    let topic = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "Esau's subtopic", |s| {
+        find(s, "Esau forgives Jacob").is_some()
+    });
+    settle(cx, &o);
+    // The focused control named `label` (its Tab and Panel report the focus inside them too).
+    let link = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .find(|e| e.focused() == Some(true) && e.label() == Some(label))
+        })
+        .unwrap()
+    };
+    for key in ["enter", "space"] {
+        run(
+            cx,
+            &o,
+            "tab.go",
+            json!({ "tab": bible_tab.0, "text": "Luke 23:34" }),
+        );
+        settle(cx, &o);
+        tab_to(cx, &o, "Gen 33:4");
+        let focused = link(cx, "Gen 33:4").unwrap();
+        assert_eq!(focused.role(), Some(gpui_kit::Role::Link));
+        let mine = format!("\"tab-view\", {})", topic.0);
+        assert!(format!("{:?}", focused.path()).contains(&mine));
+        assert!(format!("{:?}", focused.path()).contains("subtopic-passage"));
+        // Shift+Tab goes back to the control before it, and Tab comes back to it.
+        press(cx, &o, "shift-tab");
+        assert!(link(cx, "Gen 33:4").is_none());
+        press(cx, &o, "tab");
+        assert!(link(cx, "Gen 33:4").is_some());
+        press(cx, &o, key);
+        settle(cx, &o);
+        assert_eq!(
+            verse_of(cx, &o, bible_tab),
+            Some(v(Book::Genesis, 33, 4)),
+            "{key} on Gen 33:4 left the Topic Guide's Link set where it was"
+        );
+    }
+    close(cx, o);
+}
+
 /// Ports `a11y_audit_tests.rs::keyboard_only_missing_resource_buttons` (#135): an empty
 /// Library's Word Study offers Get Lexicons…, reached and pressed from the keyboard.
 #[gpui_kit::test]

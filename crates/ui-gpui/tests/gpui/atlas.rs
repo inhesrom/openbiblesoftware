@@ -980,3 +980,54 @@ fn the_atlas_and_factbook_maps_are_tab_stops_named_for_their_places(cx: &mut Tes
     tab_to(cx, &o, &name);
     close(cx, o);
 }
+
+/// #499: the place list's buttons (lighter than a Button since #499) are Tab stops in the
+/// list's order: a place's name, Enter picks it (selected for a screen reader), then its
+/// Factbook ›, which Space opens.
+#[gpui_kit::test]
+fn the_place_lists_buttons_are_tab_stops_that_enter_and_space_press(cx: &mut TestAppContext) {
+    let o = harness(cx, "list-keys", false);
+    let atlas = open_atlas(cx, &o);
+    until(cx, &o, "Iconium", |cx, o| {
+        !atlas_drawn(cx, o, atlas).labels_named("Iconium").is_empty()
+    });
+    let named = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .find(|e| e.label() == Some(label) && e.role() == Some(gpui_kit::Role::Button))
+        })
+        .unwrap()
+        .unwrap_or_else(|| panic!("no {label:?} button"))
+    };
+    tab_to(cx, &o, "Iconium");
+    let place = named(cx, "Iconium");
+    assert_eq!(place.focused(), Some(true));
+    assert_eq!(place.selected(), Some(false));
+    press(cx, &o, "enter");
+    let place = named(cx, "Iconium");
+    assert_eq!(place.selected(), Some(true), "Enter did not pick Iconium");
+    assert_eq!(place.focused(), Some(true));
+    press(cx, &o, "tab");
+    assert_eq!(
+        focused_label(cx, &o).map(|(l, _)| l).as_deref(),
+        Some(obs_ui_gpui::atlas::FACTBOOK)
+    );
+    press(cx, &o, "shift-tab");
+    assert_eq!(
+        focused_label(cx, &o).map(|(l, _)| l).as_deref(),
+        Some("Iconium")
+    );
+    press(cx, &o, "tab");
+    press(cx, &o, "space");
+    let factbook = focused(cx, &o).unwrap();
+    assert_eq!(
+        kind_of(cx, &o, factbook),
+        Some(TabKind::Guide(Guide::Factbook))
+    );
+    assert_eq!(
+        key_of(cx, &o, factbook),
+        Some(Key::Headword("Iconium@Act.13.51-2Ti".into()))
+    );
+    close(cx, o);
+}

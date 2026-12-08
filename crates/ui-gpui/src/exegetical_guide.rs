@@ -8,7 +8,7 @@
 //! The page itself (the Passage, then the sections) is the Passage Guide's
 //! ([`Shell::passage_guide_content`]).
 
-use gpui_kit::base::{Button, TestSupportExt as _};
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use std::rc::Rc;
 
@@ -19,10 +19,8 @@ use obs_model::{Direction, MorphLanguage};
 use obs_scripture::Passage;
 
 use crate::Shell;
-use crate::components::{TipLine, WithTip as _};
-use crate::guide::{
-    Action, label, label_for, labelled, laid_offset, link, new_tab, row_margin, wrapped,
-};
+use crate::components::{LightButton, TipLine, WithTip as _};
+use crate::guide::{Action, label, label_for, labelled, laid_offset, new_tab, row_margin, wrapped};
 use crate::passage_guide::{ROWS_SHOWN, short};
 use crate::theme::Look;
 use crate::tokens::{radius, rgba, share, size, space, text};
@@ -230,7 +228,7 @@ impl Shell {
                         .gap(px(look.pt(space::M)))
                 };
                 let id = SharedString::from(format!("exegetical-word-{wid}"));
-                let row = Button::new(id.clone())
+                let row = LightButton::new(id.clone())
                     .role(Role::Link)
                     .accessibility_label(format!("Word Study on {n} ({})", word.written))
                     .flex_col()
@@ -343,7 +341,8 @@ impl Shell {
                 middle = middle.child(label(t.clone(), ch.ink, look.pt(text::BODY)).italic());
             }
             let study_id = SharedString::from(format!("summary-study-{rid}"));
-            let study = link(study_id.clone(), n.to_string(), look)
+            let study = scroll
+                .link(study_id.clone(), n.to_string(), look, cx)
                 .text_size(px(look.pt(text::SMALL)))
                 .with_tip("Word Study on this word · Ctrl/Cmd-click opens a new Tab")
                 .on_click(cx.listener(move |this, e, _, cx| {
@@ -351,7 +350,8 @@ impl Shell {
                 }));
             let entry = row.entry.clone();
             let lexicon_id = SharedString::from(format!("summary-lexicon-{rid}"));
-            let lexicon = link(lexicon_id.clone(), row.entry.abbreviation.clone(), look)
+            let lexicon = scroll
+                .link(lexicon_id.clone(), row.entry.abbreviation.clone(), look, cx)
                 .text_size(px(look.pt(text::SMALL)))
                 .with_tip(format!(
                     "Open {} at this entry · Ctrl/Cmd-click opens a new Tab",
@@ -361,9 +361,7 @@ impl Shell {
                     let action = Action::OpenLexicon(Box::new(entry.clone()), new_tab(e));
                     this.page_click(tab, action, e, cx);
                 }));
-            middle = middle
-                .child(scroll.keep(study_id, study, cx))
-                .child(scroll.keep(lexicon_id, lexicon, cx));
+            middle = middle.child(study).child(lexicon);
             if row.in_passage > 1 {
                 middle = middle.child(label_for(
                     SharedString::from(format!("summary-here-{rid}")),

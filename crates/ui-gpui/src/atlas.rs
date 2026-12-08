@@ -21,9 +21,10 @@ use obs_scripture::{Passage, RefStyle, Standard, Verse, format_passage};
 use serde_json::json;
 
 use crate::Shell;
-use crate::components::{self, WithTip as _};
+use crate::components::{self, LightButton, WithTip as _};
 use crate::guide::{
-    PageScroll, PassageScroll, hint, label, label_for, loading, small_button, wrapped,
+    PageScroll, PassageScroll, hint, label, label_for, loading, small_button, small_button_look,
+    wrapped,
 };
 use crate::icons::Icon;
 use crate::map::{Fit, MIN_SPAN, MapScene, MapState, SharedMap, map_element, verse_list};
@@ -146,20 +147,20 @@ pub(crate) fn toolbar_summary(
         .test_support()
 }
 
-/// A frameless button that shows whether it is picked (the egui `selectable_label`).
+/// A frameless button that shows whether it is picked (the egui `selectable_label`); its owner
+/// keeps its focus handle (`PageScroll::keep`).
 pub(crate) fn selectable_label(
     id: impl Into<gpui_kit::ElementId>,
     text_: impl Into<SharedString>,
     on: bool,
     color: obs_engine::Rgb,
     look: &Look,
-) -> Button {
+) -> LightButton {
     let ch = look.chrome;
     let t: SharedString = text_.into();
     let ring = rgba(ch.lapis);
-    Button::new(id)
+    LightButton::new(id)
         .accessibility_label(t.clone())
-        .selected(on)
         .aria_selected(on)
         .px(px(look.pt(space::XS)))
         .py(px(look.pt(space::XXS)))
@@ -172,14 +173,15 @@ pub(crate) fn selectable_label(
         .child(label(t, color, look.pt(text::BODY)))
 }
 
-/// A small button that goes on to `text_` (a Factbook): its label, then a chevron (the egui
-/// `icons::onward`).
+/// A small button that goes on to `text_` (a Factbook), kept as [`selectable_label`] is: its
+/// label, then a chevron (the egui `icons::onward`).
 pub(crate) fn onward(
     id: impl Into<gpui_kit::ElementId>,
     text_: impl Into<SharedString>,
     look: &Look,
-) -> Button {
-    small_button(id, text_, look)
+) -> LightButton {
+    let t: SharedString = text_.into();
+    small_button_look(LightButton::new(id).accessibility_label(t.clone()), t, look)
         .gap(px(look.pt(space::XXS)))
         .child(Icon::ChevronRight.element(look.pt(size::ICON_SMALL), rgba(look.chrome.muted)))
 }
@@ -240,7 +242,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.tab_page(tab).scroll.begin();
+        self.tab_page(tab).scroll.begin(window, cx);
         let shown = (self.session.workspace.tab(tab)).and_then(|t| t.shown_passage());
         let Some(shown) = shown else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Acts 13" }));
@@ -289,7 +291,7 @@ impl Shell {
         let row = self.atlas_controls(tab, &field, passage, &places, look, window, cx);
         let results =
             (!query.is_empty()).then(|| self.atlas_results(tab, &query, look, window, cx));
-        let body = self.atlas_body(tab, passage, current, &places, look, cx);
+        let body = self.atlas_body(tab, passage, current, &places, look, window, cx);
         tool_frame(look)
             .child(row)
             .children(results)
@@ -447,6 +449,7 @@ impl Shell {
     }
 
     /// The map, and the place list beside it, or under it in a narrow Tab.
+    #[allow(clippy::too_many_arguments)]
     fn atlas_body(
         &mut self,
         tab: TabId,
@@ -454,6 +457,7 @@ impl Shell {
         current: Option<Verse>,
         places: &[MapPlace],
         look: &Look,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(ui) = self.maps.get_mut(&tab) else {
@@ -517,7 +521,7 @@ impl Shell {
         );
         let area = Rc::clone(&ui.area);
         let (w, h) = area.get();
-        let list = self.place_list(tab, places, look, cx);
+        let list = self.place_list(tab, places, look, window, cx);
         let body = if w >= look.pt(LIST_WIDTH) * 2.4 {
             div()
                 .flex()
@@ -569,6 +573,7 @@ impl Shell {
         tab: TabId,
         places: &[MapPlace],
         look: &Look,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ch = look.chrome;
@@ -577,7 +582,7 @@ impl Shell {
         };
         let scroll = ui.list.clone();
         let selected = ui.selected.clone();
-        scroll.begin();
+        scroll.begin(window, cx);
         if let Some(ui) = self.maps.get_mut(&tab) {
             ui.list_scroll.restore(&scroll.handle);
         }
