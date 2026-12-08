@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, FocusHandle, Render, Role, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px,
+    AnyElement, Context, DispatchPhase, ElementId, Entity, FocusHandle, MouseButton, MouseUpEvent,
+    Render, Role, ScrollHandle, SharedString, WeakEntity, Window, canvas, div, px,
 };
 use obs_engine::{CustomTheme, Rgb, Theme, ThemeRole};
 use obs_reading::palette::{AAA_TEXT_CONTRAST, MARK_CONTRAST, TEXT_CONTRAST, contrast};
@@ -184,6 +184,9 @@ pub struct ThemeEditor {
     /// The colour picker open beside a role's hex field (#504), by its role.
     popups: Popups<ThemeRole>,
     picker: ColourPicker,
+    /// The role whose colour the picker is being dragged in: shown at once, saved when the
+    /// pointer is let go, even after the picker has closed (egui's `dragging`).
+    dragging: Option<ThemeRole>,
 }
 
 impl HasPopups for ThemeEditor {
@@ -202,6 +205,9 @@ impl PicksColours for ThemeEditor {
         let Some(role) = self.popups.open().copied() else {
             return;
         };
+        if held {
+            self.dragging = Some(role);
+        }
         self.run(
             "theme.set_color",
             &json!({ "role": role.id(), "color": c.to_string(), "save": !held }),
@@ -209,8 +215,9 @@ impl PicksColours for ThemeEditor {
         );
     }
 
+    /// egui's `save_dragged_color`.
     fn let_go(&mut self, cx: &mut Context<Self>) {
-        let Some(role) = self.popups.open().copied() else {
+        let Some(role) = self.dragging.take() else {
             return;
         };
         let Some(shell) = self.shell.upgrade() else {
@@ -242,6 +249,7 @@ impl ThemeEditor {
             left: Vec::new(),
             popups: Popups::default(),
             picker: ColourPicker::default(),
+            dragging: None,
         }
     }
 
@@ -698,9 +706,33 @@ impl Render for ThemeEditor {
                     .gap(px(look.pt(space::S)))
                     .children(body),
             )
+            .when(self.dragging.is_some(), |d| {
+                d.child(self.save_when_let_go(cx))
+            })
             .test_support()
             .track_focus(&self.focus)
             .into_any_element()
+    }
+}
+
+impl ThemeEditor {
+    /// While a picker's colour is held unsaved: the pointer let go anywhere saves it, though
+    /// the picker (and its own listeners) closed meanwhile, as egui saves it at the first frame
+    /// the pointer is up.
+    fn save_when_let_go(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, (), window, _| {
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && e.button == MouseButton::Left {
+                        let _ = view.update(cx, |this, cx| this.let_go(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
     }
 }
 

@@ -295,8 +295,10 @@ pub struct ColourPicker {
 
 #[derive(Default)]
 struct Images {
-    square: Option<((u32, u32, u32), Arc<RenderImage>)>,
-    strip: Option<((u32, u32), Arc<RenderImage>)>,
+    /// The square's, by the bits of its hue.
+    square: Option<(u32, Arc<RenderImage>)>,
+    /// The strip's, by its width in device pixels.
+    strip: Option<(u32, Arc<RenderImage>)>,
 }
 
 impl ColourPicker {
@@ -874,36 +876,49 @@ impl<V: PicksColours> Element for Gradient<V> {
             (ch.rule, stroke::HAIR)
         };
         let corner = px(look.pt(radius::M));
-        let scale = window.scale_factor();
-        let w = (f32::from(bounds.size.width) * scale).round().max(1.0) as u32;
-        let h = (f32::from(bounds.size.height) * scale).round().max(1.0) as u32;
-        let image = {
+        let (image, (across, down)) = {
             let mut images = self.images.borrow_mut();
             match self.part {
                 Part::SaturationValue => {
-                    let key = (self.hsv.h.to_bits(), w, h);
+                    let key = self.hsv.h.to_bits();
                     if images.square.as_ref().is_none_or(|(k, _)| *k != key) {
-                        let made = square_image(self.hsv.h, w, h);
+                        let made = square_image(self.hsv.h);
                         if let Some((_, old)) = images.square.replace((key, made)) {
                             let _ = window.drop_image(old);
                         }
                     }
-                    images.square.as_ref().map(|(_, i)| Arc::clone(i))
+                    let square = images.square.as_ref().map(|(_, i)| Arc::clone(i));
+                    (square, (TEXELS, TEXELS))
                 }
                 Part::Hue => {
-                    let key = (w, h);
-                    if images.strip.as_ref().is_none_or(|(k, _)| *k != key) {
-                        let made = strip_image(w, h);
-                        if let Some((_, old)) = images.strip.replace((key, made)) {
+                    // One row, as wide as the strip in device pixels: made again only when that
+                    // changes, so it is as sharp as egui's at the hues' corners.
+                    let w = (f32::from(bounds.size.width) * window.scale_factor())
+                        .round()
+                        .max(1.0) as u32;
+                    if images.strip.as_ref().is_none_or(|(k, _)| *k != w) {
+                        let made = strip_image(w);
+                        if let Some((_, old)) = images.strip.replace((w, made)) {
                             let _ = window.drop_image(old);
                         }
                     }
-                    images.strip.as_ref().map(|(_, i)| Arc::clone(i))
+                    let strip = images.strip.as_ref().map(|(_, i)| Arc::clone(i));
+                    (strip, (w, 1))
                 }
             }
         };
         if let Some(image) = image {
-            let _ = window.paint_image(bounds, bounds, Corners::all(corner), image, 0, false);
+            // Its edge texels lie just outside the part, so the GPU's filtering at the part's
+            // edges takes them and nothing beside the picture in its atlas.
+            let (tw, th) = (
+                bounds.size.width / across as f32,
+                bounds.size.height / down as f32,
+            );
+            let around = Bounds {
+                origin: point(bounds.origin.x - tw, bounds.origin.y - th),
+                size: size(bounds.size.width + tw * 2.0, bounds.size.height + th * 2.0),
+            };
+            let _ = window.paint_image(bounds, around, Corners::all(corner), image, 0, false);
         }
         window.paint_quad(
             fill(bounds, gpui_kit::transparent_black())
@@ -1045,9 +1060,16 @@ fn pick_at<V: PicksColours>(
     cx.notify();
 }
 
+/// The texels across and down the square's picture: four to each cell of egui's grid, filtered
+/// between its points in linear light as egui's GPU does. The GPU stretches them over the
+/// square, filtering between these close colours as well (its atlas is not in linear light,
+/// but they are too close for that to show), so a hue moved makes a picture of this size
+/// whatever the square's size in device pixels.
+const TEXELS: u32 = N as u32 * 4;
+
 /// egui's square: a grid of `N + 1` × `N + 1` colours of hue `h` (saturation rightwards, value
-/// upwards), its points filtered between in linear light, `w` × `h` device pixels.
-fn square_image(hue: f32, w: u32, h: u32) -> Arc<RenderImage> {
+/// upwards), its points filtered between in linear light, [`TEXELS`] square.
+fn square_image(hue: f32) -> Arc<RenderImage> {
     let grid: Vec<[f32; 3]> = (0..=N)
         .flat_map(|yi| {
             (0..=N).map(move |xi| {
@@ -1061,12 +1083,12 @@ fn square_image(hue: f32, w: u32, h: u32) -> Arc<RenderImage> {
             })
         })
         .collect();
-    image(w, h, |u, v| bilinear(&grid, N + 1, u, v))
+    image(TEXELS, TEXELS, |u, v| bilinear(&grid, N + 1, u, v))
 }
 
 /// egui's hue strip: `N + 1` colours of every hue at full saturation and value, filtered
-/// between in linear light, `w` × `h` device pixels.
-fn strip_image(w: u32, h: u32) -> Arc<RenderImage> {
+/// between in linear light, `w` across and one down.
+fn strip_image(w: u32) -> Arc<RenderImage> {
     let row: Vec<[f32; 3]> = (0..=N)
         .map(|i| {
             let c = HsvGamma {
@@ -1078,7 +1100,7 @@ fn strip_image(w: u32, h: u32) -> Arc<RenderImage> {
             c.0.map(linear_from_byte)
         })
         .collect();
-    image(w, h, |u, _| {
+    image(w, 1, |u, _| {
         let t = u * N as f32;
         let (i, f) = (t.floor() as usize, t.fract());
         let (a, b) = (row[i.min(N)], row[(i + 1).min(N)]);
@@ -1102,12 +1124,13 @@ fn bilinear(grid: &[[f32; 3]], side: usize, u: f32, v: f32) -> [f32; 3] {
     })
 }
 
-/// A `w` × `h` picture of the linear colours `at(u, v)` gives at each pixel's middle.
+/// A `w` × `h` picture of the linear colours `at(u, v)` gives at each texel's middle, inside
+/// a texel more all round with the colours of its edges.
 fn image(w: u32, h: u32, at: impl Fn(f32, f32) -> [f32; 3]) -> Arc<RenderImage> {
-    let mut pixels = image::RgbaImage::new(w, h);
+    let mut pixels = image::RgbaImage::new(w + 2, h + 2);
     for (x, y, p) in pixels.enumerate_pixels_mut() {
-        let u = (x as f32 + 0.5) / w as f32;
-        let v = (y as f32 + 0.5) / h as f32;
+        let u = ((x as f32 - 0.5) / w as f32).clamp(0.0, 1.0);
+        let v = ((y as f32 - 0.5) / h as f32).clamp(0.0, 1.0);
         let [r, g, b] = at(u, v).map(byte_from_linear);
         // GPUI's pictures are BGRA.
         *p = image::Rgba([b, g, r, 255]);
@@ -1156,6 +1179,25 @@ mod tests {
         ] {
             assert_eq!(HsvGamma::from_rgb(c).to_rgb(), c);
         }
+    }
+
+    /// #507 review: the square's picture is made at a size of its own, not the part's in
+    /// device pixels, so a hue moved makes a small one; its edge texels, outside the part, are
+    /// the grid's edge colours (top right: the hue at full saturation and value).
+    #[test]
+    fn the_squares_picture_is_made_at_a_coarse_size() {
+        let square = square_image(0.0);
+        let side = TEXELS as usize + 2;
+        assert_eq!(
+            (square.size(0).width.0, square.size(0).height.0),
+            (side as i32, side as i32)
+        );
+        let bytes = square.as_bytes(0).unwrap();
+        let at = |x: usize, y: usize| &bytes[(y * side + x) * 4..(y * side + x) * 4 + 4];
+        // BGRA: red.
+        assert_eq!(at(side - 1, 0), [0, 0, 255, 255]);
+        // Bottom left: black.
+        assert_eq!(at(0, side - 1), [0, 0, 0, 255]);
     }
 
     #[test]

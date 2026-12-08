@@ -152,6 +152,11 @@ impl ResultsList {
         }
     }
 
+    /// The rows' width, in window points: the list's less its margins and scroll bar (tests).
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
     /// `v` points at the Interface size.
     fn pt(&self, v: f32) -> f32 {
         v * self.zoom
@@ -190,7 +195,7 @@ impl ResultsList {
     }
 
     fn text_width(&self) -> f32 {
-        (self.width - self.pt(LABEL_WIDTH)).max(size::TEXT_MIN)
+        (self.width - self.pt(LABEL_WIDTH)).max(self.pt(size::TEXT_MIN))
     }
 
     /// Rows are estimated at two lines per hit until laid out.
@@ -958,7 +963,7 @@ fn library_row(
     }
     let top = row_y;
     let text_left = left + list.pt(INDENT);
-    let text_width = (list.width - list.pt(INDENT)).max(size::TEXT_MIN);
+    let text_width = (list.width - list.pt(INDENT)).max(list.pt(size::TEXT_MIN));
     let rtl = group.is_some_and(|g| g.rtl);
     let mut measured = true;
     // The unit's title or Key, through the text pipeline (Lexicon titles are Greek or Hebrew).
@@ -1035,7 +1040,7 @@ fn notes_row(
         text::LABEL,
         hsla(palette.verse_number),
     );
-    let width = (list.width + list.pt(2.0 * MARGIN - 2.0 * space::L)).max(size::TEXT_MIN);
+    let width = (list.width + list.pt(2.0 * MARGIN - 2.0 * space::L)).max(list.pt(size::TEXT_MIN));
     let at = (left, y + list.pt(size::CONTROL_COMPACT));
     let settings = list.text_settings();
     match list
@@ -1063,4 +1068,20 @@ fn notes_row(
         hit: 0,
     });
     (row_height, true, y)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #507 review: a Tab too narrow for its text keeps the text its least width in points,
+    /// scaled by the Interface size as egui's points are.
+    #[test]
+    fn the_least_text_width_is_scaled_by_the_interface_size() {
+        let mut list = ResultsList::new(TextSettings::default());
+        list.set_width(1.0);
+        assert_eq!(list.text_width(), size::TEXT_MIN);
+        list.set_zoom(1.5);
+        assert_eq!(list.text_width(), size::TEXT_MIN * 1.5);
+    }
 }

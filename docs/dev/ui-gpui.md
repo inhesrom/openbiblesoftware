@@ -1563,9 +1563,16 @@ data.
     and its Search hit tint read on the chrome), the matches tinted under the glyphs. A
     right-to-left Bible's line lies flush right; a line cut short ends with "…" (before it in
     right-to-left text) and its tooltip shows the whole Verse through the pipeline too,
-    `size::POPOVER_TEXT` wide. A faint bar stands for the text until a worker has laid it out,
-    and the next frame is asked for. Its option is named "<reference> · <text>, 3 of 9", as
-    egui's.
+    `size::POPOVER_TEXT` wide. The text's room is the dropdown's width less its border and
+    its and the row's insets, and at least `size::TEXT_MIN` points (times the zoom). A faint
+    bar where the text's x-height will be (egui's `text_placeholder`: from 0.3 of the line
+    down, 0.35 of it tall, `scale::PLACEHOLDER_TOP` and `PLACEHOLDER_HEIGHT`) stands for the
+    text until a worker has laid it out, where the text will start (after the room for "…" in
+    right-to-left text), and the next frame is asked for; the tooltip's is the same bar. Its
+    option is named "<reference> · <text>, 3 of 9", as egui's. **Intended difference:** the
+    bar does not shimmer (egui's sweeps the skeleton shimmer, #225, over it; GPUI draws no
+    shimmer yet). Tested by `chrome::a_right_to_left_verses_placeholder_and_text_keep_eguis_room`
+    (new).
 - **Shortcuts:** the keys the menus, the Launchers' tooltips and the box's placeholder show run
   through the window's shortcuts (`keyboard.rs`, #386), as every other key does.
 - **Home** (`home.rs`, #178): the Home Tab's page, with Today's reading, Continue where you left
@@ -1725,9 +1732,13 @@ goes through the engine (`search.*`), as in egui.
   (labels, the Bible label column, the indents and insets, the row gaps, the scroll bar) is in
   points times the zoom (`ResultsList::set_zoom`), and its Resource text is laid out at the Text
   size (or the Resource's own) times the zoom (`ResultsList::settings_of`), in every mode
-  (Bible, Library and Notes rows). A change of Interface size lays the hits out again, as a
-  Text size change does. Tested by `search::the_interface_size_scales_the_search_results_list`
-  (new; egui has no test of it). The reading pane is still not scaled (under Reading).
+  (Bible, Library and Notes rows), its least text width (`size::TEXT_MIN`) too. A Library
+  group's header may be as wide as the rows (both in window points). A change of Interface
+  size lays the hits out again, as a Text size change does. Tested by
+  `search::the_interface_size_scales_the_search_results_list`,
+  `search::a_library_group_header_is_as_wide_as_the_rows_at_the_interface_size` and
+  `search_results`'s unit test `the_least_text_width_is_scaled_by_the_interface_size` (new;
+  egui has no test of it). The reading pane is still not scaled (under Reading).
 - **Not yet:**
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
@@ -1813,13 +1824,17 @@ Cross-references Tool's groups, each an egui `ScrollArea` there. Home, the Libra
 the other GPUI pages still have none (#504 asked for these).
 - **Look:** drawn over the content at the page's right edge, only while the content is taller
   than the page. Hidden while the pointer is away from the page (or a drag is under way); over
-  the page, 2 points wide, its handle in the ink at 60 % on the field colour at 40 %; over the
+  the page (the bar's strip is over the page too, as egui's `is_hovering_outer_rect` is where
+  the pointer is), 2 points wide, its handle in the ink at 60 % on the field colour at 40 %; over the
   bar's 10-point strip, or pressed, 10 points wide, the handle opaque on the track at 70 %,
   lapis while pressed (egui's `widgets.active` stroke); rounded at `radius::M`; the handle at
   least 12 points long. Widening and fading ease over the egui app's animation time
   (`motion::POPOVER`, egui's `animate_bool_responsive` with `cubic_out`), at once with Reduce
-  motion; the bar's first showing grows in the same way. Every size is in points, so the
-  Interface size scales it.
+  motion; the bar's first showing grows in the same way. As egui's, the page's fade is not
+  eased while the bar is hovered or pressed: it is held, so the pointer going from the bar
+  back onto the page finds the handle at 60 % at once; and a fade starting after an idle
+  frame moves one frame's time (egui's `predicted_dt`), not the whole pause. Every size is in
+  points, so the Interface size scales it.
 - **Pointer:** the strip takes the pointer from the content under it whenever the content
   overflows, visible or not, as egui's bar does (`BlockMouseExceptScroll`: the wheel still
   scrolls the page). Pressing the handle grabs it where it was pressed; pressing the track moves
@@ -1834,11 +1849,16 @@ the other GPUI pages still have none (#504 asked for these).
   is under way, so panning the Atlas's map with the pointer over the list shows the thin bar.
 - **Tests** (new; egui has no test of its bars): `tests/support/scroll_bar.rs`'s
   `behaves_as_eguis` (hidden, thin, wide, the handle dragged, the track pressed, dragged past
-  the top, hidden again, no frames once idle), run on each page by
+  the top, hidden again, no frames once idle; then, with motion, the handle at 60 % at once
+  back on the page from the bar), run on each page by
   `atlas::the_atlas_place_list_has_eguis_scroll_bar`,
   `timeline::the_timeline_event_list_has_eguis_scroll_bar`,
-  `cross_references::the_cross_references_groups_have_eguis_scroll_bar` and
-  `guides::a_guides_page_has_eguis_scroll_bar`; what a bar drew is
+  `cross_references::the_cross_references_groups_have_eguis_scroll_bar`,
+  `guides::a_guides_page_has_eguis_scroll_bar`,
+  `guides::the_factbook_chooser_has_eguis_scroll_bar`,
+  `guides::the_topic_chooser_has_eguis_scroll_bar`,
+  `word_study::the_chooser_has_eguis_scroll_bar` and
+  `word_info_tab::the_word_info_page_has_eguis_scroll_bar`; what a bar drew is
   `scroll_bar::observed::bar`.
 - **Scene:** `atlas-place-list-scroll-bar-light-2x` (the Atlas alone at Acts 13, the pointer on
   its list's bar; the egui gallery shows no bar, the pointer being away).
@@ -2524,8 +2544,9 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - the row menu's items take the keyboard when it opens, as every GPUI menu's do, so Enter
     runs the item that has it (egui's menu takes Enter without running one); Space on a row
     opens it too, as Enter does (gpui-base's button activates on both);
-  - the list has no visible scroll bar (egui's `ScrollArea` bar is drawn on the Guides' pages
-    and the Atlas, Timeline and Cross-references lists since #504, not on the Library's).
+  - the list has no visible scroll bar (egui's `ScrollArea` bar is drawn since #504 on the
+    Guides' pages, the Word Study, Topic Guide and Factbook choosers, Word Info's page and the
+    Atlas, Timeline and Cross-references lists, not on the Library's).
 - **A row dragged onto a Panel** (#216) opens its Resource there (the Workspace's drag and drop,
   below under Drag and drop); its handle still orders it. A row's tooltip says so, as egui's:
   "… — double-click or Enter to open, or drag it onto a Panel; right-click for more"
@@ -2923,7 +2944,11 @@ editor (`ShowThemeEditor`) and Settings' row.
     hue strip ("Hue") with its triangle. The square and the strip are drawn as egui draws
     them: a 37 × 37 (37 × 1) grid of egui's `HsvaGamma` colours filtered between its points
     in linear light, as egui's sRGB texture is sampled, made into a picture
-    (`RenderImage`) again only when the hue or size changes; their edge in the border colour
+    (`RenderImage`): the square's of four texels to each cell of the grid (`TEXELS`, 144
+    across, whatever its size in device pixels), made again only when the hue changes and
+    stretched over the square by the GPU; the strip's one row as wide as the strip in device
+    pixels, made again only when that changes; each with its edge texels laid just outside
+    the part, so the filtering at its edges takes nothing else from the atlas; their edge in the border colour
     (hovered: the hover edge; pressed: lapis), the marker's outline black or white against
     its colour (egui's `contrast_color`).
   - **Pointer:** pressing the square or the strip picks the colour under the pointer at once
@@ -2939,7 +2964,9 @@ editor (`ShowThemeEditor`) and Settings' row.
     open (egui's window leaves Esc to an open popup).
   - **Live:** every change runs `theme.set_color` at once; while the pointer is held (the square,
     the strip, a value dragged) with `"save": false`, so the window shows it unsaved, then once
-    more when let go, saving it (egui's `dragging` and `save_dragged_color`). A typed or
+    more when let go, saving it (egui's `dragging` and `save_dragged_color`): the Theme editor
+    keeps the role being dragged, so a picker closed with Esc while held still saves it when
+    the pointer is let go. A typed or
     stepped value is saved at once. A grey keeps the hue the strip gave it (egui's colour
     cache), so the square then picks in that hue.
   - **Intended differences:** the picker takes the keyboard on its first control however it
@@ -2961,9 +2988,10 @@ editor (`ShowThemeEditor`) and Settings' row.
 - **Tests of the colour picker (#504)** (new: egui's tests drive the hex fields only):
   `theme_editor::a_colour_button_opens_eguis_picker_and_esc_closes_it`,
   `the_picker_previews_a_drag_live_and_saves_it_when_let_go`,
-  `the_pickers_values_take_steps_typing_and_drags_as_eguis`; the picker in
+  `the_pickers_values_take_steps_typing_and_drags_as_eguis`,
+  `a_drag_the_picker_closed_on_is_saved_when_let_go`; the picker in
   `a11y_audit::every_pane_menu_and_window_names_its_interactive_nodes`; the colour
-  conversions and egui's rounding in `colour_picker`'s unit tests.
+  conversions, egui's rounding and the square's picture size in `colour_picker`'s unit tests.
 - **Scenes:** `theme-editor-light-2x`, `theme-editor-colour-picker-light-2x` (the picker open
   on the Text colour; the egui gallery has no frame of it).
 

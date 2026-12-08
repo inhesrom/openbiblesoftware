@@ -56,15 +56,22 @@ struct Eased {
     linear: f32,
     on: bool,
     at: Option<std::time::Instant>,
+    /// Whether the last step left it on its way, so a frame came straight after it.
+    moving: bool,
 }
+
+/// The time egui gives a frame that comes after an idle one (its `predicted_dt`): a step
+/// starting after a pause moves this far, not the whole pause.
+const IDLE_FRAME: f32 = 1.0 / 60.0;
 
 impl Eased {
     /// Move towards `on` to `now`; the value, and whether it is still on its way.
     fn step(&mut self, on: bool, now: std::time::Instant, reduce: bool) -> (f32, bool) {
         let time = tokens::motion::POPOVER as f32;
-        let dt = self
-            .at
-            .map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f32());
+        let dt = match self.at {
+            Some(at) if self.moving => now.saturating_duration_since(at).as_secs_f32(),
+            _ => IDLE_FRAME,
+        };
         let first = self.at.is_none();
         self.at = Some(now);
         self.on = on;
@@ -76,14 +83,26 @@ impl Eased {
         } else {
             self.linear = (self.linear - dt / time).max(target);
         }
+        self.moving = self.linear > 0.0 && self.linear < 1.0;
+        (self.value(), self.moving)
+    }
+
+    /// Stay where it is (egui's animation not asked for this frame): the next step moves on
+    /// from here by one frame's time, not the time held.
+    fn hold(&mut self) -> f32 {
+        self.moving = false;
+        self.value()
+    }
+
+    /// The linear progress eased with `cubic_out`, reversed going back to 0.
+    fn value(&self) -> f32 {
         let l = self.linear;
         let cubic_out = |t: f32| 1.0 - (1.0 - t).powi(3);
-        let value = if on {
+        if self.on {
             cubic_out(l)
         } else {
             1.0 - cubic_out(1.0 - l)
-        };
-        (value, l > 0.0 && l < 1.0)
+        }
     }
 }
 
@@ -271,15 +290,22 @@ impl Element for ScrollBar {
         let reduce = cx.reduce_motion();
         let pointer = window.mouse_position();
         let pressed = self.state.borrow().grab.is_some();
-        let over_page = pp.page.as_ref().is_some_and(|h| h.is_hovered(window))
-            && !cx.has_active_drag()
-            || pressed;
         let over_strip = pp.strip.as_ref().is_some_and(|h| h.is_hovered(window));
+        // The strip takes the page's hover from it, but egui's page hover is geometric
+        // (`is_hovering_outer_rect`): the strip is still over the page.
+        let over_page = (pp.page.as_ref().is_some_and(|h| h.is_hovered(window)) || over_strip)
+            && !cx.has_active_drag();
         let over_bar = over_strip || pressed;
         let mut st = self.state.borrow_mut();
         let (shown, a) = st.shown.step(pp.geometry.is_some(), now, reduce);
         let (wide, b) = st.over_bar.step(over_bar, now, reduce);
-        let (page_t, c) = st.over_page.step(over_page, now, reduce);
+        // egui eases the page's opacity only while the bar is neither hovered nor dragged, so
+        // it is held where it was meanwhile.
+        let (page_t, c) = if over_bar {
+            (st.over_page.hold(), false)
+        } else {
+            st.over_page.step(over_page, now, reduce)
+        };
         if a || b || c {
             window.request_animation_frame();
         }
@@ -420,7 +446,7 @@ impl ScrollBar {
             });
         }
         let (handle, state) = (self.handle.clone(), Rc::clone(&self.state));
-        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, _| {
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -442,7 +468,8 @@ impl ScrollBar {
                     let y = f32::from(e.position.y);
                     y >= g.top && y <= g.top + g.length
                 });
-            let now = (page.is_hovered(window), over_strip, over_handle);
+            let over_page = (page.is_hovered(window) || over_strip) && !cx.has_active_drag();
+            let now = (over_page, over_strip, over_handle);
             if now != state.borrow().hover {
                 window.refresh();
             }
