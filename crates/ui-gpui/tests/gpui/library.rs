@@ -1252,10 +1252,10 @@ fn shift_f10_on_a_focused_chip_does_not_open_the_selected_rows_menu(cx: &mut Tes
     close(cx, o);
 }
 
-/// A row's tooltip says how to open it, and promises no drag onto a Panel: GPUI has no
-/// Library → Workspace drag until #216 (egui's tooltip adds "or drag it onto a Panel").
+/// A row's tooltip says how to open it, or drag it onto a Panel (#216), as egui's
+/// `library_row`'s.
 #[gpui_kit::test]
-fn a_rows_tooltip_says_how_to_open_it_without_a_drag_onto_a_panel(cx: &mut TestAppContext) {
+fn a_rows_tooltip_says_how_to_open_it_or_drag_it_onto_a_panel(cx: &mut TestAppContext) {
     let o = open(cx, "library-row-tip");
     let p = row_pos(cx, &o, "HEB");
     with_window(cx, o.handle, |w, cx| w.pointer_move(p, cx));
@@ -1272,7 +1272,9 @@ fn a_rows_tooltip_says_how_to_open_it_without_a_drag_onto_a_panel(cx: &mut TestA
         .find(|t| t.starts_with("Hebrew test · "))
         .unwrap_or_else(|| panic!("no row tooltip in {tips:?}"));
     assert!(
-        tip.ends_with(" — double-click or Enter to open; right-click for more"),
+        tip.ends_with(
+            " — double-click or Enter to open, or drag it onto a Panel; right-click for more"
+        ),
         "{tip}"
     );
     close(cx, o);

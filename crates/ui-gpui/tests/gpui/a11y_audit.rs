@@ -1078,6 +1078,51 @@ fn keyboard_only_fonts(cx: &mut TestAppContext) {
     close(cx, a);
 }
 
+/// A Note card's grip (#216) is a Tab stop named "Drag to move this Note" with a focus ring,
+/// as egui's grip (`Sense::drag`, focusable) is; Enter and Space do nothing there, as in egui,
+/// where a widget that senses no click takes neither.
+#[gpui_kit::test]
+fn keyboard_only_note_card_grip(cx: &mut TestAppContext) {
+    let a = keyboard_harness(cx, "kb-note-grip");
+    let id = run(
+        cx,
+        &a,
+        "annotation.note",
+        json!({ "passage": "Gen 1:1", "body": "light" }),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    command(cx, &a, "notes");
+    assert_eq!(focused_kind(cx, &a), Some(TabKind::Tool(Tool::Notes)));
+    let grip = obs_ui_gpui::notes::NOTE_GRIP;
+    tab_to(cx, &a, grip);
+    let note = |cx: &mut TestAppContext| {
+        cx.app(|cx| {
+            let a = a.shell.read(cx).session().annotation(&id).unwrap();
+            (a.body().to_string(), format!("{:?}", a.anchor))
+        })
+    };
+    let before = note(cx);
+    for key in ["enter", "space"] {
+        press(cx, &a, key);
+        assert_eq!(focused(cx, &a).map(|f| f.0).as_deref(), Some(grip), "{key}");
+        assert_eq!(
+            focused_kind(cx, &a),
+            Some(TabKind::Tool(Tool::Notes)),
+            "{key}"
+        );
+        let (edit, reanchor) = cx.app(|cx| {
+            let s = a.shell.read(cx);
+            (s.card_edit().is_some(), s.reanchor().is_some())
+        });
+        assert!(!edit && !reanchor, "{key}: no editor, no Move Note box");
+        assert_eq!(note(cx), before, "{key}");
+    }
+    close(cx, a);
+}
+
 /// The Command box (#139): Ctrl+L, a reference, Enter; Esc leaves it.
 #[gpui_kit::test]
 fn keyboard_only_command_box(cx: &mut TestAppContext) {

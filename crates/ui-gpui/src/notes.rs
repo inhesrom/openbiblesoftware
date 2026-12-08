@@ -54,6 +54,7 @@ use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::components::{self, WithTip as _};
+use crate::drag_drop::{Dragged, WorkspaceDrag};
 use crate::icons::Icon;
 use crate::menu_state::MenuState;
 use crate::note_editor::{NoteEditor, NoteEditorEvent};
@@ -77,6 +78,10 @@ pub const RENAME: &str = "Rename…";
 pub const DELETE: &str = "Delete…";
 /// A card's … button.
 pub const NOTE_MENU: &str = "Note menu";
+/// A Note card's grip (its Note icon), dragged onto a Resource's text to move the Note there
+/// (#216): its name and tooltip.
+pub const NOTE_GRIP: &str = "Drag to move this Note";
+pub const NOTE_GRIP_TIP: &str = "Drag onto a Resource's text to move this Note there";
 /// What a Note with no text says.
 pub const EMPTY_NOTE: &str = "Empty Note. Click to write.";
 pub const DISCARD_CHANGES: &str = "Discard changes";
@@ -1920,10 +1925,43 @@ impl NotesView {
                     None => div().into_any_element(),
                 }
             }
-            Content::Note { .. } => Icon::Note
-                .element(
+            // The grip a Note is dragged by onto a Resource's text, to move it there (#216). It
+            // is a Tab stop, as egui's (`Sense::drag` is focusable), and no key moves the Note
+            // there either: it senses no click, so Enter and Space do nothing. Its focus ring
+            // is drawn outside its room, so focus moves nothing.
+            Content::Note { .. } => div()
+                .id(ElementId::Name(format!("card-grip-{id}").into()))
+                .role(Role::Image)
+                .aria_label(SharedString::from(NOTE_GRIP))
+                .m(px(-look.focus_width()))
+                .border(px(look.focus_width()))
+                .border_color(gpui_kit::transparent_black())
+                .rounded(px(look.pt(radius::S)))
+                .focus_visible({
+                    let ring = rgba(ch.lapis);
+                    move |s| s.border_color(ring)
+                })
+                .cursor_grab()
+                .with_tip(NOTE_GRIP_TIP)
+                .on_drag(
+                    WorkspaceDrag::new(Dragged::Note {
+                        id: id.clone(),
+                        reference: card.reference.clone(),
+                    }),
+                    |drag: &WorkspaceDrag, offset, _, cx| {
+                        crate::drag_drop::started(drag, offset, cx)
+                    },
+                )
+                .child(Icon::Note.element(
                     look.pt(size::ICON),
                     role_color(&palette, ColorRole::VerseNumber),
+                ))
+                .test_support()
+                .track_focus(
+                    &self
+                        .focus_of(format!("card-grip-{id}"), cx)
+                        .tab_index(0)
+                        .tab_stop(true),
                 )
                 .into_any_element(),
         };

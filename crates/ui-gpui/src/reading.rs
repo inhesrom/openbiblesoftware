@@ -49,6 +49,7 @@ use obs_reading::{
 };
 use obs_scripture::Verse;
 
+use crate::drag_drop::WorkspaceDrag;
 use crate::filters::{FilterPainter, FilterSource};
 use crate::find::FindBar;
 use crate::footnotes::FootnoteHit;
@@ -76,6 +77,21 @@ const THUMB_MIN: f32 = 24.0;
 /// How far the pointer moves with the button down before a press is a drag, not a click
 /// (egui's `max_click_dist`).
 pub const CLICK_SLOP: f32 = 6.0;
+
+/// How far the pointer moves with the button down before GPUI starts a drag (its
+/// `DRAG_THRESHOLD`): a press that carries a reference or the selection out of the pane (#216)
+/// is no click past it.
+const CARRY_SLOP: f32 = 2.0;
+
+/// What a press on the text carries out of the pane when it is dragged (#216; the egui pane's
+/// `DragOut`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragOut {
+    /// The Scripture reference it went down on: unit and span indexes.
+    Reference { unit: usize, span: usize },
+    /// The selection it went down inside.
+    Selection,
+}
 
 /// How fast a selection drag held past the pane's top or bottom edge scrolls: this share of
 /// the distance past it, per frame (the egui pane's).
@@ -267,8 +283,14 @@ pub struct ReadingPane {
     /// What the last frame cost.
     last_frame: Option<FrameStats>,
     /// A left press on the text that has not come up: where it went down, and whether it has
-    /// moved past [`CLICK_SLOP`] (a drag selecting) since.
+    /// moved past [`CLICK_SLOP`] (a drag selecting) since, or past [`CARRY_SLOP`] when it
+    /// carries something out of the pane (`carry`).
     pressed: Option<(Point<Pixels>, bool)>,
+    /// What the left press carries out of the pane when dragged (#216): it went down on a
+    /// Scripture reference or inside the selection. The selection stays as it is.
+    carry: Option<DragOut>,
+    /// The Tab whose text this is: what is dragged out of it comes from it (#216).
+    tab: Option<obs_engine::TabId>,
     /// Where a selection drag's pointer last was, in window points: over the pane or outside
     /// it (the pane follows the pointer outside its bounds while the button is down).
     drag_at: Option<Point<Pixels>>,
@@ -359,6 +381,8 @@ impl ReadingPane {
             bounds: Bounds::default(),
             last_frame: None,
             pressed: None,
+            carry: None,
+            tab: None,
             drag_at: None,
             pointer: None,
             hovered_word: None,
@@ -632,10 +656,12 @@ impl ReadingPane {
     }
 
     /// The left button went down on the text, the `count`th click in a row: one starts a
-    /// selection there, two select the word, three the Verse (the egui pane's
+    /// selection there (or, on a Scripture reference or inside the selection, a drag that
+    /// carries it out of the pane, #216), two select the word, three the Verse (the egui pane's
     /// `handle_selection`).
     pub fn press(&mut self, p: Point<Pixels>, count: usize) {
         self.drag_at = None;
+        self.carry = None;
         // A Footnote marker is a control of its own (#208): a click on it (down and up on it)
         // pins its popover.
         if let Some(m) = self.marker_at(p).cloned() {
@@ -662,17 +688,80 @@ impl ReadingPane {
             self.made_selection();
             return;
         }
+        self.carry = self.carry_at(p);
         self.pressed = Some((p, false));
+    }
+
+    /// What a press at window point `p` carries out of the pane (the egui pane's
+    /// `drag_out_at`): the Scripture reference there, else the selection when the text exactly
+    /// under `p` is in it (not the nearest caret: the right half of a selection's last glyph
+    /// is in it, the margin beside it is not); `None` selects as usual.
+    fn carry_at(&self, p: Point<Pixels>) -> Option<DragOut> {
+        if !self.bounds.contains(&p) {
+            return None;
+        }
+        let (x, y) = self.text_point(p);
+        if let Some((unit, span)) = self.view.reference_at(x, y) {
+            return Some(DragOut::Reference { unit, span });
+        }
+        let sel = self.view.selection.filter(|s| has_text(&self.view, s))?;
+        let (unit, hit) = self.view.hit_in_unit_at(x, y)?;
+        let byte = match hit {
+            UnitPos::Text(b) => b,
+            UnitPos::Object { anchor, .. } => anchor,
+        };
+        sel.contains(&self.view.doc, DocPos { unit, byte })
+            .then_some(DragOut::Selection)
+    }
+
+    /// Make this pane Tab `tab`'s text: what is dragged out of it comes from that Tab.
+    pub fn set_tab(&mut self, tab: obs_engine::TabId) {
+        self.tab = Some(tab);
+    }
+
+    /// What the press down now carries out of the pane as it is dragged (#216; the egui
+    /// Shell's `text_drag_started`): the reference it went down on, with its first Passage in
+    /// the Standard versification, or the selected text, from this pane's Tab. `None` for a
+    /// press that selects (or is on the scroll bar), and in a pane of no Tab.
+    pub fn carried(&self) -> Option<crate::drag_drop::Dragged> {
+        use crate::drag_drop::Dragged;
+        self.pressed?;
+        let from = self.tab?;
+        let doc = &self.view.doc;
+        let bible = (doc.manifest.resource_type == obs_model::ResourceType::Bible)
+            .then(|| doc.manifest.resource_id.clone());
+        match self.carry? {
+            DragOut::Reference { unit, span } => Some(Dragged::Reference {
+                passage: crate::references::first_target(doc, unit, span).map(|(p, _)| p),
+                label: crate::drag_drop::reference_label(doc, unit, span),
+                from,
+                bible,
+            }),
+            DragOut::Selection => {
+                let sel = self.view.selection?;
+                let text = obs_reading::selected_text(doc, &sel);
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                (!text.is_empty()).then_some(Dragged::Text { text, from, bible })
+            }
+        }
     }
 
     /// The pointer moved to `p` (over the pane or outside it) with the left button down: past
     /// [`CLICK_SLOP`] the press is a drag, and the selection runs from where it went down to
     /// here. Held past the pane's top or bottom edge, the text scrolls each frame
-    /// ([`Self::drag_scroll`]).
+    /// ([`Self::drag_scroll`]). A press that carries something out of the pane (#216) leaves
+    /// the selection as it is.
     pub fn drag(&mut self, p: Point<Pixels>) {
         let Some((from, moved)) = self.pressed else {
             return;
         };
+        if self.carry.is_some() {
+            let (dx, dy) = (f32::from(p.x - from.x), f32::from(p.y - from.y));
+            if !moved && dx.hypot(dy) > CARRY_SLOP {
+                self.pressed = Some((from, true));
+            }
+            return;
+        }
         if !moved {
             let (dx, dy) = (f32::from(p.x - from.x), f32::from(p.y - from.y));
             if dx.hypot(dy) < CLICK_SLOP {
@@ -724,6 +813,7 @@ impl ReadingPane {
         self.dragging = false;
         self.pressed_marker = None;
         self.drag_at = None;
+        self.carry = None;
         self.pressed.take().is_some()
     }
 
@@ -757,6 +847,10 @@ impl ReadingPane {
         let Some((_, moved)) = self.pressed.take() else {
             return;
         };
+        // A drag that carried a reference or the selection out of the pane (#216) leaves it.
+        if self.carry.take().is_some() && moved {
+            return;
+        }
         if moved {
             self.made_selection();
             return;
@@ -1550,6 +1644,22 @@ impl Render for ReadingPane {
                     cx.notify();
                 }
             }))
+            // A press on a Scripture reference or inside the selection, dragged, carries it out
+            // of the pane (#216): GPUI starts a drag on every press dragged, and one that
+            // carries nothing (a press that selects) is stopped as it starts.
+            .on_drag(WorkspaceDrag::default(), {
+                let pane = pane.downgrade();
+                move |drag: &WorkspaceDrag, offset, window, cx| {
+                    let what = pane.upgrade().and_then(|p| p.read(cx).carried());
+                    if what.is_none() {
+                        window.defer(cx, |window, cx| {
+                            cx.stop_active_drag(window);
+                        });
+                    }
+                    drag.fill(what);
+                    crate::drag_drop::started(drag, offset, cx)
+                }
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pane, ev: &MouseDownEvent, window, cx| {

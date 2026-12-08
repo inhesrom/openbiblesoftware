@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, PanelView};
+use gpui_kit::base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, NodeId, PanelView};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle,
@@ -564,6 +564,19 @@ impl Shell {
             Some(w) => &self.floating_dock_of(w)?.map.groups,
         };
         groups.values().filter_map(|p| ws.active_in(*p)).find(here)
+    }
+
+    /// The Panel dock group `node` of window `in_window` (none: the main one) is.
+    pub(crate) fn panel_of_group(
+        &self,
+        in_window: Option<WindowId>,
+        node: NodeId,
+    ) -> Option<PanelId> {
+        let groups = match in_window {
+            None => &self.map.groups,
+            Some(w) => &self.floating_dock_of(w)?.map.groups,
+        };
+        groups.get(&node).copied()
     }
 
     /// Window `in_window` (none: the main one) gained the keyboard (a click, Alt-Tab,
@@ -1435,9 +1448,10 @@ impl Shell {
         d.built = true;
     }
 
-    /// The overlays floating window `id` draws over its dock: its + menu, the Tab switcher
-    /// opened in it, and the right-click menu, reference preview, Footnote popover, selection
-    /// toolbar and Note preview of one of its Tabs. `root` is the window's own focus.
+    /// The overlays floating window `id` draws over its dock: the mark over the Drop target
+    /// of a drag across its Panels (#216), its + menu, the Tab switcher opened in it, and the
+    /// right-click menu, reference preview, Footnote popover, selection toolbar and Note
+    /// preview of one of its Tabs. `root` is the window's own focus.
     fn floating_overlays(
         &mut self,
         id: WindowId,
@@ -1447,6 +1461,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        // Where what is dragged across this window's Panels would land (#216).
+        out.extend(self.workspace_drop_mark(Some(id), look, cx));
         let here = |s: &Self, tab: TabId| s.window_showing(tab) == Some(id);
         if (self.footnotes.shown()).is_some_and(|(tab, _)| here(self, tab)) {
             out.extend(self.footnote_popover(look, window, cx));
@@ -1533,16 +1549,12 @@ fn open_floating_window(shell: WeakEntity<Shell>, id: WindowId, serial: u64, cx:
         });
         (bounds, display_id, s.floating_title(id))
     };
-    let options = WindowOptions {
-        window_bounds: bounds.map(WindowBounds::Windowed),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
+    let options = floating_window_options(
+        bounds,
         display_id,
-        window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
-        ..Default::default()
-    };
+        title,
+        crate::menu_bar::UNIFIED_TITLE_BAR,
+    );
     // In gpui-base's Root, as the main window: its Tab order, popovers and copy.
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| FloatingView::new(shell.clone(), id, serial, window, cx))
@@ -1558,6 +1570,74 @@ fn open_floating_window(shell: WeakEntity<Shell>, id: WindowId, serial: u64, cx:
             s.session.workspace.dock_window(id);
             cx.notify();
         });
+    }
+}
+
+/// A floating window's options: at `bounds` on display `display_id` (the system's choice when
+/// `None`), titled `title`. With `unified` (macOS, #297) its top tab bars are its title bar, as
+/// the main window's menu bar is: the system draws only the traffic lights, at the left of the
+/// window's top row and centred on the system's title bar height, over the window's content;
+/// the title is kept (for the Window menu, Mission Control and VoiceOver) but not shown. The
+/// app moves the window itself, from the room its top tab bar leaves the traffic lights
+/// (`Shell::title_bar_room`), so AppKit drags nothing else there: a Tab's tab in that row is
+/// dragged as a Tab (#432).
+pub fn floating_window_options(
+    bounds: Option<Bounds<Pixels>>,
+    display_id: Option<gpui_kit::DisplayId>,
+    title: String,
+    unified: bool,
+) -> WindowOptions {
+    WindowOptions {
+        window_bounds: bounds.map(WindowBounds::Windowed),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            appears_transparent: unified,
+            traffic_light_position: unified
+                .then(|| crate::menu_bar::traffic_light_position(tokens::size::TITLE_BAR)),
+        }),
+        app_owns_titlebar_drag: unified,
+        display_id,
+        window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
+        ..Default::default()
+    }
+}
+
+impl Shell {
+    /// macOS (#297): the room a floating window's top tab bar of dock group `node` leaves the
+    /// traffic lights at its start, as the window's title bar (egui's `tab_bar_left_ui`): from
+    /// where the bar starts to past the lights, when the bar, as laid out in the last frame,
+    /// starts left of their right edge and reaches into the system's title bar height. None
+    /// in the main window, in full screen (no traffic lights there) and where the system draws
+    /// its own title bar.
+    pub(crate) fn title_bar_room(
+        &self,
+        in_window: Option<WindowId>,
+        node: NodeId,
+        window: &Window,
+        look: &Look,
+    ) -> Option<f32> {
+        in_window?;
+        if !self.unified_title_bar || window.is_fullscreen() {
+            return None;
+        }
+        // The Panel's slot holds its frame's margin and border, then the tab bar.
+        let slot = self.separators.slot(in_window, node)?;
+        let inset = look.pt(space::XXS) + tokens::stroke::HAIR;
+        let (left, top) = (slot.left().as_f32() + inset, slot.top().as_f32() + inset);
+        let lights = tokens::size::TRAFFIC_LIGHTS;
+        (left < lights && top < tokens::size::TITLE_BAR).then_some(lights - left)
+    }
+
+    /// macOS (#297): the room above a floating window's dock that centres its top tab bars on
+    /// the traffic lights, as near as they fit (egui's floating window margin); elsewhere and
+    /// in full screen, the window's usual margin.
+    pub(crate) fn floating_top_margin(&self, window: &Window, look: &Look) -> f32 {
+        if !self.unified_title_bar || window.is_fullscreen() {
+            return look.pt(space::XS);
+        }
+        // The tab bar's middle under the frame's margin and border.
+        let middle = look.pt(space::XXS) + tokens::stroke::HAIR + look.pt(tokens::size::ROW) / 2.0;
+        (tokens::size::TITLE_BAR / 2.0 - middle).max(0.0).round()
     }
 }
 
@@ -1674,7 +1754,7 @@ impl Render for FloatingView {
         let id = self.id;
         let dock = self.dock.clone();
         let root = self.focus.clone();
-        let (separators, overlays) = shell.update(cx, |s, cx| {
+        let (separators, overlays, top) = shell.update(cx, |s, cx| {
             s.floating_frame(id, &dock, window, cx);
             s.keys_frame(window);
             s.footnotes_frame(Some(id), window, cx);
@@ -1688,6 +1768,7 @@ impl Render for FloatingView {
             (
                 separators,
                 s.floating_overlays(id, &root, &look, window, cx),
+                s.floating_top_margin(window, &look),
             )
         });
         let watcher = Shell::drag_out_watcher(self.shell.clone(), Some(id));
@@ -1719,6 +1800,7 @@ impl Render for FloatingView {
                     .flex_1()
                     .min_h(px(0.0))
                     .p(px(look.pt(space::XS)))
+                    .pt(px(top))
                     .child(dock),
             )
             .children(separators)

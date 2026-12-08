@@ -3649,3 +3649,351 @@ fn the_tab_switcher_shows_over_its_panel_in_a_floating_window(cx: &mut TestAppCo
     assert_eq!(focused(cx), Some(heb));
     close(cx, handle, shell, lab);
 }
+
+/// The Library floated into a window of its own, TB in the main window.
+fn floating_library(
+    cx: &mut TestAppContext,
+    name: &str,
+) -> (
+    AnyWindowHandle,
+    Entity<Shell>,
+    support::Lab,
+    TabId,
+    WindowId,
+    AnyWindowHandle,
+) {
+    let (handle, shell, lab) = open(cx, name);
+    frame(cx, handle, &shell);
+    open_tab(cx, &shell, json!({ "id": "test-bible" }));
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.run("library.open", &json!({ "split": true }))
+                .expect("the Library opens");
+            cx.notify();
+        })
+    });
+    frames(cx, handle, &shell, 2);
+    let library = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs()
+            .find(|t| t.kind == obs_engine::TabKind::Library)
+            .expect("the Library Tab")
+            .id
+    });
+    run(cx, &shell, "tab.float", json!({ "tab": library.0 }));
+    settle(cx, handle, &shell);
+    let w = window_id(cx, &shell, 0);
+    let fh = window_handle(cx, &shell, w);
+    frames(cx, handle, &shell, 2);
+    (handle, shell, lab, library, w, fh)
+}
+
+/// The centre of the Library row of Resource `abbrev` (`title`) in window `handle`.
+fn library_row(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    abbrev: &str,
+    title: &str,
+) -> Point<Pixels> {
+    let label = format!("{abbrev} {title}");
+    cx.update_window(handle, |_, w, cx| {
+        w.frame(cx);
+        (w.elements().into_iter())
+            .find(|e| e.label() == Some(label.as_str()))
+            .map(|e| e.bounds().center())
+    })
+    .unwrap()
+    .unwrap_or_else(|| panic!("{label}'s row"))
+}
+
+/// The Panels of floating window `w` as laid out there (their frames), with the Panel each is,
+/// left to right (the egui tests' `window_panels`).
+fn window_panels(
+    cx: &mut TestAppContext,
+    shell: &Entity<Shell>,
+    w: WindowId,
+) -> Vec<(Bounds<Pixels>, obs_engine::PanelId)> {
+    let fh = window_handle(cx, shell, w);
+    let frames: Vec<(String, Bounds<Pixels>)> = cx
+        .update_window(fh, |_, window, cx| {
+            window.frame(cx);
+            (window.elements().into_iter())
+                .map(|e| (format!("{:?}", e.path().last()), e.bounds()))
+                .filter(|(last, _)| last.contains("NamedInteger(\"panel\""))
+                .collect()
+        })
+        .unwrap();
+    let groups: Vec<(u64, obs_engine::PanelId)> = cx.update(|cx| {
+        let map = shell.read(cx).floating_dock_map(w).unwrap();
+        (map.groups.iter()).map(|(n, p)| (n.as_u64(), *p)).collect()
+    });
+    let mut out: Vec<(Bounds<Pixels>, obs_engine::PanelId)> = groups
+        .into_iter()
+        .filter_map(|(node, panel)| {
+            let id = format!("NamedInteger(\"panel\", {node})");
+            let frame = frames.iter().find(|(last, _)| last.contains(&id))?.1;
+            Some((frame, panel))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.left().partial_cmp(&b.0.left()).unwrap());
+    out
+}
+
+#[gpui_kit::test]
+fn a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window(cx: &mut TestAppContext) {
+    let (handle, shell, lab, library, w, fh) = floating_library(cx, "float-library-drag");
+    let main_before = main_titles(cx, &shell);
+    // HNUM's row onto the Library Panel's right edge, in the same window: a new Panel there.
+    let (panel, _) = window_panels(cx, &shell, w)[0];
+    let row = library_row(cx, fh, "HNUM", "Hebrew-numbered Bible");
+    let edge = point(panel.right() - px(20.0), panel.center().y);
+    drag_to(cx, fh, row, edge);
+    release_at(cx, fh, edge);
+    settle(cx, handle, &shell);
+    let hnum = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        ws.tabs()
+            .find(|t| t.title == "HNUM")
+            .expect("HNUM opened")
+            .id
+    });
+    let (shown_in, hnum_panel, library_panel) = cx.update(|cx| {
+        let s = shell.read(cx);
+        let ws = &s.session().workspace;
+        (
+            s.window_showing(hnum),
+            ws.panel_of(hnum),
+            ws.panel_of(library),
+        )
+    });
+    assert_eq!(shown_in, Some(w), "{:?}", floating(cx, &shell));
+    assert_ne!(hnum_panel, library_panel, "a Panel of its own");
+    assert_eq!(
+        main_titles(cx, &shell),
+        main_before,
+        "the main window is as it was"
+    );
+    assert!(cx.update(|cx| shell.read(cx).workspace_dragged(cx).is_none()));
+    // HEB's row onto HNUM's tab bar: a new Tab in that Panel.
+    let bar = (window_panels(cx, &shell, w).into_iter())
+        .find(|(_, p)| Some(*p) == hnum_panel)
+        .map(|(r, _)| point(r.left() + px(40.0), r.top() + px(12.0)))
+        .unwrap();
+    let row = library_row(cx, fh, "HEB", "Hebrew test Bible");
+    drag_to(cx, fh, row, bar);
+    release_at(cx, fh, bar);
+    settle(cx, handle, &shell);
+    let heb_panel = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        let heb = ws.tabs().find(|t| t.title == "HEB").expect("HEB opened").id;
+        ws.panel_of(heb)
+    });
+    assert_eq!(heb_panel, hnum_panel);
+    assert_eq!(main_titles(cx, &shell), main_before);
+    // Dropped back on the Library's own list, nothing opens.
+    let (list, _) = (window_panels(cx, &shell, w).into_iter())
+        .find(|(_, p)| Some(*p) == library_panel)
+        .unwrap();
+    let tabs = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).session().workspace.window_tabs(w).len())
+    };
+    let before = tabs(cx);
+    let row = library_row(cx, fh, "TB", "Test Bible");
+    let on_list = point(list.left() + px(60.0), list.center().y + px(40.0));
+    drag_to(cx, fh, row, on_list);
+    release_at(cx, fh, on_list);
+    settle(cx, handle, &shell);
+    assert_eq!(tabs(cx), before);
+    close(cx, handle, shell, lab);
+}
+
+#[gpui_kit::test]
+fn ctrl_held_in_a_floating_library_opens_in_a_new_panel(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _, _, fh) = floating_library(cx, "float-library-split");
+    // Ctrl/Cmd held in the floating window only.
+    let row = library_row(cx, fh, "HNUM", "Hebrew-numbered Bible");
+    // Ctrl, which `command_held` reads on every platform.
+    let held = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    cx.update_window(fh, |_, window, cx| {
+        window.pointer_move(row, cx);
+        for n in 1..=2 {
+            window.dispatch_event(
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: row,
+                    modifiers: held,
+                    click_count: n,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: row,
+                    modifiers: held,
+                    click_count: n,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+    })
+    .unwrap();
+    settle(cx, handle, &shell);
+    let (tb, hnum) = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        let id = |title: &str| ws.tabs().find(|t| t.title == title).map(|t| t.id);
+        let (tb, hnum) = (id("TB").unwrap(), id("HNUM").expect("HNUM opened"));
+        (ws.panel_of(tb), ws.panel_of(hnum))
+    });
+    assert_ne!(hnum, tb, "opened in a new Panel, not with the other Bible");
+    close(cx, handle, shell, lab);
+}
+
+/// Where the tab titled `title` is in window `handle`.
+fn tab_bounds(cx: &mut TestAppContext, handle: AnyWindowHandle, title: &str) -> Bounds<Pixels> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        window
+            .find_all_by_role(gpui_kit::Role::Tab)
+            .into_iter()
+            .find(|e| e.label() == Some(title))
+            .unwrap_or_else(|| panic!("{title}'s tab"))
+            .bounds()
+    })
+    .unwrap()
+}
+
+/// The room a floating window's top tab bar leaves the traffic lights, in window `handle`.
+fn title_bar_room(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        (window.elements().into_iter())
+            .find(|e| format!("{:?}", e.path().last()).contains("title-bar-room"))
+            .map(|e| e.bounds())
+    })
+    .unwrap()
+}
+
+/// Port of title_bar_tests `a_floating_windows_top_tab_bar_is_its_title_bar` (#297): on macOS
+/// a floating window's top tab bar is its title bar, its Tab after the traffic lights and the
+/// room beside them the window's to move (`Window::start_window_move`) and double-click (the
+/// system's zoom or minimize, checked by hand on a Mac). The window keeps its title; in full
+/// screen the tab bar starts at the window's margin.
+#[gpui_kit::test]
+fn a_floating_windows_top_tab_bar_is_its_title_bar(cx: &mut TestAppContext) {
+    use obs_ui_gpui::tokens::size::{TITLE_BAR, TRAFFIC_LIGHTS};
+    let (handle, shell, lab, _, _, fh) = native_heb(cx, "float-title-bar");
+    let title = "HEB — Open Bible Software".to_string();
+    // As before without it: the system's title bar, the Tab after the window's margin.
+    cx.update(|cx| shell.update(cx, |s, _| s.set_unified_title_bar(false)));
+    frames(cx, handle, &shell, 3);
+    let plain = obs_ui_gpui::floating::floating_window_options(None, None, title.clone(), false);
+    assert!(!plain.app_owns_titlebar_drag);
+    let bar = plain.titlebar.unwrap();
+    assert!(!bar.appears_transparent);
+    assert_eq!(bar.traffic_light_position, None);
+    let before = tab_bounds(cx, fh, "HEB");
+    assert!(before.left() < px(TRAFFIC_LIGHTS), "{before:?}");
+    assert_eq!(title_bar_room(cx, fh), None);
+    // macOS: the content fills the window to its top, the system draws only the traffic
+    // lights; the title is kept, for the Window menu, Mission Control and VoiceOver.
+    cx.update(|cx| shell.update(cx, |s, _| s.set_unified_title_bar(true)));
+    frames(cx, handle, &shell, 3);
+    let mac = obs_ui_gpui::floating::floating_window_options(None, None, title.clone(), true);
+    // The app moves the window from the room beside the traffic lights, not AppKit from the
+    // whole row (where a Tab's tab is dragged as a Tab).
+    assert!(mac.app_owns_titlebar_drag);
+    let bar = mac.titlebar.unwrap();
+    assert!(bar.appears_transparent);
+    assert_eq!(bar.title.as_deref(), Some(title.as_str()));
+    let lights = bar
+        .traffic_light_position
+        .expect("the traffic lights are put");
+    assert!(
+        (lights.y.as_f32() + 7.0 - TITLE_BAR / 2.0).abs() < 0.5,
+        "centred on the title bar: {lights:?}"
+    );
+    // Its tab bar is at the top, the Tab after the traffic lights, centred on them.
+    let tab = tab_bounds(cx, fh, "HEB");
+    assert!(tab.left() >= px(TRAFFIC_LIGHTS), "{tab:?}");
+    assert!(
+        tab.top() < px(TITLE_BAR),
+        "the tab bar is the top row: {tab:?}"
+    );
+    assert!(
+        (tab.center().y.as_f32() - TITLE_BAR / 2.0).abs() < 2.0,
+        "{tab:?}"
+    );
+    // The room beside the traffic lights is the window's title bar.
+    let room = title_bar_room(cx, fh).expect("the room beside the traffic lights");
+    assert!(
+        (room.right().as_f32() - TRAFFIC_LIGHTS).abs() < 0.5 && room.top() < px(TITLE_BAR),
+        "{room:?}"
+    );
+    // In full screen its tab bar starts at the window's margin, and no room is left.
+    cx.update_window(fh, |_, window, _| window.toggle_fullscreen())
+        .unwrap();
+    frames(cx, handle, &shell, 3);
+    let tab = tab_bounds(cx, fh, "HEB");
+    assert!(tab.left() < px(TRAFFIC_LIGHTS - 20.0), "{tab:?}");
+    assert_eq!(title_bar_room(cx, fh), None);
+    close(cx, handle, shell, lab);
+}
+
+/// Texts drawn in window `handle`'s last frame.
+fn texts_in(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
+    support::windows::all_shown(cx, handle)
+}
+
+/// As egui draws them (its Shell's `overlays` and `customize_window`, in the main viewport
+/// only): a toast, the Layout-name prompt and Customize toolbar show in the main window, never
+/// in a floating one, even with the floating window active and its Tab focused.
+#[gpui_kit::test]
+fn toasts_the_layout_name_prompt_and_customize_toolbar_show_in_the_main_window(
+    cx: &mut TestAppContext,
+) {
+    let (handle, shell, lab, _, heb, fh) = native_heb(cx, "float-overlays");
+    // The floating window is the active one, its Tab focused.
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.session_mut().workspace.user_focused(heb);
+            s.show_message("Copied".into(), cx);
+        })
+    });
+    frames(cx, handle, &shell, 2);
+    assert!(texts_in(cx, handle).contains(&"Copied".to_string()));
+    assert!(!texts_in(cx, fh).contains(&"Copied".to_string()));
+    // Save Layout as… with no name asks for one.
+    run(cx, &shell, "layout.save", json!({}));
+    frames(cx, handle, &shell, 2);
+    let prompt = "Save layout as".to_string();
+    assert!(
+        texts_in(cx, handle).contains(&prompt),
+        "{:?}",
+        texts_in(cx, handle)
+    );
+    assert!(!texts_in(cx, fh).contains(&prompt));
+    cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    frames(cx, handle, &shell, 2);
+    // Customize toolbar….
+    run(cx, &shell, "view.toolbar_customize", json!({}));
+    frames(cx, handle, &shell, 2);
+    let customize = "Customize toolbar".to_string();
+    assert!(
+        texts_in(cx, handle).contains(&customize),
+        "{:?}",
+        texts_in(cx, handle)
+    );
+    assert!(!texts_in(cx, fh).contains(&customize));
+    close(cx, handle, shell, lab);
+}
