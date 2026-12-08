@@ -25,8 +25,7 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, hint, hint_for, hint_page, label, label_for, link, loading, new_tab, small_button,
-    wrapped,
+    Action, hint, hint_for, hint_page, label, label_for, loading, new_tab, small_button, wrapped,
 };
 use crate::map::{Fit, LOCATIONS_SPAN, MINI_MAP_SPAN, MapScene, map_element};
 use crate::theme::Look;
@@ -93,10 +92,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(name) = self.session.factbooks.choosing(tab).map(str::to_string) {
-            self.tab_page(tab).chooser.begin();
+            self.tab_page(tab).chooser.begin(window, cx);
             return self.factbook_chooser_page(tab, &name, look, window, cx);
         }
-        self.tab_page(tab).scroll.begin();
+        self.tab_page(tab).scroll.begin(window, cx);
         let key = (self.session.workspace.tab(tab)).and_then(|t| t.entry_history.current());
         let Some(Key::Headword(id)) = key else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Abraham" }));
@@ -331,7 +330,13 @@ impl Shell {
         if let Some(m) = &sum.meaning {
             let article = m.article.clone();
             let id = SharedString::from(format!("factbook-meaning-link-{}", tab.0));
-            let source = link(id.clone(), format!("— {}", m.article.abbreviation), look)
+            let source = scroll
+                .link(
+                    id.clone(),
+                    format!("— {}", m.article.abbreviation),
+                    look,
+                    cx,
+                )
                 .text_size(px(look.pt(text::SMALL)))
                 .with_tip(format!(
                     "Open {} at “{}” · Ctrl/Cmd-click opens a new Tab",
@@ -349,7 +354,7 @@ impl Shell {
                         ch.ink,
                         look.pt(text::BODY),
                     ))
-                    .child(scroll.keep(id, source, cx)),
+                    .child(source),
             );
         }
         for (f, fact) in sum.family.iter().enumerate() {
@@ -411,13 +416,14 @@ impl Shell {
         };
         let scroll = self.tab_page(tab).scroll.clone();
         let entity = p.entity.clone();
-        let button = link(id.clone(), text_, look)
+        let button = scroll
+            .link(id.clone(), text_, look, cx)
             .with_tip(tip)
             .on_click(cx.listener(move |this, e, _, cx| {
                 let action = Action::FactbookEntity(entity.clone(), new_tab(e));
                 this.page_click(tab, action, e, cx);
             }));
-        scroll.keep(id, button, cx).into_any_element()
+        button.into_any_element()
     }
 
     /// Key Passages: every Passage that mentions them, by Bible book; click one to read it.
@@ -459,12 +465,13 @@ impl Shell {
                     SharedString::from(format!("factbook-passage-{}-{}-{i}", tab.0, book.abbrev()));
                 let passage = *p;
                 let short = format_passage(*p, &Standard, RefStyle::Short);
-                let button = link(id.clone(), in_book(*p), look)
+                let button = scroll
+                    .link(id.clone(), in_book(*p), look, cx)
                     .with_tip(format!("Read {short} · Ctrl/Cmd-click opens a new Tab"))
                     .on_click(cx.listener(move |this, e, _, cx| {
                         this.page_click(tab, Action::Passage(passage, new_tab(e)), e, cx);
                     }));
-                row = row.child(scroll.keep(id, button, cx));
+                row = row.child(button);
             }
             out = out.child(row);
         }
@@ -598,13 +605,14 @@ impl Shell {
             } else {
                 let id = SharedString::from(format!("factbook-place-{}-{i}", tab.0));
                 let entity = place.entity.clone();
-                let button = link(id.clone(), place.describe(), look)
+                let button = scroll
+                    .link(id.clone(), place.describe(), look, cx)
                     .with_tip(format!("Open {}'s Factbook", place.name))
                     .on_click(cx.listener(move |this, e, _, cx| {
                         let action = Action::FactbookEntity(entity.clone(), new_tab(e));
                         this.page_click(tab, action, e, cx);
                     }));
-                out = out.child(div().flex().child(scroll.keep(id, button, cx)));
+                out = out.child(div().flex().child(button));
             }
         }
         out.into_any_element()

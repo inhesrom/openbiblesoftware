@@ -223,6 +223,8 @@ pub struct SearchTool {
     text: obs_layout::TextSettings,
     pub(crate) grid_scroll: ScrollHandle,
     pub(crate) chart_scroll: ScrollHandle,
+    /// The focus handles of the Grid's books and cells and the Chart's bars (#499).
+    pub(crate) view_focus: crate::components::FocusKeeper,
     pub(crate) analysis_scroll: gpui_kit::UniformListScrollHandle,
     pub(crate) analysis_x: ScrollHandle,
     sidebar_scroll: ScrollHandle,
@@ -297,6 +299,7 @@ impl SearchTool {
             text: settings,
             grid_scroll: ScrollHandle::new(),
             chart_scroll: ScrollHandle::new(),
+            view_focus: crate::components::FocusKeeper::default(),
             analysis_scroll: gpui_kit::UniformListScrollHandle::new(),
             analysis_x: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
@@ -2508,6 +2511,7 @@ impl Render for SearchTool {
         let focus_results = std::mem::take(&mut self.focus_results)
             || (std::mem::take(&mut self.list_waiting) && self.focus.is_focused(window));
         self.list_drawn = false;
+        self.view_focus.begin();
         if std::mem::take(&mut self.focus_query) {
             self.query.update(cx, |s, cx| s.focus(window, cx));
         }

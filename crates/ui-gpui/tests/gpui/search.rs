@@ -993,6 +993,63 @@ fn chart_bars_by_book_and_by_chapter_and_a_bar_filters_the_verse_list(cx: &mut T
     close(cx, h);
 }
 
+/// #499: the Grid's books and cells and the Chart's bars (lighter than a Button since #499,
+/// but a cell or bar with no Verses) are Buttons named as before, Tab stops in the order they
+/// are drawn, a cell with no Verses disabled and passed over; Enter or Space on one filters the
+/// Verses as a click does.
+#[gpui_kit::test]
+fn the_grid_cells_and_chart_bars_are_tab_stops_that_enter_and_space_press(cx: &mut TestAppContext) {
+    let (h, tab) = agape_search(cx, "grid-keys");
+    let focused = |cx: &mut TestAppContext| {
+        frame(cx, &h);
+        (elements(cx, &h).into_iter())
+            .filter(|e| e.focused() == Some(true) && e.role() == Some(gpui_kit::Role::Button))
+            .find_map(|e| e.label().map(str::to_string))
+    };
+    let count_of = |label: &str| {
+        (obs_ui_gpui::search_views::observed::cells().into_iter())
+            .find(|(l, _)| l.starts_with(label))
+            .map(|(l, _)| l)
+            .unwrap_or_else(|| panic!("no cell {label}"))
+    };
+    for key in ["enter", "space"] {
+        click(cx, &h, "Grid");
+        settle(cx, &h);
+        // Romans' row: its book, its KJV cell, then its TGNT cell, disabled with no Verses:
+        // Tab passes over it to the next row's book.
+        assert_eq!(count_of("Romans in TGNT: "), "Romans in TGNT: 0");
+        assert_eq!(
+            button_named(cx, &h, "Romans in TGNT: 0").disabled(),
+            Some(true)
+        );
+        tab_to(cx, &h, "Romans");
+        press(cx, &h, "tab");
+        assert_eq!(focused(cx).as_deref(), Some("Romans in KJV: 1"));
+        press(cx, &h, "tab");
+        assert_eq!(focused(cx).as_deref(), Some("1 Corinthians"));
+        press(cx, &h, "shift-tab");
+        assert_eq!(focused(cx).as_deref(), Some("Romans in KJV: 1"));
+        press(cx, &h, key);
+        settle(cx, &h);
+        let s = st(cx, &h, tab);
+        assert_eq!(s.view, obs_engine::ResultsView::Verses);
+        assert_shows(cx, &h, "Remove Only Romans · KJV");
+        click(cx, &h, "Remove Only Romans · KJV");
+        settle(cx, &h);
+        // A Chart bar.
+        click(cx, &h, "Chart");
+        settle(cx, &h);
+        tab_to(cx, &h, "John: 4");
+        press(cx, &h, key);
+        settle(cx, &h);
+        assert_eq!(st(cx, &h, tab).view, obs_engine::ResultsView::Verses);
+        assert_shows(cx, &h, "Remove Only John");
+        click(cx, &h, "Remove Only John");
+        settle(cx, &h);
+    }
+    close(cx, h);
+}
+
 /// Ports `search_tests.rs::analysis_table_sorts_by_each_column_header_and_opens_a_row`.
 #[gpui_kit::test]
 fn analysis_table_sorts_by_each_column_header_and_opens_a_row(cx: &mut TestAppContext) {

@@ -42,7 +42,7 @@ use obs_scripture::{Passage, StrongsNumber, Verse};
 use serde_json::{Value, json};
 
 use crate::Shell;
-use crate::components::{self, WithTip as _};
+use crate::components::{self, FocusKeeper, LightButton, WithTip as _};
 use crate::icons::Icon;
 use crate::reading::{SnippetElement, palette_for};
 use crate::theme::Look;
@@ -303,10 +303,11 @@ impl<K: std::hash::Hash + Eq + Clone + 'static> RowPlaces<K> {
                 let mut rows = rows.borrow_mut();
                 let was = rows.insert(key, (top, height));
                 let (size, by) = chosen.get();
-                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5)
-                    || view.size != size
-                    || (offset - by).abs().as_f32() > 0.5
-                {
+                if was.is_none_or(|(t, h)| (t - top).abs() > 0.5 || (h - height).abs() > 0.5) {
+                    window.request_animation_frame();
+                } else if view.size != size || (offset - by).abs().as_f32() > 0.5 {
+                    #[cfg(feature = "test-support")]
+                    observed::note_rechoose();
                     window.request_animation_frame();
                 }
             },
@@ -335,10 +336,26 @@ pub(crate) fn row_margin(look: &Look) -> f32 {
     look.pt(size::ROW_TRIPLE)
 }
 
-/// The focus handles of a page's controls, by element id.
-type ControlFocus = HashMap<SharedString, FocusHandle>;
 /// A focused control's element id and where it was drawn.
 type FocusedControl = (SharedString, Bounds<Pixels>);
+
+/// A control in a page's scrolled content, whose focus handle the page keeps
+/// ([`PageScroll::keep`]).
+pub(crate) trait PageControl: Styled + ParentElement + Sized {
+    fn take_focus(self, focus: &FocusHandle) -> Self;
+}
+
+impl PageControl for Button {
+    fn take_focus(self, focus: &FocusHandle) -> Self {
+        self.track_focus(focus)
+    }
+}
+
+impl PageControl for LightButton {
+    fn take_focus(self, focus: &FocusHandle) -> Self {
+        self.track_focus(focus)
+    }
+}
 
 /// A page's scrolled content, which the keyboard scrolls and which keeps the focused control
 /// in view (#390 review B2; the egui Shell's `scroll_focus_into_view`, #182). GPUI's div scrolls
@@ -352,28 +369,28 @@ pub(crate) struct PageScroll {
     /// The content's own focus: a click on the content takes the keyboard there, so the page
     /// keys reach it, and it tells the content's controls from those above it.
     content: Rc<RefCell<Option<FocusHandle>>>,
-    /// The focus handles of the content's controls drawn this frame and the last, by id.
-    controls: Rc<RefCell<(ControlFocus, ControlFocus)>>,
+    /// The focus handles of the content's controls drawn this frame and the last.
+    controls: FocusKeeper,
     /// The focused control and where it was drawn this frame (window coordinates).
     focused: Rc<RefCell<Option<FocusedControl>>>,
     /// The focused control last brought into view: it is not brought back after a scroll.
     shown: Rc<RefCell<Option<SharedString>>>,
+    /// What had the keyboard as the frame began: only that control notes where it is drawn
+    /// ([`Self::keep`]), not every control on the page (#499).
+    keyboard: Rc<RefCell<Option<FocusHandle>>>,
 }
 
 impl PageScroll {
     /// Start a frame: the controls not drawn in it let their focus handles go.
-    pub(crate) fn begin(&self) {
-        let mut controls = self.controls.borrow_mut();
-        let (now, last) = &mut *controls;
-        *last = std::mem::take(now);
+    pub(crate) fn begin(&self, window: &Window, cx: &App) {
+        self.controls.begin();
         self.focused.borrow_mut().take();
+        *self.keyboard.borrow_mut() = window.focused(cx);
     }
 
     /// The focus handle of control `id`, drawn this frame or the last.
     pub(crate) fn focus_of(&self, id: &str) -> Option<FocusHandle> {
-        let controls = self.controls.borrow();
-        let (now, last) = &*controls;
-        now.get(id).or_else(|| last.get(id)).cloned()
+        self.controls.get(id)
     }
 
     /// The content's focus handle, made on first use.
@@ -384,29 +401,44 @@ impl PageScroll {
             .clone()
     }
 
-    /// `button`, the content's control `id`, with its focus handle kept here and a note of
-    /// where it is drawn while it has the keyboard.
-    pub(crate) fn keep(&self, id: impl Into<SharedString>, button: Button, cx: &mut App) -> Button {
+    /// `button`, the content's control `id`, with its focus handle kept here and, while it has
+    /// the keyboard, a note of where it is drawn.
+    pub(crate) fn keep<B: PageControl>(
+        &self,
+        id: impl Into<SharedString>,
+        button: B,
+        cx: &mut App,
+    ) -> B {
         let id: SharedString = id.into();
         let focus = self.handle_for(&id, cx);
-        button
-            .track_focus(&focus)
-            .relative()
-            .child(self.note(id, focus))
+        let button = button.take_focus(&focus).relative();
+        if self.keyboard.borrow().as_ref() == Some(&focus) {
+            button.child(self.note(id, focus))
+        } else {
+            button
+        }
+    }
+
+    /// A [`link`] in the content, control `id`, [kept](Self::keep): drawn as gpui-base's Button
+    /// draws it, without its weight ([`LightButton`]), as a page can have hundreds (#499).
+    pub(crate) fn link(
+        &self,
+        id: impl Into<SharedString>,
+        t: impl Into<SharedString>,
+        look: &Look,
+        cx: &mut App,
+    ) -> LightButton {
+        let id: SharedString = id.into();
+        let t: SharedString = t.into();
+        let button = LightButton::new(id.clone())
+            .role(Role::Link)
+            .accessibility_label(t.clone());
+        self.keep(id, link_look(button, t, look), cx)
     }
 
     /// The focus handle of the content's control `id`, kept here (made on first use).
     pub(crate) fn handle_for(&self, id: &SharedString, cx: &mut App) -> FocusHandle {
-        let mut controls = self.controls.borrow_mut();
-        let (now, last) = &mut *controls;
-        match now.get(id) {
-            Some(f) => f.clone(),
-            None => {
-                let f = last.remove(id).unwrap_or_else(|| cx.focus_handle());
-                now.insert(id.clone(), f.clone());
-                f
-            }
-        }
+        self.controls.handle_for(id, cx)
     }
 
     /// A canvas the size of its parent noting where control `id` is drawn while `focus` has
@@ -787,13 +819,25 @@ pub(crate) fn hint_for(
 
 /// A link: lapis text, a Link for screen readers, underlined while the pointer is on it.
 pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &Look) -> Button {
-    let ch = look.chrome;
     let t: SharedString = t.into();
+    link_look(
+        Button::new(id)
+            .role(Role::Link)
+            .accessibility_label(t.clone()),
+        t,
+        look,
+    )
+}
+
+/// A [`link`]'s padding, colours, focus ring and hover underline, and its text.
+fn link_look<E: Styled + InteractiveElement + ParentElement>(
+    e: E,
+    t: SharedString,
+    look: &Look,
+) -> E {
+    let ch = look.chrome;
     let ring = rgba(ch.lapis);
-    Button::new(id)
-        .role(Role::Link)
-        .accessibility_label(t.clone())
-        .px(px(look.pt(space::XXS)))
+    e.px(px(look.pt(space::XXS)))
         .rounded(px(look.pt(radius::S)))
         .text_color(rgba(ch.lapis))
         .border(px(look.focus_width()))
@@ -817,7 +861,16 @@ pub(crate) fn small_button(
     look: &Look,
 ) -> Button {
     let t: SharedString = t.into();
-    components::button_frame(Button::new(id).accessibility_label(t.clone()), look)
+    small_button_look(Button::new(id).accessibility_label(t.clone()), t, look)
+}
+
+/// A [`small_button`]'s frame, size and label `t`.
+pub(crate) fn small_button_look<E: Styled + InteractiveElement + ParentElement>(
+    e: E,
+    t: SharedString,
+    look: &Look,
+) -> E {
+    components::button_frame(e, look)
         .h(px(look.pt(size::CONTROL_COMPACT)))
         .px(px(look.pt(space::S)))
         .text_size(px(look.pt(text::LABEL)))
@@ -1878,6 +1931,28 @@ pub fn guide_menu_items(
         json!({ "guide": guide.id() }),
     ));
     items
+}
+
+/// Tests (#499's review): how often a long list's rows were chosen again because the viewport's
+/// size or the scroll offset was not the one they had been chosen by ([`RowPlaces::record`],
+/// Word by word's own check).
+#[cfg(feature = "test-support")]
+pub mod observed {
+    use std::cell::Cell;
+
+    thread_local! {
+        static RECHOSEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn note_rechoose() {
+        RECHOSEN.set(RECHOSEN.get() + 1);
+    }
+
+    /// The frames asked for since the last call, each because a list's rows were chosen by
+    /// another viewport size or offset than the one laid out.
+    pub fn take_rechosen() -> usize {
+        RECHOSEN.replace(0)
+    }
 }
 
 #[cfg(test)]

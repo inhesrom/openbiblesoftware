@@ -23,8 +23,8 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, PageScroll, hint, hint_for, hint_page, label, label_for, labelled, link, loading,
-    new_tab, row_margin, small_button, wrapped,
+    Action, PageScroll, hint, hint_for, hint_page, label, label_for, labelled, loading, new_tab,
+    row_margin, small_button, wrapped,
 };
 use crate::icons::Icon;
 use crate::passage_guide::short;
@@ -83,11 +83,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(t) = self.session.topic_guides.choosing(tab).map(str::to_string) {
-            self.tab_page(tab).chooser.begin();
+            self.tab_page(tab).chooser.begin(window, cx);
             return self.topic_chooser_page(tab, &t, look, window, cx);
         }
         let page = self.tab_page(tab);
-        page.scroll.begin();
+        page.scroll.begin(window, cx);
         // A link's popup goes when the pointer leaves it, which a link not drawn (its subtopic
         // row out of view, #499) never hears: the popup of a link the last frame did not draw
         // does not come back with it.
@@ -450,7 +450,8 @@ impl Shell {
                 let topic = see_topic(target);
                 let id = SharedString::from(format!("subtopic-see-{rid}-{j}"));
                 let to = topic.clone();
-                let see = link(id.clone(), display_topic(target), look)
+                let see = scroll
+                    .link(id.clone(), display_topic(target), look, cx)
                     .flex_none()
                     .whitespace_nowrap()
                     .with_tip(format!(
@@ -459,7 +460,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, e, _, cx| {
                         this.page_click(tab, Action::Topic(to.clone(), new_tab(e)), e, cx);
                     }));
-                row = row.child(scroll.keep(id, see, cx));
+                row = row.child(see);
             }
         }
         row

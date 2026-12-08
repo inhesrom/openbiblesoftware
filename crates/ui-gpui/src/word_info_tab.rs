@@ -57,7 +57,7 @@ impl Shell {
     ) -> AnyElement {
         let ch = look.chrome;
         let scroll = self.tab_page(tab).scroll.clone();
-        scroll.begin();
+        scroll.begin(window, cx);
         let page = div()
             .flex()
             .flex_col()

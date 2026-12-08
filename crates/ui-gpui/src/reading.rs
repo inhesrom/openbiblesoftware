@@ -2438,6 +2438,13 @@ impl Element for SnippetElement {
         window: &mut Window,
         _cx: &mut App,
     ) {
+        // Out of its scrolled page's view (a Guide's rows past the viewport) nothing of it
+        // would show: its glyphs are not painted (#499).
+        if !window.content_mask().bounds.intersects(&bounds) {
+            #[cfg(feature = "test-support")]
+            observed::record_snippet(self.laid.text.clone(), bounds);
+            return;
+        }
         // The lines left out are not drawn below it: only its bounds are painted in.
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             for [x0, y0, x1, y1] in &self.tints {

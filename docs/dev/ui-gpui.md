@@ -819,6 +819,27 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
   - Controls are built on gpui-base's primitives (`Button`, `Switch`, `Radio`, and
     `InputBase` over `InputState`). Those give them activation, keyboard focus, IME, undo and
     the clipboard, plus their AccessKit roles.
+  - Where a page has hundreds of buttons drawn every frame (#499) they are
+    `components::LightButton`s: the `Stateful<Div>` gpui-base's `Button` renders an enabled,
+    unselected button as (its centring and line height, its role, a button unless `.role` says
+    otherwise, accessible name and description, a focus handle that is a Tab stop at index 0,
+    activation by pointer, Enter and Space, the hover and focus styles given), built straight
+    and boxed. A `Button` keeps three style refinements inline (6 KB, moved by each builder
+    call) and renders through a component each frame; most of a Topic Guide frame went in
+    moving them. A LightButton has no focus handle of its own: its owner keeps one while it is
+    drawn, as a Button keeps its own (`components::FocusKeeper`; a Guide page's through
+    `guide::PageScroll`). They are a Guide page's links (`PageScroll::link`: the Topic Guide's
+    Passage, see and article links, the Passage, Factbook and Word Study pages' links, the
+    Timeline's Passage links), Word by word's rows, the Atlas's and Timeline's
+    `selectable_label` and `onward`, and the Search Grid's books and cells and the Chart's
+    bars that have Verses (a cell or bar with none stays a disabled `Button`). Test:
+    `tests/gpui/components.rs`
+    `a_light_button_is_a_button_to_screen_readers_the_keyboard_and_the_pointer` (the same
+    AccessKit node, box, Tab order, and pointer, Enter and Space clicks as a Button built
+    alike), with the in-app `guides.rs`
+    `a_subtopics_passage_link_is_a_tab_stop_that_enter_and_space_follow`, `search.rs`
+    `the_grid_cells_and_chart_bars_are_tab_stops_that_enter_and_space_press` and `atlas.rs`
+    `the_place_lists_buttons_are_tab_stops_that_enter_and_space_press`.
   - Every component has an accessible name, and every control has a visible keyboard focus
     ring (heavy in High contrast). A primary button's ring is two rings, the label's colour
     inside and lapis around it, as lapis alone would not show on its lapis fill. Switches,
@@ -1740,7 +1761,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
   with it) and for another topic; a row not measured yet is built. A frame whose viewport size
   or scroll offset is not the one it chose its rows by (Show fewer at the end of the list: GPUI
   clamps the offset while laying out) asks for one more. A link's hover popup whose row the last
-  frame did not build is closed (it never hears the pointer leave).
+  frame did not build is closed (it never hears the pointer leave). Of a page's controls only
+  the one that had the keyboard as the frame began notes where it is drawn for
+  `PageScroll::follow` (#499: a canvas under each of hundreds of links cost a tenth of the
+  frame), and Resource text out of the page's view is laid out but its glyphs are not painted.
 - **Resource text:** headings, excerpts, Lemmas, words and articles are laid out by the layout
   workers (`Shell::guide_snippet`, #390's `Shell::snippet`) and painted with `paint_glyph`. A
   row's one-line preview of a Passage is read from the ★ Bible on a worker
@@ -1871,7 +1895,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     `a_taller_window_builds_the_subtopic_rows_it_brings_into_view`,
     `a_high_contrast_theme_remeasures_topic_rows_out_of_view`,
     `a_subtopic_links_popup_does_not_come_back_with_its_row`,
-    `a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view`;
+    `a_long_word_by_words_rows_keep_their_place_as_the_rows_above_leave_the_view`,
+    `collapsing_the_sections_under_a_long_word_by_word_builds_the_rows_it_brings_into_view`
+    (with the taller window's, it reads `guide::observed::take_rechosen`: the frames asked
+    for because rows were chosen by another viewport size or offset);
     `a_chapter_passage_guide_with_many_previews_settles` (and
     `references::tests::more_previews_than_kept_are_each_read_once`,
     `references::tests::previews_not_asked_for_are_dropped_past_the_kept_count`),

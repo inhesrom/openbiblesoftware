@@ -21,7 +21,7 @@ use obs_engine::{AnalysisColumn, ChartBy, HitGrid, ResultsView, SearchTab, chart
 use obs_layout::ColorRole;
 use serde_json::{Value, json};
 
-use crate::components::{self, WithTip};
+use crate::components::{self, LightButton, WithTip};
 use crate::icons::Icon;
 use crate::reading::SnippetElement;
 use crate::search::{Popup, SearchTool, labelled, selectable};
@@ -191,14 +191,21 @@ impl SearchTool {
                 .items_center()
                 .gap(px(look.pt(space::XS)))
                 .child(
-                    components::button(("search-grid-book", i), book.name(), look)
-                        .w(px(label_w))
-                        .bg(rgba(ch.surface))
-                        .border_color(rgba(ch.surface))
-                        .with_tip(format!("Show the Verses in {}", book.name()))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(cx, "search.filter", json!({ "tab": tab.0, "book": osis }));
-                        })),
+                    components::light_button(
+                        ("search-grid-book", i),
+                        book.name(),
+                        &self
+                            .view_focus
+                            .handle_for(&format!("search-grid-book-{i}").into(), cx),
+                        look,
+                    )
+                    .w(px(label_w))
+                    .bg(rgba(ch.surface))
+                    .border_color(rgba(ch.surface))
+                    .with_tip(format!("Show the Verses in {}", book.name()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.run(cx, "search.filter", json!({ "tab": tab.0, "book": osis }));
+                    })),
                 );
             for (j, count) in grid.counts[i].iter().copied().enumerate() {
                 let heat = grid.heat(count);
@@ -215,24 +222,21 @@ impl SearchTool {
                 #[cfg(feature = "test-support")]
                 observed::record_cell(&label, heat);
                 let bible_id = results.bibles[j].id.clone();
-                let cell = gpui_kit::base::Button::new(ElementId::Name(
-                    format!("search-grid-cell-{i}-{j}").into(),
-                ))
-                .accessibility_label(label)
-                .disabled(count == 0)
-                .w(px(cell_w))
-                .h(px(cell_h))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(look.pt(radius::S)))
-                .bg(hsla(fill))
-                .text_color(hsla(ink))
-                .text_size(px(look.pt(text::LABEL)))
-                .border(px(stroke::MEDIUM))
-                .border_color(gpui_kit::transparent_black())
-                .when(count > 0, |b| {
-                    b.hover(move |s| s.border_color(hsla(ch.ink)))
+                let name = SharedString::from(format!("search-grid-cell-{i}-{j}"));
+                let id = ElementId::Name(name.clone());
+                // A cell with no Verses is a disabled Button; the others (most of a large
+                // search's, as many as 66 books by three Bibles) are lighter (#499).
+                let cell = if count == 0 {
+                    let cell = gpui_kit::base::Button::new(id).disabled(true);
+                    grid_cell(cell, (cell_w, cell_h), fill, ink, count, look)
+                        .accessibility_label(label)
+                        .into_any_element()
+                } else {
+                    let focus = self.view_focus.handle_for(&name, cx);
+                    let cell = LightButton::new(id).track_focus(&focus);
+                    grid_cell(cell, (cell_w, cell_h), fill, ink, count, look)
+                        .accessibility_label(label)
+                        .hover(move |s| s.border_color(hsla(ch.ink)))
                         .focus_visible(move |s| s.border_color(hsla(ch.lapis)))
                         .with_tip(format!(
                             "Show the {count} Verses of {} in {bible}",
@@ -245,8 +249,8 @@ impl SearchTool {
                                 json!({ "tab": tab.0, "book": osis, "bible": bible_id }),
                             );
                         }))
-                })
-                .child(count.to_string());
+                        .into_any_element()
+                };
                 row = row.child(cell);
             }
             table = table.child(row);
@@ -364,49 +368,33 @@ impl SearchTool {
                 params["chapter"] = json!(c);
             }
             let label = format!("{}: {}", bar.label, bar.count);
-            let row = gpui_kit::base::Button::new(("search-chart-bar", k))
+            let id = ElementId::from(("search-chart-bar", k));
+            // A bar with no Verses is a disabled Button; the others are lighter (#499).
+            let row = if count == 0 {
+                let bar_ = gpui_kit::base::Button::new(id).disabled(true);
+                chart_bar(bar_, &bar.label, w, count, look)
+                    .accessibility_label(label)
+                    .into_any_element()
+            } else {
+                let focus =
+                    (self.view_focus).handle_for(&format!("search-chart-bar-{k}").into(), cx);
+                let hover = ch.hover;
+                chart_bar(
+                    LightButton::new(id).track_focus(&focus),
+                    &bar.label,
+                    w,
+                    count,
+                    look,
+                )
                 .accessibility_label(label)
-                .disabled(count == 0)
-                .h(px(look.pt(chart::BAR)))
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .rounded(px(look.pt(radius::XS)))
-                .border(px(look.focus_width()))
-                .border_color(gpui_kit::transparent_black())
-                .when(count > 0, |b| {
-                    let hover = ch.hover;
-                    b.hover(move |s| s.bg(hsla(hover)))
-                        .focus_visible(move |s| s.border_color(hsla(ch.lapis)))
-                        .with_tip(format!("Show the {} Verses of {}", count, bar.label))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(cx, "search.filter", params.clone());
-                        }))
-                })
-                .child(
-                    div()
-                        .w(px(look.pt(chart::BAR_LABEL)))
-                        .flex_none()
-                        .text_size(px(look.pt(text::LABEL)))
-                        .text_color(rgba(ch.ink))
-                        .child(bar.label.clone()),
-                )
-                .child(
-                    div()
-                        .w(px(look.pt(w)))
-                        .h(px(look.pt(chart::BAR - 2.0 * chart::BAR_INSET)))
-                        .flex_none()
-                        .rounded(px(look.pt(radius::XS)))
-                        .bg(rgba(ch.lapis)),
-                )
-                .child(
-                    div()
-                        .pl(px(look.pt(space::S)))
-                        .text_size(px(look.pt(text::SMALL)))
-                        .text_color(rgba(ch.muted))
-                        .child(count.to_string()),
-                );
+                .hover(move |s| s.bg(hsla(hover)))
+                .focus_visible(move |s| s.border_color(hsla(ch.lapis)))
+                .with_tip(format!("Show the {} Verses of {}", count, bar.label))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.run(cx, "search.filter", params.clone());
+                }))
+                .into_any_element()
+            };
             list = list.child(row);
         }
         vec![
@@ -824,6 +812,72 @@ impl SearchTool {
             }
         }
     }
+}
+
+/// A Grid cell's box, colours and count (a Button, or a [`LightButton`] when it has Verses).
+fn grid_cell<E: Styled + ParentElement>(
+    cell: E,
+    (w, h): (f32, f32),
+    fill: obs_engine::Rgb,
+    ink: obs_engine::Rgb,
+    count: usize,
+    look: &Look,
+) -> E {
+    cell.w(px(w))
+        .h(px(h))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(look.pt(radius::S)))
+        .bg(hsla(fill))
+        .text_color(hsla(ink))
+        .text_size(px(look.pt(text::LABEL)))
+        .border(px(stroke::MEDIUM))
+        .border_color(gpui_kit::transparent_black())
+        .child(count.to_string())
+}
+
+/// A Chart bar's row: its label, the bar `w` points long and its count (a Button, or a
+/// [`LightButton`] when it has Verses).
+fn chart_bar<E: Styled + ParentElement>(
+    row: E,
+    label: &str,
+    w: f32,
+    count: usize,
+    look: &Look,
+) -> E {
+    let ch = look.chrome;
+    row.h(px(look.pt(chart::BAR)))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .rounded(px(look.pt(radius::XS)))
+        .border(px(look.focus_width()))
+        .border_color(gpui_kit::transparent_black())
+        .child(
+            div()
+                .w(px(look.pt(chart::BAR_LABEL)))
+                .flex_none()
+                .text_size(px(look.pt(text::LABEL)))
+                .text_color(rgba(ch.ink))
+                .child(label.to_string()),
+        )
+        .child(
+            div()
+                .w(px(look.pt(w)))
+                .h(px(look.pt(chart::BAR - 2.0 * chart::BAR_INSET)))
+                .flex_none()
+                .rounded(px(look.pt(radius::XS)))
+                .bg(rgba(ch.lapis)),
+        )
+        .child(
+            div()
+                .pl(px(look.pt(space::S)))
+                .text_size(px(look.pt(text::SMALL)))
+                .text_color(rgba(ch.muted))
+                .child(count.to_string()),
+        )
 }
 
 /// Tests (#394): what the last frame's Grid, Chart and Analysis drew, as egui's tests read its

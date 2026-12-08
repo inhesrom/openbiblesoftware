@@ -31,8 +31,8 @@ use serde_json::json;
 use crate::Shell;
 use crate::components::{self, WithTip as _};
 use crate::guide::{
-    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, link, loading,
-    new_tab, placeholder_line, small_button, wrapped,
+    Action, SnippetAsk, hint, hint_for, hint_page, label, label_for, labelled, loading, new_tab,
+    placeholder_line, small_button, wrapped,
 };
 use crate::icons::Icon;
 use crate::theme::Look;
@@ -79,10 +79,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Some(words) = self.session.word_study.choosing(tab).map(str::to_string) {
-            self.tab_page(tab).chooser.begin();
+            self.tab_page(tab).chooser.begin(window, cx);
             return self.chooser_page(tab, &words, look, window, cx);
         }
-        self.tab_page(tab).scroll.begin();
+        self.tab_page(tab).scroll.begin(window, cx);
         let key = (self.session.workspace.tab(tab)).and_then(|t| t.entry_history.current());
         let Some(Key::StrongsNumber(number)) = key else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "G26" }));
@@ -507,13 +507,14 @@ impl Shell {
                     row = row.child(hint_for(sid, "See", look));
                     for n in e.links.iter().copied() {
                         let see_id = SharedString::from(format!("see-{}-{id}-{n}", tab.0));
-                        let see = link(see_id.clone(), n.to_string(), look)
+                        let see = scroll
+                            .link(see_id.clone(), n.to_string(), look, cx)
                             .with_tip("Word Study · Ctrl/Cmd-click opens a new Tab")
                             .on_click(cx.listener(move |this, ev, _, cx| {
                                 let action = Action::WordStudy(n, new_tab(ev));
                                 this.guide_act(tab, Guide::WordStudy, action, cx);
                             }));
-                        row = row.child(scroll.keep(see_id, see, cx));
+                        row = row.child(see);
                     }
                 }
                 block = block.child(row);
@@ -561,7 +562,13 @@ impl Shell {
             let query = t.search_query(&r.rendering);
             let bibles = t.bible_id.clone();
             let id = SharedString::from(format!("rendering-{}-{i}", tab.0));
-            let rendering = link(id.clone(), format!("{} ×{}", r.rendering, r.count), look)
+            let rendering = scroll
+                .link(
+                    id.clone(),
+                    format!("{} ×{}", r.rendering, r.count),
+                    look,
+                    cx,
+                )
                 .with_tip(tip)
                 .on_click(cx.listener(move |this, e, _, cx| {
                     if let Some(text) = query.clone() {
@@ -573,7 +580,7 @@ impl Shell {
                         this.guide_act(tab, Guide::WordStudy, action, cx);
                     }
                 }));
-            row = row.child(scroll.keep(id, rendering, cx));
+            row = row.child(rendering);
         }
         if t.renderings.len() > RENDERINGS_SHOWN {
             let text_ = if all {

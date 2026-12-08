@@ -36,7 +36,7 @@ use serde_json::json;
 use crate::Shell;
 use crate::atlas::{measure_size, onward, selectable_label, tool_frame, toolbar_summary};
 use crate::components::{self, WithTip as _};
-use crate::guide::{PageScroll, label, label_for, link, loading, small_button, wrapped};
+use crate::guide::{PageScroll, label, label_for, loading, small_button, wrapped};
 use crate::icons::Icon;
 use crate::reading::CLICK_SLOP;
 use crate::theme::Look;
@@ -528,7 +528,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.tab_page(tab).scroll.begin();
+        self.tab_page(tab).scroll.begin(window, cx);
         let shown = (self.session.workspace.tab(tab)).and_then(|t| t.shown_passage());
         let threaded = self.session.jobs().is_threaded();
         let timeline: Arc<Timeline> =
@@ -595,7 +595,9 @@ impl Shell {
                 tab, &timeline, &emphasis, bounds, w, axis_h, look, window, cx,
             )
         });
-        let list = self.timeline_list(tab, &timeline, shown, &emphasis, &listed, list_h, look, cx);
+        let list = self.timeline_list(
+            tab, &timeline, shown, &emphasis, &listed, list_h, look, window, cx,
+        );
         let sources = format!(
             "Dates as {} gives them; “c.” marks a date the source gives as approximate.",
             timeline.sources.join(", ")
@@ -1401,6 +1403,7 @@ impl Shell {
         listed: &[usize],
         list_h: f32,
         look: &Look,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if listed.is_empty() {
@@ -1417,7 +1420,7 @@ impl Shell {
             (None, _) => String::new(),
         };
         let scroll = self.timelines.entry(tab).or_default().list.clone();
-        scroll.begin();
+        scroll.begin(window, cx);
         let mut rows = self
             .page_scroll(("timeline-events", tab.0), &scroll, cx)
             .flex()
@@ -1439,17 +1442,19 @@ impl Shell {
             for (k, p) in e.passages.iter().take(4).enumerate() {
                 let id = SharedString::from(format!("timeline-event-passage-{}-{i}-{k}", tab.0));
                 let passage = *p;
-                let button = link(
-                    id.clone(),
-                    format_passage(*p, &Standard, RefStyle::Short),
-                    look,
-                )
-                .with_tip("Open this Passage")
-                .on_click(cx.listener(move |this, ev, _, cx| {
-                    let new_tab = crate::guide::new_tab(ev);
-                    this.timeline_act(tab, Act::Passage(passage, new_tab), ev, cx);
-                }));
-                row = row.child(scroll.keep(id, button, cx));
+                let button = scroll
+                    .link(
+                        id.clone(),
+                        format_passage(*p, &Standard, RefStyle::Short),
+                        look,
+                        cx,
+                    )
+                    .with_tip("Open this Passage")
+                    .on_click(cx.listener(move |this, ev, _, cx| {
+                        let new_tab = crate::guide::new_tab(ev);
+                        this.timeline_act(tab, Act::Passage(passage, new_tab), ev, cx);
+                    }));
+                row = row.child(button);
             }
             for (k, person) in (e.people.iter())
                 .filter(|p| p.entity.is_some())

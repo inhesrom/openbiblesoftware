@@ -7,6 +7,10 @@
 //! keyboard, focus, IME and undo in text fields) and their AccessKit role. Every control has an
 //! accessible name and a visible keyboard focus ring.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use gpui_kit::base::input::{
     InputAccessibility, InputBaseState, InputEditorStyle, InputModeKind, InputState,
 };
@@ -57,7 +61,7 @@ fn control_frame<E: Styled + InteractiveElement>(e: E, look: &Look) -> E {
 }
 
 /// A button's frame, for a button with more than a text label (an icon and a label, #390).
-pub fn button_frame(b: Button, look: &Look) -> Button {
+pub fn button_frame<E: Styled + InteractiveElement>(b: E, look: &Look) -> E {
     control_frame(b, look)
 }
 
@@ -165,6 +169,58 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &L
     let label = label.into();
     let b = Button::new(id).accessibility_label(label.clone());
     control_frame(b, look).child(label)
+}
+
+/// A [`button`] as a [`LightButton`], taking the keyboard with `focus`: for a list of hundreds.
+pub fn light_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    focus: &gpui_kit::FocusHandle,
+    look: &Look,
+) -> LightButton {
+    let label = label.into();
+    let b = LightButton::new(id)
+        .accessibility_label(label.clone())
+        .track_focus(focus);
+    control_frame(b, look).child(label)
+}
+
+/// The focus handles of controls drawn this frame and the last, by element id: kept while a
+/// control is drawn in consecutive frames, as a [`Button`] keeps its own, for the
+/// [`LightButton`]s of a page or a list. Call [`Self::begin`] as each frame begins.
+#[derive(Clone, Default)]
+pub struct FocusKeeper(Rc<RefCell<(FocusById, FocusById)>>);
+
+type FocusById = HashMap<SharedString, gpui_kit::FocusHandle>;
+
+impl FocusKeeper {
+    /// Start a frame: the controls not drawn in it let their focus handles go.
+    pub fn begin(&self) {
+        let mut kept = self.0.borrow_mut();
+        let (now, last) = &mut *kept;
+        *last = std::mem::take(now);
+    }
+
+    /// The focus handle of control `id`, drawn this frame or the last.
+    pub fn get(&self, id: &str) -> Option<gpui_kit::FocusHandle> {
+        let kept = self.0.borrow();
+        let (now, last) = &*kept;
+        now.get(id).or_else(|| last.get(id)).cloned()
+    }
+
+    /// The focus handle of control `id`, drawn this frame (made on first use).
+    pub fn handle_for(&self, id: &SharedString, cx: &mut App) -> gpui_kit::FocusHandle {
+        let mut kept = self.0.borrow_mut();
+        let (now, last) = &mut *kept;
+        match now.get(id) {
+            Some(f) => f.clone(),
+            None => {
+                let f = last.remove(id).unwrap_or_else(|| cx.focus_handle());
+                now.insert(id.clone(), f.clone());
+                f
+            }
+        }
+    }
 }
 
 /// A [`button`] whose label UI tests read as the text it draws: for a label that changes with
@@ -341,6 +397,72 @@ pub fn frameless_icon_button(
         .hover(move |s| s.bg(none).border_color(none))
 }
 
+/// A button as gpui-base's [`Button`] renders an enabled, unselected one: the same
+/// `Stateful<Div>` with its centring and line height, the accessible role (a button unless
+/// `.role` says otherwise) and name, a focus handle in the Tab order (index 0), activation by
+/// pointer, Enter and Space, and the hover and focus styles given. A [`Button`] keeps three
+/// style refinements inline (6 KB, moved by each builder call) and renders through a component
+/// each frame: a page of hundreds of links or cells spent most of its frame moving them (#499).
+/// This one is boxed and built straight on its element. It has no focus handle of its own:
+/// its owner keeps one for it ([`Self::track_focus`], as `guide::PageScroll` does).
+pub struct LightButton {
+    base: Box<gpui_kit::base::ObservedElement<Stateful<Div>>>,
+}
+
+impl LightButton {
+    pub fn new(id: impl Into<ElementId>) -> Self {
+        Self {
+            base: Box::new(div().id(id).test_support()),
+        }
+        .flex()
+        .items_center()
+        .justify_center()
+        .line_height(gpui_kit::relative(1.))
+        .role(Role::Button)
+    }
+
+    /// The accessible name (a [`Button`]'s `accessibility_label`).
+    pub fn accessibility_label(self, label: impl Into<SharedString>) -> Self {
+        self.aria_label(label)
+    }
+
+    /// Takes the keyboard with `focus`, a Tab stop at index 0, as a Button does with its own.
+    pub fn track_focus(self, focus: &gpui_kit::FocusHandle) -> Self {
+        let focus = focus.clone().tab_index(0).tab_stop(true);
+        Self {
+            base: Box::new((*self.base).track_focus(&focus)),
+        }
+    }
+}
+
+impl Styled for LightButton {
+    fn style(&mut self) -> &mut gpui_kit::StyleRefinement {
+        self.base.style()
+    }
+}
+
+impl InteractiveElement for LightButton {
+    fn interactivity(&mut self) -> &mut gpui_kit::Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl StatefulInteractiveElement for LightButton {}
+
+impl ParentElement for LightButton {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.base.extend(elements);
+    }
+}
+
+impl IntoElement for LightButton {
+    type Element = gpui_kit::base::ObservedElement<Stateful<Div>>;
+
+    fn into_element(self) -> Self::Element {
+        *self.base
+    }
+}
+
 /// A tooltip on a control, shown while the pointer rests on it.
 pub trait WithTip {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self;
@@ -349,6 +471,17 @@ pub trait WithTip {
 }
 
 impl WithTip for Button {
+    fn with_tip(self, tip: impl Into<SharedString>) -> Self {
+        let tip: SharedString = tip.into();
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())
+    }
+
+    fn with_tip_lines(self, lines: Vec<(TipLine, SharedString)>) -> Self {
+        self.tooltip(move |_, cx| cx.new(|_| Tip::Lines(lines.clone())).into())
+    }
+}
+
+impl WithTip for LightButton {
     fn with_tip(self, tip: impl Into<SharedString>) -> Self {
         let tip: SharedString = tip.into();
         self.tooltip(move |_, cx| cx.new(|_| Tip::Text(tip.clone())).into())

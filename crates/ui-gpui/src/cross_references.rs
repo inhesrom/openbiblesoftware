@@ -45,7 +45,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let scroll = self.tab_page(tab).scroll.clone();
-        scroll.begin();
+        scroll.begin(window, cx);
         let passage = (self.session.workspace.tab(tab)).and_then(|t| t.shown_passage());
         let Some(passage) = passage else {
             let run = ("tab.go", json!({ "tab": tab.0, "text": "Jn 3:16" }));
