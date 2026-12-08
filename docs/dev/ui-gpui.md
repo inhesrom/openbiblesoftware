@@ -3124,8 +3124,9 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   its Passage as the reading pane's does, read on a worker with the ★ Bible on its own row,
   #495: `a_note_card_reference_s_preview_is_read_on_a_worker_under_its_star_bible_row`); a
   Highlight card shows its style's swatch; a Note card's Note icon is its grip ("Drag to move
-  this Note"), dragged onto a Resource's text (Drag and drop, below). Its … button
-  and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
+  this Note"), dragged onto a Resource's text (Drag and drop, below), and a Tab stop that does
+  nothing from the keyboard, as egui's (`Sense::drag` is focusable and takes no Enter or Space;
+  `a11y_audit::keyboard_only_note_card_grip`). Its … button and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
   selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
   Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every
   Notebook, Clear the filter, `space::XXXL` under the header, as egui's. A restore or its undo forgets a rename or new name half typed and
@@ -3254,9 +3255,11 @@ unchanged.
   searches for a reference as written; a Resource opens in that Tab's Panel), its tab bar (a
   new Tab in it). The target under the pointer is marked as egui's `drop_target` marks it
   (the lapis at `alpha::TINT` inside a thick lapis edge, `drag_drop::drop_mark`, which #478's
-  mark now shares). Nothing drops back on the Tab it came from, and Esc cancels a drag (the
-  window's capture of Esc, before any control's). A Note drops only on a Resource's text, its
-  Panel's body marked (the right quarter too, no new Panel), not on the pane's margins, the
+  mark now shares). Nothing drops back on the Tab it came from, and Esc cancels a drag from
+  the moment it starts, before any Panel has heard it move (the window's capture of Esc, before
+  any control's); the key goes on to do its usual job too (it closes the Find bar of the Tab
+  with the keyboard, say), as egui's `workspace_drag` reads it without taking it. A Note drops
+  only on a Resource's text, its Panel's body marked (the right quarter too, no new Panel), not on the pane's margins, the
   Tab's header or Contents (`ReadingView::text_under`); there the Move Note box asks first
   (the selection when it was dropped inside it, else the Verse or the word under the
   pointer), as Move to selected text… does. A reference with no Standard equivalent says so in
@@ -3267,19 +3270,25 @@ unchanged.
   goes when the drag ends. A drag drops in the window it was started in, as egui's (GPUI sends
   the pointer to that window while its button is held). A reading pane offers GPUI a drag on
   every press; one whose press carries nothing (it selects, or is on the scroll bar) is stopped
-  as it starts, and its selection goes on (`ReadingPane::carried`). The drag draws frames only
-  as the pointer moves; no second `poll_imports`, nothing read from disk.
+  as it starts, and its selection goes on (`ReadingPane::carried`). A pane of no Tab (the About
+  Tab's Attribution) carries nothing, so its selection stays, as egui's `about_body` throws its
+  pane's drags away. The drag draws frames only as the pointer moves; no second `poll_imports`, nothing read from disk.
 - **Intended differences:**
   - a press on a reference, in the selection, on a Library Tab row or on a Note card's grip
-    becomes a drag past GPUI's 2 points (`DRAG_THRESHOLD`; #478's Library pane rows too),
-    egui's past its 6-point click distance (`max_click_dist`): moved further than 2 points and
-    let go there, it is no click;
+    becomes a drag once the pointer moves past GPUI's 2 points (`DRAG_THRESHOLD`; #478's Library
+    pane rows too): moved further than 2 points and let go there, it is no click. In egui
+    (`interaction.rs`) a widget that senses clicks too (the reading pane, a Library Tab row)
+    starts its drag past its 6-point click distance (`max_click_dist`), after
+    `max_click_duration`, or once the pointer leaves it; the Note grip, which senses drags
+    only, starts its drag as the press goes down;
   - a dropped reference goes where it was dropped at once: its Passage was worked out as the
     drag started, where egui waits for its reference worker (`pending_drop`).
 - **Tests:** `tests/gpui/drag_drop.rs` (all nine egui `drag_drop_tests` by the same names,
   through GPUI's pointer events: `a_reference_selected_in_a_hebrew_numbered_bible_moves_an_english_one_to_the_same_verse`
   selects "Genesis 32:1" in a Hebrew-numbered Bible's own text and drags it, where egui hands
-  the drag its text; and no frames once a drop has landed); `tests/gpui/floating_windows.rs`
+  the drag its text; and no frames once a drop has landed; a drag inside the About Tab's
+  Attribution's selection carries nothing; Esc cancels a drag before it moves again, and also
+  closes the Find bar); `tests/gpui/floating_windows.rs`
   (`a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`); the egui
   `previews` (an `UPDATE_PREVIEWS` screenshot) is not ported.
 

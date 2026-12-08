@@ -1651,13 +1651,13 @@ impl Render for ReadingPane {
                 let pane = pane.downgrade();
                 move |drag: &WorkspaceDrag, offset, window, cx| {
                     let what = pane.upgrade().and_then(|p| p.read(cx).carried());
-                    drag.fill(what.clone());
                     if what.is_none() {
                         window.defer(cx, |window, cx| {
                             cx.stop_active_drag(window);
                         });
                     }
-                    crate::drag_drop::ghost(what.as_ref(), offset, cx)
+                    drag.fill(what);
+                    crate::drag_drop::started(drag, offset, cx)
                 }
             })
             .on_mouse_down(

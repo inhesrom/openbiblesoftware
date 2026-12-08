@@ -781,12 +781,7 @@ impl Shell {
             let attribution = (!m.attribution.is_empty()).then(|| {
                 let doc = Arc::new(ReadingDoc::from_text(m.clone(), &m.attribution));
                 let settings = self.session().text;
-                cx.new(|cx| {
-                    let mut p = ReadingPane::with_doc(doc, settings, cx);
-                    // Text dragged out of it comes from the About Tab, as in egui (#216).
-                    p.set_tab(tab);
-                    p
-                })
+                cx.new(|cx| ReadingPane::with_doc(doc, settings, cx))
             });
             let annotations = self.session().annotations_referring(&id);
             let changes_url = changes_record_url(&entry);

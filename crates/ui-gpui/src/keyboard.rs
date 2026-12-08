@@ -207,7 +207,8 @@ impl Shell {
     /// Esc (unpin Word Info, close the Find bar) does not take it first. Otherwise Esc may skip
     /// the First-run tour (#218, [`Shell::tour_escape`]), which egui checks at the frame's
     /// start, before any pane; then a Footnote popover on screen in this window (`in_window`;
-    /// none: the main one) takes it (#208).
+    /// none: the main one) takes it (#208). Esc first cancels a drag across the Workspace
+    /// (#216), and goes on to any of these.
     pub(crate) fn capture_key_down(
         &mut self,
         in_window: Option<obs_engine::WindowId>,
@@ -218,11 +219,9 @@ impl Shell {
         if ev.keystroke.key != "escape" {
             return;
         }
-        // Esc cancels a drag across the Workspace (#216): nothing drops.
-        if self.cancel_workspace_drag(window, cx) {
-            cx.stop_propagation();
-            return;
-        }
+        // Esc cancels a drag across the Workspace (#216): nothing drops. The key goes on to do
+        // its usual job too, as egui's `workspace_drag` reads it without taking it.
+        self.cancel_workspace_drag(window, cx);
         if self
             .switcher
             .as_ref()

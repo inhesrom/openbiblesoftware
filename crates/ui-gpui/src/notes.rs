@@ -1925,11 +1925,22 @@ impl NotesView {
                     None => div().into_any_element(),
                 }
             }
-            // The grip a Note is dragged by onto a Resource's text, to move it there (#216).
+            // The grip a Note is dragged by onto a Resource's text, to move it there (#216). It
+            // is a Tab stop, as egui's (`Sense::drag` is focusable), and no key moves the Note
+            // there either: it senses no click, so Enter and Space do nothing. Its focus ring
+            // is drawn outside its room, so focus moves nothing.
             Content::Note { .. } => div()
                 .id(ElementId::Name(format!("card-grip-{id}").into()))
                 .role(Role::Image)
                 .aria_label(SharedString::from(NOTE_GRIP))
+                .m(px(-look.focus_width()))
+                .border(px(look.focus_width()))
+                .border_color(gpui_kit::transparent_black())
+                .rounded(px(look.pt(radius::S)))
+                .focus_visible({
+                    let ring = rgba(ch.lapis);
+                    move |s| s.border_color(ring)
+                })
                 .cursor_grab()
                 .with_tip(NOTE_GRIP_TIP)
                 .on_drag(
@@ -1938,7 +1949,7 @@ impl NotesView {
                         reference: card.reference.clone(),
                     }),
                     |drag: &WorkspaceDrag, offset, _, cx| {
-                        crate::drag_drop::ghost(drag.what().as_ref(), offset, cx)
+                        crate::drag_drop::started(drag, offset, cx)
                     },
                 )
                 .child(Icon::Note.element(
@@ -1946,6 +1957,12 @@ impl NotesView {
                     role_color(&palette, ColorRole::VerseNumber),
                 ))
                 .test_support()
+                .track_focus(
+                    &self
+                        .focus_of(format!("card-grip-{id}"), cx)
+                        .tab_index(0)
+                        .tab_stop(true),
+                )
                 .into_any_element(),
         };
         let reference: AnyElement = if card.followable() {

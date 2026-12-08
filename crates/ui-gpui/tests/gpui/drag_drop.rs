@@ -706,9 +706,158 @@ fn a_drag_carries_the_selection_only_from_text_inside_it(cx: &mut TestAppContext
     let good = spot(cx, &o, commentary, "good", 0);
     drag_to(cx, o.handle, margin, good);
     assert!(dragging(cx, &o).is_none(), "nothing is carried");
+    assert!(
+        !cx.update(|cx| cx.has_active_drag()),
+        "the drag that carries nothing is stopped"
+    );
     release(cx, o.handle, good);
     let text = selection_text(cx, &o, commentary).unwrap();
     assert!(text.starts_with("All things work together"), "{text:?}");
+    assert!(!command_log(cx, &o).contains(&"workspace.drop"));
+    pane::close(cx, o);
+}
+
+/// The About Tab's Attribution is a reading pane whose drags egui throws away (`about_body`
+/// keeps nothing of `reading_pane`'s output): a press inside its selection, dragged onto a
+/// Bible, carries nothing, drops nothing and leaves the selection as it was.
+#[gpui_kit::test]
+fn a_drag_inside_the_about_tabs_attribution_selection_carries_nothing(cx: &mut TestAppContext) {
+    let (o, _) = romans(cx, "drag-about-attribution");
+    o.shell.update(cx, |s, _| {
+        let mut e = s.session().library.get("rom-commentary").unwrap().clone();
+        e.manifest.attribution = "Notes on Romans, given freely for the love of the text.".into();
+        s.session_mut().library.add(e);
+    });
+    run(cx, &o, "resource.about", json!({ "id": "rom-commentary" }));
+    let tab = o
+        .shell
+        .read_with(cx, |s, _| s.session().workspace.focused())
+        .unwrap();
+    let attribution = o
+        .shell
+        .read_with(cx, |s, cx| {
+            let view = s.about_view(tab)?.read(cx);
+            view.attribution().cloned()
+        })
+        .expect("the About Tab's Attribution");
+    for _ in 0..400 {
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        if !attribution.read_with(cx, |p, _| p.view().has_pending()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    pane::frames(cx, o.handle, 2);
+    let love = pane::word_spot_in(cx, &attribution, "love", 0);
+    pane::multi_click(cx, &o, love, 2);
+    let selected = |cx: &mut TestAppContext| {
+        attribution.read_with(cx, |p, _| {
+            p.selection().map(|sel| selected_text(&p.view().doc, &sel))
+        })
+    };
+    assert_eq!(selected(cx).as_deref(), Some("love"));
+    let left = frame_of(cx, &o, o.tab);
+    let body = point(left.left() + px(120.0), left.center().y);
+    drag_to(cx, o.handle, love, body);
+    assert!(dragging(cx, &o).is_none(), "nothing is carried");
+    assert!(
+        !cx.update(|cx| cx.has_active_drag()),
+        "the drag that carries nothing is stopped"
+    );
+    assert_eq!(workspace_drop_target(None), None, "nothing is marked");
+    release(cx, o.handle, body);
+    settle_all(cx, &o);
+    assert!(!command_log(cx, &o).contains(&"workspace.drop"));
+    assert_eq!(history_at(cx, &o, o.tab), Some(rom(8, 1)));
+    assert_eq!(selected(cx).as_deref(), Some("love"), "the selection stays");
+    pane::close(cx, o);
+}
+
+/// Esc stops a drag that no Panel has yet heard move: one that started on the press's first
+/// move past GPUI's threshold. egui's stops a drag from the frame it starts.
+#[gpui_kit::test]
+fn esc_cancels_a_drag_before_it_moves_again(cx: &mut TestAppContext) {
+    let (o, commentary) = romans(cx, "drag-esc-first-move");
+    let from = spot(cx, &o, commentary, "Rom 8:28", 0);
+    let to = point(from.x + px(12.0), from.y);
+    cx.update_window(o.handle, |_, window, cx| {
+        window.pointer_move(from, cx);
+        window.frame(cx);
+        window.pointer_down(from, cx);
+        window.frame(cx);
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| cx.has_active_drag()),
+        "the reference is carried"
+    );
+    cx.update_window(o.handle, |_, w, cx| {
+        w.press("escape", cx);
+        w.frame(cx);
+    })
+    .unwrap();
+    assert!(!cx.update(|cx| cx.has_active_drag()), "Esc stopped it");
+    // Still held, moved onto the Bible's text and let go there: nothing drops.
+    let left = frame_of(cx, &o, o.tab);
+    let body = point(left.left() + px(120.0), left.center().y);
+    cx.update_window(o.handle, |_, window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position: body,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    })
+    .unwrap();
+    assert_eq!(workspace_drop_target(None), None, "nothing is marked");
+    release(cx, o.handle, body);
+    settle_all(cx, &o);
+    assert!(!command_log(cx, &o).contains(&"workspace.drop"));
+    assert_eq!(history_at(cx, &o, o.tab), Some(rom(8, 1)));
+    pane::close(cx, o);
+}
+
+/// The Esc that cancels a drag goes on to do its usual job, as egui's `workspace_drag` reads
+/// the key without taking it: here it also closes the Find bar of the Tab with the keyboard.
+#[gpui_kit::test]
+fn the_esc_that_cancels_a_drag_also_closes_the_find_bar(cx: &mut TestAppContext) {
+    let (o, commentary) = romans(cx, "drag-esc-find-bar");
+    run(cx, &o, "tab.find", json!({ "tab": commentary.0 }));
+    let cpane = pane_of(cx, &o, commentary);
+    let find_open = |cx: &mut TestAppContext| cpane.read_with(cx, |p, _| p.find().is_some());
+    assert!(find_open(cx));
+    let love = spot(cx, &o, commentary, "love", 0);
+    pane::multi_click(cx, &o, love, 2);
+    assert_eq!(selection_text(cx, &o, commentary).as_deref(), Some("love"));
+    assert!(find_open(cx));
+    let left = frame_of(cx, &o, o.tab);
+    let body = point(left.left() + px(120.0), left.center().y);
+    drag_to(cx, o.handle, love, body);
+    assert!(dragging(cx, &o).is_some());
+    cx.update_window(o.handle, |_, w, cx| {
+        w.press("escape", cx);
+        w.frame(cx);
+    })
+    .unwrap();
+    assert!(dragging(cx, &o).is_none(), "Esc cancelled the drag");
+    assert!(!find_open(cx), "and closed the Find bar");
+    release(cx, o.handle, body);
     assert!(!command_log(cx, &o).contains(&"workspace.drop"));
     pane::close(cx, o);
 }

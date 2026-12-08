@@ -1381,9 +1381,7 @@ impl LibraryTab {
                     abbreviation: r.abbreviation.clone(),
                     from: self.tab,
                 }),
-                |drag: &WorkspaceDrag, offset, _, cx| {
-                    crate::drag_drop::ghost(drag.what().as_ref(), offset, cx)
-                },
+                |drag: &WorkspaceDrag, offset, _, cx| crate::drag_drop::started(drag, offset, cx),
             )
             .child(handle);
         if r.first {

@@ -118,10 +118,6 @@ impl WorkspaceDrag {
     pub(crate) fn fill(&self, what: Option<Dragged>) {
         *self.0.borrow_mut() = what;
     }
-
-    fn same(&self, other: &WorkspaceDrag) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
 }
 
 /// Where a drop lands (egui's `DropTarget`).
@@ -158,10 +154,26 @@ struct Marked {
 /// The drag in progress (egui's `DragDropUi`).
 #[derive(Default)]
 pub struct DragDropUi {
-    /// The drag the Panels last heard move: Esc stops it.
-    carried: Option<WorkspaceDrag>,
     /// The Drop target under the pointer.
     marked: Option<Marked>,
+}
+
+/// The drag across the Workspace in progress, from when it starts carrying something
+/// ([`started`]): Esc stops it, before any Panel has heard it move too.
+struct CarriedDrag(Option<WorkspaceDrag>);
+
+impl gpui_kit::Global for CarriedDrag {}
+
+/// The drag in progress, if it carries something.
+fn carried(cx: &App) -> Option<WorkspaceDrag> {
+    cx.try_global::<CarriedDrag>().and_then(|c| c.0.clone())
+}
+
+/// Forget the drag in progress (it ended).
+fn forget_carried(cx: &mut App) {
+    if carried(cx).is_some() {
+        cx.set_global(CarriedDrag(None));
+    }
 }
 
 /// The ghost that follows the pointer (egui's `toolbar_look::drag_ghost`): what is carried, in
@@ -201,9 +213,17 @@ impl gpui_kit::Render for DragGhost {
     }
 }
 
+/// A drag across the Workspace starts, pressed at `offset` in the dragged element: it is the
+/// drag in progress when it carries something, and its ghost follows the pointer.
+pub fn started(drag: &WorkspaceDrag, offset: Point<Pixels>, cx: &mut App) -> Entity<DragGhost> {
+    let what = drag.what();
+    cx.set_global(CarriedDrag(what.is_some().then(|| drag.clone())));
+    ghost(what.as_ref(), offset, cx)
+}
+
 /// The ghost for `what`, pressed at `offset` in the dragged element (for nothing, a drag
 /// about to be stopped: none).
-pub fn ghost(what: Option<&Dragged>, offset: Point<Pixels>, cx: &mut App) -> Entity<DragGhost> {
+fn ghost(what: Option<&Dragged>, offset: Point<Pixels>, cx: &mut App) -> Entity<DragGhost> {
     let label = what
         .map(|w| one_line(&w.label(), GHOST_CHARS))
         .unwrap_or_default()
@@ -307,11 +327,9 @@ fn target_at(
 impl Shell {
     /// What the drag across the Workspace in progress carries (tests).
     pub fn workspace_dragged(&self, cx: &App) -> Option<Dragged> {
-        self.drag_drop
-            .carried
-            .as_ref()
+        carried(cx)
             .filter(|_| cx.has_active_drag())
-            .and_then(WorkspaceDrag::what)
+            .and_then(|d| d.what())
     }
 
     /// A drag across the Workspace moved to `at`, seen by `panel`'s frame laid out at `frame` in
@@ -327,9 +345,6 @@ impl Shell {
         drag: &WorkspaceDrag,
         cx: &mut Context<Self>,
     ) {
-        if !(self.drag_drop.carried.as_ref()).is_some_and(|c| c.same(drag)) {
-            self.drag_drop.carried = Some(drag.clone());
-        }
         let Some(what) = drag.what() else {
             return;
         };
@@ -403,7 +418,7 @@ impl Shell {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.drag_drop.carried = None;
+        forget_carried(cx);
         let marked = self.drag_drop.marked.take();
         let (Some(what), Some(m)) = (drag.what(), marked) else {
             cx.notify();
@@ -416,18 +431,14 @@ impl Shell {
     }
 
     /// Esc while a drag across the Workspace is carried: it is stopped and drops nothing.
-    pub(crate) fn cancel_workspace_drag(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.drag_drop.carried.take().is_none() || !cx.has_active_drag() {
-            return false;
+    pub(crate) fn cancel_workspace_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if carried(cx).is_none() || !cx.has_active_drag() {
+            return;
         }
+        forget_carried(cx);
         cx.stop_active_drag(window);
         self.drag_drop.marked = None;
         cx.notify();
-        true
     }
 
     /// The mark over the Drop target under the pointer, in window `in_window` (none: the main
@@ -436,11 +447,11 @@ impl Shell {
         &mut self,
         in_window: Option<WindowId>,
         look: &Look,
-        cx: &App,
+        cx: &mut App,
     ) -> Option<AnyElement> {
         if !cx.has_active_drag() {
             self.drag_drop.marked = None;
-            self.drag_drop.carried = None;
+            forget_carried(cx);
         }
         let area = (self.drag_drop.marked)
             .filter(|m| m.window == in_window)
