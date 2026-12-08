@@ -3949,14 +3949,17 @@ fn texts_in(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
 }
 
 /// As egui draws them (its Shell's `overlays` and `customize_window`, in the main viewport
-/// only): a toast, the Layout-name prompt and Customize toolbar show in the main window, even
-/// when what asked for them was done in a floating window.
+/// only): a toast, the Layout-name prompt and Customize toolbar show in the main window, never
+/// in a floating one, even with the floating window active and its Tab focused.
 #[gpui_kit::test]
 fn toasts_the_layout_name_prompt_and_customize_toolbar_show_in_the_main_window(
     cx: &mut TestAppContext,
 ) {
     let (handle, shell, lab, _, heb, fh) = native_heb(cx, "float-overlays");
-    // A toast for a Tab in the floating window.
+    // The floating window is the active one, its Tab focused.
+    cx.update_window(fh, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
     cx.update(|cx| {
         shell.update(cx, |s, cx| {
             s.session_mut().workspace.user_focused(heb);
@@ -3966,9 +3969,7 @@ fn toasts_the_layout_name_prompt_and_customize_toolbar_show_in_the_main_window(
     frames(cx, handle, &shell, 2);
     assert!(texts_in(cx, handle).contains(&"Copied".to_string()));
     assert!(!texts_in(cx, fh).contains(&"Copied".to_string()));
-    // Save Layout as… typed in the floating window.
-    cx.update_window(fh, |_, window, _| window.activate_window())
-        .unwrap();
+    // Save Layout as… with no name asks for one.
     run(cx, &shell, "layout.save", json!({}));
     frames(cx, handle, &shell, 2);
     let prompt = "Save layout as".to_string();

@@ -148,11 +148,11 @@ impl DropTarget {
 /// The Drop target under the pointer: the window and Panel it is in, and the part of the Panel
 /// marked, in that window's points.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Marked {
-    pub window: Option<WindowId>,
-    pub panel: PanelId,
-    pub target: DropTarget,
-    pub area: Bounds<Pixels>,
+struct Marked {
+    window: Option<WindowId>,
+    panel: PanelId,
+    target: DropTarget,
+    area: Bounds<Pixels>,
 }
 
 /// The drag in progress (egui's `DragDropUi`).
@@ -305,11 +305,6 @@ fn target_at(
 }
 
 impl Shell {
-    /// The Drop target marked now (tests).
-    pub fn workspace_drop_target(&self) -> Option<Marked> {
-        self.drag_drop.marked
-    }
-
     /// What the drag across the Workspace in progress carries (tests).
     pub fn workspace_dragged(&self, cx: &App) -> Option<Dragged> {
         self.drag_drop

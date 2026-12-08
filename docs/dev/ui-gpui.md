@@ -3268,9 +3268,10 @@ unchanged.
   as it starts, and its selection goes on (`ReadingPane::carried`). The drag draws frames only
   as the pointer moves; no second `poll_imports`, nothing read from disk.
 - **Intended differences:**
-  - a press on a reference or in the selection becomes a drag past GPUI's 2 points
-    (`DRAG_THRESHOLD`), egui's past its 6-point click distance (`max_click_dist`): moved
-    further than 2 points and let go there, it is no click;
+  - a press on a reference, in the selection, on a Library Tab row or on a Note card's grip
+    becomes a drag past GPUI's 2 points (`DRAG_THRESHOLD`; #478's Library pane rows too),
+    egui's past its 6-point click distance (`max_click_dist`): moved further than 2 points and
+    let go there, it is no click;
   - a dropped reference goes where it was dropped at once: its Passage was worked out as the
     drag started, where egui waits for its reference worker (`pending_drop`).
 - **Tests:** `tests/gpui/drag_drop.rs` (all nine egui `drag_drop_tests` by the same names,
