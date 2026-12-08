@@ -9,8 +9,10 @@
 //! draws it (a failed read said plainly, the whole shortened line, read again when the library
 //! changes, the ★ Bible on a row of its own, #495), each Passage's scroll place kept, a file moved as a library change, no frames on
 //! the hint, missing-resource and error pages, the hint at the top left and the targets flush
-//! with their heading; and `reference_tests.rs`' popover test of a reference in a Bible's text
-//! (`range_and_split_map_reference_popups_keep_one_preview_per_written_target`).
+//! with their heading; and `reference_tests.rs`' tests of a reference in a Resource's text: its
+//! popover (`range_and_split_map_reference_popups_keep_one_preview_per_written_target`), and its
+//! hover and click (`scripture_ref_and_zero_width_xref_hover_draw_worker_previews` and the click
+//! tests, #504).
 //! `missing_resource_tests.rs`' Tool test is in `tests/gpui/guides.rs`, the right-click menu's
 //! in `tests/gpui/context_menu.rs`.
 
