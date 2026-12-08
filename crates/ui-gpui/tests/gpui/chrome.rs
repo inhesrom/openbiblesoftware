@@ -470,62 +470,6 @@ fn right_on_a_submenus_item_opens_it_and_left_closes_it(cx: &mut TestAppContext)
     close(cx, handle, shell, lab);
 }
 
-/// #504: F10 puts the keyboard on the menu bar's first menu, and so does Alt pressed and let go
-/// alone on Windows and Linux (on macOS, Option alone does nothing); a key pressed while Alt is
-/// down makes it no Alt alone. egui's menu bar takes no key (an intended difference).
-#[gpui_kit::test]
-fn f10_and_alt_alone_put_the_keyboard_on_the_menu_bar(cx: &mut TestAppContext) {
-    use gpui_kit::{InputEvent as _, Modifiers, ModifiersChangedEvent};
-    let (handle, shell, lab) = open(cx, "chrome-f10");
-    run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
-    settle(cx, handle);
-    let on_file = |cx: &mut TestAppContext| {
-        with_window(cx, handle, |w, _| {
-            labelled_in(w, "File", "menu-File").focused() == Some(true)
-        })
-    };
-    assert!(!on_file(cx));
-    press(cx, handle, "f10");
-    assert!(on_file(cx), "F10 reaches the menu bar");
-    press(cx, handle, "enter");
-    assert!(!menu_items(cx, handle).is_empty(), "and Enter opens File");
-    press(cx, handle, "escape");
-    // Away from it (F6 to the Panel), then Alt alone.
-    press(cx, handle, "shift-f6");
-    assert!(!on_file(cx));
-    let modifiers = |cx: &mut TestAppContext, m: Modifiers| {
-        with_window(cx, handle, |w, cx| {
-            w.dispatch_event(
-                ModifiersChangedEvent {
-                    modifiers: m,
-                    capslock: Default::default(),
-                }
-                .to_platform_input(),
-                cx,
-            );
-        });
-        settle(cx, handle);
-    };
-    let alt = Modifiers {
-        alt: true,
-        ..Modifiers::default()
-    };
-    // Alt with a key in between is a shortcut, not Alt alone.
-    modifiers(cx, alt);
-    press(cx, handle, "alt-left");
-    modifiers(cx, Modifiers::default());
-    assert!(!on_file(cx), "Alt with a key is not Alt alone");
-    modifiers(cx, alt);
-    modifiers(cx, Modifiers::default());
-    let mac = cx.update(|cx| cx.platform_info().is_mac());
-    assert_eq!(
-        on_file(cx),
-        !mac,
-        "Alt alone reaches the menu bar off macOS"
-    );
-    close(cx, handle, shell, lab);
-}
-
 /// Port of menu_audit_tests `all_commands_lists_them_in_the_command_box_and_runs_one`: Help →
 /// All commands puts the keyboard in the Command box listing the commands; typing filters them
 /// and Enter runs the first on the focused Tab.

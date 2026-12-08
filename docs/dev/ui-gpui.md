@@ -253,8 +253,16 @@ transport and the OS language.
     while it is Auto-hidden and away), then the Panels in screen order, from the area the
     keyboard is in (the menu bar's and the Toolbar's key contexts, `keyboard::AreaStops`; the
     Toolbar at the Top is inside the menu bar and counts as the Toolbar), else from the focused
-    Tab's Panel. A floating window's Panels are stops too (#388); its F6 starts from its Tab's
-    Panel, and the menu bar's stop brings the main window to the front.
+    Tab's Panel. F6 typed in a floating window goes round that window's Panels only, as
+    egui's `area_stops(Some(window))` (`floating_windows.rs`
+    `f6_in_a_floating_window_goes_round_its_own_panels_only`); a window gaining the keyboard
+    makes F6 run from a menu go round that window's areas (`AreaStops::keys_in`). With
+    every Launcher hidden at a side, the stop is the pop-out control (`keyboard_navigation.rs`
+    `f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden`). Intended differences:
+    F6 in the main window goes on to every floating window's Panels after its own (#388; egui
+    stays in the main window), and the menu bar's stop brings the main window to the front; a
+    Launcher's pane is part of the Toolbar's key context, so F6 from a control in an open
+    pane starts from the Toolbar, where egui starts from the Panel under the pane's centre.
 - **Panel motion** (#225, the egui `panel_motion`): when the set of Panels changes (a Tab split
   off, docked or closed), each Panel takes its new size at once, so its text is laid out once;
   an outline then eases from each resized Panel's old bounds to its new ones, and a new Panel
@@ -1038,9 +1046,21 @@ menu do, on the same reading core:
   its first target in the Standard versification (`references::first_target`, the same
   target as its preview's first part, and as egui's), through `Shell::reference_navigate`:
   the Tab's Link set goes there; unlinked, a new Tab of the ★ Bible opens there once its
-  Resource is read (egui's "from a Resource's own text a new Tab opens"); Ctrl/Cmd-click opens
-  the new Tab even when linked. A Lexicon's references move its Link set, not the Lexicon. The
-  click's other parts stay (Word Info pins a Tagged word under it, the selection clears).
+  Resource is read (egui's "from a Resource's own text a new Tab opens"; the new Tab's
+  pending Passage is kept while its Tab is in the Workspace, though it has no pane until the
+  next frame, as egui's `References::retain_tabs`); Ctrl/Cmd-click opens the new Tab even
+  when linked (`cross_references.rs`
+  `a_ctrl_or_cmd_click_on_a_reference_in_a_pane_opens_it_in_a_new_tab`,
+  `an_unlinked_panes_reference_click_opens_the_star_bible_in_a_new_tab`). A Lexicon's
+  references move its Link set, not the Lexicon. A press held past egui's
+  `max_click_duration` (`reading::MAX_CLICK_DURATION`, 0.8 s) is no click on a reference
+  (`a_reference_pressed_longer_than_a_click_does_not_go_there`). The click's other parts stay
+  (Word Info pins a Tagged word under it, the selection clears). The pointer is a hand over a
+  reference (`the_pointer_on_a_reference_in_a_pane_is_a_pointing_hand`, read from
+  `reading::observed::Overlay::pointing_hand`, as the TestPlatform's cursor is not public).
+  Intended difference: those other parts of a click (a Tagged word's, a Note marker's, the
+  selection cleared) still count a still press held past 0.8 s, as they did before #504;
+  egui counts none of them.
   Intended difference: egui reads a reference's targets on a worker and holds the click
   (`pending_clicks`) until they come, dropping it when a Layout is restored meanwhile; GPUI's
   pane resolves them as the click lands (the Verse map is the open document's, in memory, as
@@ -1326,14 +1346,10 @@ data.
     menu it was opened from. On a submenu's item, → opens the submenu with the keyboard in it
     (as Enter does), and ← in the submenu closes it with the keyboard back on its item, its
     menu still open, as egui's `SubMenu` (#504; `chrome.rs`
-    `right_on_a_submenus_item_opens_it_and_left_closes_it`).
-  - F10 puts the keyboard on the first menu's trigger (File), and on Windows and Linux so does
-    Alt pressed and let go alone (no key, click or other modifier meanwhile; Option alone on
-    macOS does nothing), from anywhere in the main window; there Enter or Space opens the menu
-    (← and → then move along the menus) and Tab moves along the triggers (#504; `chrome.rs`
-    `f10_and_alt_alone_put_the_keyboard_on_the_menu_bar`). A command the user binds to F10
-    keeps the key. Intended difference: egui's menu bar takes no key (Tab and F6 reach it), so
-    this is GPUI's, as the platforms' menu bars have it.
+    `right_on_a_submenus_item_opens_it_and_left_closes_it`). Intended difference: ↓ or ↑ onto
+    a submenu's item only puts the keyboard on it; egui's `SubMenu` also opens the submenu
+    beside it without the keyboard going in (`focus_open`). A `gpui-base` `Popover` that opens
+    takes the keyboard, so GPUI's submenu opens only from →, Enter, Space or a click.
   - Its role is `MenuBar`; items are `MenuItem` or `MenuItemCheckBox`, with their shortcut
     as `aria-keyshortcuts`; a menu's trigger (a submenu's too) is expanded while its menu is
     open.
@@ -2697,7 +2713,10 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   four underlined in every Look before #504). The Launcher panes' footer links are egui's
   `footer_link`, never underlined. Test: `a11y_audit.rs`
   `the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links` (its links;
-  the recording renderer keeps the frame's underlines).
+  the recording renderer keeps the frame's underlines). Settings' Reset links (`settings::link`,
+  the Text size popover's and the Theme editor's Reset too) are underlined while the pointer is
+  on them with nothing filled behind, as egui's `Link` (until the #506 review a hover fill):
+  `a_settings_reset_link_underlines_while_hovered_as_egui_s_link`.
 
 ### Highlight styles and Visual filters (#396)
 
@@ -2946,7 +2965,14 @@ holds every word, with the lines that hold one; a click shows the page and clear
   (`Shell::note_link_hovered`, read on a worker under its ★ Bible row; a shortened one says
   "Preview shortened — click the reference to read"), instead of a tooltip naming the
   Passage (`user_guide.rs` `a_bible_reference_in_a_page_shows_its_reference_preview`). The
-  Notes Tool's cards (#395) find their links with the same `user_guide::link_targets`.
+  Notes Tool's cards (#395) find their links with the same `user_guide::link_targets`. A
+  reference wrapped over lines is one button a line; the pointer is kept by the line's piece
+  it is on (`NoteLinkHover::fragment`), and leaving a piece hides the preview only if no other
+  piece took the pointer first, since GPUI tells the piece painted last first, so a move
+  straight onto the next line's piece enters it before it leaves this one (`notes.rs`
+  `a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines`). egui tests every
+  piece each frame, so its preview also hides while the pointer crosses the plain text
+  between two pieces, as GPUI's does.
 
 ### Back up & restore (#217)
 

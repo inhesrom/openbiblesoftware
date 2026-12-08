@@ -817,11 +817,7 @@ impl Render for Shell {
                 cx.listener(|s, ev, window, cx| s.capture_key_down(None, ev, window, cx)),
             )
             .on_key_down(cx.listener(|s, ev, window, cx| s.key_down(ev, window, cx)))
-            .on_modifiers_changed(
-                cx.listener(|s, ev, window, cx| s.main_modifiers_changed(ev, window, cx)),
-            )
-            // A click with Alt down (Alt+drag) is not Alt alone.
-            .capture_any_mouse_down(cx.listener(|s, _, _, _| s.alt_used()))
+            .on_modifiers_changed(cx.listener(|s, ev, _, cx| s.modifiers_changed(ev, cx)))
             // A Resource file dropped on the window from the system joins the library (#389).
             .on_drop(cx.listener(|s, paths: &gpui_kit::ExternalPaths, _, cx| {
                 s.files_dropped(paths.paths(), cx);
@@ -961,8 +957,6 @@ fn open_shell(
             cx.observe_window_activation(window, |s: &mut Shell, window, cx| {
                 if !window.is_window_active() {
                     s.tab_switcher_window_left(None, cx);
-                    // Alt+Tab away is not Alt alone.
-                    s.alt_used();
                 }
                 if window.is_window_active() {
                     s.window_gained_keyboard(None, window, cx);

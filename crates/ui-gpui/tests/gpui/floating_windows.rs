@@ -1690,6 +1690,53 @@ fn f6_reaches_a_panel_in_a_floating_window(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// Ports egui's `area_stops(Some(window))` (the #506 review's P2 2): F6 and Shift+F6 typed in
+/// a floating window go round that window's Panels only, never to the main window's menu bar,
+/// Toolbar or Panels; here its one Panel, so the keyboard stays on its Tab.
+#[gpui_kit::test]
+fn f6_in_a_floating_window_goes_round_its_own_panels_only(cx: &mut TestAppContext) {
+    let (handle, shell, lab, tb, heb, fh) = native_heb(cx, "float-f6-own");
+    click_pane(cx, fh, &shell, heb);
+    let on_heb = |cx: &mut TestAppContext| {
+        cx.update_window(fh, |_, window, cx| {
+            let s = shell.read(cx);
+            let map = s.floating_dock_map(s.floating_windows()[0]).unwrap();
+            map.views[&heb].read(cx).tab_button.is_focused(window)
+        })
+        .unwrap()
+    };
+    let on_main = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.focused() == Some(true))
+                .filter_map(|e| e.label().map(str::to_string))
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    for key in ["f6", "f6", "shift-f6", "shift-f6"] {
+        press_in(cx, fh, &shell, key);
+        assert!(on_heb(cx), "{key} left the floating window's Tab");
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).session().workspace.focused()),
+            Some(heb),
+            "{key}"
+        );
+        let main = on_main(cx);
+        assert!(
+            !main.iter().any(|l| l == "File"),
+            "{key} reached the menu bar: {main:?}"
+        );
+    }
+    assert_ne!(
+        cx.update(|cx| shell.read(cx).session().workspace.focused()),
+        Some(tb)
+    );
+    close(cx, handle, shell, lab);
+}
+
 fn active_window(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
     cx.update(|cx| cx.active_window())
 }

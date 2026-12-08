@@ -616,6 +616,152 @@ fn linked_lexicon_reference_click_moves_bible_without_moving_lexicon(cx: &mut Te
     close(cx, o);
 }
 
+/// A press on a Scripture reference held past egui's `max_click_duration` (0.8 s) is no click
+/// (the #506 review's P2 3): the Link set stays where it was; held less, it goes there.
+#[gpui_kit::test]
+fn a_reference_pressed_longer_than_a_click_does_not_go_there(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
+    let (o, bible, tool, lexicon, span) = setup_lexicon(cx, "xrefs-long-press");
+    let spot = reference_spot(cx, &o, lexicon, span);
+    let press_held = |cx: &mut TestAppContext, held: Duration| {
+        let modifiers = Modifiers::default();
+        cx.update_window(o.handle, |_, window, cx| {
+            for e in [
+                MouseMoveEvent {
+                    position: spot,
+                    pressed_button: None,
+                    modifiers,
+                }
+                .to_platform_input(),
+                MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: spot,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+            ] {
+                window.dispatch_event(e, cx);
+                window.frame(cx);
+            }
+        })
+        .unwrap();
+        cx.executor().advance_clock(held);
+        cx.update_window(o.handle, |_, window, cx| {
+            window.dispatch_event(
+                MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: spot,
+                    modifiers,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        })
+        .unwrap();
+        settle(cx, &o);
+    };
+    press_held(
+        cx,
+        obs_ui_gpui::reading::MAX_CLICK_DURATION + Duration::from_millis(100),
+    );
+    for tab in [bible, tool] {
+        assert_eq!(
+            verse_of(cx, &o, tab),
+            Some(john(16)),
+            "a long press went there"
+        );
+    }
+    press_held(cx, Duration::from_millis(500));
+    for tab in [bible, tool] {
+        assert_eq!(verse_of(cx, &o, tab), Some(john(17)), "a click goes there");
+    }
+    close(cx, o);
+}
+
+/// A Ctrl/Cmd-click on a Scripture reference in a Resource's text opens the ★ Bible in a new
+/// Tab there, though the Lexicon is linked (egui's `reference_navigate` with `new_tab`; the
+/// #506 review's P2 7); the Lexicon stays where it was.
+#[gpui_kit::test]
+fn a_ctrl_or_cmd_click_on_a_reference_in_a_pane_opens_it_in_a_new_tab(cx: &mut TestAppContext) {
+    let (o, _bible, _tool, lexicon, span) = setup_lexicon(cx, "xrefs-lexicon-new-tab");
+    let location = (verse_of(cx, &o, lexicon), key_of(cx, &o, lexicon));
+    let count = tabs(cx, &o);
+    let spot = reference_spot(cx, &o, lexicon, span);
+    let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
+    click_at(cx, &o, spot, secondary);
+    settle(cx, &o);
+    assert_eq!(tabs(cx, &o), count + 1, "a new Tab");
+    let new = focused(cx, &o).unwrap();
+    assert_eq!(
+        kind_of(cx, &o, new),
+        Some(TabKind::Resource("kjv-sample".into()))
+    );
+    assert_eq!(verse_of(cx, &o, new), Some(john(17)));
+    assert_eq!(
+        (verse_of(cx, &o, lexicon), key_of(cx, &o, lexicon)),
+        location
+    );
+    close(cx, o);
+}
+
+/// A click on a Scripture reference in an unlinked Resource's text opens the ★ Bible there in
+/// a new Tab, moving no other Tab (egui's `reference_navigate` from text; the #506 review's
+/// P2 7).
+#[gpui_kit::test]
+fn an_unlinked_panes_reference_click_opens_the_star_bible_in_a_new_tab(cx: &mut TestAppContext) {
+    let (o, bible, tool, lexicon, span) = setup_lexicon(cx, "xrefs-unlinked-click");
+    run(cx, &o, "tab.link", json!({ "tab": lexicon.0, "set": "" }));
+    still(cx, &o);
+    assert_eq!(link_of(cx, &o, lexicon), None);
+    let count = tabs(cx, &o);
+    let spot = reference_spot(cx, &o, lexicon, span);
+    click_at(cx, &o, spot, Modifiers::default());
+    settle(cx, &o);
+    assert_eq!(tabs(cx, &o), count + 1, "a new Tab");
+    let new = focused(cx, &o).unwrap();
+    assert!(![bible, tool, lexicon].contains(&new));
+    assert_eq!(
+        kind_of(cx, &o, new),
+        Some(TabKind::Resource("kjv-sample".into()))
+    );
+    assert_eq!(verse_of(cx, &o, new), Some(john(17)));
+    for tab in [bible, tool] {
+        assert_eq!(verse_of(cx, &o, tab), Some(john(16)), "the Link set moved");
+    }
+    close(cx, o);
+}
+
+/// The pointer on a Scripture reference in a Resource's text is a pointing hand (the egui
+/// pane's `PointingHand`; the #506 review's P2 7); off it, the pane asks for none.
+#[gpui_kit::test]
+fn the_pointer_on_a_reference_in_a_pane_is_a_pointing_hand(cx: &mut TestAppContext) {
+    let (o, _bible, _tool, lexicon, span) = setup_lexicon(cx, "xrefs-hand");
+    let spot = reference_spot(cx, &o, lexicon, span);
+    let pane = o
+        .shell
+        .read_with(cx, |s, _| s.pane(lexicon).cloned())
+        .expect("the Lexicon's pane");
+    let bounds = pane.read_with(cx, |p, _| p.bounds());
+    let hand = |cx: &mut TestAppContext, at: gpui_kit::Point<gpui_kit::Pixels>| {
+        cx.update_window(o.handle, |_, window, cx| window.pointer_move(at, cx))
+            .unwrap();
+        frames(cx, &o, 2);
+        obs_ui_gpui::reading::observed::overlays()
+            .iter()
+            .find(|ov| ov.pane == bounds)
+            .expect("the Lexicon's pane painted")
+            .pointing_hand
+    };
+    assert!(hand(cx, spot), "no pointing hand on the reference");
+    let below = gpui_kit::point(bounds.left() + px(2.0), bounds.bottom() - px(4.0));
+    assert!(!hand(cx, below), "a pointing hand off the reference");
+    close(cx, o);
+}
+
 /// Ports `reference_tests.rs::a_pending_reference_click_does_not_move_a_restored_layout`, in
 /// part: GPUI resolves a reference's targets as it is clicked (the egui click waits for its
 /// worker, `pending_clicks`), so a click lands at once and nothing of it is left to move the

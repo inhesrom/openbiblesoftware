@@ -359,10 +359,13 @@ impl Footnotes {
         self.send(tab, FootnoteEvent::TabClosed);
     }
 
-    /// Only these Tabs are left (a Tab closed, a Layout loaded, the Workspace rebuilt).
-    pub fn retain_tabs(&mut self, live: &[TabId]) {
+    /// Only these Tabs are left (a Tab closed, a Layout loaded, the Workspace rebuilt): the
+    /// popovers of `live`, the Tabs with a pane, and the links followed into `open`, the
+    /// Workspace's Tabs (the egui `References::retain_tabs`), as a Tab a link just opened has
+    /// no pane until the next frame.
+    pub fn retain_tabs(&mut self, live: &[TabId], open: &[TabId]) {
         self.tabs.retain(|t, _| live.contains(t));
-        self.pending_navigation.retain(|t, _| live.contains(t));
+        self.pending_navigation.retain(|t, _| open.contains(t));
     }
 
     /// The Workspace was rebuilt (a Layout restored): every popover goes, and so do the links
@@ -550,7 +553,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let live: Vec<TabId> = self.panes.keys().copied().collect();
-        self.footnotes.retain_tabs(&live);
+        let open: Vec<TabId> = self.session.workspace.tabs().map(|t| t.id).collect();
+        self.footnotes.retain_tabs(&live, &open);
         let clock = cx.background_executor().now();
         let epoch = *self.footnotes.epoch.get_or_insert(clock);
         let now = clock.saturating_duration_since(epoch).as_secs_f64();

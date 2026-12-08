@@ -346,7 +346,7 @@ fn a_pinned_popover_is_the_only_one_until_its_tab_closes() {
     f.send(two, event("Enter b"));
     assert_eq!(f.tabs[&two].state, want("Dwelling b 2"));
     f.send(two, E::Click(hit('A')));
-    f.retain_tabs(&[one]);
+    f.retain_tabs(&[one], &[one]);
     assert!(f.tabs.is_empty(), "gone when the Tabs are rebuilt");
 }
 

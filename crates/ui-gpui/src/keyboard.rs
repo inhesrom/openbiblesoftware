@@ -78,10 +78,9 @@ pub struct AreaStops {
     toolbar: Option<FocusHandle>,
     /// The Toolbar was drawn with a control F6 stops on, in the main window's last frame.
     pub(crate) toolbar_drawn: bool,
-    /// Alt alone is down, with no key pressed since: let go, it reaches the menu bar.
-    alt_alone: bool,
-    /// The last key that ran a command was typed in a floating window.
-    keys_in_floating: bool,
+    /// The window the last key that ran a command was typed in, or that last gained the
+    /// keyboard (none: the main one).
+    pub(crate) keys_in: Option<obs_engine::WindowId>,
 }
 
 impl AreaStops {
@@ -261,7 +260,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.alt_used();
         if ev.keystroke.key != "escape" {
             return;
         }
@@ -281,22 +279,13 @@ impl Shell {
         }
     }
 
-    /// A key typed in the main window: see [`Self::key_down_in`]. F10 alone, unless a command
-    /// is bound to it, puts the keyboard on the menu bar's first menu (#504).
+    /// A key typed in the main window: see [`Self::key_down_in`].
     pub(crate) fn key_down(
         &mut self,
         ev: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if ev.keystroke.key == "f10"
-            && !ev.keystroke.modifiers.modified()
-            && self.command_for("F10").is_none()
-        {
-            self.keyboard_to_menu_bar(window, cx);
-            cx.stop_propagation();
-            return;
-        }
         // Esc with the keyboard in a Panel or nowhere closes the appearance window in front
         // (egui's `escape_closes_window`); in one of them, that window's own listener took it.
         if ev.keystroke.key == "escape"
@@ -352,7 +341,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
-        self.areas.keys_in_floating = in_window.is_some();
+        self.areas.keys_in = in_window;
         if let Some(t) = focused
             && self.session.workspace.focused() != Some(t)
         {
@@ -384,38 +373,6 @@ impl Shell {
             self.tab_switcher_pick(None);
             cx.notify();
         }
-    }
-
-    /// The modifiers changed in the main window ([`Self::modifiers_changed`]). On Windows and
-    /// Linux, Alt pressed and let go alone (no key, click or other modifier meanwhile) puts the
-    /// keyboard on the menu bar's first menu, as F10 does (#504).
-    pub(crate) fn main_modifiers_changed(
-        &mut self,
-        ev: &ModifiersChangedEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.modifiers_changed(ev, cx);
-        let m = &ev.modifiers;
-        let alt_alone = m.alt && !(m.control || m.platform || m.shift || m.function);
-        if alt_alone && !cx.platform_info().is_mac() {
-            self.areas.alt_alone = true;
-        } else if std::mem::take(&mut self.areas.alt_alone) && !m.modified() {
-            self.keyboard_to_menu_bar(window, cx);
-        }
-    }
-
-    /// A key or a click came while Alt was down: letting go of it is not Alt alone.
-    pub(crate) fn alt_used(&mut self) {
-        self.areas.alt_alone = false;
-    }
-
-    /// Put the keyboard on the menu bar's first menu (F10, Alt alone), where Enter or Space
-    /// opens it (← and → then move along the menus).
-    fn keyboard_to_menu_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focus = self.areas.menus(cx);
-        window.focus(&focus, cx);
-        cx.notify();
     }
 
     /// A switcher key was pressed in window `window` (none: the main one) on `focused`: open
@@ -508,21 +465,40 @@ impl Shell {
         }
     }
 
-    /// Move the keyboard to the next area of the window (F6), or the previous one: the main
-    /// window's menu bar and Toolbar, then the Panels in screen order (the egui Shell's
-    /// `cycle_area`). From the area the keyboard is in, else the Panel of the Tab it is on,
-    /// else the focused Tab's. A Panel reached is its Tab's, the focused one.
+    /// Move the keyboard to the next area of the window F6 was typed in, or the previous one
+    /// (the egui Shell's `cycle_area`): in the main window its menu bar and Toolbar, then the
+    /// Panels of every window in screen order (#388); in a floating window, its own Panels
+    /// (egui's `area_stops`). From the area the keyboard is in, else the Panel of the Tab it
+    /// is on, else the focused Tab's. A Panel reached is its Tab's, the focused one.
     pub(crate) fn next_area(&mut self, forward: bool, window: &mut Window, cx: &mut App) {
         let ws = &self.session.workspace;
-        let mut stops = vec![Stop::Menus];
-        if self.areas.toolbar_drawn {
-            stops.push(Stop::Toolbar);
+        let from = self.areas.keys_in;
+        let mut stops = Vec::new();
+        if from.is_none() {
+            stops.push(Stop::Menus);
+            if self.areas.toolbar_drawn {
+                stops.push(Stop::Toolbar);
+            }
         }
-        stops.extend(ws.panels_in_order().into_iter().map(Stop::Panel));
+        let in_window = |p: &obs_engine::PanelId| {
+            from.is_none()
+                || ws
+                    .active_in(*p)
+                    .is_some_and(|t| self.window_showing(t) == from)
+        };
+        stops.extend(
+            ws.panels_in_order()
+                .into_iter()
+                .filter(in_window)
+                .map(Stop::Panel),
+        );
         let n = stops.len();
+        if n == 0 {
+            return;
+        }
         // The smallest area round the keyboard: the Toolbar at the Top is inside the menu
-        // bar. Only for keys typed in the main window (F6 may come from a floating window).
-        let context = if self.areas.keys_in_floating {
+        // bar. Only for keys typed in the main window (`window` is the main one).
+        let context = if from.is_some() {
             Vec::new()
         } else {
             window.context_stack()
@@ -533,7 +509,11 @@ impl Shell {
         } else if inside(MENU_BAR_CONTEXT) {
             Some(Stop::Menus)
         } else {
-            self.keyboard_tab(window, cx)
+            // From a floating window its Tab with the keyboard is the focused one (`window`,
+            // the main one, has its own).
+            from.is_none()
+                .then(|| self.keyboard_tab(window, cx))
+                .flatten()
                 .or_else(|| ws.focused())
                 .and_then(|t| ws.panel_of(t))
                 .map(Stop::Panel)

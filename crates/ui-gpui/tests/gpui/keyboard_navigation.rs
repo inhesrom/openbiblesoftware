@@ -596,6 +596,37 @@ fn f6_stops_on_more_launchers_when_every_launcher_overflows(cx: &mut TestAppCont
     close(cx, handle, shell, lab);
 }
 
+/// Port of toolbar_position_tests `f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden`:
+/// with every Launcher hidden, F6 still reaches a side Toolbar: its pop-out control.
+#[gpui_kit::test]
+fn f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-f6-pop-out");
+    run(
+        cx,
+        &shell,
+        "view.toolbar_position",
+        json!({ "value": "left" }),
+    );
+    for which in obs_engine::Launcher::ALL {
+        run(
+            cx,
+            &shell,
+            "toolbar.show_launcher",
+            json!({ "launcher": which.id(), "shown": false }),
+        );
+    }
+    settle(cx, handle);
+    let name = obs_ui_gpui::toolbar::pop_out_name(false);
+    for _ in 0..4 {
+        press(cx, handle, "f6");
+        if keyboard_label(cx, handle).as_deref() == Some(name) {
+            break;
+        }
+    }
+    assert_eq!(keyboard_label(cx, handle).as_deref(), Some(name));
+    close(cx, handle, shell, lab);
+}
+
 fn r(x: f32, w: f32) -> Bounds<gpui_kit::Pixels> {
     Bounds {
         origin: point(px(x), px(0.0)),

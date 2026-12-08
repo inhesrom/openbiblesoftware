@@ -489,15 +489,19 @@ fn a_bible_reference_in_a_page_shows_its_reference_preview(cx: &mut TestAppConte
         .unwrap();
     let preview =
         |cx: &mut TestAppContext| cx.update(|cx| t.shell.read(cx).reference_preview().cloned());
-    for _ in 0..300 {
-        frame(cx, &t);
-        if obs_ui_gpui::reading::observed::snippets()
+    // The preview's Passage is read by the session's inline jobs, but its text is laid out by
+    // the layout worker threads, so no count of frames is enough under load: frames until it
+    // is drawn, for as long as the workers take (up to 10 s).
+    let drawn = || {
+        obs_ui_gpui::reading::observed::snippets()
             .iter()
             .any(|s| s.starts_with("For God so loved"))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    frame(cx, &t);
+    while !drawn() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(2));
+        frame(cx, &t);
     }
     let p = preview(cx).expect("the reference preview");
     assert_eq!(
