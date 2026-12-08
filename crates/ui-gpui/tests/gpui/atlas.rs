@@ -1031,3 +1031,25 @@ fn the_place_lists_buttons_are_tab_stops_that_enter_and_space_press(cx: &mut Tes
     );
     close(cx, o);
 }
+
+/// #504: the place list has egui's scroll bar (its `ScrollArea`'s `ScrollStyle::floating()`):
+/// hidden until the pointer is over the list, thin over it, wide over the bar, its handle
+/// dragged or the track pressed scrolling Acts 13's twelve places.
+#[gpui_kit::test]
+fn the_atlas_place_list_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let o = harness(cx, "scroll-bar", false);
+    let atlas = open_atlas(cx, &o);
+    until(cx, &o, "the place list", |cx, o| {
+        control_in(cx, o, atlas, "Factbook").is_some()
+    });
+    settle(cx, &o);
+    let first = control_in(cx, &o, atlas, "Factbook").unwrap();
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"atlas-places-bar\", {}", atlas.0),
+    );
+    // Dragged back to the top, the list shows its first place where it was.
+    assert_eq!(control_in(cx, &o, atlas, "Factbook"), Some(first));
+    close(cx, o);
+}

@@ -12,6 +12,7 @@ pub mod marks;
 pub mod paint;
 pub mod pane;
 pub mod people;
+pub mod scroll_bar;
 pub mod tool_tabs;
 pub mod windows;
 

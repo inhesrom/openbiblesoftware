@@ -250,7 +250,9 @@ impl Shell {
                 }));
             list = list.child(scroll.keep(id, row, cx));
         }
-        let list = list.child(scroll.follow());
+        let list = list
+            .child(scroll.follow())
+            .child(scroll.bar(("topic-chooser-bar", tab.0), look));
         div()
             .flex()
             .flex_col()

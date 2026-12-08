@@ -96,7 +96,8 @@ impl Shell {
             .flex()
             .flex_col()
             .child(rows)
-            .child(scroll.follow());
+            .child(scroll.follow())
+            .child(scroll.bar(("cross-references-bar", tab.0), look));
         tool_frame(look)
             .child(
                 div()

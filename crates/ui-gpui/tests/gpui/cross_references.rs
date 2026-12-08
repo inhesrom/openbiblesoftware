@@ -1972,3 +1972,19 @@ fn range_and_split_map_reference_popups_keep_one_preview_per_written_target(
         pane::close(cx, o);
     }
 }
+
+/// #504: the groups have egui's scroll bar (the Tool's `ScrollArea`, `ScrollStyle::floating()`):
+/// hidden until the pointer is over them, thin over them, wide over the bar, its handle dragged
+/// or the track pressed scrolling John 3:16's targets in a short window.
+#[gpui_kit::test]
+fn the_cross_references_groups_have_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let (o, tool) = short_window(cx, "xrefs-scroll-bar");
+    let first = find_in(cx, &o, tool, "John 11:25-26").unwrap();
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"cross-references-bar\", {}", tool.0),
+    );
+    assert_eq!(find_in(cx, &o, tool, "John 11:25-26"), Some(first));
+    close(cx, o);
+}

@@ -3838,3 +3838,24 @@ fn a_chapter_passage_guide_with_many_previews_settles(cx: &mut TestAppContext) {
     assert_eq!(reads(cx), read, "rows read again");
     close(cx, o);
 }
+
+/// #504: a Guide's page has egui's scroll bar (the page's `ScrollArea`,
+/// `ScrollStyle::floating()`): hidden until the pointer is over the page, thin over it, wide over
+/// the bar, its handle dragged or the track pressed scrolling the Passage Guide's sections.
+#[gpui_kit::test]
+fn a_guides_page_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    use obs_engine::testing::{greek_lexicon, kjv_john, tagnt_john_3_16};
+    let (o, _bible, guide) = setup_words(
+        cx,
+        "pg-scroll-bar",
+        &[kjv_john(), tagnt_john_3_16(), greek_lexicon()],
+        "Jn 3:16",
+        GuideSection::KeyWords,
+    );
+    until(cx, &o, "the Key words rows", |s| {
+        find(s, "agapao").is_some()
+    });
+    settle(cx, &o);
+    support::scroll_bar::behaves_as_eguis(cx, o.handle, &format!("\"guide-bar\", {}", guide.0));
+    close(cx, o);
+}

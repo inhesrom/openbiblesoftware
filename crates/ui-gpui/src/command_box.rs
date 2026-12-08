@@ -9,6 +9,7 @@
 //! back where it was. An empty box lists the recent entries; `>` lists every command it can
 //! run (Help → All commands, #226). A click on a row runs it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::input::{InputEvent, InputState, MoveEnd, MoveHome};
@@ -20,11 +21,14 @@ use gpui_kit::{
 };
 use obs_engine::key_bindings::{KeyStyle, key_label};
 use obs_engine::{CommandBoxAction, PreviewHit, SearchPreview, Suggestion};
+use obs_layout::{ColorRole, TextSettings};
+use obs_reading::TonePalette;
 use serde_json::json;
 
 use crate::Shell;
 use crate::components;
 use crate::menus::{key_style, with_key};
+use crate::reading::SnippetElement;
 use crate::theme::Look;
 use crate::tokens::{rgba, size, space, text};
 
@@ -156,6 +160,9 @@ pub struct CommandBox {
     from_the_top: bool,
     /// Where the box was drawn last frame: the dropdown opens under it.
     drawn_at: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
+    /// How many Search preview Verses the last dropdown drew with their text laid out (the
+    /// rest were faint bars waiting for the layout workers; tests).
+    pub verses_drawn: usize,
 }
 
 impl CommandBox {
@@ -559,6 +566,21 @@ impl Shell {
             .overflow_y_scroll()
             .max_h(px(height));
         let mut pick = 0;
+        // The Search preview's Verses: Resource text, laid out by the layout workers in the
+        // Reading fonts at the chrome's Body size, in a palette that reads on the dropdown
+        // (the egui `VerseText`).
+        let rtl = matches!(self.session.search_preview(), SearchPreview::Hits(h) if h.rtl);
+        let verses = VerseText {
+            settings: TextSettings {
+                size: look.pt(text::BODY),
+                ..self.session.text
+            },
+            palette: hit_palette(&ch),
+            rtl,
+            // The row's text room: the dropdown's and the row's insets off its width.
+            width: width - 2.0 * look.pt(space::XS) - 2.0 * look.pt(space::M),
+        };
+        let mut verses_drawn = 0;
         for (n, row) in self.command_box.rows.clone().into_iter().enumerate() {
             let element = match &row {
                 Row::Heading { title, count } => {
@@ -585,6 +607,18 @@ impl Shell {
                         .test_text(t)
                         .into_any_element()
                 }
+                Row::Hit(hit) => {
+                    let here = pick == selected;
+                    pick += 1;
+                    let name = format!(
+                        "{} · {}, {pick} of {picks}",
+                        hit.reference, hit.snippet.text
+                    );
+                    let (element, drawn) =
+                        self.hit_row(n, &row, hit, &name, here, &verses, look, window, cx);
+                    verses_drawn += usize::from(drawn);
+                    element
+                }
                 _ => {
                     let here = pick == selected;
                     pick += 1;
@@ -593,10 +627,9 @@ impl Shell {
                             let s = &self.command_box.suggestions[*i];
                             (s.label.clone(), Some(shown_detail(&self.session, s)))
                         }
-                        Row::Hit(hit) => (hit.reference.clone(), Some(hit.snippet.text.clone())),
                         Row::ShowAll { total, .. } => (show_all_label(*total), None),
                         Row::AddBible => (ADD_A_BIBLE.to_string(), None),
-                        Row::Heading { .. } | Row::Note(_) => unreachable_row(),
+                        Row::Heading { .. } | Row::Note(_) | Row::Hit(_) => unreachable_row(),
                     };
                     let name = format!("{label}, {pick} of {picks}");
                     self.dropdown_row(n, row.clone(), &label, &name, detail, here, look, cx)
@@ -604,6 +637,7 @@ impl Shell {
             };
             list = list.child(element);
         }
+        self.command_box.verses_drawn = verses_drawn;
         Some(
             div()
                 .id("command-box-dropdown")
@@ -624,6 +658,160 @@ impl Shell {
                 .child(list.test_support())
                 .into_any_element(),
         )
+    }
+
+    /// A Search preview Verse (the egui `paint_hit`): its reference, then the first line of its
+    /// text as Resource text, flush with the Bible's direction, its matches tinted under the
+    /// glyphs, a cut line ended with "…" and the whole Verse in its tooltip (through the text
+    /// pipeline too). A faint bar stands for the text until a worker has laid it out, and the
+    /// next frame is asked for. Returns the row and whether its text was drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn hit_row(
+        &mut self,
+        n: usize,
+        row: &Row,
+        hit: &PreviewHit,
+        name: &str,
+        here: bool,
+        verses: &VerseText,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, bool) {
+        let ch = look.chrome;
+        let ink = verses.palette.ink;
+        // Room for the "…" at the line's end: its right in left-to-right text, its left in
+        // right-to-left text.
+        let ellipsis = look.pt(crate::library::text_width(window, look, "…", text::BODY));
+        let room = ellipsis + look.pt(space::XS);
+        let text_width = (verses.width - room).max(size::TEXT_MIN);
+        let laid = self.snippets.get(
+            &hit.snippet.text,
+            ColorRole::Ink,
+            verses.rtl,
+            text_width,
+            &verses.settings,
+        );
+        let reference: SharedString = hit.reference.clone().into();
+        let line = verses.settings.size * verses.settings.line_spacing;
+        let (text_el, cut, drawn) = match &laid {
+            None => {
+                window.request_animation_frame();
+                let bar = div()
+                    .w(px(text_width.min(look.pt(size::POPOVER_TEXT))))
+                    .h(px(line))
+                    .rounded(px(look.pt(crate::tokens::radius::XS)))
+                    .bg(rgba(ch.rule));
+                (
+                    div()
+                        .flex()
+                        .when(verses.rtl, |d| d.justify_end().pr(px(room)))
+                        .child(bar)
+                        .into_any_element(),
+                    false,
+                    false,
+                )
+            }
+            Some(laid) => match laid.lines.first() {
+                None => (div().into_any_element(), false, true),
+                Some(first) => {
+                    let cut = laid.lines.len() > 1;
+                    let (start, end) = (first.items.iter())
+                        .fold((f32::MAX, f32::MIN), |(a, b), item| {
+                            (a.min(item.x), b.max(item.x + item.width))
+                        });
+                    let left = if verses.rtl { room } else { 0.0 };
+                    let snippet = SnippetElement::from_laid(Arc::clone(laid), verses.palette, cx)
+                        .with_hits(&hit.snippet.highlights)
+                        .within(first.bottom);
+                    let dots: SharedString = "…".into();
+                    let at = if verses.rtl {
+                        left + start - look.pt(space::XXS) - ellipsis
+                    } else {
+                        left + end + look.pt(space::XXS)
+                    };
+                    let el = div()
+                        .relative()
+                        .h(px(first.bottom))
+                        .child(div().absolute().left(px(left)).top_0().child(snippet))
+                        .when(cut, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .left(px(at))
+                                    .top(px(first.top))
+                                    .h(px(first.bottom - first.top))
+                                    .flex()
+                                    .items_center()
+                                    .text_color(rgba(ink))
+                                    .child(dots.clone())
+                                    .test_text(dots),
+                            )
+                        })
+                        .into_any_element();
+                    (el, cut, true)
+                }
+            },
+        };
+        let shell = cx.weak_entity();
+        let tip = HitTip {
+            shell,
+            text: hit.snippet.text.clone(),
+            highlights: hit.snippet.highlights.clone(),
+            verses: verses.clone(),
+        };
+        let row_for_click = row.clone();
+        let element = div()
+            .id(row.element_id(n))
+            .role(Role::ListBoxOption)
+            // Screen readers hear where it is: "Psalms 119:1 · Blessed are…, 3 of 9".
+            .aria_label(SharedString::from(name.to_string()))
+            .aria_selected(here)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .h(px(look.pt(size::ROW + text::LABEL_LINE)))
+            .px(px(look.pt(space::M)))
+            .pt(px(look.pt(space::XS)))
+            .rounded(px(look.pt(crate::tokens::radius::S)))
+            .text_color(rgba(ch.ink))
+            .overflow_hidden()
+            .relative()
+            .when(here, |d| {
+                d.bg(rgba(ch.selection)).when(ch.high_contrast, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(look.pt(crate::tokens::radius::S)))
+                            .border(px(crate::tokens::stroke::MEDIUM))
+                            .border_color(rgba(ch.rule)),
+                    )
+                })
+            })
+            .hover(move |s| s.bg(rgba(ch.hover)))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(reference.clone())
+                    .test_text(reference),
+            )
+            .child(text_el)
+            // The whole Verse, through the text pipeline too (the egui `paint_whole_hit`).
+            .when(cut, |d| {
+                d.tooltip(move |_, cx| cx.new(|_| tip.clone()).into())
+            })
+            .test_support()
+            .on_click(cx.listener(move |s, e: &gpui_kit::ClickEvent, window, cx| {
+                if s.row_still_shown(&row_for_click) {
+                    s.run_pick(row_for_click.clone(), e.modifiers().alt, window, cx);
+                }
+                cx.notify();
+            }))
+            .into_any_element();
+        (element, drawn)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -740,4 +928,76 @@ pub fn shown_detail_in(session: &obs_engine::Session, s: &Suggestion, style: Key
 /// Headings and notes are drawn above; never reached.
 fn unreachable_row() -> (String, Option<String>) {
     (String::new(), None)
+}
+
+/// The Page palette the Search preview's Verses are drawn in: as dark (and as High contrast)
+/// as the Theme, never the Page tone's own, so its ink and Search hit tint read on the chrome
+/// whatever Page tone sits beside it (the egui `hit_palette`).
+pub fn hit_palette(ch: &crate::tokens::Chrome) -> TonePalette {
+    let tone = if ch.dark {
+        obs_engine::PageTone::Dark
+    } else {
+        obs_engine::PageTone::Paper
+    };
+    TonePalette::for_theme(tone, ch.high_contrast)
+}
+
+/// What the Search preview's Verses are laid out and drawn with (the egui `VerseText`): the
+/// Text settings at the chrome's Body size, [`hit_palette`], the ★ Bible's direction, and the
+/// row's text room.
+#[derive(Clone)]
+struct VerseText {
+    settings: TextSettings,
+    palette: TonePalette,
+    rtl: bool,
+    width: f32,
+}
+
+/// A cut Verse whole, as its row's tooltip (the egui `paint_whole_hit`): the text pipeline's
+/// layout of it, as wide as a popover's text, its matches tinted; a faint bar until a worker
+/// has laid it out.
+#[derive(Clone)]
+struct HitTip {
+    shell: gpui_kit::WeakEntity<Shell>,
+    text: String,
+    highlights: Vec<std::ops::Range<usize>>,
+    verses: VerseText,
+}
+
+impl Render for HitTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = crate::theme::look(cx);
+        let width = look.pt(size::POPOVER_TEXT);
+        let v = &self.verses;
+        let laid = self.shell.upgrade().and_then(|shell| {
+            shell.update(cx, |s, _| {
+                s.snippets
+                    .get(&self.text, ColorRole::Ink, v.rtl, width, &v.settings)
+            })
+        });
+        let text: SharedString = self.text.clone().into();
+        let body = match laid {
+            Some(laid) => SnippetElement::from_laid(laid, v.palette, cx)
+                .with_hits(&self.highlights)
+                .into_any_element(),
+            None => {
+                window.request_animation_frame();
+                div()
+                    .w(px(width))
+                    .h(px(v.settings.size * v.settings.line_spacing))
+                    .rounded(px(look.pt(crate::tokens::radius::XS)))
+                    .bg(rgba(look.chrome.rule))
+                    .into_any_element()
+            }
+        };
+        components::floating(&look)
+            .id("command-box-verse")
+            .role(Role::Tooltip)
+            .aria_label(text)
+            .px(px(look.pt(space::S)))
+            .py(px(look.pt(space::XS)))
+            .rounded(px(look.pt(crate::tokens::radius::S)))
+            .child(body)
+            .test_support()
+    }
 }

@@ -28,6 +28,9 @@ serde_json.workspace = true
 # The default Interface font: egui's proportional face (Ubuntu Light), so both UIs draw the
 # chrome alike (#378). Already in the build through egui.
 epaint_default_fonts = "0.37"
+# egui's colour picker's square and hue strip (#504) are pictures GPUI draws
+# (`RenderImage`, whose frames are `image`'s). Already in the build through GPUI.
+image = { version = "0.25", default-features = false }
 
 # A display's place on the desktop on macOS, where GPUI's display and window places are per
 # display (#388): `CGDisplayBounds`, through the core-graphics GPUI's macOS platform builds.

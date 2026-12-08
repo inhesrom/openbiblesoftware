@@ -876,7 +876,7 @@ pub fn notice(
 }
 
 /// A floating frame: a popover, a menu, a tooltip or a toast, with the popup elevation.
-fn floating(look: &Look) -> Div {
+pub(crate) fn floating(look: &Look) -> Div {
     let ch = look.chrome;
     div()
         .flex()

@@ -796,7 +796,10 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
   asset source.
 - `components.rs`: buttons, icon buttons, text and search fields, switches, radios, chips,
   section headers, the Tab page, cards, notices, menus and menu items, popovers, tooltips,
-  toasts, dialogs, the empty, loading and error states, and scroll bars.
+  toasts, dialogs, the empty, loading and error states, and a custom-drawn view's scroll bar
+  thumb (egui's `scroll_thumb`). egui's `ScrollArea` bar over a scrolled page is
+  `scroll_bar.rs` (#504, under Word Info and the Word Study Guide); egui's colour picker is
+  `colour_picker.rs` (#504, under The Theme editor).
   - The empty state (`components::empty_state`, #223) is egui's: the text at the top left of
     where it is put, then its Button under it at its left, `EMPTY_STATE_GAP` (egui's item
     spacing and the `space::XS` its `empty_state` adds) between them. Until #472 GPUI's was
@@ -1546,6 +1549,21 @@ data.
   `>` lists every command (Help → All commands). The box takes its keys (the arrows, Page Up
   and Down, Home, End, Enter, Escape) before the window's shortcuts (`keyboard.rs`, #386); only
   the Tab switcher's Esc comes first.
+  - **A suggestion** is its label and its detail, with no icon, as egui's (its rows are a
+    label and a detail; its dropdown's one icon is the "N more" pill's chevron, below under
+    Not yet). #504 listed "icons" from an earlier reading of the egui app: there are none to add.
+  - **The Search preview's Verses** (#504, the egui `paint_hit`): a row `size::ROW +
+    text::LABEL_LINE` tall, the reference, then the first line of the Verse as Resource text:
+    laid out by the layout workers (`obs_reading::SnippetCache`, the Shell's) in the Reading
+    fonts at the chrome's Body size (`text::BODY` at the Interface size), drawn with
+    `paint_glyph` (`reading::SnippetElement`) in `command_box::hit_palette` (Paper's or Dark's
+    by the Theme, their High contrast palettes in High contrast, never the Page tone's: its ink
+    and its Search hit tint read on the chrome), the matches tinted under the glyphs. A
+    right-to-left Bible's line lies flush right; a line cut short ends with "…" (before it in
+    right-to-left text) and its tooltip shows the whole Verse through the pipeline too,
+    `size::POPOVER_TEXT` wide. A faint bar stands for the text until a worker has laid it out,
+    and the next frame is asked for. Its option is named "<reference> · <text>, 3 of 9", as
+    egui's.
 - **Shortcuts:** the keys the menus, the Launchers' tooltips and the box's placeholder show run
   through the window's shortcuts (`keyboard.rs`, #386), as every other key does.
 - **Home** (`home.rs`, #178): the Home Tab's page, with Today's reading, Continue where you left
@@ -1602,9 +1620,19 @@ data.
     The egui app skips the tour on scripted runs (`OBS_SCRIPT`, `OBS_STEPS`, …, unless
     `OBS_TOUR=1`); the GPUI build has no scripted runs yet, so its smoke run shows the tour on a
     User database that never has.
+- **Tests of the Search preview's Verses (#504):** `tests/gpui/chrome.rs` ports
+  `command_box_tests`' `the_search_preview_highlights_read_in_every_theme_and_page_tone`,
+  `a_right_to_left_bibles_hits_are_laid_out_from_the_right` and
+  `a_cut_hit_is_shown_whole_on_hover_through_the_text_pipeline` under their names (the glyphs
+  and tints a snippet painted: `reading::observed::snippet_glyphs` and `tints`). The
+  contrast test also checks the ink on the GPUI dropdown's fill (the surface colour; egui's
+  popover is the field colour, which it checks too). Not ported:
+  `the_search_preview_is_drawn_when_its_search_starts_with_no_input` (egui's repaint delay;
+  the GPUI preview's frames are `the_search_preview_shows_the_star_bibles_hits_as_you_type`'s),
+  and the Hebrew label tests (`a_long_hebrew_title_is_cut_with_an_ellipsis_and_shown_whole_on_hover`,
+  `a_hebrew_lemma_suggestion_is_drawn_by_the_text_pipeline_in_reading_order`: a suggestion's
+  label through the pipeline, not a preview Verse; outside #504).
 - **Not yet:**
-  - the Command box's suggestions have no icons and the Search preview's snippets are plain
-    text (Resource text through our pipeline comes with #381);
   - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
     `rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow`);
   - a long label cut with "…" has no hover tooltip showing it whole (egui:
@@ -1691,9 +1719,14 @@ goes through the engine (`search.*`), as in egui.
     folder: `USERPROFILE` on Windows, else `HOME`), not `rfd`'s; the export and its toast are the egui ones;
   - the sidebar's width and whether it shows follow the Tab's width of the frame before (the
     first frame of a wide Tab draws without it), as egui's measured rows settle a frame later.
+- **The Interface size (#504)** scales the results list as egui's points do: its chrome
+  (labels, the Bible label column, the indents and insets, the row gaps, the scroll bar) is in
+  points times the zoom (`ResultsList::set_zoom`), and its Resource text is laid out at the Text
+  size (or the Resource's own) times the zoom (`ResultsList::settings_of`), in every mode
+  (Bible, Library and Notes rows). A change of Interface size lays the hits out again, as a
+  Text size change does. Tested by `search::the_interface_size_scales_the_search_results_list`
+  (new; egui has no test of it). The reading pane is still not scaled (under Reading).
 - **Not yet:**
-  - the Interface size does not scale the results list (its chrome labels and Resource text),
-    as it does not scale the reading pane;
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
     by the windowed bench (#384).
@@ -1762,11 +1795,51 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   offset once it is laid out.
 - **Intended differences:** a section's × has an accessible name ("Hide <section>"; egui's has
   only its tooltip); the transliteration is drawn upright (the bundled Interface face has no
-  italic); a row's hover is its outline (egui paints the outline around it); the page has no
-  scroll bar (as Home); Esc in the box with the chooser open also takes the keyboard out of the
-  box, as egui's box lets go of it.
+  italic); a row's hover is its outline (egui paints the outline around it); Esc in the box
+  with the chooser open also takes the keyboard out of the box, as egui's box lets go of it.
 - **Not yet:** none here. The Factbook's sections came with #392, the Passage, Exegetical and
   Topic Guides with #391 (below).
+
+### egui's scroll bar on the scrolled pages (#504)
+
+`scroll_bar.rs`: the bar egui's `ScrollArea` draws, in the egui app's default
+`ScrollStyle::floating()`, over every page scrolled by a `guide::PageScroll` (`PageScroll::bar`,
+the scrolled content's last child): a Guide's page (the Passage, Exegetical and Topic Guides,
+the Word Study and the Factbook) and its chooser's list (the Word Study's, the Topic Guide's,
+the Factbook's), Word Info's page, the Atlas's place list, the Timeline's event list and the
+Cross-references Tool's groups, each an egui `ScrollArea` there. Home, the Library, Settings and
+the other GPUI pages still have none (#504 asked for these).
+- **Look:** drawn over the content at the page's right edge, only while the content is taller
+  than the page. Hidden while the pointer is away from the page (or a drag is under way); over
+  the page, 2 points wide, its handle in the ink at 60 % on the field colour at 40 %; over the
+  bar's 10-point strip, or pressed, 10 points wide, the handle opaque on the track at 70 %,
+  lapis while pressed (egui's `widgets.active` stroke); rounded at `radius::M`; the handle at
+  least 12 points long. Widening and fading ease over the egui app's animation time
+  (`motion::POPOVER`, egui's `animate_bool_responsive` with `cubic_out`), at once with Reduce
+  motion; the bar's first showing grows in the same way. Every size is in points, so the
+  Interface size scales it.
+- **Pointer:** the strip takes the pointer from the content under it whenever the content
+  overflows, visible or not, as egui's bar does (`BlockMouseExceptScroll`: the wheel still
+  scrolls the page). Pressing the handle grabs it where it was pressed; pressing the track moves
+  the handle's middle there at once; the handle then follows the pointer anywhere until the
+  button comes up (egui's `interact_pointer_pos`). The bar is not a Tab stop (egui senses click
+  and drag, not focus); a screen reader sees a `ScrollBar` node while the content overflows,
+  with no name, as egui's.
+- **Frames:** the pointer coming onto or off the page, the strip or the handle redraws; frames
+  are asked for only while the bar eases.
+- **Intended differences:** egui hides the bar while any widget is dragged
+  (`ctx.dragged_id()`); here only while a GPUI drag (a Tab, a section header, a Library row)
+  is under way, so panning the Atlas's map with the pointer over the list shows the thin bar.
+- **Tests** (new; egui has no test of its bars): `tests/support/scroll_bar.rs`'s
+  `behaves_as_eguis` (hidden, thin, wide, the handle dragged, the track pressed, dragged past
+  the top, hidden again, no frames once idle), run on each page by
+  `atlas::the_atlas_place_list_has_eguis_scroll_bar`,
+  `timeline::the_timeline_event_list_has_eguis_scroll_bar`,
+  `cross_references::the_cross_references_groups_have_eguis_scroll_bar` and
+  `guides::a_guides_page_has_eguis_scroll_bar`; what a bar drew is
+  `scroll_bar::observed::bar`.
+- **Scene:** `atlas-place-list-scroll-bar-light-2x` (the Atlas alone at Acts 13, the pointer on
+  its list's bar; the egui gallery shows no bar, the pointer being away).
 
 ## The Passage, Exegetical and Topic Guides (#391)
 
@@ -2139,8 +2212,8 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   still small throughout, where egui's `on_hover_text` is in the Body size: outside #452.
   Other surfaces' egui `.strong()` texts (the Library, Get Resources, Settings, the Notes
   Tool…) are outside #452.
-- **Not yet:** the Atlas's place list and the Timeline's event list scroll by the wheel and the
-  keys but show no scroll bar (egui's do).
+- **Scroll bars (#504):** the Atlas's place list and the Timeline's event list show egui's
+  scroll bar (`scroll_bar.rs`, under Word Info and the Word Study Guide).
 - **Tests** (`tests/gpui/atlas.rs`, `tests/gpui/timeline.rs`, `tests/gpui/guides.rs`,
   `tests/gpui/pane_states.rs`; the driver in `tests/support/people.rs`; what a map drew is read
   from `Shell::atlas_ui` and `Shell::factbook_map`, its labels being painted):
@@ -2311,8 +2384,8 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
 - **Intended differences:** the popover's "<set> · N votes" is its first line,
   as the Guides' links' (#391's), not a second tooltip; a popover still being read shows a
   faint bar where egui's leaves the line blank until the text comes.
-- **Not yet:** the scrolled groups show no scroll bar (egui's ScrollArea does), as the Guides'
-  pages.
+- **Scroll bar (#504):** the scrolled groups show egui's `ScrollArea` bar (`scroll_bar.rs`),
+  as the Guides' pages do.
 - **Tests** (`tests/gpui/cross_references.rs`; the missing-resource one in
   `tests/gpui/guides.rs`, the right-click menu's in `tests/gpui/context_menu.rs`):
   - **Ported** from `reference_tests.rs`:
@@ -2449,7 +2522,8 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
   - the row menu's items take the keyboard when it opens, as every GPUI menu's do, so Enter
     runs the item that has it (egui's menu takes Enter without running one); Space on a row
     opens it too, as Enter does (gpui-base's button activates on both);
-  - the list has no visible scroll bar (the GPUI pages have none yet).
+  - the list has no visible scroll bar (egui's `ScrollArea` bar is drawn on the Guides' pages
+    and the Atlas, Timeline and Cross-references lists since #504, not on the Library's).
 - **A row dragged onto a Panel** (#216) opens its Resource there (the Workspace's drag and drop,
   below under Drag and drop); its handle still orders it. A row's tooltip says so, as egui's:
   "… — double-click or Enter to open, or drag it onto a Panel; right-click for more"
@@ -2830,18 +2904,66 @@ editor (`ShowThemeEditor`) and Settings' row.
   Replace or Keep my colours), "Use the Custom theme" while it is not the Theme, the preview (an
   AccessKit `Image` named "Preview of the Custom theme"), the contrast line or the warnings
   ("Low contrast: …", `theme_editor::contrast_shorts`, the egui `theme::contrast_shorts`), each
-  colour role (its colour, "<role> hex colour", "Reset <role>"), Export… and Import… (GPUI's
-  file dialogs). Every change runs `theme.set_color` or `theme.start_from`, which makes the
-  Custom theme the Theme, so the whole window is the live preview.
+  colour role (its colour button, "<role> hex colour", "Reset <role>"), Export… and Import…
+  (GPUI's file dialogs). Every change runs `theme.set_color` or `theme.start_from`, which makes
+  the Custom theme the Theme, so the whole window is the live preview.
+- **egui's colour picker** (#504, `colour_picker.rs`; egui's `color_edit_button_srgb`):
+  - **The button:** the colour inside a 1-point edge in the button's fill (the field colour; the
+    hover colour hovered; the selection while open), 40 × `size::CONTROL` points, rounded at
+    `radius::M` (egui's `color_button`). A `ColorWell` named "<role> colour", its value as egui
+    writes it ("#202629ff"). A click, Enter or Space opens the picker under it and closes it
+    again (`popups::with_popup`).
+  - **The picker** (a menu frame, 275 points wide: egui's `COLOR_SLIDER_WIDTH`): a row with
+    "U8" (0–255 gamma values; pressed, "F": 0–1 linear values, three decimals, egui's
+    `NumericColorSpace`, kept while the app runs), the copy button (its values, "45, 78, 134",
+    to the clipboard) and R, G and B; the colour picked ("Selected color" on hover); the
+    saturation and value square (saturation rightwards, value upwards) with its circle; the
+    hue strip ("Hue") with its triangle. The square and the strip are drawn as egui draws
+    them: a 37 × 37 (37 × 1) grid of egui's `HsvaGamma` colours filtered between its points
+    in linear light, as egui's sRGB texture is sampled, made into a picture
+    (`RenderImage`) again only when the hue or size changes; their edge in the border colour
+    (hovered: the hover edge; pressed: lapis), the marker's outline black or white against
+    its colour (egui's `contrast_color`).
+  - **Pointer:** pressing the square or the strip picks the colour under the pointer at once
+    and follows it anywhere until let go (clamped to the square or strip). A value (egui's
+    `DragValue`: "R 45", the resize cursor) dragged past egui's click distance changes by half
+    a unit a point right or up (0.003 in F; a tenth of that with Shift); a click edits it.
+  - **Keyboard:** the picker takes the keyboard on its first control when it opens; ↑ ↓ move
+    through its controls, as a menu's; a value with the keyboard is edited as text (egui's
+    `is_kb_editing`), its text selected: ↑ and ↓ step it by half a unit, rounded as egui
+    rounds (half to even: 201 goes to 202, 202 stays), Enter or leaving it applies what was
+    typed (clamped to its range); Esc applies nothing typed. Esc, a press outside or a second
+    press on the button closes the picker, the keyboard back on the button; the window stays
+    open (egui's window leaves Esc to an open popup).
+  - **Live:** every change runs `theme.set_color` at once; while the pointer is held (the square,
+    the strip, a value dragged) with `"save": false`, so the window shows it unsaved, then once
+    more when let go, saving it (egui's `dragging` and `save_dragged_color`). A typed or
+    stepped value is saved at once. A grey keeps the hue the strip gave it (egui's colour
+    cache), so the square then picks in that hue.
+  - **Intended differences:** the picker takes the keyboard on its first control however it
+    opens, as every GPUI drop-down's (egui's menu does when opened from the keyboard); the copy
+    button shows the copy icon and is named by its tooltip, "Click
+    to copy color values" (egui's is the "📋" glyph of its emoji font, with that tooltip); the
+    square and the strip are `Slider`s named "Saturation and value" and "Hue" for a screen
+    reader (egui's have no role or name), and Tab stops ringed in lapis; a value's AccessKit
+    node has no Increment, Decrement or SetValue actions (egui's `DragValue` has), and its
+    cursor is the two-way resize arrow at its range's ends too (egui's points one way there);
+    a dragged value is rounded to its decimals (egui picks the roundest value within the
+    pointer's aim radius, then rounds).
 - **Tests** (`tests/gpui/theme_editor.rs`): the egui `theme_editor_tests.rs` (3) by the same names,
   from the keyboard alone as they are; `page_tone_tests::settings_shows_the_page_tone_in_effect`
   is in `tests/gpui/settings.rs`. The other `page_tone_tests` are the reading surfaces' (#380,
   #383) and the Guides'; the Text Comparison surface of `every_reading_surface_follows_the_theme_…` is
   in `tests/gpui/text_comparison.rs` (#393), `every_guide_is_on_the_page_tone_…` in
   `tests/gpui/page_tone.rs` (#453).
-- **Scene:** `theme-editor-light-2x`.
-- **Not yet:** egui's colour picker beside each hex field (here the colour is a swatch, and the
-  hex field changes it).
+- **Tests of the colour picker (#504)** (new: egui's tests drive the hex fields only):
+  `theme_editor::a_colour_button_opens_eguis_picker_and_esc_closes_it`,
+  `the_picker_previews_a_drag_live_and_saves_it_when_let_go`,
+  `the_pickers_values_take_steps_typing_and_drags_as_eguis`; the picker in
+  `a11y_audit::every_pane_menu_and_window_names_its_interactive_nodes`; the colour
+  conversions and egui's rounding in `colour_picker`'s unit tests.
+- **Scenes:** `theme-editor-light-2x`, `theme-editor-colour-picker-light-2x` (the picker open
+  on the Text colour; the egui gallery has no frame of it).
 
 The appearance windows sit `size::DIALOG_TOP` from the window's top, their lists at most the
 window's height less `size::DIALOG_ROOM`, as egui's; the Fonts window is centred in the window,

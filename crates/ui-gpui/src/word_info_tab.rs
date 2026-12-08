@@ -211,7 +211,8 @@ impl Shell {
                 .flex_1()
                 .min_h(px(0.0))
                 .child(column.child(measure(measured)))
-                .child(scroll.follow()),
+                .child(scroll.follow())
+                .child(scroll.bar(("word-info-bar", tab.0), look)),
         )
         .into_any_element()
     }
