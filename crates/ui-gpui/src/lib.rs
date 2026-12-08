@@ -203,6 +203,8 @@ pub struct Shell {
     pub(crate) traffic_lights_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     /// The menu bar's menu that is open (an index into `obs_engine::MENUS`).
     pub(crate) menu_bar_open: Option<usize>,
+    /// Where F6 stops in the main window besides its Panels: the menu bar and the Toolbar.
+    pub(crate) areas: keyboard::AreaStops,
     /// The Layout-name prompt, while it is open.
     layout_prompt: Option<workspace::LayoutPrompt>,
     /// The Command box on the menu bar (#139) and its dropdown.
@@ -321,6 +323,7 @@ impl Shell {
             unified_title_bar: menu_bar::UNIFIED_TITLE_BAR,
             traffic_lights_at: None,
             menu_bar_open: None,
+            areas: keyboard::AreaStops::default(),
             layout_prompt: None,
             command_box: command_box::CommandBox::default(),
             toolbar: toolbar::Toolbar::default(),
@@ -729,6 +732,8 @@ impl Render for Shell {
             self.notes_after_frame(cx);
             self.release_hidden_card_editor(window, cx);
         }
+        // F6's Toolbar stop is drawn again this frame (not at all while Auto-hidden).
+        self.areas.toolbar_drawn = false;
         let menu_bar = self.menu_bar(&look, window, cx);
         let size = window.viewport_size();
         let side_room = size.height.as_f32() - look.pt(tokens::TITLE_BAR_HEIGHT);

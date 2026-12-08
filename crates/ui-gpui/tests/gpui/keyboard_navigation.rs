@@ -1,7 +1,7 @@
 //! Keyboard navigation across Panels and Tabs (#215) on GPUI (#386), with key events through
 //! the window: the Tab switcher while Ctrl is held (Ctrl+Tab, Ctrl+Shift+Tab), Ctrl+1…9 to the
-//! Panels in screen order, Alt+←/→, Ctrl+Page Up/Down, and F6 / Shift+F6 round the Panels,
-//! each landing with the keyboard on the Tab's tab. Ported from the egui
+//! Panels in screen order, Alt+←/→, Ctrl+Page Up/Down, and F6 / Shift+F6 round the menu bar,
+//! the Toolbar and the Panels, a Panel's landing with the keyboard on the Tab's tab. Ported from the egui
 //! `keyboard_navigation_tests.rs`, each test naming the one it ports. Also Panel motion
 //! (#225), from the egui `shell::panel_motion` tests.
 
@@ -489,25 +489,141 @@ fn ctrl_page_keys_move_a_bible_by_chapter_and_alt_arrows_go_back_and_forward(
     close(cx, handle, shell, lab);
 }
 
+/// The label of the control with the keyboard, in the frame last drawn.
+fn keyboard_label(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<String> {
+    cx.update_window(handle, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .find(|e| e.focused() == Some(true))
+            .and_then(|e| e.label().map(str::to_string))
+    })
+    .unwrap()
+}
+
+/// F6's stops (or Shift+F6's, `key`), read from where the keyboard is after each press: a
+/// Panel's as its Tab, the menu bar's and the Toolbar's as their control's label (the egui
+/// `f6_round`).
+fn f6_round(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    key: &str,
+    presses: usize,
+) -> Vec<String> {
+    (0..presses)
+        .map(|_| {
+            press(cx, handle, key);
+            match focused_tab(cx, shell).filter(|t| keyboard_on(cx, handle, shell, *t)) {
+                Some(t) => format!("Tab {}", t.0),
+                None => keyboard_label(cx, handle).expect("the keyboard is on a control"),
+            }
+        })
+        .collect()
+}
+
 /// Port of keyboard_navigation_tests
 /// `f6_and_shift_f6_move_the_keyboard_round_the_menu_bar_the_toolbar_and_the_panels`: round
-/// the Panels in screen order (the menu bar and the Toolbar, egui's other stops, come with
-/// their tickets); a Panel reached by F6 is the focused one.
+/// the menu bar's first menu, the Toolbar's first Launcher and the Panels in screen order
+/// (#504); a Panel reached by F6 is the focused one.
 #[gpui_kit::test]
-fn f6_and_shift_f6_move_the_keyboard_round_the_panels(cx: &mut TestAppContext) {
+fn f6_and_shift_f6_move_the_keyboard_round_the_menu_bar_the_toolbar_and_the_panels(
+    cx: &mut TestAppContext,
+) {
     let (handle, shell, lab) = open(cx, "keys-f6");
     let (tb, tabs) = two_panels(cx, handle, &shell);
     let history = tabs[3];
+    let panel = |t: TabId| format!("Tab {}", t.0);
+    // From the second Panel.
     keyboard_to(cx, handle, &shell, history);
-    press(cx, handle, "f6");
-    assert_eq!(focused_tab(cx, &shell), Some(tb));
-    assert!(keyboard_on(cx, handle, &shell, tb));
-    press(cx, handle, "f6");
+    let round = f6_round(cx, handle, &shell, "f6", 4);
+    assert_eq!(
+        round,
+        [
+            "File".to_string(),
+            "Library".to_string(),
+            panel(tb),
+            panel(history)
+        ]
+    );
     assert_eq!(focused_tab(cx, &shell), Some(history));
-    assert!(keyboard_on(cx, handle, &shell, history));
+    // A Panel reached by F6 is the focused one: its Tab's keys act there.
     press(cx, handle, "shift-f6");
     assert_eq!(focused_tab(cx, &shell), Some(tb));
     assert!(keyboard_on(cx, handle, &shell, tb));
+    let back = f6_round(cx, handle, &shell, "shift-f6", 3);
+    assert_eq!(
+        back,
+        ["Library".to_string(), "File".to_string(), panel(history)]
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Port of keyboard_navigation_tests `f6_stops_on_more_launchers_when_every_launcher_overflows`:
+/// in a window too narrow for any Launcher, F6's Toolbar stop is the » button.
+#[gpui_kit::test]
+fn f6_stops_on_more_launchers_when_every_launcher_overflows(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-f6-more");
+    let (tb, tabs) = two_panels(cx, handle, &shell);
+    gpui_kit::VisualTestContext::from_window(handle, cx)
+        .simulate_resize(size(px(560.0), px(600.0)));
+    settle(cx, handle);
+    let paths = cx
+        .update_window(handle, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .map(|e| format!("{:?}", e.path()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert!(
+        paths.iter().any(|p| p.contains("toolbar-more"))
+            && !paths.iter().any(|p| p.contains("launcher-library")),
+        "every Launcher overflows: {paths:?}"
+    );
+    // From the last Panel: the menu bar, then the Toolbar's » button, then the first Panel.
+    keyboard_to(cx, handle, &shell, tabs[3]);
+    let round = f6_round(cx, handle, &shell, "f6", 3);
+    assert_eq!(
+        round,
+        [
+            "File".to_string(),
+            obs_ui_gpui::toolbar::MORE_LABEL.to_string(),
+            format!("Tab {}", tb.0)
+        ]
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Port of toolbar_position_tests `f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden`:
+/// with every Launcher hidden, F6 still reaches a side Toolbar: its pop-out control.
+#[gpui_kit::test]
+fn f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "keys-f6-pop-out");
+    run(
+        cx,
+        &shell,
+        "view.toolbar_position",
+        json!({ "value": "left" }),
+    );
+    for which in obs_engine::Launcher::ALL {
+        run(
+            cx,
+            &shell,
+            "toolbar.show_launcher",
+            json!({ "launcher": which.id(), "shown": false }),
+        );
+    }
+    settle(cx, handle);
+    let name = obs_ui_gpui::toolbar::pop_out_name(false);
+    for _ in 0..4 {
+        press(cx, handle, "f6");
+        if keyboard_label(cx, handle).as_deref() == Some(name) {
+            break;
+        }
+    }
+    assert_eq!(keyboard_label(cx, handle).as_deref(), Some(name));
     close(cx, handle, shell, lab);
 }
 

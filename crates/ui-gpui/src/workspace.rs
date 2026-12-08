@@ -636,6 +636,8 @@ struct PanePointer {
     clicked: Option<(reading::WordHit, bool)>,
     menu: Option<reading::MenuRequest>,
     reference: Option<((usize, usize), gpui_kit::Point<gpui_kit::Pixels>)>,
+    /// The reference clicked (unit and span indexes), and whether Ctrl or Cmd was held.
+    reference_clicked: Option<((usize, usize), bool)>,
 }
 
 /// The content of a Tab under its header strip: the hook the reading pane (#380) and the
@@ -3802,6 +3804,7 @@ impl Shell {
                     clicked: p.take_clicked_word(),
                     menu: p.take_menu_request(),
                     reference: p.hovered_reference().zip(p.pointer()),
+                    reference_clicked: p.take_clicked_reference(),
                 });
                 let drawn = p.take_drawn();
                 let moved = p.take_user_moved();
@@ -3854,12 +3857,18 @@ impl Shell {
             }
         }
         // What the pointer did in each pane (#381): Word Info's dwell and pin, the right-click
-        // menu, the reference preview.
+        // menu, the reference preview, and a click on a reference going there (#504, the egui
+        // Shell's `pending_clicks`: its first target, as its preview's first part).
         let mut previewing = None;
         for p in pointer {
             self.word_hovered(p.tab, &p.doc, p.hovered, p.clicked, cx);
             if let Some(req) = p.menu {
                 self.open_context_menu(p.tab, &p.pane, req, cx);
+            }
+            if let Some(((unit, span), new_tab)) = p.reference_clicked
+                && let Some((passage, _)) = crate::references::first_target(&p.doc, unit, span)
+            {
+                self.reference_navigate(p.tab, passage, new_tab, cx);
             }
             if let Some((span, at)) = p.reference {
                 previewing = Some((p.tab, p.doc, span, at));

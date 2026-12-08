@@ -179,6 +179,22 @@ fn open_menu(cx: &mut TestAppContext, handle: AnyWindowHandle, title: &str) {
     click_at(cx, handle, at);
 }
 
+/// F6 until the keyboard is on a Tab (past the menu bar's and the Toolbar's stops, #504).
+fn f6_to_a_tab(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    for _ in 0..8 {
+        press(cx, handle, "f6");
+        let on_tab = cx
+            .update_window(handle, |_, window, cx| {
+                shell.read(cx).keyboard_tab(window, cx).is_some()
+            })
+            .unwrap();
+        if on_tab {
+            return;
+        }
+    }
+    panic!("F6 never reached a Tab");
+}
+
 fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
     with_window(cx, handle, |w, cx| w.press(key, cx));
     settle(cx, handle);
@@ -406,6 +422,54 @@ fn left_and_right_move_between_the_menu_bars_menus(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// #504, as egui's `SubMenu`: → on a submenu's item opens the submenu (it does not move to the
+/// next menu), and ← in the submenu closes it, the keyboard back on its item, its menu still
+/// open.
+#[gpui_kit::test]
+fn right_on_a_submenus_item_opens_it_and_left_closes_it(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "chrome-submenu-keys");
+    open_menu(cx, handle, "View");
+    press(cx, handle, "down");
+    let on_submenu = |cx: &mut TestAppContext| {
+        with_window(cx, handle, |w, _| {
+            w.elements()
+                .into_iter()
+                .find(|e| e.focused() == Some(true) && format!("{:?}", e.path()).contains("-sub-"))
+                .and_then(|e| e.label().map(str::to_string))
+        })
+    };
+    let mut row = None;
+    for _ in 0..40 {
+        row = on_submenu(cx);
+        if row.is_some() {
+            break;
+        }
+        press(cx, handle, "down");
+    }
+    let row = row.expect("↓ reaches a submenu's item in View");
+    let view = menu_items(cx, handle);
+    press(cx, handle, "right");
+    let opened = menu_items(cx, handle);
+    assert!(
+        opened.len() > view.len() && view.iter().all(|i| opened.contains(i)),
+        "→ on {row} opens its submenu beside View: {opened:?}"
+    );
+    assert_eq!(on_submenu(cx), None, "the keyboard went into the submenu");
+    press(cx, handle, "left");
+    assert_eq!(
+        menu_items(cx, handle),
+        view,
+        "← closes the submenu, View stays open"
+    );
+    assert_eq!(
+        on_submenu(cx),
+        Some(row),
+        "the keyboard is back on its item"
+    );
+    press(cx, handle, "escape");
+    close(cx, handle, shell, lab);
+}
+
 /// Port of menu_audit_tests `all_commands_lists_them_in_the_command_box_and_runs_one`: Help →
 /// All commands puts the keyboard in the Command box listing the commands; typing filters them
 /// and Enter runs the first on the focused Tab.
@@ -616,7 +680,7 @@ fn customize_toolbar_closed_after_a_pane_gives_the_keyboard_to_something_drawn(
     // From a Tab the keyboard is on (F6), it goes back there.
     run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
     settle(cx, handle);
-    press(cx, handle, "f6");
+    f6_to_a_tab(cx, handle, &shell);
     let keyboard_tab = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
             shell.read(cx).keyboard_tab(window, cx)
@@ -666,7 +730,7 @@ fn a_command_box_command_that_shows_another_tab_takes_the_keyboard_there(cx: &mu
     let (handle, shell, lab) = open(cx, "chrome-command-keyboard");
     run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
     settle(cx, handle);
-    press(cx, handle, "f6");
+    f6_to_a_tab(cx, handle, &shell);
     let keyboard_tab = |cx: &mut TestAppContext| {
         cx.update_window(handle, |_, window, cx| {
             shell.read(cx).keyboard_tab(window, cx)

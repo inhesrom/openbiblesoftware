@@ -215,12 +215,15 @@ impl Shell {
             .flex_row()
             .items_center()
             .gap(px(look.pt(space::XXS)));
+        // F6 puts the keyboard on the first menu (#504).
+        let first_menu = self.areas.menus(cx);
         for (i, menu) in MENUS.iter().enumerate() {
             let trigger = menus::trigger(
                 gpui_kit::ElementId::Name(format!("menu-{}", menu.title).into()),
                 menu.title,
                 look,
             )
+            .when(i == 0, |b| b.track_focus(&first_menu))
             .child(menu.title);
             let name: gpui_kit::SharedString = menu.title.into();
             let menu_look = look.clone();
@@ -343,6 +346,7 @@ impl Shell {
             });
         div()
             .id("menu-bar")
+            .key_context(crate::keyboard::MENU_BAR_CONTEXT)
             .role(gpui_kit::Role::MenuBar)
             .aria_label(gpui_kit::SharedString::from("Menu bar"))
             .flex()

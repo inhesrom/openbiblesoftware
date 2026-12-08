@@ -246,8 +246,23 @@ transport and the OS language.
     `floating_windows.rs` `the_tab_switcher_shows_over_its_panel_in_a_floating_window`; scene
     `tab-switcher-light-2x`, as the egui gallery's).
   - Ctrl+1…9, the switcher and F6 put the keyboard on the Tab's tab in its Panel's tab bar
-    (`Effect::KeyboardToTab`), where its focus ring shows. F6 and Shift+F6 go round the Panels
-    in screen order (`Effect::NextArea`).
+    (`Effect::KeyboardToTab`), where its focus ring shows. F6 and Shift+F6 go round the main
+    window's areas as egui's `cycle_area` (`Effect::NextArea`, #504): the menu bar (its first
+    menu, File), the Toolbar while it is drawn (its first Launcher; when every Launcher
+    overflows, the » button; at a side with every Launcher hidden, the pop-out control; not
+    while it is Auto-hidden and away), then the Panels in screen order, from the area the
+    keyboard is in (the menu bar's and the Toolbar's key contexts, `keyboard::AreaStops`; the
+    Toolbar at the Top is inside the menu bar and counts as the Toolbar), else from the focused
+    Tab's Panel. F6 typed in a floating window goes round that window's Panels only, as
+    egui's `area_stops(Some(window))` (`floating_windows.rs`
+    `f6_in_a_floating_window_goes_round_its_own_panels_only`); a window gaining the keyboard
+    makes F6 run from a menu go round that window's areas (`AreaStops::keys_in`). With
+    every Launcher hidden at a side, the stop is the pop-out control (`keyboard_navigation.rs`
+    `f6_lands_on_the_pop_out_control_when_every_launcher_is_hidden`). Intended differences:
+    F6 in the main window goes on to every floating window's Panels after its own (#388; egui
+    stays in the main window), and the menu bar's stop brings the main window to the front; a
+    Launcher's pane is part of the Toolbar's key context, so F6 from a control in an open
+    pane starts from the Toolbar, where egui starts from the Panel under the pane's centre.
 - **Panel motion** (#225, the egui `panel_motion`): when the set of Panels changes (a Tab split
   off, docked or closed), each Panel takes its new size at once, so its text is laid out once;
   an outline then eases from each resized Panel's old bounds to its new ones, and a new Panel
@@ -256,8 +271,6 @@ transport and the OS language.
   motion layer, prepainted after the dock, compares them with the last frame's there: a change
   settles from the frame that shows it, and asks for the frames it settles over.
 - **Not yet:**
-  - F6's other stops, the menu bar and the Toolbar (drawn since #387, but F6 does not stop on
-    them);
   - Lexicon and Dictionary followers lay their entry out on the UI thread
     (`ReadingView::jump_to_entry`), as in egui: settling off the UI thread (#19) needs an
     `obs_reading` change, with its ticket;
@@ -488,7 +501,8 @@ may break the API; bump it on purpose, in its own pull request, as a UI change (
   flash on a Library hit's paragraph and a revealed anchor's Verse (#383).
 - **Keyboard navigation tests** (`tests/gpui/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
-  keys and Alt+arrows, F6 and Shift+F6 round the Panels; and Panel motion, from the egui
+  keys and Alt+arrows, F6 and Shift+F6 round the menu bar, the Toolbar (or its » button when
+  every Launcher overflows) and the Panels (#504); and Panel motion, from the egui
   `panel_motion` and `motion_tests`. Ctrl is pressed as `secondary-` (Cmd on macOS), so they
   run on every host. Also: a focused text field keeping its keys (#292), and Panel motion in
   the frame of the change, with only the frames it asks for.
@@ -1015,7 +1029,8 @@ menu do, on the same reading core:
   of hover popups. Over each part's text, the filled star and the ★ Bible's abbreviation on a
   row of their own, as egui's `preview_body` draws every full preview. Each part's text shows
   in whole lines up to the popover's height (`size::POPOVER`, the egui `whole_lines_height`,
-  #308), and a part cut short adds "Preview shortened". A part that could not be read says so
+  #308), and a preview cut short (or with more Passages than it shows) adds egui's line,
+  "Preview shortened — click the reference to read". A part that could not be read says so
   as egui's `preview_body` does (#223): with no Bible, "Add a Bible to your library to see
   previews."; else "The preview could not be read." in the warn colour, the error on hover
   (and as its AccessKit description). A library change drops a preview already read, so a
@@ -1025,7 +1040,31 @@ menu do, on the same reading core:
   pointer's move; a floating window's popover reads in that window's own frames
   (`cross_references.rs` `a_cold_reading_hover_finishes_in_its_floating_window`). Inline
   markers at the same byte each have their own hover hit and AccessKit Link with its own
-  bounds and `Go to <reference>` description.
+  bounds and `Go to <reference>` description. The pointer is a hand over a reference.
+- **A click on a reference** (#504, the egui pane's `reference_clicked`): a click (a press
+  that never moved) on a Scripture reference or a Cross-reference marker in the text goes to
+  its first target in the Standard versification (`references::first_target`, the same
+  target as its preview's first part, and as egui's), through `Shell::reference_navigate`:
+  the Tab's Link set goes there; unlinked, a new Tab of the ★ Bible opens there once its
+  Resource is read (egui's "from a Resource's own text a new Tab opens"; the new Tab's
+  pending Passage is kept while its Tab is in the Workspace, though it has no pane until the
+  next frame, as egui's `References::retain_tabs`); Ctrl/Cmd-click opens the new Tab even
+  when linked (`cross_references.rs`
+  `a_ctrl_or_cmd_click_on_a_reference_in_a_pane_opens_it_in_a_new_tab`,
+  `an_unlinked_panes_reference_click_opens_the_star_bible_in_a_new_tab`). A Lexicon's
+  references move its Link set, not the Lexicon. A press held past egui's
+  `max_click_duration` (`reading::MAX_CLICK_DURATION`, 0.8 s) is no click on a reference
+  (`a_reference_pressed_longer_than_a_click_does_not_go_there`). The click's other parts stay
+  (Word Info pins a Tagged word under it, the selection clears). The pointer is a hand over a
+  reference (`the_pointer_on_a_reference_in_a_pane_is_a_pointing_hand`, read from
+  `reading::observed::Overlay::pointing_hand`, as the TestPlatform's cursor is not public).
+  Intended difference: those other parts of a click (a Tagged word's, a Note marker's, the
+  selection cleared) still count a still press held past 0.8 s, as they did before #504;
+  egui counts none of them.
+  Intended difference: egui reads a reference's targets on a worker and holds the click
+  (`pending_clicks`) until they come, dropping it when a Layout is restored meanwhile; GPUI's
+  pane resolves them as the click lands (the Verse map is the open document's, in memory, as
+  the hover's preview and the right-click menu read it), so no click is ever pending.
 - **The pointer and scrolling:** the pane hit-tests the pointer again in each frame's prepaint,
   as the egui pane does with `hover_pos`, so text scrolled under a pointer that rests (the
   wheel, a key, a Find step, a drag past the edge) moves the underline, Word Info's dwell and
@@ -1051,14 +1090,7 @@ menu do, on the same reading core:
   the Workspace's drag and drop, below under Drag and drop.
 - **Not yet:**
   - the Menu key (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field
-    reports only Enter, Shift+Enter and the secondary Enter);
-  - a click on a reference does not go there yet, so a shortened preview says only "Preview
-    shortened" (the egui app adds "click the reference to read"). A Guide's, the
-    Cross-references Tool's (#468), a Footnote popover's link (#472) or a Note card's Bible
-    reference (`references::note_link_span`, the #485 review's N1), whose click does go
-    there, says egui's whole line, "Preview shortened — click the reference to read"
-    (`ReferencePreview::opens_on_click`;
-    `notes.rs` `a_note_card_reference_s_shortened_preview_says_to_click_it`).
+    reports only Enter, Shift+Enter and the secondary Enter).
 
 `OBS_GPUI_READ` opens a Resource in a Resource Tab at launch:
 
@@ -1184,7 +1216,11 @@ its pane's flash:
     opens there. A link's preview cut short says egui's whole line, "Preview shortened —
     click the reference to read" (#472; `a_shortened_reference_preview_says_so_once`).
     Pinned from the keyboard, the keyboard goes to its first link (its ×, with none) once the
-    note is laid out.
+    note is laid out. A link that takes the keyboard (that way, or by Tab) outside what a long
+    note shows is scrolled into view inside the popover, the least distance, once, as egui's
+    scroll area brings a focused widget into view (#504, `footnotes::follow_focused_link`;
+    `a_link_focused_in_a_long_footnote_is_scrolled_into_view`); the wheel still scrolls the
+    note while it keeps the keyboard.
   - **Esc** on a popover on screen closes it before anything else bound to Esc (Word Info's
     pin, the Find bar), from the Shell's capture listener, after the Tab switcher's and the
     First-run tour's (egui skips the tour at the frame's start, before any pane's popover
@@ -1246,8 +1282,6 @@ its pane's flash:
   - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) moves into
     `obs_reading::note_margin` with #376 (PR #438); the GPUI margin is drawn once that has
     merged. Notes are drawn with #382, and written in the popup Note editor (#395);
-  - a link focused in a long Footnote is not scrolled into view inside the popover (the
-    wheel scrolls it);
   - the Contents' loading state has no placeholder bars (the shared loading component's).
 
 ## The chrome (#387)
@@ -1309,7 +1343,13 @@ data.
     the keyboard goes in; ↑ and ↓ (and Tab) move through its items; Enter or Space runs one;
     ← and → close the menu and open the one beside it, wrapping at the ends; Escape, or a press
     outside, closes it and the keyboard goes back. Running an item closes its menu and every
-    menu it was opened from.
+    menu it was opened from. On a submenu's item, → opens the submenu with the keyboard in it
+    (as Enter does), and ← in the submenu closes it with the keyboard back on its item, its
+    menu still open, as egui's `SubMenu` (#504; `chrome.rs`
+    `right_on_a_submenus_item_opens_it_and_left_closes_it`). Intended difference: ↓ or ↑ onto
+    a submenu's item only puts the keyboard on it; egui's `SubMenu` also opens the submenu
+    beside it without the keyboard going in (`focus_open`). A `gpui-base` `Popover` that opens
+    takes the keyboard, so GPUI's submenu opens only from →, Enter, Space or a click.
   - Its role is `MenuBar`; items are `MenuItem` or `MenuItemCheckBox`, with their shortcut
     as `aria-keyshortcuts`; a menu's trigger (a submenu's too) is expanded while its menu is
     open.
@@ -1563,8 +1603,6 @@ data.
     `OBS_TOUR=1`); the GPUI build has no scripted runs yet, so its smoke run shows the tour on a
     User database that never has.
 - **Not yet:**
-  - no key (F10, Alt) reaches the menu bar: Tab reaches its triggers; and → on a submenu's
-    item does not open the submenu (Enter does), it moves to the next menu;
   - the Command box's suggestions have no icons and the Search preview's snippets are plain
     text (Resource text through our pipeline comes with #381);
   - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
@@ -2282,7 +2320,17 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `reference_new_tab_inherits_link_set_and_jumps_after_loading_verse_map`,
     `range_and_split_map_reference_popups_keep_one_preview_per_written_target` (a reference in
     the sample Bible's text, #381's hover popover; each revision its own library, where egui
-    swaps them into the open one); from
+    swaps them into the open one); the tests of a click on a reference in a Resource's text
+    (#504), whose `setup` opens the Tool to watch its Link set:
+    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews` (its hover half since #471,
+    its click half with #504: each reference clicked moves the Link set to its preview's
+    target; the Bible put in Link set A first, as the egui `setup`'s default layout has it),
+    `linked_lexicon_reference_click_moves_bible_without_moving_lexicon`,
+    `descending_scripture_reference_click_keeps_first_written_target` (the Bible read with its
+    Verse map through `Shell::set_resource_doc`, as egui's `docs.insert`) and
+    `reference_clicks_preserve_standard_target_with_non_reversible_maps` (its existing-Tab half
+    through `Shell::reference_navigate`, its new-Tab half a Ctrl/Cmd-click on the Tool's
+    target); from
     `missing_resource_tests.rs`: `the_cross_references_tool_offers_the_starter_library_and_refreshes`;
     from `pane_states_tests.rs`: `an_unreadable_cross_reference_preview_says_so_plainly`.
   - **Partial:** from `pane_states_tests.rs`, the Tool's parts of
@@ -2291,25 +2339,18 @@ groups with the Passage Guide's Cross-references section (#391's `Shell::referen
     `empty_states_offer_a_button_that_fills_the_tab` ("Cross-references: empty") and
     `no_tab_is_blank_in_an_empty_library`; from `context_menu_tests.rs`, the Search half of
     `text_comparison_and_search_rows_offer_their_verse` (a Search row's Cross-references; its
-    Text Comparison half is #393's). From `reference_tests.rs`, the hover half of
-    `scripture_ref_and_zero_width_xref_hover_draw_worker_previews` (#471): ranged and inline
-    reference hits, worker previews, separate Link bounds and descriptions, star and Bible name.
+    Text Comparison half is #393's). From `reference_tests.rs`,
+    `a_pending_reference_click_does_not_move_a_restored_layout`: GPUI holds no click for its
+    targets (they are resolved as it lands, above), so the test checks that the click moved
+    the Bible at once and that the restored Layout stays where its snapshot put it; egui's
+    held target cache (`TargetCache::held`) has no GPUI counterpart.
   - **In the audit (#398):** the Tool's parts of `every_tab_kind_names_its_interactive_nodes`
     and `every_surface_meets_wcag_aa_contrast_in_every_theme_and_page_tone` (Jn 3:16, with the
     Starter subset and with an empty Library) were in `tests/gpui/a11y_audit.rs` over the
     placeholder and now read the Tool; it is also opened there with no Key (its hint page),
     which egui's audit does not do (`UNKEYED`). egui's audit has no keyboard-only test of the
     Tool.
-  - **Not ported:** from `reference_tests.rs`, the tests of a click on a reference in a
-    Resource's text, whose `setup` opens the Tool only to watch its Link set:
-    `reference_clicks_preserve_standard_target_with_non_reversible_maps`,
-    `linked_lexicon_reference_click_moves_bible_without_moving_lexicon`,
-    `a_pending_reference_click_does_not_move_a_restored_layout` and
-    `descending_scripture_reference_click_keeps_first_written_target` (a click on a reference
-    in the text does not go there yet, #381's Not yet);
-    the click half of `scripture_ref_and_zero_width_xref_hover_draw_worker_previews` waits on
-    the same;
-    and
+  - **Not ported:** from `reference_tests.rs`,
     `replacing_a_library_resource_leaves_a_worker_open_earlier_revision_untouched` (the egui
     tests' `add_file` helper and `obs_store`, no UI). The tests' screenshot steps are the
     scenes.
@@ -2659,10 +2700,23 @@ the View menu, the toolbar, Home or Search already run, through the engine.
   boxes (the Library's, Keyboard shortcuts', Notes…) are named "Filter <Tab>" (`box_label`, as
   #389 named the Library's), where egui names each plain "Filter", so two shown at once are
   told apart.
-- **Not yet:** in High contrast egui underlines every link at rest (`components::link`); here
-  only Settings' Reset links and the User guide's links (#397) are. Home's and the Guides'
-  links (#387, #390, #391) underline only on hover, and the missing-resource state's Import a file…
-  (#389) is underlined in every Look.
+- **Links in High contrast** (#504): every link is underlined at rest in High contrast light
+  and dark, as egui's `components::link` underlines every link, and only while the pointer is
+  on it in the other Looks (`components::link_underline`): the Guides' and Tools' links
+  (`guide::link`, `PageScroll::link`: the Passage, Exegetical and Topic Guides, the
+  Cross-references Tool, Word Study, Word Info, the Factbook and the Timeline), Home's links
+  (All History…, Open the Library) and its Verse of the day (a frameless button egui underlines
+  so; its other places and the Behind link are not links), Settings' Reset links, the Text size popover's and the Theme editor's
+  Reset (links, as egui's `link_enabled`; before #504 framed buttons), the User
+  guide's and Note cards' links, the tour's Skip tour, the About and Credits pages' addresses,
+  Get Resources' Licence evidence and the missing-resource state's Import a file… (the last
+  four underlined in every Look before #504). The Launcher panes' footer links are egui's
+  `footer_link`, never underlined. Test: `a11y_audit.rs`
+  `the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links` (its links;
+  the recording renderer keeps the frame's underlines). Settings' Reset links (`settings::link`,
+  the Text size popover's and the Theme editor's Reset too) are underlined while the pointer is
+  on them with nothing filled behind, as egui's `Link` (until the #506 review a hover fill):
+  `a_settings_reset_link_underlines_while_hovered_as_egui_s_link`.
 
 ### Highlight styles and Visual filters (#396)
 
@@ -2906,9 +2960,19 @@ holds every word, with the lines that hold one; a click shows the page and clear
 - **Intended differences:** links are buttons the keyboard reaches (egui's are pointer-only);
   the page list's width test uses the Tab's width in the frame before, and the frame after a
   change of width is drawn for the new one.
-- **Not yet:** the reference preview on a Bible reference in a page (egui shows the popup; the
-  GPUI link's tooltip names the Passage). The Notes Tool's cards (#395) find their links with
-  the same `user_guide::link_targets`.
+- **Reference previews** (#504): the pointer on a Bible reference in a page shows egui's
+  reference preview popup (the egui `note_link`'s `reference_popup`), as a Note card's does
+  (`Shell::note_link_hovered`, read on a worker under its ★ Bible row; a shortened one says
+  "Preview shortened — click the reference to read"), instead of a tooltip naming the
+  Passage (`user_guide.rs` `a_bible_reference_in_a_page_shows_its_reference_preview`). The
+  Notes Tool's cards (#395) find their links with the same `user_guide::link_targets`. A
+  reference wrapped over lines is one button a line; the pointer is kept by the line's piece
+  it is on (`NoteLinkHover::fragment`), and leaving a piece hides the preview only if no other
+  piece took the pointer first, since GPUI tells the piece painted last first, so a move
+  straight onto the next line's piece enters it before it leaves this one (`notes.rs`
+  `a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines`). egui tests every
+  piece each frame, so its preview also hides while the pointer crosses the plain text
+  between two pieces, as GPUI's does.
 
 ### Back up & restore (#217)
 

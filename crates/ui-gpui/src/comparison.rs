@@ -1966,6 +1966,13 @@ impl Shell {
         Ok(doc)
     }
 
+    /// Tests: open Resource `id` as `doc` from now on (the egui tests' `docs.insert`), as if
+    /// it had been read so.
+    #[cfg(feature = "test-support")]
+    pub fn set_resource_doc(&mut self, id: &str, doc: Arc<ReadingDoc>) {
+        self.comparisons.docs.insert(id.to_string(), doc);
+    }
+
     /// Resource `id` was removed (`replaced`: its file replaced): it is read again, by its
     /// Resource Tabs (after this) and the comparisons. On a replaced one every Text Comparison
     /// starts afresh (the egui Shell gives each a new `TabUi`): its failures, Find bar and

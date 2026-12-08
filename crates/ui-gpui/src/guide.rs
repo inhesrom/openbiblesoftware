@@ -819,7 +819,8 @@ pub(crate) fn hint_for(
     labelled(id, t.clone(), hint(t, look))
 }
 
-/// A link: lapis text, a Link for screen readers, underlined while the pointer is on it.
+/// A link: lapis text, a Link for screen readers, underlined while the pointer is on it (and
+/// at rest in High contrast, [`components::link_underline`]).
 pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &Look) -> Button {
     let t: SharedString = t.into();
     link_look(
@@ -831,7 +832,7 @@ pub(crate) fn link(id: impl Into<ElementId>, t: impl Into<SharedString>, look: &
     )
 }
 
-/// A [`link`]'s padding, colours, focus ring and hover underline, and its text.
+/// A [`link`]'s padding, colours, focus ring and underlines, and its text.
 fn link_look<E: Styled + InteractiveElement + ParentElement>(
     e: E,
     t: SharedString,
@@ -839,7 +840,8 @@ fn link_look<E: Styled + InteractiveElement + ParentElement>(
 ) -> E {
     let ch = look.chrome;
     let ring = rgba(ch.lapis);
-    e.px(px(look.pt(space::XXS)))
+    components::link_underline(e, look)
+        .px(px(look.pt(space::XXS)))
         .rounded(px(look.pt(radius::S)))
         .text_color(rgba(ch.lapis))
         .border(px(look.focus_width()))

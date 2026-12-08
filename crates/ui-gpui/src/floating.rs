@@ -588,6 +588,8 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        // F6 run from a menu next goes round this window's areas.
+        self.areas.keys_in = in_window;
         let ws = &self.session.workspace;
         // Brought to the front for the Command box or a Launcher: they act on the Tab focused
         // when they were asked for, in the floating window they were asked from.

@@ -346,7 +346,7 @@ fn a_pinned_popover_is_the_only_one_until_its_tab_closes() {
     f.send(two, event("Enter b"));
     assert_eq!(f.tabs[&two].state, want("Dwelling b 2"));
     f.send(two, E::Click(hit('A')));
-    f.retain_tabs(&[one]);
+    f.retain_tabs(&[one], &[one]);
     assert!(f.tabs.is_empty(), "gone when the Tabs are rebuilt");
 }
 
@@ -1481,12 +1481,9 @@ fn wheel(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>, dy: f32) {
     .unwrap();
 }
 
-/// A Footnote taller than the window scrolls inside its popover, which stays on screen: its
-/// last words and the reference after them can be scrolled to and followed. The window is
-/// short (1000×420, as the egui test's), so its room, not the popover's own cap, bounds the
-/// note.
-#[gpui_kit::test]
-fn a_long_footnote_scrolls_to_its_last_reference(cx: &mut TestAppContext) {
+/// A Bible whose one Footnote, after Ps 3:3's text, is far taller than a short window, its
+/// only reference, "Ps 3:3", at its end (the egui test's).
+fn long_note_bible() -> obs_model::Resource {
     let verses = [
         (
             Verse::new(Book::Psalms, 3, 1),
@@ -1511,7 +1508,7 @@ fn a_long_footnote_scrolls_to_its_last_reference(cx: &mut TestAppContext) {
         id: note.clone(),
         kind: UnitKind::Note,
         title: None,
-        text: text.clone(),
+        text,
         spans: Vec::new(),
     });
     let psalms = bible
@@ -1528,6 +1525,16 @@ fn a_long_footnote_scrolls_to_its_last_reference(cx: &mut TestAppContext) {
             note_kind: NoteKind::Footnote,
         },
     });
+    bible
+}
+
+/// A Footnote taller than the window scrolls inside its popover, which stays on screen: its
+/// last words and the reference after them can be scrolled to and followed. The window is
+/// short (1000×420, as the egui test's), so its room, not the popover's own cap, bounds the
+/// note.
+#[gpui_kit::test]
+fn a_long_footnote_scrolls_to_its_last_reference(cx: &mut TestAppContext) {
+    let bible = long_note_bible();
     let window = (1000.0, 420.0);
     let o = library_in(cx, "long-note", &[bible], "Ps 3:1", window);
     let (_, at) = marker(cx, &o.pane, "Many words");
@@ -1573,6 +1580,42 @@ fn a_long_footnote_scrolls_to_its_last_reference(cx: &mut TestAppContext) {
         went_to(cx, &o, Verse::new(Book::Psalms, 3, 3)),
         "a Tab goes to Ps 3:3"
     );
+    pane::close(cx, o);
+}
+
+/// #504: a link that takes the keyboard in a Footnote taller than its popover's room is
+/// scrolled into view inside the popover, as egui's scroll area brings a focused widget into
+/// view: Enter on the marker gives the keyboard to the note's only link, at its end. The
+/// popover itself does not move, and the wheel still scrolls the note back up.
+#[gpui_kit::test]
+fn a_link_focused_in_a_long_footnote_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let window = (1000.0, 420.0);
+    let o = library_in(cx, "long-note-keys", &[long_note_bible()], "Ps 3:1", window);
+    let pane_entity = o.pane.clone();
+    focus_marker(cx, &o, &pane_entity, "Many words");
+    pane::press(cx, &o, "enter");
+    assert!(popover(cx, &o).is_some_and(|p| p.pinned));
+    laid_out(cx, &o);
+    pane::frames(cx, o.handle, 2);
+    let area = popover(cx, &o).expect("pinned").bounds.unwrap();
+    let (link, focused) = element(cx, &o, "Ps 3:3").expect("the link");
+    assert!(focused, "the link has the keyboard");
+    assert!(
+        area.contains(&link.origin) && area.contains(&link.bottom_right()),
+        "the focused link is scrolled into view: {link:?} in {area:?}"
+    );
+    // The wheel still moves the note while the link keeps the keyboard.
+    for _ in 0..20 {
+        wheel(cx, &o, area.center(), -60.0);
+    }
+    pane::frames(cx, o.handle, 2);
+    let (link, focused) = element(cx, &o, "Ps 3:3").expect("the link");
+    assert!(focused);
+    assert!(
+        !area.contains(&link.center()),
+        "wheeled back up, past the link: {link:?} in {area:?}"
+    );
+    assert_eq!(popover(cx, &o).and_then(|p| p.bounds), Some(area));
     pane::close(cx, o);
 }
 
@@ -2009,11 +2052,11 @@ fn a_shortened_reference_preview_says_so_once(cx: &mut TestAppContext) {
     );
     let labels = pane::labels(cx, &o);
     let notices = (labels.iter())
-        .filter(|l| *l == obs_ui_gpui::references::LINK_PREVIEW_SHORTENED)
+        .filter(|l| *l == obs_ui_gpui::references::PREVIEW_SHORTENED)
         .count();
     assert_eq!(notices, 1, "{labels:?}");
     assert!(
-        !labels.contains(&obs_ui_gpui::references::PREVIEW_SHORTENED.to_string()),
+        !labels.iter().any(|l| l == "Preview shortened"),
         "{labels:?}"
     );
     pane::close(cx, o);

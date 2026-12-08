@@ -8,6 +8,7 @@
 //! and a submenu opens beside its item. Running an item closes its menu and every menu it was
 //! opened from.
 
+use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::base::{Button, Popover, PopoverState, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -631,6 +632,9 @@ pub fn menu_column(
                 enabled,
                 note,
             } => {
+                // → on the item opens its submenu, as Enter does (egui's `SubMenu`), before the
+                // menu bar takes → to the next menu; ← in the submenu closes it, back to its
+                // item (#504).
                 let trigger = row_button(
                     ElementId::Name(format!("{name}-sub-{i}").into()),
                     &title,
@@ -640,15 +644,28 @@ pub fn menu_column(
                     look,
                 )
                 .disabled(!enabled)
-                .when_some(note, why_disabled);
-                menu.child(popover(
+                .when_some(note, why_disabled)
+                .on_key_down(|e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "right" && !e.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        window.dispatch_action(Box::new(Confirm { secondary: false }), cx);
+                    }
+                });
+                let back: MenuKeys = Box::new(|e: &KeyDownEvent, window, cx| {
+                    if e.keystroke.key == "left" && !e.keystroke.modifiers.modified() {
+                        cx.stop_propagation();
+                        window.dispatch_action(Box::new(Cancel), cx);
+                    }
+                });
+                let sub_name = SharedString::from(title);
+                let sub_look = look.clone();
+                menu.child(popover_keyed(
                     ElementId::Name(format!("{name}-submenu-{i}").into()),
-                    title,
                     trigger,
-                    entries,
                     Anchor::LeftCenter,
                     host.clone(),
-                    look,
+                    Some(back),
+                    move |host, window, _| menu_column(sub_name, entries, host, &sub_look, window),
                 ))
             }
         };

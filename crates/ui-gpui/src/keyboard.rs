@@ -11,12 +11,15 @@
 //!   while Ctrl is held; letting go shows the Tab picked, Esc leaves things as they were.
 //! - **The keyboard sent to a Tab** (Ctrl+1…9, the switcher, F6) lands on its tab in its
 //!   Panel's tab bar, where the focus ring shows it.
-//! - **F6 and Shift+F6** move the keyboard round the Panels in screen order. The menu bar and
-//!   the Toolbar, egui's other stops, come with their tickets.
+//! - **F6 and Shift+F6** move the keyboard round the main window's menu bar (its first menu),
+//!   its Toolbar (its first Launcher, else », else the pop-out control) while it is drawn, then
+//!   the Panels in screen order (#504).
 //!
 //! The commands themselves are the engine's (`obs_engine::keyboard_navigation`).
 
-use gpui_kit::{App, Context, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, Window};
+use gpui_kit::{
+    App, Context, FocusHandle, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, Window,
+};
 use obs_engine::{Effect, TabId};
 use serde_json::json;
 
@@ -59,6 +62,47 @@ pub fn yields_to_text_field(keystroke: &Keystroke, key: &str, mac: bool) -> bool
 /// context (`gpui-base`'s `InputState` sets `Input`).
 pub fn typing(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains("Input"))
+}
+
+/// The menu bar's key context: F6 finds the keyboard there.
+pub const MENU_BAR_CONTEXT: &str = "MenuBar";
+/// The Toolbar's key context: F6 finds the keyboard there (inside the menu bar at the Top).
+pub const TOOLBAR_CONTEXT: &str = "Toolbar";
+
+/// Where the keyboard goes in each area F6 visits besides the Panels (the egui Shell's
+/// `AreaMarks`): the menu bar's first menu, and the Toolbar's first control while the
+/// Toolbar is drawn, as of the last frame.
+#[derive(Default)]
+pub struct AreaStops {
+    menus: Option<FocusHandle>,
+    toolbar: Option<FocusHandle>,
+    /// The Toolbar was drawn with a control F6 stops on, in the main window's last frame.
+    pub(crate) toolbar_drawn: bool,
+    /// The window the last key that ran a command was typed in, or that last gained the
+    /// keyboard (none: the main one).
+    pub(crate) keys_in: Option<obs_engine::WindowId>,
+}
+
+impl AreaStops {
+    /// The menu bar's first menu's focus handle.
+    pub(crate) fn menus(&mut self, cx: &mut App) -> FocusHandle {
+        self.menus.get_or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    /// The Toolbar's first control's focus handle.
+    pub(crate) fn toolbar(&mut self, cx: &mut App) -> FocusHandle {
+        self.toolbar
+            .get_or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+}
+
+/// One stop of F6.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stop {
+    Menus,
+    Toolbar,
+    Panel(obs_engine::PanelId),
 }
 
 /// The Tab switcher's heading, as the egui Shell's.
@@ -297,6 +341,7 @@ impl Shell {
             return;
         }
         cx.stop_propagation();
+        self.areas.keys_in = in_window;
         if let Some(t) = focused
             && self.session.workspace.focused() != Some(t)
         {
@@ -420,31 +465,89 @@ impl Shell {
         }
     }
 
-    /// Move the keyboard to the next Panel in screen order (F6), or the previous one: from the
-    /// Panel the keyboard is in, else the focused Tab's. The Panel's Tab is the focused one.
+    /// Move the keyboard to the next area of the window F6 was typed in, or the previous one
+    /// (the egui Shell's `cycle_area`): in the main window its menu bar and Toolbar, then the
+    /// Panels of every window in screen order (#388); in a floating window, its own Panels
+    /// (egui's `area_stops`). From the area the keyboard is in, else the Panel of the Tab it
+    /// is on, else the focused Tab's. A Panel reached is its Tab's, the focused one.
     pub(crate) fn next_area(&mut self, forward: bool, window: &mut Window, cx: &mut App) {
         let ws = &self.session.workspace;
-        let stops = ws.panels_in_order();
+        let from = self.areas.keys_in;
+        let mut stops = Vec::new();
+        if from.is_none() {
+            stops.push(Stop::Menus);
+            if self.areas.toolbar_drawn {
+                stops.push(Stop::Toolbar);
+            }
+        }
+        let in_window = |p: &obs_engine::PanelId| {
+            from.is_none()
+                || ws
+                    .active_in(*p)
+                    .is_some_and(|t| self.window_showing(t) == from)
+        };
+        stops.extend(
+            ws.panels_in_order()
+                .into_iter()
+                .filter(in_window)
+                .map(Stop::Panel),
+        );
         let n = stops.len();
         if n == 0 {
             return;
         }
-        let here = self
-            .keyboard_tab(window, cx)
-            .or_else(|| ws.focused())
-            .and_then(|t| ws.panel_of(t))
-            .and_then(|p| stops.iter().position(|s| *s == p));
+        // The smallest area round the keyboard: the Toolbar at the Top is inside the menu
+        // bar. Only for keys typed in the main window (`window` is the main one).
+        let context = if from.is_some() {
+            Vec::new()
+        } else {
+            window.context_stack()
+        };
+        let inside = |name: &str| context.iter().any(|c| c.contains(name));
+        let area = if inside(TOOLBAR_CONTEXT) && self.areas.toolbar_drawn {
+            Some(Stop::Toolbar)
+        } else if inside(MENU_BAR_CONTEXT) {
+            Some(Stop::Menus)
+        } else {
+            // From a floating window its Tab with the keyboard is the focused one (`window`,
+            // the main one, has its own).
+            from.is_none()
+                .then(|| self.keyboard_tab(window, cx))
+                .flatten()
+                .or_else(|| ws.focused())
+                .and_then(|t| ws.panel_of(t))
+                .map(Stop::Panel)
+        };
+        let here = area.and_then(|a| stops.iter().position(|s| *s == a));
         let next = match (here, forward) {
             (Some(i), true) => (i + 1) % n,
             (Some(i), false) => (i + n - 1) % n,
             (None, true) => 0,
             (None, false) => n - 1,
         };
-        if let Some(tab) = stops.get(next).and_then(|p| ws.active_in(*p)) {
-            self.session.workspace.focus(tab);
-            self.session
-                .workspace
-                .push_effect(Effect::KeyboardToTab(tab));
+        match stops[next] {
+            Stop::Menus => {
+                let focus = self.areas.menus(cx);
+                window.focus(&focus, cx);
+                if !self.windows.docks.is_empty() {
+                    window.activate_window();
+                }
+            }
+            Stop::Toolbar => {
+                let focus = self.areas.toolbar(cx);
+                window.focus(&focus, cx);
+                if !self.windows.docks.is_empty() {
+                    window.activate_window();
+                }
+            }
+            Stop::Panel(p) => {
+                if let Some(tab) = ws.active_in(p) {
+                    self.session.workspace.focus(tab);
+                    self.session
+                        .workspace
+                        .push_effect(Effect::KeyboardToTab(tab));
+                }
+            }
         }
     }
 }

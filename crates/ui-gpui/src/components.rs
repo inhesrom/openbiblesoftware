@@ -272,6 +272,17 @@ pub fn primary_button(
         })
 }
 
+/// A link's text underlined at rest in High contrast, so it shows as a link without its colour,
+/// as egui's `components::link` underlines every link (#224, #504). Elsewhere a link is
+/// underlined only while the pointer is on it.
+pub fn link_underline<E: Styled>(e: E, look: &Look) -> E {
+    if look.chrome.high_contrast {
+        e.underline()
+    } else {
+        e
+    }
+}
+
 /// A Link set's colour (the egui `theme::link_color`): A lapis, B verdigris, C violet, D gilt;
 /// a Tab in no Link set the unlinked grey.
 pub fn link_colour(link: Option<char>, look: &Look) -> obs_engine::Rgb {

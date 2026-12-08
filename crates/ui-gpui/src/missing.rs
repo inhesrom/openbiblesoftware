@@ -132,13 +132,13 @@ pub(crate) fn offer_buttons(
         let ring = rgba(ch.lapis);
         let l = SharedString::from(IMPORT_FILE);
         let import = SharedString::from(format!("{id}-import"));
-        let button = Button::new(import.clone())
+        let button = components::link_underline(Button::new(import.clone()), look)
             .role(Role::Link)
             .accessibility_label(l.clone())
             .flex_none()
             .text_size(px(look.pt(text::SMALL)))
             .text_color(rgba(ch.lapis))
-            .underline()
+            .hover(|s| s.underline())
             .border(px(look.focus_width()))
             .border_color(gpui_kit::transparent_black())
             .focus_visible(move |s| s.border_color(ring))

@@ -38,7 +38,7 @@ fn run_later(this: &WeakEntity<Shell>, tab: TabId, (id, params): Run, cx: &mut A
     });
 }
 
-/// A flat, link-like button that runs `run`.
+/// A link that runs `run` (egui's `components::link`: underlined at rest in High contrast).
 fn link(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -48,7 +48,7 @@ fn link(
     look: &Look,
 ) -> Button {
     let this = this.clone();
-    link_button(id, label, rgba(look.chrome.lapis), look)
+    components::link_underline(link_button(id, label, rgba(look.chrome.lapis), look), look)
         .on_click(move |_, _, cx| run_later(&this, tab, run.clone(), cx))
 }
 
@@ -494,13 +494,17 @@ fn verse_of_the_day(
     look: &Look,
 ) -> gpui_kit::Div {
     let votd = s.verse_of_the_day();
+    // Underlined at rest in High contrast, as a link is (egui's, #224).
     let out = column(look).child(with_hint(
-        place_link(
-            "home-votd",
-            votd.label.clone(),
-            ("home.read_verse_of_the_day", json!({})),
-            tab,
-            this,
+        components::link_underline(
+            place_link(
+                "home-votd",
+                votd.label.clone(),
+                ("home.read_verse_of_the_day", json!({})),
+                tab,
+                this,
+                look,
+            ),
             look,
         ),
         "Read it in the first Bible of your Preferred order (Ctrl/Cmd-click: in a new split)",

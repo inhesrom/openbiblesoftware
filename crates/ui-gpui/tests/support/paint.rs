@@ -83,6 +83,8 @@ pub struct PaintedFrame {
     pub paths: Vec<PaintedFill>,
     /// The icons (SVG sprites, which have no glyph), by their bounds and colour (#479).
     pub icons: Vec<PaintedFill>,
+    /// The text underlines (a link's in High contrast, #504), by their bounds and colour.
+    pub underlines: Vec<PaintedFill>,
 }
 
 /// A run of text a frame painted: neighbouring glyphs on one row in one colour on one
@@ -300,6 +302,17 @@ impl RecordingRenderer {
                 bounds: logical(clipped),
                 color,
                 order: q.order,
+            });
+        }
+        for u in &scene.underlines {
+            let clipped = u.bounds.intersect(&u.content_mask.bounds);
+            if u.color.a <= 0.0 || clipped.size.width.0 <= 0.0 || clipped.size.height.0 <= 0.0 {
+                continue;
+            }
+            frame.underlines.push(PaintedFill {
+                bounds: logical(clipped),
+                color: u.color,
+                order: u.order,
             });
         }
         for p in &scene.paths {

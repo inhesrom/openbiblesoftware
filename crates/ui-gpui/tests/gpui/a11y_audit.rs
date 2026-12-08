@@ -1784,6 +1784,155 @@ fn each_theme_and_tone(
     }
 }
 
+/// Ports high_contrast_tests
+/// `the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links`, its links
+/// (#504): in Light a link is not underlined at rest; in High contrast light and dark every
+/// link is, as egui's `components::link` draws it: Home's Open the Library, a Guide's Passage
+/// link (the Cross-references Tool's) and the missing-resource state's Import a file…. (The
+/// Themes' colours and the heavy focus ring are `every_surface_meets_wcag_aa_contrast_…`'s and
+/// `tests/gpui/components.rs`'.)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn the_high_contrast_themes_draw_aaa_chrome_heavy_focus_rings_and_underlined_links() {
+    let mut cx = support::paint::context();
+    let underlined = |cx: &mut gpui_kit::HeadlessAppContext, a: &A, label: &str| {
+        let link = (elements(cx, a).into_iter())
+            .filter(|e| e.visible() && e.label() == Some(label))
+            .map(|e| e.bounds())
+            .next()
+            .unwrap_or_else(|| panic!("no {label}"));
+        let (x0, x1) = (f32::from(link.left()), f32::from(link.right()));
+        let (y0, y1) = (f32::from(link.top()), f32::from(link.bottom()));
+        let frame = painted(cx, a);
+        frame.underlines.iter().any(|u| {
+            let b = u.bounds;
+            b.origin.x < x1
+                && b.origin.x + b.size.width > x0
+                && b.origin.y >= y0
+                && b.origin.y <= y1
+        })
+    };
+    let a = launch(&mut cx, "hc-links", false);
+    run(&mut cx, &a, "home.open", json!({}));
+    frames(&mut cx, &a, 3);
+    assert!(
+        !underlined(&mut cx, &a, "Open the Library"),
+        "Light underlines links only when hovered"
+    );
+    for id in ["high_contrast_light", "high_contrast_dark"] {
+        run(&mut cx, &a, "view.theme", json!({ "value": id }));
+        frames(&mut cx, &a, 2);
+        assert!(
+            underlined(&mut cx, &a, "Open the Library"),
+            "{id}: Open the Library is not underlined"
+        );
+    }
+    run(&mut cx, &a, "view.theme", json!({ "value": "light" }));
+    run(&mut cx, &a, "layout.reset", json!({}));
+    run(
+        &mut cx,
+        &a,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    frames(&mut cx, &a, 3);
+    let target = (elements(&mut cx, &a).into_iter())
+        .find(|e| {
+            e.visible()
+                && e.role() == Some(gpui_kit::Role::Link)
+                && format!("{:?}", e.path()).contains("xref-")
+        })
+        .and_then(|e| e.label().map(str::to_string))
+        .expect("a Cross-reference's link");
+    let target = target.as_str();
+    assert!(!underlined(&mut cx, &a, target), "Light: {target} at rest");
+    run(
+        &mut cx,
+        &a,
+        "view.theme",
+        json!({ "value": "high_contrast_dark" }),
+    );
+    frames(&mut cx, &a, 2);
+    assert!(underlined(&mut cx, &a, target), "High contrast: {target}");
+    close(&mut cx, a);
+    // An empty Library's Cross-references: the missing-resource state's Import a file….
+    let a = launch(&mut cx, "hc-links-empty", true);
+    run(
+        &mut cx,
+        &a,
+        "tool.cross_references",
+        json!({ "passage": "Jn 3:16" }),
+    );
+    frames(&mut cx, &a, 3);
+    let import = obs_ui_gpui::missing::IMPORT_FILE;
+    assert!(!underlined(&mut cx, &a, import), "Light: {import} at rest");
+    run(
+        &mut cx,
+        &a,
+        "view.theme",
+        json!({ "value": "high_contrast_light" }),
+    );
+    frames(&mut cx, &a, 2);
+    assert!(underlined(&mut cx, &a, import), "High contrast: {import}");
+    close(&mut cx, a);
+}
+
+/// A Settings Reset link (`settings::link`, also the Text size popover's and the Theme
+/// editor's Reset) is underlined while the pointer is on it, as egui's `Link` is, with nothing
+/// filled behind it (the #506 review's P2 6).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_settings_reset_link_underlines_while_hovered_as_egui_s_link() {
+    let mut cx = support::paint::context();
+    let a = launch(&mut cx, "reset-link-hover", false);
+    run(&mut cx, &a, "view.text_larger", json!({}));
+    run(&mut cx, &a, "app.settings", json!({}));
+    frames(&mut cx, &a, 3);
+    let label = "Reset Text size";
+    let link = (elements(&mut cx, &a).into_iter())
+        .find(|e| e.visible() && e.label() == Some(label))
+        .unwrap_or_else(|| panic!("no {label}: {:?}", labels(&mut cx, &a)))
+        .bounds();
+    let (x0, x1) = (f32::from(link.left()), f32::from(link.right()));
+    let (y0, y1) = (f32::from(link.top()), f32::from(link.bottom()));
+    let underlined = |frame: &support::paint::PaintedFrame| {
+        frame.underlines.iter().any(|u| {
+            let b = u.bounds;
+            b.origin.x < x1
+                && b.origin.x + b.size.width > x0
+                && b.origin.y >= y0
+                && b.origin.y <= y1
+        })
+    };
+    let (cx0, cy0) = (f32::from(link.center().x), f32::from(link.center().y));
+    let fills = |frame: &support::paint::PaintedFrame| {
+        (frame.fills.iter())
+            .filter(|f| {
+                let b = f.bounds;
+                b.origin.x <= cx0
+                    && cx0 <= b.origin.x + b.size.width
+                    && b.origin.y <= cy0
+                    && cy0 <= b.origin.y + b.size.height
+            })
+            .count()
+    };
+    let rest = painted(&mut cx, &a);
+    assert!(!underlined(&rest), "{label} is underlined at rest in Light");
+    cx.win(a.handle, |w, cx| w.pointer_move(link.center(), cx));
+    frames(&mut cx, &a, 2);
+    let hovered = painted(&mut cx, &a);
+    assert!(
+        underlined(&hovered),
+        "{label} is not underlined while hovered"
+    );
+    assert_eq!(
+        fills(&hovered),
+        fills(&rest),
+        "{label} fills behind it while hovered"
+    );
+    close(&mut cx, a);
+}
+
 /// Acceptance (#182, #398): no text on any Tab kind, toolbar pane, menu or window is below
 /// WCAG AA in Light or Dark with any Page tone; nor below AAA in High contrast light or dark
 /// (#224).

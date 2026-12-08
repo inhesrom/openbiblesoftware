@@ -591,8 +591,9 @@ impl GuideView {
                 let id = ElementId::Name(format!("guide-link-{}-{}-{k}-{j}", at.0, at.1).into());
                 let underline =
                     role_color(palette, ColorRole::Link).opacity(crate::tokens::alpha::SOFT);
+                let key = (at.0 * 1000 + at.1) * 1000 + k;
                 let button = self
-                    .link_over(id, &name, target, look, cx)
+                    .link_over(id, &name, key, j, target, look, cx)
                     .absolute()
                     .left(px(gutter + x0))
                     .top(px(y0))
@@ -615,57 +616,72 @@ impl GuideView {
         row.test_support().into_any_element()
     }
 
-    /// A transparent button over a link's text: a click goes where it says (Ctrl/Cmd for a
-    /// Passage: a new Tab), and its tooltip says where.
+    /// A transparent button over a link's text, link `key` of the page (the egui `note_link`, as
+    /// a Note card's): the pointer on a Bible reference shows its reference preview (#504), a
+    /// click goes where it says (Ctrl/Cmd for a Passage: a new Tab), and the other links'
+    /// tooltips say where. `fragment`: which piece of the link this is, one a line it wraps
+    /// over.
+    #[allow(clippy::too_many_arguments)]
     fn link_over(
         &self,
         id: ElementId,
         name: &str,
+        key: usize,
+        fragment: usize,
         target: &LinkTarget,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> Button {
         let ring = rgba(look.chrome.lapis);
-        let tip = match target {
-            LinkTarget::Passages(list) => list
-                .passages()
-                .first()
-                .map(|p| {
-                    format!(
-                        "{} (Ctrl/Cmd-click: in a new Tab)",
-                        format_passage(*p, &Standard, RefStyle::Long)
-                    )
-                })
-                .unwrap_or_default(),
-            LinkTarget::Url(url) => format!("{url}\nClick to open it in the browser"),
-            LinkTarget::GuidePage(page) => format!("User guide: {}", page.title),
-            LinkTarget::Other(to) => format!("“{to}” is not a Bible reference or a web address"),
-        };
-        let target = target.clone();
-        Button::new(id)
+        let b = Button::new(id)
             .role(Role::Link)
             .accessibility_label(name.to_string())
+            .cursor_pointer()
             .rounded(px(crate::tokens::radius::XS))
-            .focus_visible(move |s| s.border(px(stroke::MEDIUM)).border_color(ring))
-            .with_tip(tip)
-            .on_click(cx.listener(move |v, e: &ClickEvent, _, cx| match &target {
-                LinkTarget::Passages(list) => {
-                    if let Some(p) = list.passages().first() {
-                        let passage = format_passage(*p, &Standard, RefStyle::Short);
-                        let split = command_held(&e.modifiers());
-                        v.run(
-                            cx,
-                            "notes.show_passage",
-                            json!({ "passage": passage, "split": split }),
-                        );
+            .focus_visible(move |s| s.border(px(stroke::MEDIUM)).border_color(ring));
+        let b = match target {
+            LinkTarget::Passages(list) => {
+                let (shell, tab, list) = (self.shell.clone(), self.tab, list.clone());
+                b.on_hover(move |hovered, window, cx| {
+                    let at = window.mouse_position();
+                    if let Some(shell) = shell.upgrade() {
+                        shell.update(cx, |s, cx| {
+                            s.note_link_hovered(
+                                tab,
+                                key,
+                                fragment,
+                                hovered.then(|| (vec![list.clone()], at)),
+                            );
+                            cx.notify();
+                        });
                     }
+                })
+            }
+            LinkTarget::Url(url) => b.with_tip(format!("{url}\nClick to open it in the browser")),
+            LinkTarget::GuidePage(page) => b.with_tip(format!("User guide: {}", page.title)),
+            LinkTarget::Other(to) => {
+                b.with_tip(format!("“{to}” is not a Bible reference or a web address"))
+            }
+        };
+        let target = target.clone();
+        b.on_click(cx.listener(move |v, e: &ClickEvent, _, cx| match &target {
+            LinkTarget::Passages(list) => {
+                if let Some(p) = list.passages().first() {
+                    let passage = format_passage(*p, &Standard, RefStyle::Short);
+                    let split = command_held(&e.modifiers());
+                    v.run(
+                        cx,
+                        "notes.show_passage",
+                        json!({ "passage": passage, "split": split }),
+                    );
                 }
-                LinkTarget::Url(url) => cx.open_url(url),
-                LinkTarget::GuidePage(page) => {
-                    v.run(cx, "help.user_guide", json!({ "page": page.id }));
-                }
-                LinkTarget::Other(_) => {}
-            }))
+            }
+            LinkTarget::Url(url) => cx.open_url(url),
+            LinkTarget::GuidePage(page) => {
+                v.run(cx, "help.user_guide", json!({ "page": page.id }));
+            }
+            LinkTarget::Other(_) => {}
+        }))
     }
 
     /// A screenshot, as wide as the page (never wider than it was taken), with its
@@ -847,8 +863,7 @@ fn link_button(id: impl Into<ElementId>, label: &str, look: &Look) -> Button {
         .hover(move |s| s.bg(rgba(ch.hover)))
         .focus_visible(move |s| s.border_color(ring))
         .child(
-            div()
-                .when(ch.high_contrast, |d| d.underline())
+            components::link_underline(div(), look)
                 .child(label.clone())
                 .test_text(label),
         )

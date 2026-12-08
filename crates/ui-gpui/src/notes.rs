@@ -157,6 +157,19 @@ pub struct Reanchor {
     pub to: String,
 }
 
+/// The Bible reference under the pointer in a Note card or a User guide page (#504).
+#[derive(Debug, Clone)]
+pub(crate) struct NoteLinkHover {
+    tab: TabId,
+    /// Which reference of the Tab.
+    key: usize,
+    /// Which of its pieces, one a line it wraps over.
+    fragment: usize,
+    targets: Vec<obs_scripture::PassageList>,
+    /// Where the pointer is.
+    at: gpui_kit::Point<Pixels>,
+}
+
 /// The Shell's part of the Notes Tool: the card being edited (one at a time, wherever its
 /// Tab is), the Move Note box, and the autosave's timer.
 #[derive(Default)]
@@ -174,14 +187,8 @@ pub struct NotesUi {
     now: Option<Instant>,
     /// Messages for the user from a save made without a context, shown at the next tick.
     toasts: Vec<String>,
-    /// The link or Bible reference in a Note card under the pointer: its Tab, which one, its
-    /// Passages and where the pointer is.
-    link: Option<(
-        TabId,
-        usize,
-        Vec<obs_scripture::PassageList>,
-        gpui_kit::Point<Pixels>,
-    )>,
+    /// The Bible reference under the pointer in a Note card or a User guide page (#504).
+    link: Option<NoteLinkHover>,
     /// The panes whose selection a saved popup Note was on: they lose it once drawn again.
     pub(crate) cleared_selection: Vec<Entity<crate::reading::ReadingPane>>,
     /// How many times a restore made the Notes Tab forget what it was in the middle of: the
@@ -851,18 +858,40 @@ impl Shell {
         self.note_editor.is_none() && self.notes.editing.is_none()
     }
 
-    /// The pointer or keyboard on a link or Bible reference in a Note card: its preview, as a
-    /// reference in the text shows one (the egui `note_link`). `None`: the pointer left it.
+    /// The pointer on piece `fragment` (one a line) of Bible reference `key` of Tab `tab`, in
+    /// a Note card or a User guide page (whose lines are drawn as a Note's): its preview, as a
+    /// reference in the text shows one (the egui `note_link`). `None`: the pointer left that
+    /// piece, which hides the preview only if no other piece took the pointer first (GPUI tells
+    /// the piece painted last first, so a move straight onto the next line's piece enters it
+    /// before it leaves this one).
     pub(crate) fn note_link_hovered(
         &mut self,
-        hovered: Option<(
-            TabId,
-            usize,
-            Vec<obs_scripture::PassageList>,
-            gpui_kit::Point<Pixels>,
-        )>,
+        tab: TabId,
+        key: usize,
+        fragment: usize,
+        hovered: Option<(Vec<obs_scripture::PassageList>, gpui_kit::Point<Pixels>)>,
     ) {
-        self.notes.link = hovered;
+        match hovered {
+            Some((targets, at)) => {
+                self.notes.link = Some(NoteLinkHover {
+                    tab,
+                    key,
+                    fragment,
+                    targets,
+                    at,
+                });
+            }
+            None => {
+                if self
+                    .notes
+                    .link
+                    .as_ref()
+                    .is_some_and(|l| (l.tab, l.key, l.fragment) == (tab, key, fragment))
+                {
+                    self.notes.link = None;
+                }
+            }
+        }
     }
 
     /// The Move Note box, asked for: Note `id` (anchored at `from`) onto the text of Tab `tab`
@@ -1104,8 +1133,7 @@ fn link_button(id: impl Into<ElementId>, label: &str, look: &Look) -> Button {
         .hover(move |s| s.underline())
         .focus_visible(move |s| s.border_color(ring))
         .child(
-            div()
-                .when(ch.high_contrast, |d| d.underline())
+            crate::components::link_underline(div(), look)
                 .child(label.clone())
                 .test_text(label),
         )
@@ -2592,7 +2620,7 @@ impl NotesView {
                 let bid = ElementId::Name(format!("note-link-{id}-{at}-{k}-{j}").into());
                 let underline = role_color(palette, ColorRole::Link).opacity(alpha::SOFT);
                 let button = self
-                    .link_over(bid, &name, (at, k), target, look, cx)
+                    .link_over(bid, &name, (at, k), j, target, look, cx)
                     .absolute()
                     .left(px(gutter + x0))
                     .top(px(y0))
@@ -2616,12 +2644,14 @@ impl NotesView {
     /// A transparent button over a link's text (the egui `note_link`): the pointer on a Bible
     /// reference previews it, a click shows the Passage (`notes.show_passage`; Ctrl/Cmd: a new
     /// Tab), a web address opens in the browser, a User guide page shows it. A click on it is
-    /// not an edit.
+    /// not an edit. `fragment`: which piece of the link this is, one a line it wraps over.
+    #[allow(clippy::too_many_arguments)]
     fn link_over(
         &self,
         id: ElementId,
         name: &str,
         key: (usize, usize),
+        fragment: usize,
         target: &LinkTarget,
         look: &Look,
         cx: &mut Context<Self>,
@@ -2658,7 +2688,7 @@ impl NotesView {
                 if let Some(shell) = shell.upgrade() {
                     shell.update(cx, |s, cx| {
                         let key = key.0 * 1000 + key.1;
-                        s.note_link_hovered(hovered.then(|| (tab, key, vec![list], at)));
+                        s.note_link_hovered(tab, key, fragment, hovered.then(|| (vec![list], at)));
                         cx.notify();
                     });
                 }
@@ -3206,15 +3236,23 @@ impl Render for NotesView {
 
 impl Shell {
     /// Each frame of a window (`in_window`; none: the main one), after its panes have said
-    /// what the pointer is on: the preview of a Note card's Bible reference under the pointer
-    /// (it replaces the panes' none), and the selections saved Notes were on cleared.
+    /// what the pointer is on: the preview of a Note card's or a User guide page's Bible
+    /// reference under the pointer (it replaces the panes' none), and the selections saved
+    /// Notes were on cleared.
     pub(crate) fn notes_frame(
         &mut self,
         in_window: Option<obs_engine::WindowId>,
         cx: &mut Context<Self>,
     ) {
         self.clear_saved_selections(cx);
-        let Some((tab, key, targets, at)) = self.notes.link.clone() else {
+        let Some(NoteLinkHover {
+            tab,
+            key,
+            targets,
+            at,
+            ..
+        }) = self.notes.link.clone()
+        else {
             return;
         };
         if self.window_showing(tab) != in_window {

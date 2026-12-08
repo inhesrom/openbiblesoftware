@@ -93,6 +93,10 @@ pub enum DragOut {
     Selection,
 }
 
+/// How long the button may stay down for a press that never moved to be a click (egui's
+/// `max_click_duration`): held longer, it does not go to a Scripture reference.
+pub const MAX_CLICK_DURATION: std::time::Duration = std::time::Duration::from_millis(800);
+
 /// How fast a selection drag held past the pane's top or bottom edge scrolls: this share of
 /// the distance past it, per frame (the egui pane's).
 const DRAG_SCROLL: f32 = 0.3;
@@ -291,6 +295,8 @@ pub struct ReadingPane {
     carry: Option<DragOut>,
     /// The Tab whose text this is: what is dragged out of it comes from it (#216).
     tab: Option<obs_engine::TabId>,
+    /// When that press went down, on the executor's clock.
+    pressed_at: Option<Instant>,
     /// Where a selection drag's pointer last was, in window points: over the pane or outside
     /// it (the pane follows the pointer outside its bounds while the button is down).
     drag_at: Option<Point<Pixels>>,
@@ -303,6 +309,9 @@ pub struct ReadingPane {
     /// The Tagged word clicked since the Shell last asked (Word Info pins it), and whether
     /// Ctrl or Cmd was held.
     clicked_word: Option<(WordHit, bool)>,
+    /// The Scripture reference clicked since the Shell last asked (unit and span indexes; the
+    /// Shell goes there), and whether Ctrl or Cmd was held.
+    clicked_reference: Option<((usize, usize), bool)>,
     /// The right-click menu asked for since the Shell last asked.
     menu_request: Option<MenuRequest>,
     /// The Tab's Find bar, while it is open (#175).
@@ -383,11 +392,13 @@ impl ReadingPane {
             pressed: None,
             carry: None,
             tab: None,
+            pressed_at: None,
             drag_at: None,
             pointer: None,
             hovered_word: None,
             hovered_reference: None,
             clicked_word: None,
+            clicked_reference: None,
             menu_request: None,
             find: None,
             pending_jump: None,
@@ -581,6 +592,12 @@ impl ReadingPane {
         self.clicked_word.take()
     }
 
+    /// The Scripture reference clicked since this was last asked (unit and span indexes), and
+    /// whether Ctrl or Cmd was held.
+    pub fn take_clicked_reference(&mut self) -> Option<((usize, usize), bool)> {
+        self.clicked_reference.take()
+    }
+
     /// The right-click menu asked for since this was last asked.
     pub fn take_menu_request(&mut self) -> Option<MenuRequest> {
         self.menu_request.take()
@@ -655,13 +672,14 @@ impl ReadingPane {
         Some((WordHit { unit, range }, on_cell))
     }
 
-    /// The left button went down on the text, the `count`th click in a row: one starts a
-    /// selection there (or, on a Scripture reference or inside the selection, a drag that
-    /// carries it out of the pane, #216), two select the word, three the Verse (the egui pane's
-    /// `handle_selection`).
-    pub fn press(&mut self, p: Point<Pixels>, count: usize) {
+    /// The left button went down on the text at `now`, the `count`th click in a row: one
+    /// starts a selection there (or, on a Scripture reference or inside the selection, a drag
+    /// that carries it out of the pane, #216), two select the word, three the Verse (the egui
+    /// pane's `handle_selection`).
+    pub fn press(&mut self, p: Point<Pixels>, count: usize, now: Instant) {
         self.drag_at = None;
         self.carry = None;
+        self.pressed_at = Some(now);
         // A Footnote marker is a control of its own (#208): a click on it (down and up on it)
         // pins its popover.
         if let Some(m) = self.marker_at(p).cloned() {
@@ -828,13 +846,18 @@ impl ReadingPane {
         }
     }
 
-    /// The left button came up at `p`, with Ctrl or Cmd held or not (`command`). A press that
-    /// never moved is a click: it clears the selection; on a Note marker in the text it opens the
-    /// Note; on an interlinear line it opens its Tagged word's right-click menu, acting on the
-    /// whole word (#143, #142); on a Tagged word it is that word's click (Word Info pins it). A
-    /// drag let go makes a selection.
-    pub fn release(&mut self, p: Point<Pixels>, command: bool) {
+    /// The left button came up at `p` at `now`, with Ctrl or Cmd held or not (`command`). A
+    /// press that never moved is a click: on a Scripture reference it goes there (Ctrl or Cmd:
+    /// a new Tab) unless it was held past [`MAX_CLICK_DURATION`]; it clears the selection; on a
+    /// Note marker in the text it opens the Note; on an interlinear line it opens its Tagged
+    /// word's right-click menu, acting on the whole word (#143, #142); on a Tagged word it is
+    /// that word's click (Word Info pins it). A drag let go makes a selection.
+    pub fn release(&mut self, p: Point<Pixels>, command: bool, now: Instant) {
         self.drag_at = None;
+        let held = self
+            .pressed_at
+            .take()
+            .map(|at| now.saturating_duration_since(at));
         if let Some(m) = self.pressed_marker.take() {
             if self
                 .marker_at(p)
@@ -854,6 +877,14 @@ impl ReadingPane {
         if moved {
             self.made_selection();
             return;
+        }
+        // A click on a Scripture reference goes there (the egui pane's `reference_clicked`),
+        // whatever else is under it.
+        let (x, y) = self.text_point(p);
+        if let Some(span) = self.view.reference_at(x, y)
+            && held.is_none_or(|h| h <= MAX_CLICK_DURATION)
+        {
+            self.clicked_reference = Some((span, command));
         }
         // A marker beside a verse number (a Note made in another Resource) only previews, as
         // in egui.
@@ -1671,7 +1702,7 @@ impl Render for ReadingPane {
                     if in_track {
                         pane.drag_to(ev.position.y);
                     } else {
-                        pane.press(ev.position, ev.click_count);
+                        pane.press(ev.position, ev.click_count, cx.background_executor().now());
                     }
                     cx.notify();
                 }),
@@ -1706,7 +1737,8 @@ impl Render for ReadingPane {
                 cx.listener(|pane, ev: &MouseUpEvent, _, cx| {
                     pane.dragging = false;
                     let m = ev.modifiers;
-                    pane.release(ev.position, crate::workspace::command_held(&m));
+                    let now = cx.background_executor().now();
+                    pane.release(ev.position, crate::workspace::command_held(&m), now);
                     cx.notify();
                 }),
             )
@@ -1740,6 +1772,8 @@ struct PanePrepaint {
     placeholder_color: Option<Hsla>,
     thumb_color: Option<Hsla>,
     overlay: Overlay,
+    /// The pane's own hitbox: the pointer is a hand over a Scripture reference, as egui's.
+    hitbox: Option<gpui_kit::Hitbox>,
 }
 
 /// What a pane paints with its text, in window points: the Find bar's matches and the
@@ -1949,6 +1983,8 @@ impl Element for PaneElement {
             overlay,
             ..PanePrepaint::default()
         };
+        // Under the paragraphs and markers laid out next, which keep their own pointer.
+        out.hitbox = Some(window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal));
         for b in blocks {
             let origin = point(bounds.origin.x + px(left), bounds.origin.y + px(b.top));
             match b.laid {
@@ -2027,6 +2063,8 @@ impl Element for PaneElement {
                 }
             });
         });
+        // A Scripture reference under the pointer: the pointing hand (the egui pane's).
+        let pointing_hand = pp.hitbox.is_some() && self.pane.read(cx).hovered_reference.is_some();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             if let Some(color) = pp.placeholder_color {
                 for b in &pp.placeholders {
@@ -2043,6 +2081,7 @@ impl Element for PaneElement {
                 flash_alpha: o.colors.flash.a,
                 marks: o.marks.clone(),
                 pane: bounds,
+                pointing_hand,
             });
             // The jump flash under everything else over the page, as the egui pane paints it.
             for r in &o.flash {
@@ -2090,6 +2129,11 @@ impl Element for PaneElement {
                 window.paint_quad(fill(thumb, color).corner_radii(px(SCROLLBAR / 2.0)));
             }
         });
+        if let Some(hitbox) = &pp.hitbox
+            && pointing_hand
+        {
+            window.set_cursor_style(gpui_kit::CursorStyle::PointingHand, hitbox);
+        }
     }
 }
 
@@ -2695,6 +2739,9 @@ pub mod observed {
         pub marks: crate::marks::MarkLayer,
         /// The pane's bounds, in window points: which pane painted it.
         pub pane: Bounds<Pixels>,
+        /// The pane asked for the pointing-hand cursor over itself (a Scripture reference is
+        /// under the pointer).
+        pub pointing_hand: bool,
     }
 
     thread_local! {

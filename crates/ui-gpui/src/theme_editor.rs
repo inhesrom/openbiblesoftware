@@ -403,14 +403,13 @@ impl ThemeEditor {
                         ),
                     ))
                     .child(
-                        components::button(
+                        crate::settings::link(
                             ElementId::Name(format!("theme-reset-{id}").into()),
                             "Reset",
+                            changed,
                             look,
                         )
                         .accessibility_label(format!("Reset {label}"))
-                        .disabled(!changed)
-                        .when(!changed, |b| b.opacity(0.4))
                         .with_tip(if changed {
                             format!("Back to {base}'s colour")
                         } else {

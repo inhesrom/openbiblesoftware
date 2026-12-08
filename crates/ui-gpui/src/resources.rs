@@ -1420,12 +1420,12 @@ impl GetResources {
                     .gap(px(look.pt(space::S)))
                     .min_w(px(0.0))
                     .child(
-                        Button::new(id("evidence"))
+                        crate::components::link_underline(Button::new(id("evidence")), look)
                             .accessibility_label("Licence evidence")
                             .flex_none()
                             .text_size(px(look.pt(text::SMALL)))
                             .text_color(rgba(ch.lapis))
-                            .underline()
+                            .hover(|s| s.underline())
                             .child("Licence evidence")
                             .with_tip(tip)
                             .on_click(move |_, _, cx| cx.open_url(&url)),

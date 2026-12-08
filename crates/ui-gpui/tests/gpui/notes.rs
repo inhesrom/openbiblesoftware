@@ -1568,7 +1568,7 @@ fn references_in_a_note_body_are_links_with_popups_and_cards_follow_their_anchor
 /// popover's link do (#485 review N1).
 #[gpui_kit::test]
 fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppContext) {
-    use obs_ui_gpui::references::{LINK_PREVIEW_SHORTENED, PREVIEW_SHORTENED};
+    use obs_ui_gpui::references::PREVIEW_SHORTENED;
     let o = open_tb(cx, "notes-link-shortened");
     run(
         cx,
@@ -1599,11 +1599,11 @@ fn a_note_card_reference_s_shortened_preview_says_to_click_it(cx: &mut TestAppCo
         .read_with(cx, |s, _| s.reference_preview().map(|p| p.shortened));
     assert_eq!(shortened, Some(true));
     let labels = pane::labels(cx, &o);
+    assert!(labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     assert!(
-        labels.iter().any(|l| l == LINK_PREVIEW_SHORTENED),
+        !labels.iter().any(|l| l == "Preview shortened"),
         "{labels:?}"
     );
-    assert!(!labels.iter().any(|l| l == PREVIEW_SHORTENED), "{labels:?}");
     pane::close(cx, o);
 }
 
@@ -1666,6 +1666,70 @@ fn a_note_card_reference_s_preview_is_read_on_a_worker_under_its_star_bible_row(
         pane::preview_star_rows(cx, o.handle),
         ["[star-filled]", "TB"]
     );
+    pane::close(cx, o);
+}
+
+/// A Note card's Bible reference wrapped over two lines keeps its preview when the pointer
+/// moves straight from its first line's piece onto its second's (the #506 review's P2 1): GPUI
+/// tells the second piece it is entered before it tells the first it is left, and that leave
+/// must not hide the preview the second piece just showed.
+#[gpui_kit::test]
+fn a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines(cx: &mut TestAppContext) {
+    let o = open_tb(cx, "notes-link-wrapped");
+    // References after fillers of every length: at least one of them wraps over two lines.
+    let body = (1..40)
+        .map(|n| format!("{} Gen 32:24", "x".repeat(n)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let id = note(cx, &o, "Gen 33:4", &body);
+    open_notes(cx, &o);
+    // Each link's pieces by the link's place (`note-link-{id}-{line}-{k}-{piece}`).
+    let pieces = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let prefix = format!("note-link-{id}-");
+            let mut by_link = std::collections::BTreeMap::<String, Vec<_>>::new();
+            for e in window.elements() {
+                let Some(name) = e.path().iter().rev().find_map(|p| match p {
+                    gpui_kit::ElementId::Name(n) if n.starts_with(&prefix) => Some(n.to_string()),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                if !e.visible() {
+                    continue;
+                }
+                let (link, piece) = name.rsplit_once('-').unwrap();
+                by_link
+                    .entry(link.to_string())
+                    .or_default()
+                    .push((piece.parse::<usize>().unwrap(), e.bounds()));
+            }
+            by_link
+        })
+        .unwrap();
+    let mut wrapped = pieces
+        .into_values()
+        .find(|p| p.iter().any(|(j, _)| *j == 1))
+        .expect("a reference wrapped over two lines");
+    wrapped.sort_by_key(|(j, _)| *j);
+    let (first, second) = (wrapped[0].1, wrapped[1].1);
+    assert!(second.top() >= first.bottom(), "{first:?} then {second:?}");
+    let shown = |cx: &mut TestAppContext| {
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().is_some())
+    };
+    pane::dispatch_move(cx, &o, first.center());
+    pane::frames(cx, o.handle, 2);
+    assert!(shown(cx), "the first line's piece previews the reference");
+    // One move, straight onto the second line's piece.
+    pane::dispatch_move(cx, &o, second.center());
+    pane::frames(cx, o.handle, 2);
+    assert!(shown(cx), "the preview hid on the reference's second line");
+    // Off the reference, it hides.
+    pane::dispatch_move(cx, &o, point(px(2.0), second.center().y));
+    pane::frames(cx, o.handle, 2);
+    assert!(!shown(cx), "the preview stays off the reference");
     pane::close(cx, o);
 }
 

@@ -637,9 +637,11 @@ pub fn page_tone_text(tone: obs_engine::PageTone, dark: bool) -> String {
     }
 }
 
-/// A flat, link-like button (a Setting's Reset), underlined at rest in High contrast so it
-/// shows as a link without its colour (the egui `components::link_enabled`, #224).
-fn link(id: impl Into<ElementId>, label: &str, enabled: bool, look: &Look) -> Button {
+/// A flat, link-like button (a Setting's Reset, the Text size's and the appearance windows'
+/// Resets), underlined at rest in High contrast so it shows as a link without its colour, and
+/// while the pointer is on it, with nothing filled behind (the egui `components::link_enabled`
+/// and its `Link`, #224, #504).
+pub(crate) fn link(id: impl Into<ElementId>, label: &str, enabled: bool, look: &Look) -> Button {
     let ch = look.chrome;
     let label: SharedString = label.to_string().into();
     let ring = rgba(ch.lapis);
@@ -652,11 +654,10 @@ fn link(id: impl Into<ElementId>, label: &str, enabled: bool, look: &Look) -> Bu
         .text_color(rgba(if enabled { ch.lapis } else { ch.muted }))
         .border(px(look.focus_width()))
         .border_color(gpui_kit::transparent_black())
-        .when(enabled, |b| b.hover(move |s| s.bg(rgba(ch.hover))))
+        .when(enabled, |b| b.hover(|s| s.underline()))
         .focus_visible(move |s| s.border_color(ring))
         .child(
-            div()
-                .when(ch.high_contrast, |d| d.underline())
+            crate::components::link_underline(div(), look)
                 .child(label.clone())
                 .test_text(label),
         )
