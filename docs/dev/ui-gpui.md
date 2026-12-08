@@ -721,9 +721,11 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   near as they fit (`Shell::floating_top_margin`, egui's floating window margin). A tab bar
   that starts left of the traffic lights' right edge (`size::TRAFFIC_LIGHTS`) and reaches into
   that height, as laid out in the last frame (`Separators::slot`), starts with the room up to
-  that edge (`Shell::title_bar_room`, egui's `tab_bar_left_ui`): dragging it moves the window
-  (`WindowControlArea::Drag`) and a double-click zooms or minimizes it as the system setting
-  says (`Window::titlebar_double_click`). In full screen there is no room and the usual
+  that edge (`Shell::title_bar_room`, egui's `tab_bar_left_ui`): a press there moves the window
+  (`Window::start_window_move`; the window owns its title bar's drag,
+  `app_owns_titlebar_drag`, so AppKit moves it from nowhere else in that row and a Tab's tab
+  there is still dragged as a Tab, #432) and a double-click zooms or minimizes it as the system
+  setting says (`Window::titlebar_double_click`). In full screen there is no room and the usual
   margin. Elsewhere the system's title bar stays. `Shell::set_unified_title_bar` draws either
   on any platform (`a_floating_windows_top_tab_bar_is_its_title_bar`); the window itself is
   made as the platform's `UNIFIED_TITLE_BAR` says, and its look, dragging and double-click are

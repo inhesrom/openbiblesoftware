@@ -2850,7 +2850,7 @@ impl TabGroupRenderer for TabStrip {
         let ch = look.chrome;
         let node = group.node();
         // macOS (#297): a floating window's top tab bar is its title bar; the room it leaves
-        // the traffic lights drags the window, and a double-click there zooms or minimizes it.
+        // the traffic lights moves the window, and a double-click there zooms or minimizes it.
         let room = self
             .shell
             .upgrade()
@@ -2895,10 +2895,14 @@ impl TabGroupRenderer for TabStrip {
                     .w(px(w))
                     .h_full()
                     .window_control_area(gpui_kit::WindowControlArea::Drag)
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |e, window, _| {
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |e, window, cx| {
                         if e.click_count == 2 {
                             window.titlebar_double_click();
+                        } else {
+                            // The window owns its title bar's drag (`floating_window_options`).
+                            window.start_window_move();
                         }
+                        cx.stop_propagation();
                     })
                     .test_support()
             }));

@@ -3882,7 +3882,7 @@ fn title_bar_room(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Bo
 
 /// Port of title_bar_tests `a_floating_windows_top_tab_bar_is_its_title_bar` (#297): on macOS
 /// a floating window's top tab bar is its title bar, its Tab after the traffic lights and the
-/// room beside them the window's to drag (`WindowControlArea::Drag`) and double-click (the
+/// room beside them the window's to move (`Window::start_window_move`) and double-click (the
 /// system's zoom or minimize, checked by hand on a Mac). The window keeps its title; in full
 /// screen the tab bar starts at the window's margin.
 #[gpui_kit::test]
@@ -3894,6 +3894,7 @@ fn a_floating_windows_top_tab_bar_is_its_title_bar(cx: &mut TestAppContext) {
     cx.update(|cx| shell.update(cx, |s, _| s.set_unified_title_bar(false)));
     frames(cx, handle, &shell, 3);
     let plain = obs_ui_gpui::floating::floating_window_options(None, None, title.clone(), false);
+    assert!(!plain.app_owns_titlebar_drag);
     let bar = plain.titlebar.unwrap();
     assert!(!bar.appears_transparent);
     assert_eq!(bar.traffic_light_position, None);
@@ -3905,6 +3906,9 @@ fn a_floating_windows_top_tab_bar_is_its_title_bar(cx: &mut TestAppContext) {
     cx.update(|cx| shell.update(cx, |s, _| s.set_unified_title_bar(true)));
     frames(cx, handle, &shell, 3);
     let mac = obs_ui_gpui::floating::floating_window_options(None, None, title.clone(), true);
+    // The app moves the window from the room beside the traffic lights, not AppKit from the
+    // whole row (where a Tab's tab is dragged as a Tab).
+    assert!(mac.app_owns_titlebar_drag);
     let bar = mac.titlebar.unwrap();
     assert!(bar.appears_transparent);
     assert_eq!(bar.title.as_deref(), Some(title.as_str()));
@@ -3939,7 +3943,6 @@ fn a_floating_windows_top_tab_bar_is_its_title_bar(cx: &mut TestAppContext) {
     let tab = tab_bounds(cx, fh, "HEB");
     assert!(tab.left() < px(TRAFFIC_LIGHTS - 20.0), "{tab:?}");
     assert_eq!(title_bar_room(cx, fh), None);
-    // The main window's menu bar is untouched by it.
     close(cx, handle, shell, lab);
 }
 

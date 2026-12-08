@@ -1577,7 +1577,10 @@ fn open_floating_window(shell: WeakEntity<Shell>, id: WindowId, serial: u64, cx:
 /// `None`), titled `title`. With `unified` (macOS, #297) its top tab bars are its title bar, as
 /// the main window's menu bar is: the system draws only the traffic lights, at the left of the
 /// window's top row and centred on the system's title bar height, over the window's content;
-/// the title is kept (for the Window menu, Mission Control and VoiceOver) but not shown.
+/// the title is kept (for the Window menu, Mission Control and VoiceOver) but not shown. The
+/// app moves the window itself, from the room its top tab bar leaves the traffic lights
+/// (`Shell::title_bar_room`), so AppKit drags nothing else there: a Tab's tab in that row is
+/// dragged as a Tab (#432).
 pub fn floating_window_options(
     bounds: Option<Bounds<Pixels>>,
     display_id: Option<gpui_kit::DisplayId>,
@@ -1592,6 +1595,7 @@ pub fn floating_window_options(
             traffic_light_position: unified
                 .then(|| crate::menu_bar::traffic_light_position(tokens::size::TITLE_BAR)),
         }),
+        app_owns_titlebar_drag: unified,
         display_id,
         window_min_size: Some(size(px(MIN_WINDOW.0), px(MIN_WINDOW.1))),
         ..Default::default()
