@@ -380,6 +380,8 @@ pub(crate) struct PageScroll {
     /// ([`Self::keep`]), not every control on the page (#499). Weak: a hidden Tab's page
     /// begins no frame, and would keep another view's control alive (#502).
     keyboard: Rc<RefCell<Option<WeakFocusHandle>>>,
+    /// The page's scroll bar ([`Self::bar`]).
+    bar: Rc<RefCell<crate::scroll_bar::BarState>>,
 }
 
 impl PageScroll {
@@ -502,6 +504,16 @@ impl PageScroll {
         .top_0()
         .left_0()
         .size_0()
+    }
+
+    /// The page's scroll bar, as egui's `ScrollArea` draws it (#504): a child of the scrolled
+    /// content after the rest, so it is drawn and takes the pointer over it.
+    pub(crate) fn bar(
+        &self,
+        id: impl Into<ElementId>,
+        look: &Look,
+    ) -> crate::scroll_bar::ScrollBar {
+        crate::scroll_bar::ScrollBar::new(id, &self.handle, &self.bar, look)
     }
 
     /// A page key (as the reading pane's, docs/dev/ui-gpui.md): Page Down and Page Up move 0.9
@@ -1148,7 +1160,9 @@ impl Shell {
             }
             body = body.child(row);
         }
-        body = body.child(scroll.follow());
+        body = body
+            .child(scroll.follow())
+            .child(scroll.bar(("guide-bar", tab.0), look));
         // Dragging a header: a line marks where it would land (the egui guide page's).
         let line = self.drop_line(tab, look, window, cx);
         let order: Vec<GuideSection> = arrangement.sections.iter().map(|p| p.section).collect();

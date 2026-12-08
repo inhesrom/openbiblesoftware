@@ -1484,7 +1484,10 @@ impl Shell {
                     ch.lapis,
                     look.pt(text::BODY),
                 ))
-                .child(rows.child(scroll.follow()))
+                .child(
+                    rows.child(scroll.follow())
+                        .child(scroll.bar(("timeline-events-bar", tab.0), look)),
+                )
                 .into_any_element(),
         )
     }

@@ -268,6 +268,14 @@ and checks the Grid view's heat cells' text at every heat, in every Theme at AA.
 The contrast test runs on Linux and macOS (the platforms with a text system it can make off the
 main thread); Windows runs the other tests.
 
+**Added with #504:** the Theme editor's colour buttons are `ColorWell`s named "<role> colour"
+with the colour as their value ("#202629ff"), as egui's; the colour picker they open is a menu
+in the overlays audit, its values named "R value", "G value" and "B value" (their text "R 45"
+their value), and its square and hue strip `Slider`s named "Saturation and value" and "Hue"
+(egui gives those no role or name). The scroll bar egui's `ScrollArea` draws over the Guides'
+pages and the Atlas, Timeline and Cross-references lists is a `ScrollBar` node, with no name,
+while the content overflows, as egui's; it is not a Tab stop (egui's is not).
+
 ## Findings and fixes (GPUI)
 
 Each fix is its own commit after the audit's; `ui-gpui.md` ("Accessibility parity") has the

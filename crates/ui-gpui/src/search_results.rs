@@ -13,6 +13,10 @@
 //!
 //! Rows are positioned from their laid text's heights (a [`HeightIndex`] of estimates until
 //! they are laid out), as the egui list does, so nothing is laid out on the UI thread.
+//!
+//! The Interface size scales the whole list, as egui's (its points are logical pixels): its
+//! chrome (labels, insets, the scroll bar) and its Resource text, laid out at the Text size
+//! times the Interface size's zoom (#504).
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -39,7 +43,7 @@ use crate::search::SearchTool;
 use crate::theme::Look;
 use crate::tokens::{alpha, rgba, scale, share, size, space, stroke, text};
 
-/// The Bible label column's width.
+/// The Bible label column's width (at the default Interface size).
 pub const LABEL_WIDTH: f32 = size::LABEL_COLUMN;
 /// A row's reference line.
 const ROW_HEAD: f32 = size::CONTROL_COMPACT;
@@ -84,6 +88,8 @@ pub struct ResultsList {
     settings: TextSettings,
     /// The Resources with their own Text size (#292): each hit is drawn at its Resource's.
     own_sizes: ResourceTextSizes,
+    /// The Interface size's zoom: the list's points, and its text, scaled by it (#504).
+    zoom: f32,
     /// The top of the view: a row, and how far into it.
     anchor: (usize, f32),
     /// Bring this row into view at the next frame.
@@ -110,6 +116,7 @@ impl ResultsList {
             viewport_height: 400.0,
             settings,
             own_sizes: ResourceTextSizes::default(),
+            zoom: 1.0,
             anchor: (0, 0.0),
             reveal: None,
             snippets: SnippetCache::default(),
@@ -137,6 +144,19 @@ impl ResultsList {
         }
     }
 
+    /// The Interface size's zoom (#504): a change lays the hits out again at the new size.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if (zoom - self.zoom).abs() > f32::EPSILON {
+            self.zoom = zoom;
+            self.text_size_changed();
+        }
+    }
+
+    /// `v` points at the Interface size.
+    fn pt(&self, v: f32) -> f32 {
+        v * self.zoom
+    }
+
     fn text_size_changed(&mut self) {
         // Hits queued for layout at the old settings are not wanted any more (#299).
         self.snippets.forget_pending();
@@ -145,16 +165,24 @@ impl ResultsList {
     }
 
     /// The Text settings Resource `resource`'s hits are drawn with: its own size, else the
-    /// global one.
+    /// global one, at the Interface size.
     pub fn settings_of(&self, resource: &str) -> TextSettings {
         TextSettings {
-            size: self.own_sizes.get(resource).unwrap_or(self.settings.size),
+            size: self.pt(self.own_sizes.get(resource).unwrap_or(self.settings.size)),
+            ..self.settings
+        }
+    }
+
+    /// The global Text settings at the Interface size.
+    fn text_settings(&self) -> TextSettings {
+        TextSettings {
+            size: self.pt(self.settings.size),
             ..self.settings
         }
     }
 
     fn line_height(&self) -> f32 {
-        line_height(&self.settings)
+        line_height(&self.text_settings())
     }
 
     fn line_height_of(&self, resource: &str) -> f32 {
@@ -162,23 +190,27 @@ impl ResultsList {
     }
 
     fn text_width(&self) -> f32 {
-        (self.width - LABEL_WIDTH).max(size::TEXT_MIN)
+        (self.width - self.pt(LABEL_WIDTH)).max(size::TEXT_MIN)
     }
 
     /// Rows are estimated at two lines per hit until laid out.
     fn estimate(&self, hits: usize) -> f32 {
-        ROW_HEAD + hits as f32 * hit_estimate(self.line_height()) + ROW_GAP
+        self.pt(ROW_HEAD) + hits as f32 * self.hit_estimate(self.line_height()) + self.pt(ROW_GAP)
     }
 
     /// A Library row: its label and three lines of excerpt (and its group's header).
     fn library_estimate(&self, starts_group: bool, line_height: f32) -> f32 {
-        let head = if starts_group { GROUP_HEAD } else { 0.0 };
-        head + line_height * (LABEL_SCALE + 3.0) + HIT_GAP + ROW_GAP
+        let head = if starts_group {
+            self.pt(GROUP_HEAD)
+        } else {
+            0.0
+        };
+        head + line_height * (LABEL_SCALE + 3.0) + self.pt(HIT_GAP + ROW_GAP)
     }
 
     /// A Notes row: its reference line and two lines of its snippet.
     fn notes_row(&self) -> f32 {
-        size::ROW + 2.0 * self.line_height()
+        self.pt(size::ROW) + 2.0 * self.line_height()
     }
 
     /// Estimated heights of the Tab's result rows, each hit at its Resource's Text size.
@@ -196,10 +228,10 @@ impl ResultsList {
                                 .bibles
                                 .get(h.bible)
                                 .map_or_else(|| self.line_height(), |b| self.line_height_of(&b.id));
-                            hit_estimate(line)
+                            self.hit_estimate(line)
                         })
                         .sum();
-                    ROW_HEAD + hits + ROW_GAP
+                    self.pt(ROW_HEAD) + hits + self.pt(ROW_GAP)
                 })
                 .collect(),
             (None, Some(r)) => (0..r.rows.len())
@@ -315,10 +347,16 @@ impl ResultsList {
     /// The scroll bar's track, in window points.
     pub fn track(&self) -> Bounds<Pixels> {
         let b = self.bounds;
+        let bar = px(self.pt(SCROLLBAR));
         Bounds {
-            origin: point(b.origin.x + b.size.width - px(SCROLLBAR), b.origin.y),
-            size: size(px(SCROLLBAR), b.size.height),
+            origin: point(b.origin.x + b.size.width - bar, b.origin.y),
+            size: size(bar, b.size.height),
         }
+    }
+
+    /// A hit is estimated at two lines until laid out.
+    fn hit_estimate(&self, line_height: f32) -> f32 {
+        2.0 * line_height + self.pt(HIT_GAP)
     }
 
     /// Drag the thumb to window point `y`: the position the track's fraction asks for (the
@@ -356,11 +394,6 @@ impl ResultsList {
 /// A row line's height at `settings`.
 fn line_height(settings: &TextSettings) -> f32 {
     settings.size * settings.line_spacing * scale::ROW_LINE
-}
-
-/// A hit is estimated at two lines until laid out.
-fn hit_estimate(line_height: f32) -> f32 {
-    2.0 * line_height + HIT_GAP
 }
 
 /// What the list draws: the Tab's results, or its Notes.
@@ -480,7 +513,9 @@ impl Element for ResultsElement {
             }
             list.bounds = bounds;
             list.viewport_height = f32::from(bounds.size.height);
-            list.set_width(f32::from(bounds.size.width) - 2.0 * MARGIN - SCROLLBAR);
+            list.set_zoom(look.zoom);
+            let (margin, bar) = (list.pt(MARGIN), list.pt(SCROLLBAR));
+            list.set_width(f32::from(bounds.size.width) - 2.0 * margin - bar);
             list.apply_reveal();
             let mut labels: Vec<Label> = Vec::new();
             let mut hits: Vec<Hit> = Vec::new();
@@ -497,8 +532,8 @@ impl Element for ResultsElement {
                 Shown::Search(st) => st.row_count(),
                 Shown::Notes(st) => st.notes.as_ref().map_or(0, |n| n.hits.len()),
             };
-            let left = f32::from(bounds.origin.x) + MARGIN;
-            let right = f32::from(bounds.origin.x + bounds.size.width) - SCROLLBAR;
+            let left = f32::from(bounds.origin.x) + margin;
+            let right = f32::from(bounds.origin.x + bounds.size.width) - bar;
             let bottom = f32::from(bounds.origin.y + bounds.size.height);
             let (first, offset) = list.anchor;
             let mut y = f32::from(bounds.origin.y) - offset;
@@ -516,7 +551,7 @@ impl Element for ResultsElement {
                 let (height, measured, top) = match &shown {
                     Shown::Search(st) => match (&st.results, &st.library_results) {
                         (Some(r), _) => bible_row(list, st, r, i, left, y, &mut row),
-                        (None, Some(r)) => library_row(list, st, r, i, left, y, &look, &mut row),
+                        (None, Some(r)) => library_row(list, st, r, i, left, y, &mut row),
                         (None, None) => break,
                     },
                     Shown::Notes(st) => match &st.notes {
@@ -533,7 +568,7 @@ impl Element for ResultsElement {
                 let line_bottom = if notes {
                     y + height
                 } else {
-                    y + height - ROW_GAP / 2.0
+                    y + height - list.pt(ROW_GAP) / 2.0
                 };
                 let row_rect = Bounds::from_corners(
                     point(bounds.origin.x, px(top)),
@@ -560,7 +595,7 @@ impl Element for ResultsElement {
                 } else {
                     left
                 };
-                let rule_right = if notes { right } else { right - MARGIN };
+                let rule_right = if notes { right } else { right - margin };
                 out.rules.push(Bounds {
                     origin: point(px(rule_left), px(line_bottom - stroke::HAIR)),
                     size: size(px((rule_right - rule_left).max(0.0)), px(stroke::HAIR)),
@@ -575,11 +610,14 @@ impl Element for ResultsElement {
                 let max = list.max_scroll().max(1.0);
                 let frac = (pos / max) as f32;
                 let share = (height / total as f32).clamp(0.0, 1.0);
-                let h = (height * share).max(size::THUMB_MIN).min(height);
+                let h = (height * share).max(list.pt(size::THUMB_MIN)).min(height);
                 let travel = (height - h).max(0.0);
                 out.thumb = Some(Bounds {
-                    origin: point(px(right + 2.0), bounds.origin.y + px(travel * frac)),
-                    size: size(px(SCROLLBAR - 4.0), px(h)),
+                    origin: point(
+                        px(right + list.pt(2.0)),
+                        bounds.origin.y + px(travel * frac),
+                    ),
+                    size: size(px(bar - list.pt(4.0)), px(h)),
                 });
             }
             let pending = list.has_pending() || frame.placeholders > 0;
@@ -713,14 +751,14 @@ impl Element for ResultsElement {
                 window.paint_quad(fill(*r, pp.rule));
             }
             for r in &pp.placeholders {
-                window.paint_quad(fill(*r, pp.wash).corner_radii(px(crate::tokens::radius::XS)));
+                let corner = px(self.look.pt(crate::tokens::radius::XS));
+                window.paint_quad(fill(*r, pp.wash).corner_radii(corner));
             }
             for el in &mut pp.children {
                 el.paint(window, cx);
             }
             if let Some(t) = pp.thumb {
-                window
-                    .paint_quad(fill(t, pp.thumb_color).corner_radii(px((SCROLLBAR - 4.0) / 2.0)));
+                window.paint_quad(fill(t, pp.thumb_color).corner_radii(t.size.width / 2.0));
             }
         });
     }
@@ -812,30 +850,30 @@ fn bible_row(
     out: &mut RowOut<'_>,
 ) -> (f32, bool, f32) {
     let palette = *out.palette;
-    let text_left = left + LABEL_WIDTH;
+    let text_left = left + list.pt(LABEL_WIDTH);
     let text_width = list.text_width();
     let row = &results.rows[i];
     let reference = results.row_reference(row);
     out.named(
         reference.clone(),
-        (left, y + space::XS),
+        (left, y + list.pt(space::XS)),
         text::LABEL,
         hsla(palette.verse_number),
     );
-    let mut row_y = y + ROW_HEAD;
+    let mut row_y = y + list.pt(ROW_HEAD);
     let mut measured = true;
     for (j, h) in row.hits.iter().enumerate() {
         let bible = results.bibles.get(h.bible);
         let abbreviation = bible.map_or("", |b| b.abbreviation.as_str());
         let rtl = bible.is_some_and(|b| b.rtl);
-        let settings = bible.map_or(list.settings, |b| list.settings_of(&b.id));
+        let settings = bible.map_or(list.text_settings(), |b| list.settings_of(&b.id));
         out.label(
             abbreviation,
-            (left, row_y + space::XXS),
+            (left, row_y + list.pt(space::XXS)),
             text::LABEL,
             hsla(palette.ink),
         );
-        let mut label_h = text::LABEL_LINE;
+        let mut label_h = list.pt(text::LABEL_LINE);
         // The Bible's own number where it differs from the row's Standard Verse.
         if row.standard.is_some_and(|s| s != h.native) {
             out.label(
@@ -844,7 +882,7 @@ fn bible_row(
                 text::CAPTION,
                 hsla(palette.verse_number),
             );
-            label_h += text::CAPTION_LINE;
+            label_h += list.pt(text::CAPTION_LINE);
         }
         let mut height = line_height(&settings);
         let at = (text_left, row_y);
@@ -877,15 +915,14 @@ fn bible_row(
             row: i,
             hit: j,
         });
-        row_y += height + HIT_GAP;
+        row_y += height + list.pt(HIT_GAP);
     }
-    (row_y - y + ROW_GAP, measured, y)
+    (row_y - y + list.pt(ROW_GAP), measured, y)
 }
 
 /// One Library row: its group's header if it is the group's first, then the unit's title or
 /// Key and the paragraph's excerpt. Returns its height, whether it is fully laid out, and
 /// where its highlight area starts (below the header).
-#[allow(clippy::too_many_arguments)]
 fn library_row(
     list: &mut ResultsList,
     tab: &SearchTab,
@@ -893,13 +930,12 @@ fn library_row(
     i: usize,
     left: f32,
     y: f32,
-    look: &Look,
     out: &mut RowOut<'_>,
 ) -> (f32, bool, f32) {
     let palette = *out.palette;
     let row = &results.rows[i];
     let group = results.group_of(i);
-    let settings = group.map_or(list.settings, |g| list.settings_of(&g.id));
+    let settings = group.map_or(list.text_settings(), |g| list.settings_of(&g.id));
     let line_height = line_height(&settings);
     let mut label_settings = settings;
     label_settings.size *= LABEL_SCALE;
@@ -913,21 +949,21 @@ fn library_row(
             name: Some(results.group_header(g)),
             text: name,
             tail: Some(hits),
-            at: point(px(left), px(y + space::M)),
+            at: point(px(left), px(y + list.pt(space::M))),
             size: text::LABEL,
             color: hsla(palette.ink),
-            max_width: Some(list.width / look.zoom.max(0.1)),
+            max_width: Some(list.width),
         });
-        row_y += GROUP_HEAD;
+        row_y += list.pt(GROUP_HEAD);
     }
     let top = row_y;
-    let text_left = left + INDENT;
-    let text_width = (list.width - INDENT).max(size::TEXT_MIN);
+    let text_left = left + list.pt(INDENT);
+    let text_width = (list.width - list.pt(INDENT)).max(size::TEXT_MIN);
     let rtl = group.is_some_and(|g| g.rtl);
     let mut measured = true;
     // The unit's title or Key, through the text pipeline (Lexicon titles are Greek or Hebrew).
     let label = row_label(row);
-    let at = (text_left, row_y + space::XXS);
+    let at = (text_left, row_y + list.pt(space::XXS));
     let label_h = match list.snippets.get(
         &label,
         ColorRole::Accent,
@@ -946,7 +982,7 @@ fn library_row(
             h
         }
     };
-    row_y += space::XXS + label_h + space::XXS;
+    row_y += list.pt(space::XXS) + label_h + list.pt(space::XXS);
     let mut height = line_height;
     let at = (text_left, row_y);
     let snippet = tab.snippet(i, 0);
@@ -964,7 +1000,7 @@ fn library_row(
             out.placeholder(at, text_width, height);
         }
     }
-    row_y += height + HIT_GAP;
+    row_y += height + list.pt(HIT_GAP);
     out.targets.push(Target {
         bounds: Bounds::from_corners(
             point(px(left), px(top)),
@@ -973,7 +1009,7 @@ fn library_row(
         row: i,
         hit: 0,
     });
-    (row_y - y + ROW_GAP, measured, top)
+    (row_y - y + list.pt(ROW_GAP), measured, top)
 }
 
 /// One Note found: its anchor's reference and Notebook, then its snippet with the hits marked,
@@ -992,22 +1028,22 @@ fn notes_row(
     let Some(hit) = results.hits.get(i) else {
         return (row_height, true, y);
     };
-    let left = left + space::L - MARGIN;
+    let left = left + list.pt(space::L - MARGIN);
     out.named(
         format!("{} · {}", hit.reference, hit.notebook),
-        (left, y + space::XS),
+        (left, y + list.pt(space::XS)),
         text::LABEL,
         hsla(palette.verse_number),
     );
-    let width = (list.width + 2.0 * MARGIN - 2.0 * space::L).max(size::TEXT_MIN);
-    let at = (left, y + size::CONTROL_COMPACT);
-    let settings = list.settings;
+    let width = (list.width + list.pt(2.0 * MARGIN - 2.0 * space::L)).max(size::TEXT_MIN);
+    let at = (left, y + list.pt(size::CONTROL_COMPACT));
+    let settings = list.text_settings();
     match list
         .snippets
         .get(&hit.snippet.text, ColorRole::Ink, false, width, &settings)
     {
         Some(laid) => {
-            let clip = row_height - size::CONTROL_COMPACT;
+            let clip = row_height - list.pt(size::CONTROL_COMPACT);
             out.laid(
                 laid,
                 &hit.snippet.highlights,
@@ -1020,8 +1056,8 @@ fn notes_row(
     }
     out.targets.push(Target {
         bounds: Bounds {
-            origin: point(px(left - space::L), px(y)),
-            size: size(px(width + 2.0 * space::L), px(row_height)),
+            origin: point(px(left - list.pt(space::L)), px(y)),
+            size: size(px(width + list.pt(2.0 * space::L)), px(row_height)),
         },
         row: i,
         hit: 0,

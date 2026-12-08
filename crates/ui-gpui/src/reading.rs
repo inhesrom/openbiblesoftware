@@ -2610,7 +2610,7 @@ impl Element for SnippetElement {
                 #[cfg(feature = "test-support")]
                 observed::record_tint(r);
             }
-            paint_laid(
+            let painted = paint_laid(
                 &self.laid,
                 bounds.origin,
                 (0.0, self.height),
@@ -2619,6 +2619,13 @@ impl Element for SnippetElement {
                 None,
                 window,
             );
+            #[cfg(feature = "test-support")]
+            {
+                let shown = window.content_mask().bounds;
+                let painted = painted.into_iter().filter(|(p, _)| shown.contains(p));
+                observed::record_snippet_glyphs(self.laid.text.clone(), painted.collect());
+            }
+            let _ = painted;
         });
         #[cfg(feature = "test-support")]
         observed::record_snippet(self.laid.text.clone(), bounds);
@@ -2749,13 +2756,29 @@ pub mod observed {
         static OVERLAYS: RefCell<Vec<Overlay>> = const { RefCell::new(Vec::new()) };
         static SNIPPETS: RefCell<Vec<(String, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
         static TINTS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+        static SNIPPET_GLYPHS: RefCell<Vec<(String, Glyphs)>> =
+            const { RefCell::new(Vec::new()) };
     }
+
+    /// Glyphs painted, each where it is (as [`Paragraph::glyph_colors`]) and in its colour.
+    pub type Glyphs = Vec<(gpui_kit::Point<Pixels>, obs_engine::Rgb)>;
 
     pub(super) fn begin() {
         FRAME.with(|f| f.borrow_mut().clear());
         OVERLAYS.with(|f| f.borrow_mut().clear());
         SNIPPETS.with(|f| f.borrow_mut().clear());
         TINTS.with(|f| f.borrow_mut().clear());
+        SNIPPET_GLYPHS.with(|f| f.borrow_mut().clear());
+    }
+
+    pub(super) fn record_snippet_glyphs(text: String, glyphs: Glyphs) {
+        SNIPPET_GLYPHS.with(|f| f.borrow_mut().push((text, glyphs)));
+    }
+
+    /// The glyphs of each snippet the last frame painted that show (inside what clips them),
+    /// by the snippet's text.
+    pub fn snippet_glyphs() -> Vec<(String, Glyphs)> {
+        SNIPPET_GLYPHS.with(|f| f.borrow().clone())
     }
 
     /// Start a new frame's record: the reading panes' prepaint does it, and so does the Shell

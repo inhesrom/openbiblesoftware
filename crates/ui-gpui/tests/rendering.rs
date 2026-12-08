@@ -2016,7 +2016,7 @@ mod rendering {
     /// Looks: golden name, the window's size (the default when `None`) and what is done first
     /// (whether the jobs then run). `factbook-abraham` and `factbook-john-chooser` are the
     /// egui guide tests' previews of the same names (the gallery's Library has no Johns).
-    const PEOPLE: [StudySurface; 31] = [
+    const PEOPLE: [StudySurface; 32] = [
         ("tab-factbook-light-2x", None, factbook_john),
         ("tab-factbook-dark-2x", None, factbook_john),
         ("tab-factbook-high-contrast-2x", None, factbook_john),
@@ -2050,6 +2050,12 @@ mod rendering {
             "front-page-atlas-light-2x",
             Some((1000.0, 625.0)),
             atlas_front_page,
+        ),
+        // #504: egui's scroll bar over the place list, the pointer on it (wide).
+        (
+            "atlas-place-list-scroll-bar-light-2x",
+            Some((1000.0, 625.0)),
+            atlas_place_list_scroll_bar,
         ),
         ("tab-timeline-light-2x", None, timeline_1_kings_6),
         ("tab-timeline-dark-2x", None, timeline_1_kings_6),
@@ -2388,6 +2394,27 @@ mod rendering {
             &[("tool.atlas", json!({ "passage": "Acts 13", "split": true }))],
         );
         alone(cx, shell);
+        true
+    }
+
+    /// The Atlas's Acts 13 alone, its place list longer than it, the pointer on its scroll bar.
+    fn atlas_place_list_scroll_bar(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) -> bool {
+        atlas_front_page(cx, handle, shell);
+        for _ in 0..300 {
+            cx.update(|cx| shell.read(cx).session().jobs().pump(16));
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let strip = obs_ui_gpui::scroll_bar::observed::bar("atlas-places-bar")
+            .and_then(|b| b.strip)
+            .unwrap_or_else(|| panic!("Acts 13's places overflow the list"));
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(strip.center().x, strip.top() + px(120.0)), cx);
+        });
         true
     }
 
@@ -3089,7 +3116,7 @@ mod rendering {
     /// Settings, Keyboard shortcuts, Text size and the appearance windows (#396), beside the
     /// egui gallery frames of the same name where there is one
     /// (`docs/previews/gallery/<name>-light-*.png`).
-    const SETTINGS_SURFACES: [(&str, Setup); 15] = [
+    const SETTINGS_SURFACES: [(&str, Setup); 16] = [
         // No gallery frame: the egui preview `settings-tab`.
         ("settings-light-2x", settings_alone),
         (
@@ -3126,6 +3153,10 @@ mod rendering {
         ("fonts-light-2x", fonts_window),
         ("fonts-font-chooser-light-2x", fonts_chooser),
         ("theme-editor-light-2x", theme_editor),
+        (
+            "theme-editor-colour-picker-light-2x",
+            theme_editor_colour_picker,
+        ),
     ];
 
     /// #432, beside the egui gallery's frames of the same name: the Panel's + menu open under
@@ -3395,6 +3426,23 @@ mod rendering {
         });
         settle_panes(cx, handle, shell);
         run_all(cx, shell, &[("view.theme_editor", json!({}))]);
+        for _ in 0..3 {
+            let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
+        }
+    }
+
+    /// The Theme editor with egui's colour picker open on the Text colour (#504), the pointer
+    /// away.
+    fn theme_editor_colour_picker(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+    ) {
+        theme_editor(cx, handle, shell);
+        click_label(cx, handle, "Text colour");
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(point(px(1.0), px(1.0)), cx);
+        });
         for _ in 0..3 {
             let _ = cx.update_window(handle, |_, window, cx| window.frame(cx));
         }

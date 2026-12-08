@@ -3,10 +3,11 @@
 //!
 //! - **Start from** a built-in theme (Light, Dark, High contrast light or dark): the Custom
 //!   theme becomes that theme's colours, with none changed (asked first when some are).
-//! - Each colour role is a row: its colour, a hex field, and Reset when it differs from the
-//!   base. Every change runs `theme.set_color`, which makes the Custom theme the app's Theme,
-//!   so the whole window is the live preview; the preview picture shows it too, whatever the
-//!   Theme.
+//! - Each colour role is a row: its colour (egui's colour button, opening egui's colour picker,
+//!   [`crate::colour_picker`]), a hex field, and Reset when it differs from the base. Every
+//!   change runs `theme.set_color`, which makes the Custom theme the app's Theme, so the whole
+//!   window is the live preview; the preview picture shows it too, whatever the Theme. While
+//!   the picker is dragged the colour shows without being saved, and is saved when let go.
 //! - **Contrast**: [`contrast_shorts`] of the theme as it is now, each pair that does not read
 //!   named with its ratio and what it needs (AAA when the base is High contrast).
 //! - **Export…** and **Import…** write and read the theme as a small JSON file through GPUI's
@@ -25,9 +26,11 @@ use obs_reading::palette::{AAA_TEXT_CONTRAST, MARK_CONTRAST, TEXT_CONTRAST, cont
 use serde_json::{Value, json};
 
 use crate::Shell;
+use crate::colour_picker::{self, ColourPicker, PicksColours};
 use crate::components::{self, WithTip as _};
 use crate::drafts::Draft;
 use crate::highlight_styles::window_frame;
+use crate::popups::{HasPopups, Popups};
 use crate::theme::{Look, custom_chrome, role_color};
 use crate::tokens::{self, Chrome, radius, rgba, size, space, stroke, text};
 
@@ -178,6 +181,54 @@ pub struct ThemeEditor {
     scroll: ScrollHandle,
     /// Text typed in a field the keyboard left, to apply after this frame's rows.
     left: Vec<(String, crate::drafts::Commit<Self>)>,
+    /// The colour picker open beside a role's hex field (#504), by its role.
+    popups: Popups<ThemeRole>,
+    picker: ColourPicker,
+}
+
+impl HasPopups for ThemeEditor {
+    type Popup = ThemeRole;
+    fn popups(&mut self) -> &mut Popups<ThemeRole> {
+        &mut self.popups
+    }
+}
+
+impl PicksColours for ThemeEditor {
+    fn picker(&mut self) -> &mut ColourPicker {
+        &mut self.picker
+    }
+
+    fn picked(&mut self, c: Rgb, held: bool, cx: &mut Context<Self>) {
+        let Some(role) = self.popups.open().copied() else {
+            return;
+        };
+        self.run(
+            "theme.set_color",
+            &json!({ "role": role.id(), "color": c.to_string(), "save": !held }),
+            cx,
+        );
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(role) = self.popups.open().copied() else {
+            return;
+        };
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let color = shell
+            .read(cx)
+            .session()
+            .custom_theme
+            .colors
+            .get(&role)
+            .map(Rgb::to_string);
+        self.run(
+            "theme.set_color",
+            &json!({ "role": role.id(), "color": color }),
+            cx,
+        );
+    }
 }
 
 impl ThemeEditor {
@@ -189,6 +240,8 @@ impl ThemeEditor {
             confirm_start: None,
             scroll: ScrollHandle::new(),
             left: Vec::new(),
+            popups: Popups::default(),
+            picker: ColourPicker::default(),
         }
     }
 
@@ -379,19 +432,16 @@ impl ThemeEditor {
                             .w(px(look.pt(size::FIELD)))
                             .child(div().child(label).test_text(label)),
                     )
-                    .child(
-                        div()
-                            .id(ElementId::Name(format!("theme-colour-{id}").into()))
-                            .role(Role::Image)
-                            .aria_label(SharedString::from(format!("{label} colour")))
-                            .test_support()
-                            .w(px(look.pt(size::CONTROL)))
-                            .h(px(look.pt(size::CONTROL_COMPACT)))
-                            .rounded(px(look.pt(radius::S)))
-                            .border(px(stroke::HAIR))
-                            .border_color(rgba(look.chrome.rule))
-                            .bg(rgba(now)),
-                    )
+                    .child(colour_picker::colour_button(
+                        self,
+                        role,
+                        ElementId::Name(format!("theme-colour-{id}").into()),
+                        format!("{label} colour"),
+                        now,
+                        look,
+                        window,
+                        cx,
+                    ))
                     .child(div().w(px(look.pt(size::FIELD_NARROW))).child(
                         components::text_field_filling(
                             ElementId::Name(format!("theme-hex-{id}").into()),
@@ -583,6 +633,9 @@ impl Render for ThemeEditor {
             (s.custom_theme.clone(), s.appearance.theme == Theme::Custom)
         };
         let ch = custom_chrome(&custom);
+        if self.popups.open().is_none() {
+            self.picker.closed();
+        }
         let mut body: Vec<AnyElement> = vec![components::hint(INTRO, &look).into_any_element()];
         body.extend(self.start_from(&custom, &look, cx));
         if !in_use {

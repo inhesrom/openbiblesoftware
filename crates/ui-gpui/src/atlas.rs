@@ -706,6 +706,7 @@ impl Shell {
             }
         }
         list.child(scroll.follow())
+            .child(scroll.bar(("atlas-places-bar", tab.0), look))
             .role(Role::List)
             .into_any_element()
     }

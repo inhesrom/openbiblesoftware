@@ -8,8 +8,8 @@ use crate::support;
 
 use gpui_base::test_support::{ElementSnapshot, texts};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Bounds, Entity, Pixels, Role, TestAppContext, Window, point,
-    px, size,
+    AnyWindowHandle, AppContext as _, Bounds, Entity, Pixels, Point, Role, TestAppContext, Window,
+    point, px, size,
 };
 use obs_engine::{
     COMMANDS_PREFIX, CommandBoxAction, HomeCard, Launcher, MENUS, MenuItem, TabKind,
@@ -1654,12 +1654,17 @@ fn dropdown_bounds(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Bounds<P
     })
 }
 
-/// The option whose accessible name starts `label, `: the suggestion labelled `label`.
+/// The option whose accessible name starts `label, `: the suggestion labelled `label`; or
+/// `label · `: the Search preview Verse whose reference is `label` (named with its text, as
+/// egui's).
 fn option(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) -> ElementSnapshot {
-    let start = format!("{label}, ");
+    let (start, verse) = (format!("{label}, "), format!("{label} · "));
     options(cx, handle)
         .into_iter()
-        .find(|e| e.label().is_some_and(|l| l.starts_with(&start)))
+        .find(|e| {
+            e.label()
+                .is_some_and(|l| l.starts_with(&start) || l.starts_with(&verse))
+        })
         .unwrap_or_else(|| panic!("{label} is an option"))
 }
 
@@ -3124,6 +3129,305 @@ fn homes_places_say_ctrl_or_cmd_click_opens_a_new_split(cx: &mut TestAppContext)
         tips.iter()
             .any(|t| t.ends_with("(Ctrl/Cmd-click: in a new split)")),
         "{tips:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Where text `text` was drawn last frame, if it shows.
+fn text_at(cx: &mut TestAppContext, handle: AnyWindowHandle, text: &str) -> Option<Bounds<Pixels>> {
+    with_window(cx, handle, |w, _| {
+        texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == text)
+            .map(|t| t.bounds())
+    })
+}
+
+/// Draw until the Search preview's Verses are laid out and drawn (the layout workers lay them
+/// out off the UI thread): the egui tests' `settle_verses`.
+fn settle_verses(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
+    for _ in 0..400 {
+        pump(cx, handle, shell, 1);
+        let (hits, drawn) = cx.update(|cx| {
+            let s = shell.read(cx);
+            let hits = match s.session().search_preview() {
+                obs_engine::SearchPreview::Hits(p) => p.hits.len(),
+                _ => 0,
+            };
+            (hits, s.command_box().verses_drawn)
+        });
+        if hits > 0 && drawn == hits {
+            settle(cx, handle);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the Verses were never drawn");
+}
+
+/// What the dropdown drew last frame of the Search preview's Verses (the egui tests'
+/// `verse_paint`): the glyphs of their text that show, with their ink, and the tints under
+/// their matches, in window points.
+fn verse_paint(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) -> (obs_ui_gpui::reading::observed::Glyphs, Vec<Bounds<Pixels>>) {
+    let d = dropdown_bounds(cx, handle);
+    let verses: Vec<String> = cx.update(|cx| match shell.read(cx).session().search_preview() {
+        obs_engine::SearchPreview::Hits(p) => {
+            p.hits.iter().map(|h| h.snippet.text.clone()).collect()
+        }
+        _ => Vec::new(),
+    });
+    let glyphs = (obs_ui_gpui::reading::observed::snippet_glyphs().into_iter())
+        .filter(|(text, _)| verses.contains(text))
+        .flat_map(|(_, g)| g)
+        .filter(|(p, _)| d.contains(p))
+        .collect();
+    let tints = (obs_ui_gpui::reading::observed::tints().into_iter())
+        .filter(|t| d.contains(&t.center()))
+        .collect();
+    (glyphs, tints)
+}
+
+/// Port of command_box_tests `the_search_preview_highlights_read_in_every_theme_and_page_tone`
+/// (#295, #504): the Search preview's Verses are Resource text drawn by the text pipeline in
+/// [`obs_ui_gpui::command_box::hit_palette`]: their ink and the tint behind their matches are
+/// a pair (WCAG AA, AAA in High contrast) that also reads on the dropdown, whatever the Page
+/// tone.
+#[gpui_kit::test]
+fn the_search_preview_highlights_read_in_every_theme_and_page_tone(cx: &mut TestAppContext) {
+    use obs_reading::palette::contrast;
+    let (handle, shell, lab) = open_library(cx, "chrome-hit-contrast", &love_library(), WINDOW);
+    pump(cx, handle, &shell, 20);
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "love");
+    typing_stops(cx, handle);
+    settle_verses(cx, handle, &shell);
+    assert!(
+        shows(cx, handle, "Psalms 119:1"),
+        "{:?}",
+        shown_texts(cx, handle)
+    );
+    let mut checked = 0;
+    for theme in ["light", "dark", "high_contrast_light", "high_contrast_dark"] {
+        for (_, tone, _) in obs_engine::PageTone::ALL {
+            run(cx, &shell, "view.theme", json!({ "value": theme }));
+            run(cx, &shell, "view.page_tone", json!({ "value": tone }));
+            settle_verses(cx, handle, &shell);
+            let chrome = cx.update(|cx| obs_ui_gpui::theme::look(cx).chrome);
+            assert_eq!(chrome.high_contrast, theme.starts_with("high_contrast"));
+            let needs = if chrome.high_contrast { 7.0 } else { 4.5 };
+            let palette = obs_ui_gpui::command_box::hit_palette(&chrome);
+            let (glyphs, tints) = verse_paint(cx, handle, &shell);
+            assert!(tints.len() >= 5, "{theme}, {tone}: the matches are tinted");
+            assert!(!glyphs.is_empty(), "{theme}, {tone}: no Verse text");
+            for (glyph, ink) in &glyphs {
+                assert_eq!(*ink, palette.ink, "{theme}, {tone}: {glyph:?}");
+            }
+            let marked = (glyphs.iter())
+                .filter(|(g, _)| tints.iter().any(|t| t.contains(g)))
+                .count();
+            assert!(
+                marked >= 5 * 4,
+                "{theme}, {tone}: \"love\" on its tint: {marked}"
+            );
+            // The tint, and the dropdown's fill (egui's popover is the field colour; GPUI's
+            // floating frames are the surface's).
+            for (on, background) in [
+                ("tint", palette.search_hit),
+                ("field", chrome.field),
+                ("surface", chrome.surface),
+            ] {
+                let ratio = contrast(palette.ink, background);
+                assert!(
+                    ratio >= needs,
+                    "{theme}, {tone}: {:?} on the {on} {background:?} is {ratio:.2}:1",
+                    palette.ink
+                );
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 4 * obs_engine::PageTone::ALL.len());
+    close(cx, handle, shell, lab);
+}
+
+/// Port of command_box_tests `a_right_to_left_bibles_hits_are_laid_out_from_the_right` (#295,
+/// #504): a Search preview Verse is Resource text (ADR 0004), drawn by the text pipeline and
+/// never as chrome text, and a right-to-left Bible's laid out from the right: in a Hebrew Verse
+/// that begins with the Latin "love", the tinted "love" is at the right end of the line and
+/// the Hebrew to its left. A left-to-right Bible's Verses start at the left.
+#[gpui_kit::test]
+fn a_right_to_left_bibles_hits_are_laid_out_from_the_right(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-preview-rtl",
+        &[
+            obs_engine::testing::bibles::hebrew_love(),
+            obs_engine::testing::bibles::psalms(12),
+        ],
+        WINDOW,
+    );
+    pump(cx, handle, &shell, 20);
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "love");
+    typing_stops(cx, handle);
+    settle_verses(cx, handle, &shell);
+    assert!(
+        shown_texts(cx, handle)
+            .iter()
+            .any(|t| t.starts_with("Verses in HEB")),
+        "{:?}",
+        shown_texts(cx, handle)
+    );
+    assert!(
+        !shown_texts(cx, handle)
+            .iter()
+            .any(|t| t.contains('\u{05d0}') || t.contains("love \u{05d1}")),
+        "no Verse text as chrome text: {:?}",
+        shown_texts(cx, handle)
+    );
+    let d = dropdown_bounds(cx, handle);
+    let reference = text_at(cx, handle, "Genesis 1:1").expect("the first Verse");
+    let next = text_at(cx, handle, "Genesis 1:2").expect("the second Verse");
+    let (glyphs, tints) = verse_paint(cx, handle, &shell);
+    let line = |y: Pixels| y > reference.bottom() && y < next.top();
+    let glyphs: Vec<Point<Pixels>> = glyphs
+        .iter()
+        .map(|(g, _)| *g)
+        .filter(|g| line(g.y))
+        .collect();
+    let tint = tints
+        .iter()
+        .find(|t| line(t.center().y))
+        .copied()
+        .expect("\"love\" is tinted");
+    let (marked, hebrew): (Vec<Point<Pixels>>, Vec<Point<Pixels>>) =
+        glyphs.iter().partition(|g| tint.contains(g));
+    assert_eq!(marked.len(), 4, "l o v e: {marked:?}");
+    assert!(hebrew.len() >= 10, "{hebrew:?}");
+    let right = tint.right();
+    let left = glyphs
+        .iter()
+        .map(|g| g.x)
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    let row = px(obs_ui_gpui::tokens::size::ROW);
+    assert!(
+        d.right() - right < row * 2.0,
+        "flush right: {right:?} in {d:?}"
+    );
+    assert!(
+        left > d.center().x,
+        "a short line, not from the left: {left:?} in {d:?}"
+    );
+    for g in &hebrew {
+        assert!(
+            g.x <= tint.left() + px(1.0),
+            "the Hebrew left of \"love\": {g:?} {tint:?}"
+        );
+    }
+
+    // A left-to-right Bible's Verses start at the left.
+    cx.update(|cx| {
+        shell.update(cx, |s, _| {
+            s.session_mut()
+                .library
+                .set_preferred_order(["psalms", "heb-love"].map(String::from).to_vec())
+        })
+    });
+    press(cx, handle, "escape");
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "law");
+    typing_stops(cx, handle);
+    settle_verses(cx, handle, &shell);
+    assert!(
+        shown_texts(cx, handle)
+            .iter()
+            .any(|t| t.starts_with("Verses in PSA")),
+        "{:?}",
+        shown_texts(cx, handle)
+    );
+    let d = dropdown_bounds(cx, handle);
+    let (glyphs, _) = verse_paint(cx, handle, &shell);
+    let left = glyphs
+        .iter()
+        .map(|(g, _)| g.x)
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    assert!(left - d.left() < row * 2.0, "flush left: {left:?} in {d:?}");
+    close(cx, handle, shell, lab);
+}
+
+/// Port of command_box_tests `a_cut_hit_is_shown_whole_on_hover_through_the_text_pipeline`
+/// (#295, #504): a Verse too long for its row shows its first line ended with "…"; hovering it
+/// shows the whole Verse, drawn by the text pipeline too.
+#[gpui_kit::test]
+fn a_cut_hit_is_shown_whole_on_hover_through_the_text_pipeline(cx: &mut TestAppContext) {
+    use obs_engine::testing::bibles::{bible, v};
+    use obs_scripture::Book;
+    let long = "Blessed are the undefiled in the way, who walk in the law of the LORD, who love it \
+                and keep his testimonies, and that seek him with the whole heart, all the day long, \
+                every morning and every evening, in the house and by the way, love without end.";
+    let verses = [(v(Book::Psalms, 119, 1), long)];
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-preview-cut",
+        &[bible("long", "LNG", &verses, None, &[])],
+        WINDOW,
+    );
+    pump(cx, handle, &shell, 20);
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "love");
+    typing_stops(cx, handle);
+    settle_verses(cx, handle, &shell);
+    let reference = text_at(cx, handle, "Psalms 119:1").expect("the Verse");
+    let dots = with_window(cx, handle, |w, _| {
+        texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.text() == "…")
+            .map(|t| t.bounds())
+            .collect::<Vec<_>>()
+    });
+    let row = px(obs_ui_gpui::tokens::size::ROW);
+    assert!(
+        dots.iter()
+            .any(|b| b.top() >= reference.bottom() - px(1.0) && b.top() < reference.bottom() + row),
+        "the line ends with \"…\": {:?}",
+        shown_texts(cx, handle)
+    );
+    let shown_in_row = verse_paint(cx, handle, &shell).0.len();
+    // Hover the row: its tooltip shows the whole Verse through the pipeline.
+    with_window(cx, handle, |w, cx| w.pointer_move(reference.center(), cx));
+    let mut whole = 0;
+    for _ in 0..120 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        settle(cx, handle);
+        whole = (obs_ui_gpui::reading::observed::snippet_glyphs().into_iter())
+            .filter(|(text, _)| text == long)
+            .map(|(_, g)| g.len())
+            .sum::<usize>()
+            .saturating_sub(shown_in_row);
+        if whole > shown_in_row {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        whole > shown_in_row,
+        "the whole Verse ({whole} more glyphs) beyond the row's {shown_in_row}"
+    );
+    assert!(
+        !shown_texts(cx, handle)
+            .iter()
+            .any(|t| t.contains("undefiled")),
+        "not as chrome text: {:?}",
+        shown_texts(cx, handle)
     );
     close(cx, handle, shell, lab);
 }

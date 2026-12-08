@@ -881,3 +881,19 @@ fn tab_out_of_a_chips_menu_closes_it(cx: &mut TestAppContext) {
     assert!(!open(cx), "Tab out of the menu left it open");
     close(cx, o);
 }
+
+/// #504: the event list has egui's scroll bar (its `ScrollArea`'s `ScrollStyle::floating()`):
+/// hidden until the pointer is over the list, thin over it, wide over the bar, its handle
+/// dragged or the track pressed scrolling 1 Kings 4's crowded events.
+#[gpui_kit::test]
+fn the_timeline_event_list_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let o = harness_with(cx, "scroll-bar", vec![support::crowded_events()]);
+    let tab = open_timeline(cx, &o, "1 Kings 4");
+    settle(cx, &o);
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"timeline-events-bar\", {}", tab.0),
+    );
+    close(cx, o);
+}

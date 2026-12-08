@@ -689,6 +689,15 @@ fn every_overlay<C: Ctx>() -> Vec<Overlay<C>> {
             },
             |cx, a| cx.app(|cx| a.shell.read(cx).context_menu().is_some()),
         ),
+        // Last: its Esc closes the picker (#504), leaving the Theme editor open.
+        (
+            "Theme editor's colour picker",
+            |cx, a| {
+                run(cx, a, "view.theme_editor", json!({}));
+                click(cx, a, "Text colour");
+            },
+            |cx, a| shows_label(cx, a, "R value"),
+        ),
     ]
 }
 
@@ -856,7 +865,8 @@ fn every_tab_kind_names_its_interactive_nodes(cx: &mut TestAppContext) {
 }
 
 /// Acceptance (#182, #398): every toolbar pane, the Command box's suggestions, the menus, the
-/// windows and the right-click menu have no unnamed interactive node, and Esc closes each.
+/// windows, the right-click menu and the Theme editor's colour picker (#504) have no unnamed
+/// interactive node, and Esc closes each.
 #[gpui_kit::test]
 fn every_pane_menu_and_window_names_its_interactive_nodes(cx: &mut TestAppContext) {
     let a = launch(cx, "a11y-overlays", false);

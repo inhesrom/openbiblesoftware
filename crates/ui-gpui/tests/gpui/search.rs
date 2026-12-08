@@ -2493,3 +2493,71 @@ fn a_library_search_sizes_the_resource_clicked_into(cx: &mut TestAppContext) {
     assert_eq!(sizes, (default + 1.0, default));
     close(cx, h);
 }
+
+/// #504: the Interface size scales the results list as egui's (its points are logical
+/// pixels): at Larger, a Verse row's chrome (its reference, the Bible label column, the insets)
+/// and its Resource text (laid out at the Text size times the zoom), and a Library row's
+/// indent and text, are the zoom times what they are at the default size.
+#[gpui_kit::test]
+fn the_interface_size_scales_the_search_results_list(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    assert!(zoom > 1.05, "{zoom}");
+    let near = |a: f32, b: f32, what: &str| {
+        assert!((a - b).abs() <= 0.5 + b.abs() * 0.04, "{what}: {a} vs {b}");
+    };
+    // What the list drew of its first row: the text's left (from the list's), the row's height,
+    // the text's height, and the Text size it was laid out at.
+    let first_row = |cx: &mut TestAppContext, h: &H, tab: TabId, resource: &str| {
+        list(cx, h, tab, |l| {
+            let row = l.row_rects.iter().find(|(i, _)| *i == 0).expect("row 0").1;
+            let hit = l
+                .targets
+                .iter()
+                .find(|t| t.row == 0)
+                .expect("row 0's hit")
+                .bounds;
+            (
+                f32::from(hit.left() - l.bounds.left()),
+                f32::from(row.size.height),
+                l.settings_of(resource).size,
+            )
+        })
+    };
+    // Bible mode: a Verse row.
+    let h = harness(cx, "interface-size-bible", 3);
+    type_query(cx, &h, "\"love thy neighbour\"");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    let reference = |cx: &mut TestAppContext, h: &H| {
+        f32::from(lowest(cx, h, "Leviticus 19:18").bounds().size.height)
+    };
+    let (left, row, text) = first_row(cx, &h, tab, "kjv");
+    let label = reference(cx, &h);
+    run(cx, &h, "view.interface_size", json!({ "value": "larger" }));
+    settle(cx, &h);
+    let (left_l, row_l, text_l) = first_row(cx, &h, tab, "kjv");
+    near(left_l, left * zoom, "the Bible label column and inset");
+    near(text_l, text * zoom, "the Resource text's size");
+    near(row_l, row * zoom, "the Verse row's height");
+    near(reference(cx, &h), label * zoom, "the reference's line");
+    close(cx, h);
+
+    // Library mode: a paragraph row under its group's header.
+    let h = library_harness(cx, "interface-size-library");
+    type_query_in(cx, &h, SearchMode::Library, "covenant");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    let header = "TCC — Test Covenant Commentary · 3 hits";
+    let header_h =
+        |cx: &mut TestAppContext, h: &H| f32::from(lowest(cx, h, header).bounds().size.height);
+    let (left, row, text) = first_row(cx, &h, tab, "tcc");
+    let head = header_h(cx, &h);
+    run(cx, &h, "view.interface_size", json!({ "value": "larger" }));
+    settle(cx, &h);
+    let (left_l, row_l, text_l) = first_row(cx, &h, tab, "tcc");
+    near(left_l, left * zoom, "the indent and inset");
+    near(text_l, text * zoom, "the Resource text's size");
+    near(row_l, row * zoom, "the row and its header's height");
+    near(header_h(cx, &h), head * zoom, "the group header's line");
+    close(cx, h);
+}
