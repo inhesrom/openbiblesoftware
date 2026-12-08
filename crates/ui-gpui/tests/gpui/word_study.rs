@@ -1379,3 +1379,27 @@ fn a_floated_word_study_gets_its_sections_in_its_window(cx: &mut TestAppContext)
     let _ = cx.update_window(f, |_, window, _| window.remove_window());
     close(cx, o);
 }
+
+/// #507 review: the chooser's list has egui's scroll bar (its `ScrollArea`), in a window short
+/// enough that the numbers the KJV renders "love" overflow it.
+#[gpui_kit::test]
+fn the_chooser_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let o = setup(cx, "ws-chooser-bar");
+    let tab = open_word_study(cx, &o);
+    type_in_box(cx, &o, "love");
+    until(cx, &o, "the chooser rows", |s| find(s, "G5368").is_some());
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(size(
+        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        px(CHOOSER_HEIGHT),
+    ));
+    settle(cx, &o);
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"word-chooser-bar\", {}", tab.0),
+    );
+    close(cx, o);
+}
+
+/// A window this tall leaves a chooser's few rows less room than they take.
+const CHOOSER_HEIGHT: f32 = 300.0;

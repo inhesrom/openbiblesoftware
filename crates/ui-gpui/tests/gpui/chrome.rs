@@ -3362,6 +3362,66 @@ fn a_right_to_left_bibles_hits_are_laid_out_from_the_right(cx: &mut TestAppConte
     close(cx, handle, shell, lab);
 }
 
+/// #507 review, the egui `paint_hit`: a right-to-left Verse's text starts after the room for
+/// "…" at its left, its placeholder bar there too, an x-height bar (egui's `text_placeholder`)
+/// until the text is laid out; and the line ends inside the row's padding, the dropdown's border
+/// off its room.
+#[gpui_kit::test]
+fn a_right_to_left_verses_placeholder_and_text_keep_eguis_room(cx: &mut TestAppContext) {
+    use obs_ui_gpui::tokens::{scale, size, space, text};
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-preview-rtl-room",
+        &[
+            obs_engine::testing::bibles::hebrew_love(),
+            obs_engine::testing::bibles::psalms(12),
+        ],
+        WINDOW,
+    );
+    pump(cx, handle, &shell, 20);
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    obs_ui_gpui::command_box::observed::take_placeholders();
+    type_text(cx, handle, "love");
+    typing_stops(cx, handle);
+    settle_verses(cx, handle, &shell);
+    let bars = obs_ui_gpui::command_box::observed::take_placeholders();
+    let reference = text_at(cx, handle, "Genesis 1:1").expect("the first Verse");
+    let next = text_at(cx, handle, "Genesis 1:2").expect("the second Verse");
+    let bar = (bars.iter())
+        .find(|b| b.top() > reference.bottom() && b.bottom() < next.top())
+        .copied()
+        .unwrap_or_else(|| panic!("a placeholder under Genesis 1:1: {bars:?}"));
+    let room = f32::from(bar.left() - reference.left());
+    assert!(
+        room > space::XS && room < 3.0 * text::BODY,
+        "the bar starts after the room for \"…\": {bar:?}, the reference at {reference:?}"
+    );
+    assert!(
+        f32::from(bar.size.width) <= size::POPOVER_TEXT + 0.5,
+        "{bar:?}"
+    );
+    let line = text::BODY * cx.update(|cx| shell.read(cx).session().text.line_spacing);
+    assert!(
+        (f32::from(bar.size.height) - line * scale::PLACEHOLDER_HEIGHT).abs() < 0.5,
+        "an x-height bar: {bar:?}, the line {line}"
+    );
+    // The line laid out from the right ends at the row's padding (the list is inside the
+    // dropdown's border and padding, which its text room takes off too).
+    let d = dropdown_bounds(cx, handle);
+    let (_, tints) = verse_paint(cx, handle, &shell);
+    let tint = (tints.iter())
+        .find(|t| t.center().y > reference.bottom() && t.center().y < next.top())
+        .copied()
+        .expect("\"love\" is tinted");
+    let padding = f32::from(d.right() - tint.right());
+    assert!(
+        padding >= space::M - 0.5,
+        "{padding} from the list's right: {tint:?} in {d:?}"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// Port of command_box_tests `a_cut_hit_is_shown_whole_on_hover_through_the_text_pipeline`
 /// (#295, #504): a Verse too long for its row shows its first line ended with "…"; hovering it
 /// shows the whole Verse, drawn by the text pipeline too.

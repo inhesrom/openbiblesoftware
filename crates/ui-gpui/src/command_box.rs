@@ -17,7 +17,7 @@ use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, ElementId, Entity, FocusHandle, Focusable as _, KeyDownEvent, Role,
-    ScrollHandle, SharedString, Window, div, point, px,
+    ScrollHandle, SharedString, Window, canvas, div, point, px,
 };
 use obs_engine::key_bindings::{KeyStyle, key_label};
 use obs_engine::{CommandBoxAction, PreviewHit, SearchPreview, Suggestion};
@@ -30,7 +30,7 @@ use crate::components;
 use crate::menus::{key_style, with_key};
 use crate::reading::SnippetElement;
 use crate::theme::Look;
-use crate::tokens::{rgba, size, space, text};
+use crate::tokens::{rgba, scale, size, space, stroke, text};
 
 /// The box's accessible name.
 pub const BOX_LABEL: &str = "Command box";
@@ -577,8 +577,9 @@ impl Shell {
             },
             palette: hit_palette(&ch),
             rtl,
-            // The row's text room: the dropdown's and the row's insets off its width.
-            width: width - 2.0 * look.pt(space::XS) - 2.0 * look.pt(space::M),
+            // The row's text room: the dropdown's border and its and the row's insets off its
+            // width.
+            width: width - 2.0 * stroke::HAIR - 2.0 * look.pt(space::XS) - 2.0 * look.pt(space::M),
         };
         let mut verses_drawn = 0;
         for (n, row) in self.command_box.rows.clone().into_iter().enumerate() {
@@ -684,7 +685,7 @@ impl Shell {
         // right-to-left text.
         let ellipsis = look.pt(crate::library::text_width(window, look, "…", text::BODY));
         let room = ellipsis + look.pt(space::XS);
-        let text_width = (verses.width - room).max(size::TEXT_MIN);
+        let text_width = (verses.width - room).max(look.pt(size::TEXT_MIN));
         let laid = self.snippets.get(
             &hit.snippet.text,
             ColorRole::Ink,
@@ -697,15 +698,12 @@ impl Shell {
         let (text_el, cut, drawn) = match &laid {
             None => {
                 window.request_animation_frame();
-                let bar = div()
-                    .w(px(text_width.min(look.pt(size::POPOVER_TEXT))))
-                    .h(px(line))
-                    .rounded(px(look.pt(crate::tokens::radius::XS)))
-                    .bg(rgba(ch.rule));
+                // Where the text will start: after the room for "…" in right-to-left text.
+                let bar = text_placeholder(text_width.min(look.pt(size::POPOVER_TEXT)), line, look);
                 (
                     div()
                         .flex()
-                        .when(verses.rtl, |d| d.justify_end().pr(px(room)))
+                        .when(verses.rtl, |d| d.pl(px(room)))
                         .child(bar)
                         .into_any_element(),
                     false,
@@ -942,6 +940,30 @@ pub fn hit_palette(ch: &crate::tokens::Chrome) -> TonePalette {
     TonePalette::for_theme(tone, ch.high_contrast)
 }
 
+/// A line of Resource text `width` wide not laid out yet (the egui `text_placeholder`): a
+/// faint bar where its x-height will be, in a box the line's height (`line`).
+fn text_placeholder(width: f32, line: f32, look: &Look) -> gpui_kit::Canvas<()> {
+    let color = rgba(look.chrome.rule);
+    let corner = px(look.pt(crate::tokens::radius::XS));
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let bar = gpui_kit::Bounds {
+                origin: point(
+                    bounds.origin.x,
+                    bounds.origin.y + px(line * scale::PLACEHOLDER_TOP),
+                ),
+                size: gpui_kit::size(bounds.size.width, px(line * scale::PLACEHOLDER_HEIGHT)),
+            };
+            window.paint_quad(gpui_kit::fill(bar, color).corner_radii(corner));
+            #[cfg(feature = "test-support")]
+            observed::record_placeholder(bar);
+        },
+    )
+    .w(px(width))
+    .h(px(line))
+}
+
 /// What the Search preview's Verses are laid out and drawn with (the egui `VerseText`): the
 /// Text settings at the chrome's Body size, [`hit_palette`], the ★ Bible's direction, and the
 /// row's text room.
@@ -982,11 +1004,7 @@ impl Render for HitTip {
                 .into_any_element(),
             None => {
                 window.request_animation_frame();
-                div()
-                    .w(px(width))
-                    .h(px(v.settings.size * v.settings.line_spacing))
-                    .rounded(px(look.pt(crate::tokens::radius::XS)))
-                    .bg(rgba(look.chrome.rule))
+                text_placeholder(width, v.settings.size * v.settings.line_spacing, &look)
                     .into_any_element()
             }
         };
@@ -999,5 +1017,26 @@ impl Render for HitTip {
             .rounded(px(look.pt(crate::tokens::radius::S)))
             .child(body)
             .test_support()
+    }
+}
+
+/// Tests (#507 review): the placeholder bars the dropdown drew, in window points.
+#[cfg(feature = "test-support")]
+pub mod observed {
+    use std::cell::RefCell;
+
+    use gpui_kit::{Bounds, Pixels};
+
+    thread_local! {
+        static PLACEHOLDERS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record_placeholder(bar: Bounds<Pixels>) {
+        PLACEHOLDERS.with(|p| p.borrow_mut().push(bar));
+    }
+
+    /// Every placeholder bar drawn since the last call, and forget them.
+    pub fn take_placeholders() -> Vec<Bounds<Pixels>> {
+        PLACEHOLDERS.with(|p| std::mem::take(&mut *p.borrow_mut()))
     }
 }

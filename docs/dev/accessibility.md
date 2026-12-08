@@ -273,8 +273,9 @@ with the colour as their value ("#202629ff"), as egui's; the colour picker they 
 in the overlays audit, its values named "R value", "G value" and "B value" (their text "R 45"
 their value), and its square and hue strip `Slider`s named "Saturation and value" and "Hue"
 (egui gives those no role or name). The scroll bar egui's `ScrollArea` draws over the Guides'
-pages and the Atlas, Timeline and Cross-references lists is a `ScrollBar` node, with no name,
-while the content overflows, as egui's; it is not a Tab stop (egui's is not).
+pages, the Word Study, Topic Guide and Factbook choosers, Word Info's page and the Atlas,
+Timeline and Cross-references lists is a `ScrollBar` node, with no name, while the content
+overflows, as egui's; it is not a Tab stop (egui's is not).
 
 ## Findings and fixes (GPUI)
 

@@ -2561,3 +2561,31 @@ fn the_interface_size_scales_the_search_results_list(cx: &mut TestAppContext) {
     near(header_h(cx, &h), head * zoom, "the group header's line");
     close(cx, h);
 }
+
+/// #507 review: a Library group's header may be as wide as the rows at the Interface size (its
+/// width is in window points, as the rows' is, not divided by the zoom): at Larger, in a Tab
+/// too narrow for the whole header, it is cut at the rows' width.
+#[gpui_kit::test]
+fn a_library_group_header_is_as_wide_as_the_rows_at_the_interface_size(cx: &mut TestAppContext) {
+    let h = library_harness(cx, "interface-size-header");
+    run(cx, &h, "view.interface_size", json!({ "value": "larger" }));
+    type_query_in(cx, &h, SearchMode::Library, "covenant");
+    settle(cx, &h);
+    let tab = search_tab(cx, &h);
+    let header = "TCC — Test Covenant Commentary · 3 hits";
+    let whole = f32::from(lowest(cx, &h, header).bounds().size.width);
+    gpui_kit::VisualTestContext::from_window(h.handle, cx)
+        .simulate_resize(size(px(320.0), px(obs_ui_gpui::tokens::WINDOW_HEIGHT)));
+    settle(cx, &h);
+    let rows = list(cx, &h, tab, |l| l.width());
+    let cut = f32::from(lowest(cx, &h, header).bounds().size.width);
+    assert!(
+        rows < whole,
+        "the Tab is too narrow for the header: {rows} < {whole}"
+    );
+    assert!(
+        (cut - rows).abs() < 1.0,
+        "the header cut at the rows' width: {cut} vs {rows}"
+    );
+    close(cx, h);
+}

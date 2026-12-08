@@ -3839,6 +3839,77 @@ fn a_chapter_passage_guide_with_many_previews_settles(cx: &mut TestAppContext) {
     close(cx, o);
 }
 
+/// A window this tall leaves a chooser's rows less room than they take.
+const CHOOSER_HEIGHT: f32 = 300.0;
+
+/// #507 review: the Factbook's chooser lists the Johns under egui's scroll bar (its
+/// `ScrollArea`) in a short window.
+#[gpui_kit::test]
+fn the_factbook_chooser_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    use obs_engine::testing::{johns, tipnr};
+    let o = setup_with(
+        cx,
+        "factbook-chooser-bar",
+        &[tipnr(), johns()],
+        JobMode::Inline,
+    );
+    run(cx, &o, "layout.reset", json!({}));
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "entity": "Abraham@Gen.11.26-1Pe", "split": true }),
+    );
+    let factbook = TabId(out["tab"].as_u64().unwrap());
+    type_in_box(cx, &o, "Look up a name in Factbook", "John");
+    until(cx, &o, "the chooser", |s| {
+        find(s, "John (son of Zebedee)").is_some()
+    });
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(size(
+        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        px(CHOOSER_HEIGHT),
+    ));
+    settle(cx, &o);
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"factbook-chooser-bar\", {}", factbook.0),
+    );
+    close(cx, o);
+}
+
+/// #507 review: the Topic Guide's chooser lists the topics "forgiveness" names under egui's
+/// scroll bar (its `ScrollArea`) in a short window.
+#[gpui_kit::test]
+fn the_topic_chooser_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let set = [
+        obs_engine::testing::topical_index("nave"),
+        obs_engine::testing::topical_index("torrey"),
+        obs_engine::testing::easton_topics(),
+    ];
+    let o = setup_with(cx, "topic-chooser-bar", &set, JobMode::Inline);
+    let out = run(
+        cx,
+        &o,
+        "guide.topic_guide",
+        json!({ "topic": "Forgiveness", "split": true }),
+    );
+    let topic = TabId(out["tab"].as_u64().unwrap());
+    type_in_box(cx, &o, "Look up a topic in Topic Guide", "forgiveness");
+    until(cx, &o, "the chooser", |s| find(s, "Pardon").is_some());
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(size(
+        px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        px(CHOOSER_HEIGHT),
+    ));
+    settle(cx, &o);
+    support::scroll_bar::behaves_as_eguis(
+        cx,
+        o.handle,
+        &format!("\"topic-chooser-bar\", {}", topic.0),
+    );
+    close(cx, o);
+}
+
 /// #504: a Guide's page has egui's scroll bar (the page's `ScrollArea`,
 /// `ScrollStyle::floating()`): hidden until the pointer is over the page, thin over it, wide over
 /// the bar, its handle dragged or the track pressed scrolling the Passage Guide's sections.

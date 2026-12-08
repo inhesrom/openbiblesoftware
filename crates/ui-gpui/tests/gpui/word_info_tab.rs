@@ -789,3 +789,19 @@ fn a_floated_word_info_tab_shows_the_word_in_its_window(cx: &mut TestAppContext)
     let _ = cx.update_window(f, |_, window, _| window.remove_window());
     pane::close(cx, o);
 }
+
+/// #507 review: Word Info's page has egui's scroll bar (its `ScrollArea`): בָּרָא's cards in a
+/// window too short for them.
+#[gpui_kit::test]
+fn the_word_info_page_has_eguis_scroll_bar(cx: &mut TestAppContext) {
+    let (o, info) = hebrew(cx, "wi-scroll-bar", &[hebrew_lexicon()]);
+    rest_on(cx, &o, "בָּרָ֣א");
+    assert!(shows_text(cx, &o, "H1254A"), "{:?}", texts(cx, &o));
+    gpui_kit::VisualTestContext::from_window(o.handle, cx).simulate_resize(gpui_kit::size(
+        gpui_kit::px(obs_ui_gpui::tokens::WINDOW_WIDTH),
+        gpui_kit::px(300.0),
+    ));
+    settle_snippets(cx, &o);
+    support::scroll_bar::behaves_as_eguis(cx, o.handle, &format!("\"word-info-bar\", {}", info.0));
+    pane::close(cx, o);
+}

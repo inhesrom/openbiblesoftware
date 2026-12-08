@@ -439,6 +439,53 @@ fn the_picker_previews_a_drag_live_and_saves_it_when_let_go(cx: &mut TestAppCont
     close(cx, handle, shell, lab);
 }
 
+/// #507 review: Esc closing the picker while its square is held does not lose the colour: it
+/// stays shown, unsaved, and letting the pointer go saves it (egui's `dragging`, saved at the
+/// first frame the pointer is up whether or not the picker is still open).
+#[gpui_kit::test]
+fn a_drag_the_picker_closed_on_is_saved_when_let_go(cx: &mut TestAppContext) {
+    use obs_engine::Rgb;
+    use obs_ui_gpui::colour_picker::SATURATION_VALUE;
+    let (handle, shell, lab) = open(cx, "theme-picker-drag-closed");
+    open_from_settings(cx, handle, &shell);
+    start_from(cx, handle, "Light");
+    type_hex(cx, handle, "Text hex colour", "#c90000");
+    let red = Rgb::new(0xc9, 0, 0);
+    click_label(cx, handle, "Text colour");
+    let square = bounds_of(cx, handle, SATURATION_VALUE);
+    let corner = gpui_kit::point(
+        square.right() + gpui_kit::px(40.0),
+        square.top() - gpui_kit::px(40.0),
+    );
+    press_through(cx, handle, square.center(), &[corner], true);
+    let bright = Rgb::new(255, 0, 0);
+    assert_eq!(custom(cx, &shell).colors[&ThemeRole::Ink], bright);
+    press(cx, handle, "escape");
+    assert!(
+        !with_window(cx, handle, |w, _| (w.elements().iter())
+            .any(|e| e.label() == Some(SATURATION_VALUE))),
+        "the picker closed"
+    );
+    assert!(cx.update(|cx| shell.read(cx).theme_editor().is_some()));
+    assert_eq!(
+        custom(cx, &shell).colors[&ThemeRole::Ink],
+        bright,
+        "still shown"
+    );
+    assert_eq!(
+        saved(cx, &lab).colors[&ThemeRole::Ink],
+        red,
+        "not saved while held"
+    );
+    let_go(cx, handle, corner);
+    assert_eq!(
+        saved(cx, &lab).colors[&ThemeRole::Ink],
+        bright,
+        "saved when let go"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// #504: a value of the picker (egui's `DragValue`) is edited as text when the keyboard comes
 /// to it: ↑ steps it as egui's does (half a unit, rounded), Enter applies what is typed, Esc
 /// applies nothing and closes the picker. Dragged sideways it changes by half a unit a point,

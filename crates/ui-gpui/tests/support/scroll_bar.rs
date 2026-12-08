@@ -86,7 +86,8 @@ fn handle_of(b: &Bar) -> Bounds<Pixels> {
 /// - over the bar's 10-point strip, 10 points wide, the handle opaque, the track 70 %;
 /// - the handle dragged follows the pointer, held where it was pressed, and scrolls the page;
 /// - a press on the track beside the handle puts the handle's middle there at once;
-/// - no frame asked for once the pointer has gone.
+/// - no frame asked for once the pointer has gone;
+/// - with motion, the handle at 60 % at once going from the bar back onto the page.
 pub fn behaves_as_eguis(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str) {
     // Only what this window draws from here on.
     observed::clear();
@@ -182,4 +183,56 @@ pub fn behaves_as_eguis(cx: &mut TestAppContext, handle: AnyWindowHandle, name: 
         asked == 0
     });
     assert!(idle, "the window kept asking for frames");
+
+    page_hover_stays_over_the_bar(cx, handle, name);
+}
+
+/// Frames a sixtieth of a second apart, for `seconds`, and the bar the last one drew.
+fn eased_frames(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str, seconds: f32) -> Bar {
+    let frame = std::time::Duration::from_secs_f32(1.0 / 60.0);
+    for _ in 0..(seconds * 60.0).ceil() as usize {
+        cx.executor().advance_clock(frame);
+        cx.update_window(handle, |_, window, cx| window.frame(cx))
+            .unwrap();
+    }
+    bar(cx, handle, name)
+}
+
+/// With motion (egui's `is_hovering_outer_rect` is where the pointer is, so the bar's strip is
+/// over the page too, and egui does not ease the page's opacity while the bar is hovered): the
+/// pointer going from the page onto the bar and back finds the handle at the page's 60 % at
+/// once, not fading in again from nothing.
+fn page_hover_stays_over_the_bar(cx: &mut TestAppContext, handle: AnyWindowHandle, name: &str) {
+    use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+    cx.update(|cx| {
+        cx.set_reduce_motion(false);
+        set_reduce_motion_preference(ReduceMotionPreference::System, cx);
+    });
+    assert!(!cx.update(|cx| cx.reduce_motion()));
+    let away = bar(cx, handle, name);
+    let (view, strip) = (
+        away.view,
+        away.strip.expect("the content is taller than the page"),
+    );
+    let on_page = point(view.center().x - px(40.0), view.center().y);
+    pointer_to(cx, handle, on_page);
+    let over = eased_frames(cx, handle, name, 0.5);
+    let alpha = |b: &Bar| b.handle_color.map_or(0.0, |c| c.a);
+    assert!(
+        (alpha(&over) - 0.6).abs() < 0.01,
+        "eased in over the page: {over:?}"
+    );
+    pointer_to(cx, handle, point(strip.center().x, view.center().y));
+    let wide = eased_frames(cx, handle, name, 0.5);
+    assert!(
+        close(wide.width(), 10.0) && (alpha(&wide) - 1.0).abs() < 0.01,
+        "{wide:?}"
+    );
+    pointer_to(cx, handle, on_page);
+    let back = eased_frames(cx, handle, name, 1.0 / 60.0);
+    assert!(
+        (alpha(&back) - 0.6).abs() < 0.02,
+        "back over the page from the bar, the handle at 60 % at once: {back:?}"
+    );
+    cx.update(|cx| set_reduce_motion_preference(ReduceMotionPreference::Reduce, cx));
 }
