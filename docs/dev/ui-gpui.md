@@ -827,16 +827,27 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
     and boxed. A `Button` keeps three style refinements inline (6 KB, moved by each builder
     call) and renders through a component each frame; most of a Topic Guide frame went in
     moving them. A LightButton has no focus handle of its own: its owner keeps one while it is
-    drawn, as a Button keeps its own (`components::FocusKeeper`; a Guide page's through
-    `guide::PageScroll`). They are a Guide page's links (`PageScroll::link`: the Topic Guide's
-    Passage, see and article links, the Passage, Factbook and Word Study pages' links, the
-    Timeline's Passage links), Word by word's rows, the Atlas's and Timeline's
-    `selectable_label` and `onward`, and the Search Grid's books and cells and the Chart's
-    bars that have Verses (a cell or bar with none stays a disabled `Button`). Test:
+    drawn and through the one frame after the last that draws it, where a Button's keyed state
+    lets its own go with the first frame that does not draw it (`components::FocusKeeper`; a
+    Guide page's through `guide::PageScroll`, which notes what had the keyboard as its frame
+    began by a weak handle, so a hidden Tab's page keeps no other view's control alive). A
+    second `.hover` replaces the first, as on a Button. They are a Guide page's links
+    (`PageScroll::link`: the Topic Guide's Passage, see and article links, the Passage,
+    Factbook and Word Study pages' links, the Timeline's Passage links), Word by word's rows,
+    the Atlas's and Timeline's `selectable_label` and `onward`, and the Search Grid's books and
+    cells and the Chart's bars that have Verses (a cell or bar with none stays a disabled
+    `Button`). A Grid cell that has the keyboard keeps it when a search run again drops its
+    count to 0, as egui's cell does, and Tab goes on from it; a Chart bar lets it go, as
+    egui's (sensing only the pointer with no Verses) does (#502). Difference: egui's Grid cell
+    with no Verses is a Tab stop too; GPUI's, a disabled `Button`, is passed over. Test:
     `tests/gpui/components.rs`
     `a_light_button_is_a_button_to_screen_readers_the_keyboard_and_the_pointer` (the same
     AccessKit node, box, Tab order, and pointer, Enter and Space clicks as a Button built
-    alike), with the in-app `guides.rs`
+    alike), `a_light_buttons_second_hover_style_replaces_the_first_as_a_buttons_does`,
+    `guide.rs` `a_page_does_not_keep_the_focus_handle_of_what_had_the_keyboard`, `search.rs`
+    `a_focused_grid_cell_keeps_the_keyboard_when_its_count_drops_to_0` and
+    `a_focused_chart_bar_lets_the_keyboard_go_when_its_count_drops_to_0`, with the in-app
+    `guides.rs`
     `a_subtopics_passage_link_is_a_tab_stop_that_enter_and_space_follow`, `search.rs`
     `the_grid_cells_and_chart_bars_are_tab_stops_that_enter_and_space_press` and `atlas.rs`
     `the_place_lists_buttons_are_tab_stops_that_enter_and_space_press`.

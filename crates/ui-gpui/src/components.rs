@@ -185,9 +185,11 @@ pub fn light_button(
     control_frame(b, look).child(label)
 }
 
-/// The focus handles of controls drawn this frame and the last, by element id: kept while a
-/// control is drawn in consecutive frames, as a [`Button`] keeps its own, for the
-/// [`LightButton`]s of a page or a list. Call [`Self::begin`] as each frame begins.
+/// The focus handles of the [`LightButton`]s of a page or a list, by element id. A handle is
+/// kept while its control is drawn and through the one frame after the last that draws it
+/// ([`Self::get`] still finds it there), then let go; a [`Button`]'s keyed state lets its own
+/// go with the first frame that does not draw it (#502). Call [`Self::begin`] as each frame
+/// begins.
 #[derive(Clone, Default)]
 pub struct FocusKeeper(Rc<RefCell<(FocusById, FocusById)>>);
 
@@ -404,15 +406,19 @@ pub fn frameless_icon_button(
 /// style refinements inline (6 KB, moved by each builder call) and renders through a component
 /// each frame: a page of hundreds of links or cells spent most of its frame moving them (#499).
 /// This one is boxed and built straight on its element. It has no focus handle of its own:
-/// its owner keeps one for it ([`Self::track_focus`], as `guide::PageScroll` does).
+/// its owner keeps one for it ([`Self::track_focus`], as `guide::PageScroll` does). A second
+/// `.hover` replaces the first, as a Button's does (a Div's asserts it is set once, #502).
 pub struct LightButton {
     base: Box<gpui_kit::base::ObservedElement<Stateful<Div>>>,
+    /// The hover style, given to the element as it is built ([`IntoElement::into_element`]).
+    hover: Option<Box<gpui_kit::StyleRefinement>>,
 }
 
 impl LightButton {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             base: Box::new(div().id(id).test_support()),
+            hover: None,
         }
         .flex()
         .items_center()
@@ -431,6 +437,7 @@ impl LightButton {
         let focus = focus.clone().tab_index(0).tab_stop(true);
         Self {
             base: Box::new((*self.base).track_focus(&focus)),
+            ..self
         }
     }
 }
@@ -444,6 +451,14 @@ impl Styled for LightButton {
 impl InteractiveElement for LightButton {
     fn interactivity(&mut self) -> &mut gpui_kit::Interactivity {
         self.base.interactivity()
+    }
+
+    fn hover(
+        mut self,
+        f: impl FnOnce(gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement,
+    ) -> Self {
+        self.hover = Some(Box::new(f(gpui_kit::StyleRefinement::default())));
+        self
     }
 }
 
@@ -459,7 +474,10 @@ impl IntoElement for LightButton {
     type Element = gpui_kit::base::ObservedElement<Stateful<Div>>;
 
     fn into_element(self) -> Self::Element {
-        *self.base
+        match self.hover {
+            Some(style) => (*self.base).hover(move |_| *style),
+            None => *self.base,
+        }
     }
 }
 

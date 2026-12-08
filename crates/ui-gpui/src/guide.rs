@@ -29,7 +29,8 @@ use gpui_kit::base::{Button, TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FocusHandle, Pixels, Point,
-    Render, Role, ScrollHandle, SharedString, Size, Stateful, Window, canvas, div, point, px,
+    Render, Role, ScrollHandle, SharedString, Size, Stateful, WeakFocusHandle, Window, canvas, div,
+    point, px,
 };
 use obs_engine::{
     ArticleLink, CommentaryRow, Guide, GuideSection, MissingResource, SectionData, SectionStatus,
@@ -376,8 +377,9 @@ pub(crate) struct PageScroll {
     /// The focused control last brought into view: it is not brought back after a scroll.
     shown: Rc<RefCell<Option<SharedString>>>,
     /// What had the keyboard as the frame began: only that control notes where it is drawn
-    /// ([`Self::keep`]), not every control on the page (#499).
-    keyboard: Rc<RefCell<Option<FocusHandle>>>,
+    /// ([`Self::keep`]), not every control on the page (#499). Weak: a hidden Tab's page
+    /// begins no frame, and would keep another view's control alive (#502).
+    keyboard: Rc<RefCell<Option<WeakFocusHandle>>>,
 }
 
 impl PageScroll {
@@ -385,7 +387,7 @@ impl PageScroll {
     pub(crate) fn begin(&self, window: &Window, cx: &App) {
         self.controls.begin();
         self.focused.borrow_mut().take();
-        *self.keyboard.borrow_mut() = window.focused(cx);
+        *self.keyboard.borrow_mut() = window.focused(cx).map(|f| f.downgrade());
     }
 
     /// The focus handle of control `id`, drawn this frame or the last.
@@ -412,7 +414,7 @@ impl PageScroll {
         let id: SharedString = id.into();
         let focus = self.handle_for(&id, cx);
         let button = button.take_focus(&focus).relative();
-        if self.keyboard.borrow().as_ref() == Some(&focus) {
+        if self.keyboard.borrow().as_ref().is_some_and(|k| *k == focus) {
             button.child(self.note(id, focus))
         } else {
             button
@@ -2061,5 +2063,27 @@ mod tests {
         handle.set_offset(point(px(0.0), px(-560.0)));
         draw(cx);
         assert_eq!(handle.offset().y, px(-560.0), "the scroll was undone");
+    }
+
+    /// The #501 review's P2 (#502): a page notes what had the keyboard as its frame began
+    /// without keeping it. A control of another view that had it, let go by its view, is gone:
+    /// the window reports nothing focused, not a control no longer drawn, though the page (a
+    /// hidden Tab's) begins no other frame.
+    #[gpui_kit::test]
+    fn a_page_does_not_keep_the_focus_handle_of_what_had_the_keyboard(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            let page = PageScroll::default();
+            page.begin(window, cx);
+            assert_eq!(window.focused(cx).as_ref(), Some(&other));
+            let gone = other.downgrade();
+            drop(other);
+            assert!(gone.upgrade().is_none(), "the page kept its focus handle");
+            assert!(window.focused(cx).is_none());
+        });
     }
 }
