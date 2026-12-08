@@ -341,7 +341,8 @@ that system. Ctrl in the steps is Cmd on macOS.
   (Fn+Shift+F10). VoiceOver's own key for an item's menu, VO+Shift+M, should open the same
   right-click menu: try both in Navigating, step 6, and Annotating, step 1, and file VO+Shift+M
   doing nothing as a gap. Alt+1 is Option+1. Known to check: the menu bar is the window's title
-  bar (#297): VO+M reaches the app's menu bar too.
+  bar (#297): VO+M reaches the app's menu bar too; a floating window's top tab bar is its title
+  bar too, and VoiceOver still reads that window's title ("HEB — Open Bible Software").
 - **NVDA, Windows** (Ctrl+Alt+N). Reading, step 2: NVDA+Space switches browse mode on;
   ↓ reads line by line, NVDA+↓ reads all; in focus mode Tab moves between controls. The known
   upstream bug: if the window is silent at Start, Alt+Tab away and back, and record it.

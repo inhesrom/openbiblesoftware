@@ -28,6 +28,7 @@ mod contents_pane;
 mod context_menu;
 mod copy_export;
 mod cross_references;
+mod drag_drop;
 mod favorites;
 mod find;
 mod floating_windows;

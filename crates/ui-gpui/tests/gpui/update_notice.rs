@@ -595,3 +595,44 @@ fn restart_now_drops_this_runs_automation_and_hands_on_only_the_relaunch_setting
         ]
     );
 }
+
+/// As egui draws it (its Shell's `overlays`, in the main viewport only): the Update notice
+/// shows in the main window with a floating window open, never in the floating one.
+#[gpui_kit::test]
+fn the_notice_shows_in_the_main_window_with_a_floating_window_open(cx: &mut TestAppContext) {
+    let dir = folder("notice-floating");
+    let releases = published(&[release("v1.3.0")]);
+    let (handle, shell) = launch(cx, &dir, &releases);
+    let library = cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            cx.notify();
+            s.run("library.open", &json!({}))
+        })
+    });
+    let library = library
+        .and_then(|v| v["tab"].as_u64())
+        .expect("the Library opens");
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.run("tab.float", &json!({ "tab": library }))
+                .expect("the Library floats");
+            cx.notify();
+        })
+    });
+    frame(cx, handle);
+    let fh = cx
+        .update(|cx| {
+            let s = shell.read(cx);
+            s.floating_windows()
+                .first()
+                .and_then(|w| s.floating_window(*w))
+        })
+        .expect("the floating window is open");
+    past_launch_delay(cx, handle);
+    frames_until(cx, handle, 300, |cx| has(cx, handle, "Update available"));
+    frame(cx, fh);
+    assert!(!has(cx, fh, "Update available"), "{:?}", shown(cx, fh));
+    let _ = cx.update_window(fh, |_, window, _| window.remove_window());
+    close(cx, handle, shell);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

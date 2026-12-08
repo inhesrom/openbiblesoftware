@@ -45,6 +45,7 @@ use serde_json::json;
 use crate::Shell;
 use crate::components;
 use crate::components::WithTip;
+use crate::drag_drop::WorkspaceDrag;
 use crate::find::FindHost;
 use crate::icons::Icon;
 use crate::reading::{self, ReadingPane};
@@ -2723,9 +2724,44 @@ impl TabGroupRenderer for TabStrip {
         let library_drop = record
             .as_ref()
             .map(|(panel, _)| (*panel, self.shell.clone()));
+        // A reference, the selection, a Library Tab's Resource or a Note card dragged across
+        // the Workspace (#216) marks its Drop target in this Panel and lands there, in any
+        // window (egui's `workspace_drag`).
+        let in_window = self.window;
+        let workspace_drop = self.shell.upgrade().and_then(|s| {
+            let panel = s.read(cx).panel_of_group(in_window, group.node())?;
+            Some((panel, self.shell.clone()))
+        });
         div()
             .id(("panel", group.node().as_u64()))
             .relative()
+            .when_some(workspace_drop, |d, (panel, shell)| {
+                let landed = shell.clone();
+                d.on_drag_move::<WorkspaceDrag>(move |e, _, cx| {
+                    let Some(drag) = e.dragged_item().downcast_ref::<WorkspaceDrag>().cloned()
+                    else {
+                        return;
+                    };
+                    if let Some(s) = shell.upgrade() {
+                        s.update(cx, |s, cx| {
+                            s.workspace_drag_moved(
+                                in_window,
+                                panel,
+                                e.bounds,
+                                e.event.position,
+                                &drag,
+                                cx,
+                            );
+                        });
+                    }
+                })
+                .on_drop::<WorkspaceDrag>(move |drag, window, cx| {
+                    let at = window.mouse_position();
+                    if let Some(s) = landed.upgrade() {
+                        s.update(cx, |s, cx| s.workspace_drag_landed(drag, in_window, at, cx));
+                    }
+                })
+            })
             .when_some(library_drop, |d, (panel, shell)| {
                 let landed = shell.clone();
                 d.on_drag_move::<crate::launcher_panes::LibraryDrag>(move |e, _, cx| {
@@ -2804,10 +2840,21 @@ impl TabGroupRenderer for TabStrip {
         )
     }
 
-    fn render_tab_bar(&self, group: &TabGroupContext, _: &mut Window, cx: &mut App) -> AnyElement {
+    fn render_tab_bar(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
         let look = theme::look(cx);
         let ch = look.chrome;
         let node = group.node();
+        // macOS (#297): a floating window's top tab bar is its title bar; the room it leaves
+        // the traffic lights drags the window, and a double-click there zooms or minimizes it.
+        let room = self
+            .shell
+            .upgrade()
+            .and_then(|s| s.read(cx).title_bar_room(self.window, node, window, &look));
         let titles: Vec<(usize, Entity<TabView>, TabId, String)> = group
             .panels()
             .iter()
@@ -2840,7 +2887,21 @@ impl TabGroupRenderer for TabStrip {
             .h(px(look.pt(size::ROW)))
             .bg(rgba(ch.shell))
             .border_b_1()
-            .border_color(rgba(ch.rule));
+            .border_color(rgba(ch.rule))
+            .children(room.map(|w| {
+                div()
+                    .id(("title-bar-room", node.as_u64()))
+                    .flex_none()
+                    .w(px(w))
+                    .h_full()
+                    .window_control_area(gpui_kit::WindowControlArea::Drag)
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |e, window, _| {
+                        if e.click_count == 2 {
+                            window.titlebar_double_click();
+                        }
+                    })
+                    .test_support()
+            }));
         for (ix, view, tab, title) in titles {
             let selected = ix == active;
             let label: SharedString = title.clone().into();
@@ -3604,7 +3665,11 @@ impl Shell {
                     .or_else(|| doc.navigation.entries().next().map(|e| e.key.clone()))
             })
             .flatten();
-        let pane = cx.new(|cx| ReadingPane::with_doc(doc, settings, cx));
+        let pane = cx.new(|cx| {
+            let mut p = ReadingPane::with_doc(doc, settings, cx);
+            p.set_tab(tab);
+            p
+        });
         // A new pane does not glide: it starts where it is put.
         let jumped = local.filter(|v| pane.update(cx, |p, _| p.jump_to(*v)));
         // A parallel switch flashes where it lands (the egui Shell's `load`).
@@ -4877,12 +4942,33 @@ pub mod observed {
         static DROP_PREVIEW: RefCell<Option<(Bounds<Pixels>, Option<Placement>)>> =
             const { RefCell::new(None) };
         static LIBRARY_DROP_TARGET: RefCell<Option<Bounds<Pixels>>> = const { RefCell::new(None) };
+        static WORKSPACE_DROP_TARGETS: RefCell<
+            std::collections::HashMap<Option<obs_engine::WindowId>, Option<Bounds<Pixels>>>,
+        > = RefCell::new(std::collections::HashMap::new());
     }
 
     /// A frame starts: no drop preview or Library drop target drawn yet.
     pub fn begin_frame() {
         DROP_PREVIEW.with(|d| d.borrow_mut().take());
         LIBRARY_DROP_TARGET.with(|d| d.borrow_mut().take());
+    }
+
+    /// Window `window` (none: the main one) drew the mark over a Drop target at `at` (none: no
+    /// mark) in its last frame (#216).
+    pub(crate) fn drew_workspace_drop_target(
+        window: Option<obs_engine::WindowId>,
+        at: Option<Bounds<Pixels>>,
+    ) {
+        WORKSPACE_DROP_TARGETS.with(|d| {
+            d.borrow_mut().insert(window, at);
+        });
+    }
+
+    /// The part of a Panel window `window` marked in its last frame for what is dragged across
+    /// the Workspace (#216), in its points: a Tab's text, a Panel's tab bar or its right
+    /// quarter.
+    pub fn workspace_drop_target(window: Option<obs_engine::WindowId>) -> Option<Bounds<Pixels>> {
+        WORKSPACE_DROP_TARGETS.with(|d| d.borrow().get(&window).copied().flatten())
     }
 
     pub(crate) fn drew_library_drop_target(at: Bounds<Pixels>) {

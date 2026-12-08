@@ -714,16 +714,33 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   - On Wayland a window cannot place itself; the compositor puts it.
   - A Tab dragged out floats where the pointer left the window's outer corner plus the pointer,
     which on a system title bar is off by the title bar's height.
+- **macOS (#297): a floating window's top tab bars are its title bar**, as the main window's
+  menu bar is (`floating::floating_window_options`): its title bar is transparent (the title
+  kept, not shown), the traffic lights sit at its top left, centred on the system's title bar
+  height (`size::TITLE_BAR`), and the window's top margin centres its top tab bars on them as
+  near as they fit (`Shell::floating_top_margin`, egui's floating window margin). A tab bar
+  that starts left of the traffic lights' right edge (`size::TRAFFIC_LIGHTS`) and reaches into
+  that height, as laid out in the last frame (`Separators::slot`), starts with the room up to
+  that edge (`Shell::title_bar_room`, egui's `tab_bar_left_ui`): dragging it moves the window
+  (`WindowControlArea::Drag`) and a double-click zooms or minimizes it as the system setting
+  says (`Window::titlebar_double_click`). In full screen there is no room and the usual
+  margin. Elsewhere the system's title bar stays. `Shell::set_unified_title_bar` draws either
+  on any platform (`a_floating_windows_top_tab_bar_is_its_title_bar`); the window itself is
+  made as the platform's `UNIFIED_TITLE_BAR` says, and its look, dragging and double-click are
+  checked by hand on a Mac.
+- **Toasts, the Layout-name prompt, Customize toolbar and the Update notice** show in the
+  main window, as egui's (its Shell's `overlays` and `customize_window` draw in the main
+  viewport only), whichever window what asked for them was done in
+  (`toasts_the_layout_name_prompt_and_customize_toolbar_show_in_the_main_window`,
+  `update_notice.rs` `the_notice_shows_in_the_main_window_with_a_floating_window_open`); the
+  Tab switcher shows in the window it was opened in (#481), as egui's.
+- **A floating Library** (#389): a Resource dragged out of it lands in its own window's
+  Panels (Drag and drop, below; `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`),
+  and Ctrl/Cmd held there opens a row in a new Panel
+  (`ctrl_held_in_a_floating_library_opens_in_a_new_panel`).
 - **Not yet:**
-  - on macOS a floating window keeps the system title bar (egui makes its top tab bars the
-    title bar, #297: `title_bar_tests::a_floating_windows_top_tab_bar_is_its_title_bar`);
-  - toasts, the Layout-name prompt, Customize toolbar and the Update notice show in the main
-    window only (the Tab switcher shows in the window it was opened in since #481);
-  - a Resource dragged out of a floating Library (#389) and the Keyboard shortcuts Tab's
-    recording come with their surfaces (the egui
-    `a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`,
-    `ctrl_held_in_a_floating_library_opens_in_a_new_panel` and
-    `recording_stops_when_another_os_window_is_used` are not ported);
+  - the Keyboard shortcuts Tab's recording comes with its surface (the egui
+    `recording_stops_when_another_os_window_is_used` is not ported);
   - the hand test with two monitors on one OS (#388's acceptance) is the owner's, including:
     minimize the main window (or cover it, or move it to another Space) and use a floating
     window (Ctrl/Cmd+W, a reference typed into its header box, its +, a Link set it leads);
@@ -1024,10 +1041,15 @@ menu do, on the same reading core:
   it and gives the keyboard back to the pane; with nothing to act on it does not open. Tab and
   Shift+Tab stay in it (a focus trap); the keyboard on a target chooses it, and a resting
   pointer does not take it back. It is kept inside the window (`anchored().snap_to_window()`).
+- **Drags out of the pane** (#216, `drag_drop.rs`, the egui pane's `DragOut`): a press on a
+  Scripture reference, or inside the selection (the text exactly under the pointer, not the
+  nearest caret: the right part of its last glyph is in it, the margin beside it is not),
+  carries it out of the pane when dragged, and the selection stays as it is; any other press
+  selects as before (`ReadingPane::press`, `carry_at`). What it carries and where it lands are
+  the Workspace's drag and drop, below under Drag and drop.
 - **Not yet:**
-  - a drag that carries a reference or the selection out of the pane (#216); the Menu key
-    (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field reports only
-    Enter, Shift+Enter and the secondary Enter);
+  - the Menu key (GPUI names no such key); Alt+Enter in the Find bar (gpui-base's field
+    reports only Enter, Shift+Enter and the secondary Enter);
   - a click on a reference does not go there yet, so a shortened preview says only "Preview
     shortened" (the egui app adds "click the reference to read"). A Guide's, the
     Cross-references Tool's (#468), a Footnote popover's link (#472) or a Note card's Bible
@@ -1300,7 +1322,8 @@ data.
   either layout on any platform, so `tests/gpui/chrome.rs` checks the macOS one on Linux too (the
   title_bar_tests ports); the window's own title bar is still made as the platform's
   `UNIFIED_TITLE_BAR` says. Dragging and double-clicking are the system's and are checked by
-  hand on a Mac.
+  hand on a Mac. A floating window's top tab bars are its title bar the same way (Floating
+  windows, above).
 - **The toolbar** (`toolbar.rs`): the grip (the toolbar's menu: Position, Expanded and
   Collapsed, Auto-hide, Customize…), the Launchers (Library, Guides, Tools, Layouts) and, at a
   side, the pop-out control.
@@ -2384,9 +2407,11 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
     runs the item that has it (egui's menu takes Enter without running one); Space on a row
     opens it too, as Enter does (gpui-base's button activates on both);
   - the list has no visible scroll bar (the GPUI pages have none yet).
+- **A row dragged onto a Panel** (#216) opens its Resource there (the Workspace's drag and drop,
+  below under Drag and drop); its handle still orders it. A row's tooltip says so, as egui's:
+  "… — double-click or Enter to open, or drag it onto a Panel; right-click for more"
+  (`a_rows_tooltip_says_how_to_open_it_or_drag_it_onto_a_panel`).
 - **Not yet:**
-  - a row dragged out of the Library onto a Panel (#216, with the other drags into the
-    Workspace); until then a row's tooltip leaves out egui's "or drag it onto a Panel";
   - the Collections tests' Search-scope half (the Search Tool's Choose… narrowing a Library
     search to a Collection) came with #395 (`tests/gpui/library.rs`); their Passage Guide half is
     in `tests/gpui/guides.rs` (#391);
@@ -3096,7 +3121,8 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   new Tab); its links and Bible references are buttons over their text (a reference previews
   its Passage as the reading pane's does, read on a worker with the ★ Bible on its own row,
   #495: `a_note_card_reference_s_preview_is_read_on_a_worker_under_its_star_bible_row`); a
-  Highlight card shows its style's swatch. Its … button
+  Highlight card shows its style's swatch; a Note card's Note icon is its grip ("Drag to move
+  this Note"), dragged onto a Resource's text (Drag and drop, below). Its … button
   and right-click menu: Go to text, Go to text in a new Tab, Move to Notebook ▸, Move to
   selected text… (the Move Note box), Highlight style ▸ and Delete. An Orphaned card offers
   Re-attach here, Keep without anchor and Delete. Empty states: Open the Library, Show every
@@ -3169,10 +3195,6 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
 - **Not yet:**
   - **the Note margin** in the reading pane (#210): waits for `obs_reading::note_margin`
     (#376, PR #438);
-  - a Note card dragged onto a Verse (#216, with the other drags into the text): Move to
-    selected text… reaches the same Move Note box (the egui
-    `a_note_card_dragged_onto_a_verse_moves_there_after_confirming` and
-    `a_note_card_drops_only_on_a_resources_text` are not ported);
   - rich-text (HTML) copies: the GPUI app copies Rich text as plain text until
     `apps/openbible` hands `Shell::set_rich_clipboard` its system clipboard (it hands it to the
     egui build only; outside this crate);
@@ -3211,6 +3233,52 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   `search-notebook-chooser-light-2x`, `front-page-notes-and-highlights-light-2x`; states:
   `notes-empty-light-2x`, `notes-in-a-side-panel-light-2x`, `notes-card-editing-light-2x`,
   `notes-needs-attention-light-2x`; Looks: `tab-notes-dark-2x`, `tab-notes-high-contrast-2x`.
+
+## Drag and drop (#216)
+
+`drag_drop.rs`: the egui Shell's `shell/drag_drop.rs`, besides the dock's own Tab drags (#432)
+and a Resource dragged out of the Library launcher's pane (#478, `LibraryDrag`), which are
+unchanged.
+- **What is carried** (`Dragged`, GPUI's drag value `WorkspaceDrag`): a Scripture reference
+  pressed in a reading pane (its first Passage in the Standard versification, worked out
+  through the Bible's Verse map as the reference preview does, `references::first_target`, and
+  the reference as written); the selection pressed inside (its text, from its Tab, in a
+  Bible's numbering); a Library Tab row's Resource (the row, not its handle); a Note card's
+  Note, by its grip. The ghost egui draws (`toolbar_look::drag_ghost`, the carried text on
+  one line, 40 characters at most) follows the pointer, `space::L` right of and `space::M`
+  under it.
+- **Drop targets** (CONTEXT.md), as egui's `target_at`: a Panel's right quarter (a new Panel
+  beside it), its Tab's text below its tab bar (`workspace.drop` with `tab`; a Search Tab
+  searches for a reference as written; a Resource opens in that Tab's Panel), its tab bar (a
+  new Tab in it). The target under the pointer is marked as egui's `drop_target` marks it
+  (the lapis at `alpha::TINT` inside a thick lapis edge, `drag_drop::drop_mark`, which #478's
+  mark now shares). Nothing drops back on the Tab it came from, and Esc cancels a drag (the
+  window's capture of Esc, before any control's). A Note drops only on a Resource's text, its
+  Panel's body marked (the right quarter too, no new Panel), not on the pane's margins, the
+  Tab's header or Contents (`ReadingView::text_under`); there the Move Note box asks first
+  (the selection when it was dropped inside it, else the Verse or the word under the
+  pointer), as Move to selected text… does. A reference with no Standard equivalent says so in
+  a toast.
+- **How:** each Panel's frame (`TabStrip::frame`, in every window) hears the drag move
+  (`on_drag_move`) and marks its target (`Shell::workspace_drag_moved`), and lands it
+  (`on_drop`, `Shell::workspace_drag_landed`); the mark is drawn by the window it is in, and
+  goes when the drag ends. A drag drops in the window it was started in, as egui's (GPUI sends
+  the pointer to that window while its button is held). A reading pane offers GPUI a drag on
+  every press; one whose press carries nothing (it selects, or is on the scroll bar) is stopped
+  as it starts, and its selection goes on (`ReadingPane::carried`). The drag draws frames only
+  as the pointer moves; no second `poll_imports`, nothing read from disk.
+- **Intended differences:**
+  - a press on a reference or in the selection becomes a drag past GPUI's 2 points
+    (`DRAG_THRESHOLD`), egui's past its 6-point click distance (`max_click_dist`): moved
+    further than 2 points and let go there, it is no click;
+  - a dropped reference goes where it was dropped at once: its Passage was worked out as the
+    drag started, where egui waits for its reference worker (`pending_drop`).
+- **Tests:** `tests/gpui/drag_drop.rs` (all nine egui `drag_drop_tests` by the same names,
+  through GPUI's pointer events: `a_reference_selected_in_a_hebrew_numbered_bible_moves_an_english_one_to_the_same_verse`
+  selects "Genesis 32:1" in a Hebrew-numbered Bible's own text and drags it, where egui hands
+  the drag its text; and no frames once a drop has landed); `tests/gpui/floating_windows.rs`
+  (`a_resource_dragged_out_of_a_floating_library_tab_opens_in_that_window`); the egui
+  `previews` (an `UPDATE_PREVIEWS` screenshot) is not ported.
 
 ## Accessibility parity (#398)
 

@@ -39,6 +39,7 @@ use serde_json::{Value, json};
 
 use crate::Shell;
 use crate::components::{self, WithTip as _};
+use crate::drag_drop::{Dragged, WorkspaceDrag};
 use crate::icons::Icon;
 use crate::theme::{self, Look};
 use crate::tokens::{radius, rgba, size, space, stroke, text};
@@ -1295,9 +1296,9 @@ impl LibraryTab {
             .0;
         }
         let (badge, _) = spdx_badge(&r.licence);
-        // egui adds "or drag it onto a Panel": GPUI has no Library → Workspace drag until #216.
         let tip = format!(
-            "{} · {} · {badge} ({}) — double-click or Enter to open; right-click for more",
+            "{} · {} · {badge} ({}) — double-click or Enter to open, or drag it onto a Panel; \
+             right-click for more",
             r.title,
             language_name(&r.language_tag),
             r.licence
@@ -1372,6 +1373,18 @@ impl LibraryTab {
                 }
                 cx.notify();
             }))
+            // The row (not its handle, which orders it) dragged onto a Panel opens its Resource
+            // there (#216), in the window this Library Tab is drawn in.
+            .on_drag(
+                WorkspaceDrag::new(Dragged::Resource {
+                    id: id.clone(),
+                    abbreviation: r.abbreviation.clone(),
+                    from: self.tab,
+                }),
+                |drag: &WorkspaceDrag, offset, _, cx| {
+                    crate::drag_drop::ghost(drag.what().as_ref(), offset, cx)
+                },
+            )
             .child(handle);
         if r.first {
             row = row.child(

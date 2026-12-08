@@ -218,6 +218,11 @@ impl Shell {
         if ev.keystroke.key != "escape" {
             return;
         }
+        // Esc cancels a drag across the Workspace (#216): nothing drops.
+        if self.cancel_workspace_drag(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self
             .switcher
             .as_ref()

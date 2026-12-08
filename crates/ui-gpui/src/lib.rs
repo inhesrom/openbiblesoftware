@@ -35,6 +35,7 @@ pub mod copy_verses;
 pub mod cross_references;
 pub mod dialogs;
 pub mod drafts;
+pub mod drag_drop;
 pub mod exegetical_guide;
 pub mod export;
 pub mod factbook;
@@ -279,6 +280,9 @@ pub struct Shell {
     pub(crate) copy_ui: copy_verses::CopyUi,
     /// The dialogs that took the keyboard, to give it back when they close (#432).
     pub(crate) dialog_keyboard: dialogs::DialogKeyboard,
+    /// A reference, the selection, a Library Tab's Resource or a Note card dragged across the
+    /// Workspace (#216).
+    pub(crate) drag_drop: drag_drop::DragDropUi,
     /// Notes export and print pages (#154, #395).
     pub(crate) export_ui: export::ExportUi,
     /// The Atlas's places and the Timeline, read on a worker (#392).
@@ -351,6 +355,7 @@ impl Shell {
             note_editor: None,
             copy_ui: copy_verses::CopyUi::default(),
             dialog_keyboard: dialogs::DialogKeyboard::default(),
+            drag_drop: drag_drop::DragDropUi::default(),
             export_ui: export::ExportUi::default(),
             tool_queries: Default::default(),
             maps: std::collections::BTreeMap::new(),
@@ -772,8 +777,10 @@ impl Render for Shell {
         if self.catalogue.is_none() {
             overlays.extend(self.auto_hidden_toolbar(&look, window, cx));
         }
-        // Where a Resource dragged out of the Library pane would land (#478).
+        // Where a Resource dragged out of the Library pane would land (#478), and where what is
+        // dragged across the Workspace would (#216).
         overlays.extend(self.library_drop_mark(&look, cx));
+        overlays.extend(self.workspace_drop_mark(None, &look, cx));
         overlays.extend(self.overlays(&look, window, cx));
         overlays.extend(self.library_overlays(&look, window, cx));
         // The selection toolbar and the Note preview (#382).

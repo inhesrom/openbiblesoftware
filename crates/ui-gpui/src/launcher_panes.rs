@@ -72,9 +72,6 @@ const BELOW_LIST: f32 = size::ROW_TRIPLE + space::M;
 pub const CARD: (f32, f32) = (150.0, 122.0);
 const THUMB_HEIGHT: f32 = 78.0;
 const CARDS_ACROSS: usize = 4;
-/// The part of a Panel's width at its right where a Resource dropped opens in a new Panel
-/// beside it (egui's `DROP_EDGE`).
-const DROP_EDGE: f32 = 0.25;
 /// A Resource row's abbreviation chip (egui's `size::CHIP_ABBREVIATION`).
 const CHIP_ABBREVIATION: f32 = 58.0;
 /// A row's text inset from its sides (egui's `ROW_PAD`).
@@ -792,20 +789,7 @@ impl Shell {
         let (_, area, _) = self.toolbar.panes.drop_target?;
         #[cfg(feature = "test-support")]
         crate::workspace::observed::drew_library_drop_target(area);
-        let lapis = look.chrome.lapis;
-        Some(
-            div()
-                .absolute()
-                .left(area.origin.x)
-                .top(area.origin.y)
-                .w(area.size.width)
-                .h(area.size.height)
-                .rounded(px(look.pt(radius::M)))
-                .bg(crate::tokens::with_alpha(lapis, crate::tokens::alpha::TINT))
-                .border(px(stroke::THICK))
-                .border_color(rgba(lapis))
-                .into_any_element(),
-        )
+        Some(crate::drag_drop::drop_mark(area, look))
     }
 
     /// A Resource dragged out of the Library pane landed on `panel` (`beside`: its right
@@ -1035,8 +1019,9 @@ impl Shell {
             };
             let look = look.clone();
             b = b.on_drag(drag, move |drag, _, _, cx| {
-                let ghost = DragGhost {
-                    abbreviation: drag.abbreviation.clone().into(),
+                let ghost = crate::drag_drop::DragGhost {
+                    label: drag.abbreviation.clone().into(),
+                    offset: gpui_kit::Point::default(),
                     look: look.clone(),
                 };
                 cx.new(|_| ghost)
@@ -1757,37 +1742,11 @@ fn thumbnail(t: &LayoutThumbnail, dim: bool, look: &Look) -> Div {
     }
 }
 
-/// The ghost that follows the pointer while a Resource is dragged out of the Library pane
-/// (egui's `drag_ghost`).
-struct DragGhost {
-    abbreviation: SharedString,
-    look: Look,
-}
-
-impl gpui_kit::Render for DragGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let look = &self.look;
-        let ch = look.chrome;
-        div()
-            .ml(px(look.pt(space::L)))
-            .mt(px(look.pt(space::M)))
-            .px(px(look.pt(space::M)))
-            .py(px(look.pt(space::XS)))
-            .rounded(px(look.pt(radius::M)))
-            .border(px(stroke::MEDIUM))
-            .border_color(rgba(ch.lapis))
-            .bg(rgba(ch.field))
-            .text_size(px(look.pt(text::BODY)))
-            .text_color(rgba(ch.lapis))
-            .child(self.abbreviation.clone())
-    }
-}
-
 /// Where a Resource let go at `at` over a Panel laid out at `bounds` lands: the part of the
 /// Panel it fills, and whether that is a new Panel beside it (its right quarter; egui's
 /// `drop_target`).
 fn drop_area(bounds: Bounds<Pixels>, at: Point<Pixels>) -> (Bounds<Pixels>, bool) {
-    let edge = bounds.right() - bounds.size.width * DROP_EDGE;
+    let edge = bounds.right() - bounds.size.width * crate::drag_drop::DROP_EDGE;
     if at.x >= edge {
         let quarter =
             Bounds::from_corners(gpui_kit::point(edge, bounds.top()), bounds.bottom_right());
