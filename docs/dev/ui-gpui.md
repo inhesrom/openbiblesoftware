@@ -1833,8 +1833,10 @@ the other GPUI pages still have none (#504 asked for these).
   motion; the bar's first showing grows in the same way. As egui's, the page's fade is not
   eased while the bar is hovered or pressed: it is held, so the pointer going from the bar
   back onto the page finds the handle at 60 % at once; and a fade starting after an idle
-  frame moves one frame's time (egui's `predicted_dt`), not the whole pause. Every size is in
-  points, so the Interface size scales it.
+  frame moves one frame's time (egui's `predicted_dt`), not the whole pause. A fade on its
+  way moves the time since its last frame, but at most a sixtieth of a second (egui moves it at
+  most its `stable_dt`), so a bar not drawn for a while mid-fade (its Tab switched away) moves
+  on by one frame when drawn again. Every size is in points, so the Interface size scales it.
 - **Pointer:** the strip takes the pointer from the content under it whenever the content
   overflows, visible or not, as egui's bar does (`BlockMouseExceptScroll`: the wheel still
   scrolls the page). Pressing the handle grabs it where it was pressed; pressing the track moves
@@ -1847,10 +1849,14 @@ the other GPUI pages still have none (#504 asked for these).
 - **Intended differences:** egui hides the bar while any widget is dragged
   (`ctx.dragged_id()`); here only while a GPUI drag (a Tab, a section header, a Library row)
   is under way, so panning the Atlas's map with the pointer over the list shows the thin bar.
+  A fade's frames slower than a sixtieth of a second move a sixtieth each, so on such frames it
+  takes longer than egui's, whose `stable_dt` is the frame's own time (GPUI cannot tell a slow
+  frame from one after a pause in drawing the bar).
 - **Tests** (new; egui has no test of its bars): `tests/support/scroll_bar.rs`'s
   `behaves_as_eguis` (hidden, thin, wide, the handle dragged, the track pressed, dragged past
   the top, hidden again, no frames once idle; then, with motion, the handle at 60 % at once
-  back on the page from the bar), run on each page by
+  back on the page from the bar, and one frame into its fade in going onto the page from a bar
+  the pointer came to from outside the page), run on each page by
   `atlas::the_atlas_place_list_has_eguis_scroll_bar`,
   `timeline::the_timeline_event_list_has_eguis_scroll_bar`,
   `cross_references::the_cross_references_groups_have_eguis_scroll_bar`,
@@ -1859,7 +1865,8 @@ the other GPUI pages still have none (#504 asked for these).
   `guides::the_topic_chooser_has_eguis_scroll_bar`,
   `word_study::the_chooser_has_eguis_scroll_bar` and
   `word_info_tab::the_word_info_page_has_eguis_scroll_bar`; what a bar drew is
-  `scroll_bar::observed::bar`.
+  `scroll_bar::observed::bar`; the step's cap in `scroll_bar`'s unit test
+  `a_moving_step_is_capped_at_a_frame`.
 - **Scene:** `atlas-place-list-scroll-bar-light-2x` (the Atlas alone at Acts 13, the pointer on
   its list's bar; the egui gallery shows no bar, the pointer being away).
 
@@ -2964,9 +2971,9 @@ editor (`ShowThemeEditor`) and Settings' row.
     open (egui's window leaves Esc to an open popup).
   - **Live:** every change runs `theme.set_color` at once; while the pointer is held (the square,
     the strip, a value dragged) with `"save": false`, so the window shows it unsaved, then once
-    more when let go, saving it (egui's `dragging` and `save_dragged_color`): the Theme editor
-    keeps the role being dragged, so a picker closed with Esc while held still saves it when
-    the pointer is let go. A typed or
+    more when let go, saving it (egui's `dragging` and `save_dragged_color`): the Shell keeps
+    the role being dragged (`SettingsUi::theme_dragging`), so a picker or the Theme editor
+    itself closed with Esc while held still saves it when the pointer is let go. A typed or
     stepped value is saved at once. A grey keeps the hue the strip gave it (egui's colour
     cache), so the square then picks in that hue.
   - **Intended differences:** the picker takes the keyboard on its first control however it
@@ -2989,7 +2996,8 @@ editor (`ShowThemeEditor`) and Settings' row.
   `theme_editor::a_colour_button_opens_eguis_picker_and_esc_closes_it`,
   `the_picker_previews_a_drag_live_and_saves_it_when_let_go`,
   `the_pickers_values_take_steps_typing_and_drags_as_eguis`,
-  `a_drag_the_picker_closed_on_is_saved_when_let_go`; the picker in
+  `a_drag_the_picker_closed_on_is_saved_when_let_go`,
+  `a_drag_the_theme_editor_closed_on_is_saved_when_let_go`; the picker in
   `a11y_audit::every_pane_menu_and_window_names_its_interactive_nodes`; the colour
   conversions, egui's rounding and the square's picture size in `colour_picker`'s unit tests.
 - **Scenes:** `theme-editor-light-2x`, `theme-editor-colour-picker-light-2x` (the picker open

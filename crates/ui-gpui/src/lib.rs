@@ -797,6 +797,7 @@ impl Render for Shell {
         overlays.extend(self.command_box_dropdown(&look, window, cx));
         overlays.extend(self.customize_window(&look, window, cx));
         overlays.extend(self.appearance_windows(&look));
+        overlays.extend(self.save_dragged_color_when_let_go(cx));
         overlays.extend(self.notices_overlay(&look, window, cx));
         overlays.extend(self.report_problem_window(&look, window, cx));
         // A dialog that closed gives the keyboard back (#432).

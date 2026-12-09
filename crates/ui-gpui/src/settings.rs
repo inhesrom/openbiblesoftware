@@ -75,6 +75,10 @@ pub struct SettingsUi {
     pub(crate) fonts: crate::fonts::FontsUi,
     /// The Theme editor (#224), while it is open.
     pub(crate) theme_editor: Option<Entity<crate::theme_editor::ThemeEditor>>,
+    /// The role whose colour a Theme editor picker is being dragged in: shown at once, saved
+    /// when the pointer is let go, even after the picker or the Theme editor has closed
+    /// (egui's `dragging`, kept on the app's state).
+    pub(crate) theme_dragging: Option<obs_engine::ThemeRole>,
 }
 
 impl Shell {
