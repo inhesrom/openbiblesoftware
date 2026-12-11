@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
+# The patched GPUI below is a dependency, not ours to lint or format.
+exclude = ["vendor/gpui-pre-0.3.12"]
 
 [workspace.package]
 version = "0.2.0"
@@ -52,6 +54,15 @@ egui_tiles = "0.18"
 # text inputs, AccessKit roles) without the styled component layer. Pinned exactly: every
 # weekly release may break the API, so it is bumped on purpose in its own pull request.
 gpui-kit = { version = "=0.10.0", default-features = false }
+
+# gpui-pre 0.3.12 (the version gpui-kit pins) plus one method, a headless window's display
+# scale (`HeadlessAppContext::simulate_window_scale_factor_change`), so the GPUI Screenshot
+# gallery draws 1x as well as 2x (ADR 0019 as amended by #374, rule 4; #399). Of the source,
+# only `src/app/headless_app_context.rs` differs from the published crate; its examples, tests,
+# benches and docs are left out, and so are their `[[example]]` and `[[test]]` entries in its
+# `Cargo.toml`. vendor/README.md says how to check it and drop it once upstream has the method.
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre-0.3.12" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
