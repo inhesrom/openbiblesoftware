@@ -79,6 +79,16 @@ fn errors_are_typed() {
         s.run("app.version", &json!({ "x": 1 })),
         Err(CommandError::InvalidParams { message, .. }) if message == "unknown parameter `x`"
     ));
+    // #424: the first unknown name in sorted order, whatever order the object keeps.
+    for params in [
+        json!({ "zeta": 1, "alpha": 2 }),
+        serde_json::from_str(r#"{ "zeta": 1, "alpha": 2 }"#).unwrap(),
+    ] {
+        assert!(matches!(
+            s.run("app.version", &params),
+            Err(CommandError::InvalidParams { message, .. }) if message == "unknown parameter `alpha`"
+        ));
+    }
     assert!(matches!(
         s.run("reference.parse", &json!({ "text": "Jn 3:99" })),
         Err(CommandError::Failed { message, .. }) if message.contains("does not exist")

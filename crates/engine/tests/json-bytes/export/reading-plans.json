@@ -1,0 +1,27 @@
+[
+  {
+    "bible": "kjv",
+    "created_at": 1700000000,
+    "name": "Jude in 3 days",
+    "readings": [
+      {
+        "day": "2023-11-14",
+        "passages": "Jude 1:1-8",
+        "read_at": null
+      },
+      {
+        "day": "2023-11-15",
+        "passages": "Jude 1:9-17",
+        "read_at": null
+      },
+      {
+        "day": "2023-11-16",
+        "passages": "Jude 1:18-25",
+        "read_at": null
+      }
+    ],
+    "start_day": "2023-11-14",
+    "template": "custom",
+    "weekdays": 127
+  }
+]

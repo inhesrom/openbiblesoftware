@@ -1,0 +1,273 @@
+{
+  "command-box.recent": [
+    "Matt 5:43"
+  ],
+  "copy.options": {
+    "book_names": "full",
+    "layout": "verse_per_line",
+    "quotation_marks": false,
+    "reference": "after",
+    "verse_numbers": true
+  },
+  "copy.presets": [
+    {
+      "name": "Handout",
+      "options": {
+        "book_names": "full",
+        "layout": "verse_per_line",
+        "quotation_marks": false,
+        "reference": "after",
+        "verse_numbers": true
+      }
+    }
+  ],
+  "custom-theme": {
+    "base": "light",
+    "colors": {
+      "lapis": "#ffd000"
+    },
+    "format": "openbible-theme",
+    "version": 1
+  },
+  "guide-arrangement/passage_guide": {
+    "sections": [
+      {
+        "collapsed": false,
+        "hidden": true,
+        "id": "commentaries"
+      },
+      {
+        "collapsed": false,
+        "hidden": false,
+        "id": "cross_references"
+      },
+      {
+        "collapsed": false,
+        "hidden": false,
+        "id": "parallel_passages"
+      },
+      {
+        "collapsed": false,
+        "hidden": false,
+        "id": "key_words"
+      },
+      {
+        "collapsed": false,
+        "hidden": false,
+        "id": "people_and_places"
+      }
+    ]
+  },
+  "home": {
+    "cards": [
+      {
+        "hidden": false,
+        "id": "todays_reading"
+      },
+      {
+        "hidden": false,
+        "id": "continue"
+      },
+      {
+        "hidden": true,
+        "id": "history_favorites"
+      },
+      {
+        "hidden": true,
+        "id": "verse_of_the_day"
+      },
+      {
+        "hidden": false,
+        "id": "quick_start"
+      },
+      {
+        "hidden": false,
+        "id": "library"
+      }
+    ],
+    "open_at_launch": true
+  },
+  "key_bindings": {
+    "view.text_larger": "Ctrl+Up"
+  },
+  "library.collections": [
+    {
+      "name": "Bibles",
+      "resources": [],
+      "rules": [
+        {
+          "resource_type": "bible"
+        }
+      ]
+    }
+  ],
+  "library.tags": {
+    "kjv": [
+      "older"
+    ]
+  },
+  "log_level": "error",
+  "reading.visual_filters": [
+    {
+      "all_tabs": false,
+      "color": "#c82828",
+      "id": "words-of-christ",
+      "look": "text_color",
+      "marked": "words_of_christ",
+      "name": "Words of Christ",
+      "query": "",
+      "scope": ""
+    },
+    {
+      "all_tabs": false,
+      "color": "#c9a227",
+      "id": "divine-names",
+      "look": "box",
+      "marked": "divine_names",
+      "name": "Divine names",
+      "query": "strong:H3068 OR strong:H3069 OR strong:H3050 OR strong:H136 OR strong:H430 OR strong:H410 OR strong:H433 OR strong:H7706 OR strong:G2316",
+      "scope": ""
+    },
+    {
+      "all_tabs": false,
+      "color": "#148278",
+      "id": "imperatives",
+      "look": "underline",
+      "name": "Imperatives",
+      "query": "@imperative",
+      "scope": ""
+    },
+    {
+      "all_tabs": false,
+      "color": "#ffd6aa",
+      "id": "filter-1",
+      "look": "background",
+      "name": "Grace",
+      "query": "grace",
+      "scope": ""
+    }
+  ],
+  "reading.visual_filters_next_id": 2,
+  "resource-attribution/kjv/sha256:3a94b46f8f169e4c8356174dfd06f0c3d24f2a576346077ef759fb678bfa54f2": {
+    "confirmed_at": 1700000000000,
+    "credit": ""
+  },
+  "resource-attribution/web/sha256:09c51203eb82f42a39915bccc38bf895cf283312fc9d1d9ab6cdf42ef3bb5845": {
+    "confirmed_at": 1700000000000,
+    "credit": ""
+  },
+  "search.history": [
+    {
+      "at": 1700000000,
+      "search": {
+        "mode": "notes",
+        "query": "grace",
+        "resources": [],
+        "scope": "",
+        "types": [
+          "commentary",
+          "lexicon",
+          "dictionary"
+        ]
+      }
+    }
+  ],
+  "search.recent.notes": [
+    "grace"
+  ],
+  "search.saved": [
+    {
+      "name": "Grace",
+      "search": {
+        "mode": "notes",
+        "query": "grace",
+        "resources": [],
+        "scope": "",
+        "types": [
+          "commentary",
+          "lexicon",
+          "dictionary"
+        ]
+      }
+    }
+  ],
+  "search.word_forms": true,
+  "toolbar": {
+    "auto_hide": true,
+    "expanded": true,
+    "labels": "icons",
+    "launchers": [
+      {
+        "id": "layouts",
+        "shown": true
+      },
+      {
+        "id": "library",
+        "shown": true
+      },
+      {
+        "id": "guides",
+        "shown": false
+      },
+      {
+        "id": "tools",
+        "shown": true
+      }
+    ],
+    "position": "bottom"
+  },
+  "tour": {
+    "shown": true
+  },
+  "updates": {
+    "auto_check": false,
+    "explained": true,
+    "prereleases": true,
+    "skipped": null
+  },
+  "view": {
+    "fonts": {
+      "greek": {
+        "family": "Charis SIL",
+        "missing_noticed": false,
+        "style": "Regular"
+      },
+      "hebrew": {
+        "family": "Charis SIL",
+        "missing_noticed": false,
+        "style": "Regular"
+      },
+      "interface": {
+        "family": "Charis SIL",
+        "missing_noticed": false,
+        "style": "Regular"
+      },
+      "latin": {
+        "family": "Charis SIL",
+        "missing_noticed": false,
+        "style": "Regular"
+      }
+    },
+    "highlights": false,
+    "interface_size": "smaller",
+    "line_spacing": 1.100000023841858,
+    "page_tone": "paper",
+    "reading_layout": {
+      "column": "narrow",
+      "flow": "verse_per_line",
+      "justified": true,
+      "large_chapter_numbers": true,
+      "section_headings": false
+    },
+    "red_letter": false,
+    "reduce_motion": true,
+    "scroll_speed": 2.5,
+    "text_size": 21.0,
+    "text_size_default": 20.0,
+    "theme": "custom",
+    "verse_numbers": "inline"
+  },
+  "view.resource_text_sizes": {
+    "kjv": 26.0
+  }
+}
