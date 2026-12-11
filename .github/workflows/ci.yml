@@ -80,15 +80,16 @@ jobs:
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      # LIGHT.shell's red, 8 levels off: the chrome behind every Light and Sepia surface.
+      # LIGHT.shell's red, 8 levels off: the chrome behind every Light and Sepia surface. The
+      # chrome's tokens live in obs-reading since #376; ui-egui converts them to egui types.
       - name: Seed a colour token change
         run: |
-          sed -i '0,/shell: Color32::from_rgb(/s//shell: Color32::from_rgb(8 ^ /' crates/ui-egui/src/tokens.rs
-          if git diff --quiet crates/ui-egui/src/tokens.rs; then
+          sed -i '0,/shell: Rgb::new(/s//shell: Rgb::new(8 ^ /' crates/reading/src/tokens.rs
+          if git diff --quiet crates/reading/src/tokens.rs; then
             echo "the seeded token change did not apply" >&2
             exit 1
           fi
-          git diff crates/ui-egui/src/tokens.rs
+          git diff crates/reading/src/tokens.rs
       - name: A changed colour token must fail the gallery with diffs
         run: |
           if cargo xtask gallery; then

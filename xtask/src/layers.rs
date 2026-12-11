@@ -461,6 +461,66 @@ mod tests {
         assert!(!checked.contains(&"xtask".to_string()));
     }
 
+    /// ADR 0025 rule 5 and 7, #376: the shared reading core sits below the UI, so neither UI's
+    /// crates may reach it, and it is wasm-checked.
+    #[test]
+    fn the_reading_core_takes_no_ui_crate_and_is_wasm_checked() {
+        let reading = LAYERS.iter().find(|(n, _)| *n == "obs-reading");
+        assert_eq!(reading, Some(&("obs-reading", 5)));
+        assert!(reading.is_some_and(|(_, layer)| *layer < UI_LAYER));
+
+        let core = |external: &[&str], transitive: &[&str]| {
+            let mut pkgs = good();
+            pkgs.push(pkg(
+                "obs-reading",
+                Some(Kind::Library(5)),
+                &["obs-engine"],
+                external,
+                transitive,
+            ));
+            pkgs
+        };
+        assert_eq!(check(&core(&["serde"], &[])), Vec::<String>::new());
+        for (external, transitive, ui) in [
+            (&["egui"][..], &[][..], "egui"),
+            (&["eframe"], &["winit"], "eframe"),
+            (&[], &["egui_glow"], "egui_glow"),
+            (&["gpui"], &[], "gpui"),
+            (&[], &["gpui-pre-platform"], "gpui-pre-platform"),
+        ] {
+            let errors = check(&core(external, transitive));
+            assert!(
+                errors.iter().any(|e| e.contains("`obs-reading` (L5)")
+                    && e.contains(&format!("on UI crate `{ui}`"))),
+                "{ui}: {errors:?}"
+            );
+        }
+        // Above it, the UIs may use the reading core and their own crates.
+        let mut pkgs = core(&[], &[]);
+        pkgs.push(pkg(
+            "obs-ui-gpui",
+            Some(Kind::Library(6)),
+            &["obs-reading"],
+            &["gpui-kit"],
+            &[],
+        ));
+        pkgs[4].workspace_deps.insert("obs-reading".into());
+        assert_eq!(check(&pkgs), Vec::<String>::new());
+        // And a core that reached up into a UI crate of the workspace fails.
+        let mut pkgs = core(&[], &[]);
+        pkgs.last_mut()
+            .unwrap()
+            .workspace_deps
+            .insert("obs-ui-egui".into());
+        assert!(
+            check(&pkgs)
+                .iter()
+                .any(|e| e.contains("`obs-reading` (L5) depends on `obs-ui-egui` (L6)"))
+        );
+
+        assert!(wasm_checked(&core(&[], &[])).contains(&"obs-reading".to_string()));
+    }
+
     #[test]
     fn transitive_winit_below_ui_layer_fails() {
         let mut pkgs = good();

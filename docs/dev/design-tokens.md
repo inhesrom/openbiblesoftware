@@ -1,7 +1,10 @@
 # Design tokens and shared components (#221)
 
 Every surface takes its measurements and colours from `crates/ui-egui/src/tokens.rs` and is
-built from the pieces in `crates/ui-egui/src/components.rs` (ADR 0015). This page is the short
+built from the pieces in `crates/ui-egui/src/components.rs` (ADR 0015). The values themselves
+are written down once, in plain points and colours, in `crates/reading/src/tokens.rs`
+(`obs_reading::tokens`, so every UI shares them); `crates/ui-egui/src/tokens.rs` re-exports
+them and gives the egui types built from them. This page is the short
 guide to using them.
 
 ## Tokens
@@ -79,7 +82,8 @@ The lint also reads the reading core, `crates/reading/src` (`obs-reading`, ADR 0
 `motion`, `size::TEXT_MIN`, `mark::FOOTNOTE_BOX`, which `tokens` re-exports) and whose Page
 tone colours are its `palette.rs` (`TonePalette`). Its allowlist entries are named by the
 crate-relative path with a `reading/` prefix (`reading/view.rs`). A token the reading core
-measures with goes in `reading_tokens.rs`, a chrome token in `tokens.rs`.
+measures with goes in `reading_tokens.rs`, a chrome token in `crates/reading/src/tokens.rs`
+(and, when egui takes it as an egui type, its conversion in `crates/ui-egui/src/tokens.rs`).
 
 No value is exempt as such. The rule lets through only what cannot be a measurement: 0,
 halving or doubling a length (`w / 2.0`, `h * 0.5`, `2.0 * MARGIN`), the rest of a fraction
