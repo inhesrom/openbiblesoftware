@@ -24,7 +24,7 @@ const MAX_MISSED_PCT: f64 = 1.0;
 const MAX_FOLLOW_FRAMES: u64 = 3;
 /// #19's UI-thread text work a frame (p99), against which the app's real per-frame layout
 /// (every pane's together) is reported. Reported, not held: the app gives each pane 2 ms of
-/// its own, so four Panels may spend ~8 ms a frame, a rule for the owner to settle (#461).
+/// its own, so four Panels may spend ~8 ms a frame, and #461 keeps that rule in both UIs.
 const MAX_UI_LAYOUT_MS: f64 = 2.0;
 /// How far GPUI's own reading of the window's display rate may be from the rate the run timed
 /// frames against before the run's missed frames are counted against the wrong interval.
@@ -1000,8 +1000,8 @@ mod tests {
         assert!(s.contains("| fling | stalls_over_1s | 1.00 | – |"), "{s}");
     }
 
-    /// The app's real UI-thread layout a frame is held against #19's 2 ms only as a warning,
-    /// until the owner settles how the budget applies to several Panels (#461).
+    /// The app's real UI-thread layout a frame is held against #19's 2 ms only as a warning:
+    /// the budget is per pane in both UIs (#461).
     #[test]
     fn the_ui_thread_layout_over_2_ms_warns_and_does_not_fail() {
         let (ui, mut r) = report("gpui", 0.5, 1.0, 3);
