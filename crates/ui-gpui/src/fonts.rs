@@ -11,11 +11,12 @@
 //! trait of the same name lives in `obs-ui-egui`, which the GPUI-only build does not have, so
 //! this crate has its own.
 //!
-//! A reading face loaded from the computer is also added to GPUI's text system, and drawn by
-//! the GPUI font its family resolves to (`reading::ReadingFonts::insert`). That is checked by
-//! family name only, and GPUI is asked only for bold and italic, so a chosen style such as
-//! Light or Condensed is laid out with its own face but painted with GPUI's (#396 review N1:
-//! to fix with the app's wiring, by matching weight, stretch and slant, or a sample glyph).
+//! A reading face loaded from the computer is also added to GPUI's text system, and painted
+//! from the GPUI font its family resolves to in the face's own weight and slant
+//! (`reading::ReadingFonts::insert`), only when that font's letters measure as the face's
+//! (#396 review N1: [`gpui_font_for`]). A face GPUI resolves to another face (a width such as
+//! Condensed, which GPUI cannot ask for) would paint the wrong glyphs: its script uses the
+//! bundled font, as for a font without outlines.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -25,13 +26,13 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Entity, FocusHandle, Render, ScrollHandle, WeakEntity, Window,
-    div, font, px,
+    AnyElement, Context, ElementId, Entity, FocusHandle, FontId, FontStyle, FontWeight, Render,
+    ScrollHandle, TextSystem, WeakEntity, Window, div, font, px,
 };
 use obs_engine::{FontSlot, Session};
 use obs_fonts::{
-    Coverage, FaceId, FaceSet, ReadingFaces, ReadingScript, ShapeCache, face, has_outlines,
-    load_user_face, script_coverage, unload_user_face,
+    Coverage, Face, FaceId, FaceSet, FaceSlant, ReadingFaces, ReadingScript, ShapeCache, face,
+    has_outlines, load_user_face, script_coverage, unload_user_face,
 };
 use serde_json::json;
 
@@ -131,6 +132,9 @@ pub enum Unusable {
     /// Installed, but without outline glyphs (a bitmap-only font) or not readable: glyphs are
     /// painted from outlines only.
     Undrawable,
+    /// Installed and readable, but GPUI's text system draws another face for it (a width such
+    /// as Condensed, which GPUI cannot ask for): its glyphs would be the wrong ones.
+    OtherFaceDrawn,
 }
 
 /// Family and style chosen for each reading script.
@@ -235,6 +239,7 @@ fn missing_notice(slot: FontSlot, family: &str, style: &str, why: Unusable) -> S
     let problem = match why {
         Unusable::NotInstalled => "is not installed on this computer",
         Unusable::Undrawable => "cannot be drawn (no outline glyphs, or not a readable font)",
+        Unusable::OtherFaceDrawn => "cannot be drawn in that style here",
     };
     format!(
         "The font “{family} {style}” {problem}; {} is used {what}.",
@@ -281,7 +286,7 @@ impl Shell {
         if self.settings_ui.fonts.applied_reading.as_ref() != Some(&reading) {
             let mut by_key = HashMap::new();
             let mut faces = ReadingFaces::default();
-            let mut drawn: Vec<(FaceId, FontFile, String, bool, bool)> = Vec::new();
+            let mut painted: Vec<(FaceId, FontId)> = Vec::new();
             for (i, slot) in slots.into_iter().enumerate() {
                 let (Some((family, style)), Some(script), Some(source)) =
                     (&reading[i], slot.script(), &source)
@@ -289,17 +294,13 @@ impl Shell {
                     self.settings_ui.fonts.missing[slot as usize] = None;
                     continue;
                 };
-                let set = load_set(&**source, family, style, &mut by_key);
+                let set = load_set(&**source, family, style, &mut by_key)
+                    .and_then(|(set, files)| self.painted_set(set, files, family, cx));
                 self.settings_ui.fonts.missing[slot as usize] = set.as_ref().err().copied();
                 match set {
-                    Ok((set, files)) => {
+                    Ok((set, fonts)) => {
                         faces.set(script, set);
-                        let ids = [set.regular, set.italic, set.bold, set.bold_italic];
-                        for (k, file) in files.into_iter().enumerate() {
-                            if let Some(file) = file {
-                                drawn.push((ids[k], file, family.clone(), k >= 2, k % 2 == 1));
-                            }
-                        }
+                        painted.extend(fonts);
                         self.session.font_found(slot);
                     }
                     Err(why) if self.session.font_missing(slot) => {
@@ -315,7 +316,13 @@ impl Shell {
                 }
             }
             self.settings_ui.fonts.loaded = by_key.values().map(|(id, _)| *id).collect();
-            self.register_reading_faces(drawn, cx);
+            if cx.has_global::<crate::reading::ReadingFonts>() {
+                cx.update_global::<crate::reading::ReadingFonts, _>(|fonts, _| {
+                    for (face, font) in painted {
+                        fonts.insert(face, font);
+                    }
+                });
+            }
             if self.session.text.fonts != faces {
                 self.session.text.fonts = faces;
                 // Shaped segments of the old faces are never asked for again.
@@ -353,41 +360,52 @@ impl Shell {
         }
     }
 
-    /// Add the loaded reading faces' files to GPUI's text system and note the GPUI font that
-    /// draws each, when GPUI resolves its family (by name; not checked to be the same file or
-    /// style). Otherwise the face is laid out but not drawn, as before the Fonts window
-    /// (docs/dev/ui-gpui.md).
-    fn register_reading_faces(
+    /// A chosen family's loaded faces (`set`, read from `files`) as GPUI paints them: each file
+    /// is added to GPUI's text system (once), and each face paired with the GPUI font that
+    /// draws its glyph ids ([`gpui_font_for`]). A bold or italic face GPUI cannot draw is
+    /// replaced by the upright one; when the upright one cannot be drawn, neither can the
+    /// family.
+    fn painted_set(
         &mut self,
-        drawn: Vec<(FaceId, FontFile, String, bool, bool)>,
+        set: FaceSet,
+        files: [Option<FontFile>; 4],
+        family: &str,
         cx: &mut Context<Self>,
-    ) {
-        for (id, file, family, bold, italic) in drawn {
+    ) -> Result<(FaceSet, Vec<(FaceId, FontId)>), Unusable> {
+        let mut gpui_font = |id: FaceId, file: &FontFile| -> Option<FontId> {
             if self.settings_ui.fonts.registered.insert(file.key.clone()) {
                 let bytes: Vec<u8> = file.data.as_ref().clone();
                 if let Err(e) = cx.text_system().add_fonts(vec![Cow::Owned(bytes)]) {
                     log::warn!("{}: {e}", file.key);
-                    continue;
+                    self.settings_ui.fonts.registered.remove(&file.key);
+                    return None;
                 }
             }
-            let mut f = font(family.clone());
-            if bold {
-                f = f.bold();
-            }
-            if italic {
-                f = f.italic();
-            }
-            let ts = cx.text_system();
-            let font_id = ts.resolve_font(&f);
-            let same = ts
-                .get_font_for_id(font_id)
-                .is_some_and(|got| got.family.as_ref() == family);
-            if same && cx.has_global::<crate::reading::ReadingFonts>() {
-                cx.update_global::<crate::reading::ReadingFonts, _>(|fonts, _| {
-                    fonts.insert(id, font_id);
-                });
-            }
-        }
+            gpui_font_for(cx.text_system(), family, &*face(id).ok()?)
+        };
+        let [regular_file, italic_file, bold_file, bold_italic_file] = &files;
+        let regular = regular_file
+            .as_ref()
+            .and_then(|file| gpui_font(set.regular, file))
+            .ok_or(Unusable::OtherFaceDrawn)?;
+        let mut painted = vec![(set.regular, regular)];
+        let mut variant = |id: FaceId, file: &Option<FontFile>| match file {
+            Some(file) if id != set.regular => match gpui_font(id, file) {
+                Some(font) => {
+                    painted.push((id, font));
+                    id
+                }
+                None => set.regular,
+            },
+            _ => set.regular,
+        };
+        let set = FaceSet {
+            regular: set.regular,
+            italic: variant(set.italic, italic_file),
+            bold: variant(set.bold, bold_file),
+            bold_italic: variant(set.bold_italic, bold_italic_file),
+        };
+        Ok((set, painted))
     }
 
     /// Whether the chosen interface font can be used (installed, with outlines, or unknown
@@ -395,6 +413,41 @@ impl Shell {
     pub(crate) fn interface_font_usable(&self) -> bool {
         self.settings_ui.fonts.missing[FontSlot::Interface as usize].is_none()
     }
+}
+
+/// Letters a reading face is checked by against the GPUI font that would paint it: those of
+/// them the face maps (Latin, Greek and Hebrew, so a font for any reading script has some).
+const CHECKED_LETTERS: &str = "aegmnoAGMW0αβγδεωΩאבגדהשת";
+
+/// The GPUI font that paints `face`'s glyph ids, if any (#396 review N1): `family` asked for in
+/// the face's own weight and slant, used only when it measures as the face does: the same
+/// units per em and, for every [`CHECKED_LETTERS`] letter the face maps (one at least), the
+/// same advance to a unit. Another face of the family (another width, which GPUI cannot ask
+/// for, or another file) would paint the wrong glyphs. A text system that lists no fonts
+/// (GPUI's test platform, which draws none) cannot be checked: the font it resolves is taken.
+pub fn gpui_font_for(text_system: &TextSystem, family: &str, face: &Face) -> Option<FontId> {
+    let attributes = face.attributes();
+    let mut asked = font(family.to_string());
+    asked.weight = FontWeight(attributes.weight);
+    asked.style = match attributes.slant {
+        FaceSlant::Upright => FontStyle::Normal,
+        FaceSlant::Italic => FontStyle::Italic,
+        FaceSlant::Oblique => FontStyle::Oblique,
+    };
+    let id = text_system.resolve_font(&asked);
+    let units = face.metrics.units_per_em;
+    let em = px(f32::from(units));
+    let mut checked = 0;
+    let same = text_system.units_per_em(id) == u32::from(units)
+        && CHECKED_LETTERS.chars().all(|c| {
+            let Some(advance) = face.advance_of(c) else {
+                return true;
+            };
+            checked += 1;
+            (text_system.advance(id, em, c))
+                .is_ok_and(|a| (f32::from(a.width) - advance).abs() <= 1.0)
+        });
+    (same && checked > 0 || text_system.all_font_names().is_empty()).then_some(id)
 }
 
 /// What the window says about a reading font's coverage of its script, if anything.
@@ -639,6 +692,7 @@ impl FontsWindow {
             let problem = match why {
                 Unusable::NotInstalled => "Not installed on this computer",
                 Unusable::Undrawable => "Cannot be drawn (no outline glyphs)",
+                Unusable::OtherFaceDrawn => "Cannot be drawn in that style here",
             };
             out = out.child(warn(format!(
                 "{problem}; {} is used.",

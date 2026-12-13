@@ -353,3 +353,24 @@ fn reading_faces_default_to_the_bundled_faces() {
     assert_eq!(ReadingScript::of_char('3'), None);
     assert_eq!(ReadingScript::of_char('\u{0301}'), None);
 }
+
+#[test]
+fn bundled_faces_state_their_weight_and_slant_and_measure_their_letters() {
+    let attributes = |id| face(id).unwrap().attributes();
+    assert_eq!(
+        attributes(FaceId::Regular),
+        FaceAttributes {
+            weight: 400.0,
+            slant: FaceSlant::Upright,
+            width: 1.0
+        }
+    );
+    assert_eq!(attributes(FaceId::Bold).weight, 700.0);
+    assert_eq!(attributes(FaceId::Italic).slant, FaceSlant::Italic);
+    assert_eq!(attributes(FaceId::BoldItalic).slant, FaceSlant::Italic);
+    // The Bold face's letters are wider than the Regular's; a letter a face lacks has none.
+    let regular = face(FaceId::Regular).unwrap().advance_of('m').unwrap();
+    let bold = face(FaceId::Bold).unwrap().advance_of('m').unwrap();
+    assert!(bold > regular, "{bold} {regular}");
+    assert!(face(FaceId::Regular).unwrap().advance_of('א').is_none());
+}

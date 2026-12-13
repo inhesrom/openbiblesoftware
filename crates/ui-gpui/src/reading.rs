@@ -209,8 +209,8 @@ impl ReadingFonts {
         self.0.get(&face).copied()
     }
 
-    /// A face loaded from the computer is drawn by GPUI font `id`, the one its family resolves
-    /// to (View → Fonts, #396; not checked to be the same file or style).
+    /// A face loaded from the computer is drawn by GPUI font `id`, the one that measures as it
+    /// does (View → Fonts, #396: `fonts::gpui_font_for`).
     pub fn insert(&mut self, face: FaceId, id: FontId) {
         self.0.insert(face, id);
     }

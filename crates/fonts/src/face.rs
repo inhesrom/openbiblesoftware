@@ -108,6 +108,25 @@ impl FaceMetrics {
     }
 }
 
+/// How a face's file says it is styled (its OS/2 table): what a text system matches a family's
+/// faces by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FaceAttributes {
+    /// 100 (Thin) to 900 (Black); 400 is Regular, 700 Bold.
+    pub weight: f32,
+    pub slant: FaceSlant,
+    /// Width as a share of the normal width: 0.75 is Condensed, 1.0 Normal.
+    pub width: f32,
+}
+
+/// Whether a face is upright, italic or oblique.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaceSlant {
+    Upright,
+    Italic,
+    Oblique,
+}
+
 /// The bytes of a face's font file.
 #[derive(Clone)]
 enum FaceData {
@@ -154,6 +173,29 @@ impl Face {
     /// Whether the face has a glyph for `c` (its cmap maps it).
     pub fn covers(&self, c: char) -> bool {
         self.shaping.charmap().map_unicode(c).is_some()
+    }
+
+    /// The face's weight, slant and width, as its file states them.
+    pub fn attributes(&self) -> FaceAttributes {
+        let a = self.font_ref().map(|f| f.attributes()).unwrap_or_default();
+        FaceAttributes {
+            weight: a.weight.value(),
+            slant: match a.style {
+                skrifa::attribute::Style::Normal => FaceSlant::Upright,
+                skrifa::attribute::Style::Italic => FaceSlant::Italic,
+                skrifa::attribute::Style::Oblique(_) => FaceSlant::Oblique,
+            },
+            width: a.stretch.ratio(),
+        }
+    }
+
+    /// The advance of the glyph `c` maps to, in font units: `None` when the face does not map
+    /// `c`.
+    pub fn advance_of(&self, c: char) -> Option<f32> {
+        let font = self.font_ref()?;
+        let glyph = font.charmap().map(c)?;
+        font.glyph_metrics(Size::unscaled(), LocationRef::default())
+            .advance_width(glyph)
     }
 
     /// Whether the face has real small capitals (an OpenType `smcp` feature). Without them
