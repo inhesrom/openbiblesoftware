@@ -11,7 +11,7 @@ Formatted verses for handouts and studies, Notes out of the app, and printing. T
 | `obs-engine` | `notes_export.rs` | `Session::notes_export` (a Notebook, all Notebooks, or a Search Tab's Notes results) → `NotesExport` rendered as Markdown, HTML or a print page; command `notes.export` (`format`, `notebook` or `tab`, optional `path`). |
 | `obs-ui-egui` | `shell/copy_window.rs` | The Copy verses window: Passages, Bibles, preset, options, preview, Copy plain text / rich text / Markdown, Print…. `ReadingDoc` implements `CopiedBible`. The preview is Resource text, so it is drawn line by line through the text pipeline (ADR 0004: bidi, Reading fonts, glyph atlas), each line's direction from its first strong character (`obs_layout::starts_rtl`). The copy is made again when a chosen Bible's revision, content hash or file changes; a removed Bible is no longer chosen. |
 | `obs-ui-egui` | `shell/export.rs` | The save dialog for Export (on its own thread), print pages written to a private `<temp>/openbible-print-<random>/` folder and opened in the browser. |
-| `obs-ui-egui` | `rich_clipboard.rs` | `RichClipboard`: HTML plus its plain-text form. The desktop app (`apps/openbible/src/clipboard.rs`) implements it with `arboard`, which eframe already links; without one, rich text is copied as plain text. |
+| `obs-ui-egui` | `rich_clipboard.rs` | `RichClipboard`: HTML plus its plain-text form. The desktop app (`apps/openbible/src/clipboard.rs`) implements it with `arboard`, which eframe already links, and the GPUI copy of the trait (`obs_ui_gpui::copy_verses::RichClipboard`, #396) with the same clipboard; without one, rich text is copied as plain text. |
 
 ## Copy verses
 

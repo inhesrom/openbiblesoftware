@@ -8,13 +8,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::{RichText, Ui, vec2};
+use egui::{Color32, RichText, Ui, vec2};
 use obs_engine::{
     GuideBlock, GuideMatch, GuidePage, TabId, USER_GUIDE, guide_blocks, search_user_guide,
 };
 use serde_json::{Value, json};
 
 use super::State;
+use crate::palette::{Palette, contrast};
 use crate::theme;
 use crate::tokens::{size, space};
 
@@ -215,12 +216,16 @@ impl State {
         run: &mut Run,
     ) {
         let blocks = self.user_guide_ui.blocks(page);
+        // A Page tone that is not the Theme's (Paper in Dark): the lines keep their own page,
+        // as a Guide's snippets do (#306), so the page's ink reads (#462, GPUI's #398).
+        let ground =
+            (!page_text_reads_on(&self.palette, theme::c().field)).then_some(self.palette.page);
         for block in blocks.iter() {
             match block {
                 GuideBlock::Text(lines) => {
                     for line in lines {
                         self.user_guide_ui.drawn.push(line.line.text.clone());
-                        self.body_line(ui, line, width, run);
+                        self.body_line(ui, line, width, ground, run);
                     }
                 }
                 GuideBlock::Image { file, alt } => {
@@ -279,6 +284,20 @@ impl State {
             ui.add_space(space::L);
         }
     }
+}
+
+/// Whether `palette`'s text (its ink, links, accent and verse numbers) reads on `ground`, the
+/// User guide's page (the chrome's field): at AA, AAA in High contrast.
+pub(crate) fn page_text_reads_on(palette: &Palette, ground: Color32) -> bool {
+    let needed = theme::text_contrast(&theme::c());
+    [
+        palette.ink,
+        palette.link,
+        palette.accent,
+        palette.verse_number,
+    ]
+    .into_iter()
+    .all(|c| contrast(c, ground) >= needed)
 }
 
 /// The pages, the one shown marked; Take the tour under them.

@@ -774,3 +774,131 @@ fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppCo
     );
     close(cx, handle, shell, lab);
 }
+
+/// What a computer font is painted with (#396 review N1), on a real text system (the contrast
+/// audit's headless context, `support::paint`): each reading face is painted from the GPUI font
+/// that measures as the face it was listed from, never from another face of its family.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod painted_from_the_listed_face {
+    use super::*;
+
+    use crate::page_tone::{Open, close, launch, run, settle};
+    use gpui_kit::HeadlessAppContext;
+    use obs_engine::FontSlot;
+    use obs_ui_gpui::fonts::Unusable;
+    use obs_ui_gpui::reading::ReadingFonts;
+
+    /// Gentium Plus installed with its four styles: the bundled files, as fontdb lists them.
+    struct InstalledGentium;
+
+    impl SystemFonts for InstalledGentium {
+        fn families(&self) -> Vec<InstalledFamily> {
+            vec![InstalledFamily {
+                name: "Gentium Plus".into(),
+                styles: ["Regular", "Italic", "Bold", "Bold Italic"]
+                    .map(Into::into)
+                    .to_vec(),
+            }]
+        }
+
+        fn load(&self, family: &str, style: &str, bold: bool, italic: bool) -> Option<FontFile> {
+            if family != "Gentium Plus" {
+                return TestFonts.load(family, style, bold, italic);
+            }
+            let bold = bold || style.starts_with("Bold");
+            let italic = italic || style.ends_with("Italic");
+            let file = match (bold, italic) {
+                (false, false) => FaceId::Regular,
+                (false, true) => FaceId::Italic,
+                (true, false) => FaceId::Bold,
+                (true, true) => FaceId::BoldItalic,
+            };
+            Some(FontFile {
+                data: Arc::new(file.bundled_bytes()?.to_vec()),
+                index: 0,
+                key: format!("installed/{}", file.file()),
+            })
+        }
+    }
+
+    fn open(cx: &mut HeadlessAppContext, name: &str) -> Open {
+        cx.update(|cx| obs_ui_gpui::fonts::install_system_fonts(cx, Arc::new(InstalledGentium)));
+        launch(cx, name)
+    }
+
+    fn choose(cx: &mut HeadlessAppContext, o: &Open, family: &str, style: &str) {
+        run(
+            cx,
+            o,
+            "view.font",
+            json!({ "slot": "latin", "family": family, "style": style }),
+        );
+        settle(cx, o);
+    }
+
+    /// The advance of `m` in the GPUI font that paints `face`, at its file's units per em.
+    fn painted_advance(cx: &mut HeadlessAppContext, face: FaceId) -> Option<f32> {
+        cx.update(|cx| {
+            let font = cx.global::<ReadingFonts>().get(face)?;
+            let em = gpui_kit::px(cx.text_system().units_per_em(font) as f32);
+            let advance = cx.text_system().advance(font, em, 'm').ok()?;
+            Some(f32::from(advance.width))
+        })
+    }
+
+    fn advance(face: FaceId) -> f32 {
+        obs_fonts::face(face).unwrap().advance_of('m').unwrap()
+    }
+
+    /// Choosing Gentium Plus's Bold style: its upright face is the Bold file, which GPUI must
+    /// paint from the Bold face, not from the family's Regular (what asking GPUI for the family
+    /// alone gives). Its italic is the Bold Italic file, painted from that face.
+    #[test]
+    fn a_chosen_style_is_painted_from_the_face_it_was_listed_from() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-style");
+        choose(&mut cx, &o, "Gentium Plus", "Bold");
+        let latin = cx.update(|cx| o.shell.read(cx).session().text.fonts.latin);
+        assert!(!latin.regular.is_bundled(), "{latin:?}");
+        assert!(!latin.italic.is_bundled(), "{latin:?}");
+        assert_eq!(
+            painted_advance(&mut cx, latin.regular),
+            Some(advance(FaceId::Bold)),
+            "the Bold style painted from the Bold face"
+        );
+        assert_ne!(advance(FaceId::Bold), advance(FaceId::Regular));
+        assert_eq!(
+            painted_advance(&mut cx, latin.italic),
+            Some(advance(FaceId::BoldItalic)),
+            "its italic painted from the Bold Italic face"
+        );
+        assert_eq!(
+            cx.update(|cx| o.shell.read(cx).toast().map(str::to_string)),
+            None
+        );
+        close(&mut cx, o);
+    }
+
+    /// A face GPUI's text system draws another face for (here a family GPUI does not find by
+    /// the name it was listed under) would paint the wrong glyphs: the script keeps the bundled
+    /// font, with a notice, as for a font without outlines.
+    #[test]
+    fn a_face_gpui_draws_another_face_for_falls_back_to_the_bundled_font() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-other");
+        choose(&mut cx, &o, "Test Serif", "Regular");
+        let fonts = cx.update(|cx| o.shell.read(cx).session().text.fonts);
+        assert_eq!(fonts, ReadingFaces::default());
+        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Latin));
+        assert_eq!(missing, Some(Unusable::OtherFaceDrawn));
+        assert_eq!(
+            cx.update(|cx| o.shell.read(cx).toast().map(str::to_string))
+                .as_deref(),
+            Some(
+                "The font “Test Serif Regular” cannot be drawn in that style here; Gentium Plus \
+                 is used for Latin text."
+            )
+        );
+        close(&mut cx, o);
+    }
+}

@@ -277,10 +277,11 @@ transport and the OS language.
   - the Link-set follow time on the windowed bench: `cargo xtask bench` on GPUI comes with
     #384. Until then the 3-frame target is checked by `tests/gpui/link_sets.rs` only.
 
-System motion and the rich clipboard are handed to the egui Shell only: their traits live in
-`obs-ui-egui` and move down when a GPUI surface needs them. The system fonts have their own
-copy of the trait here (`fonts::SystemFonts`, `run_with`; see Fonts below), which
-`apps/openbible` does not pass yet.
+System motion is handed to the egui Shell only: its trait lives in `obs-ui-egui` and moves
+down when a GPUI surface needs it. The system fonts and the rich clipboard have their own
+copies of the traits here (`fonts::SystemFonts`, `copy_verses::RichClipboard`), which
+`apps/openbible` hands `run_with` in a `SystemServices` (#396): its `fontdb` source and its
+`arboard` clipboard, the ones it hands the egui app.
 
 ### Linux build dependencies
 
@@ -3007,11 +3008,11 @@ filters (`ShowHighlightStyles`, `ShowVisualFilters`), Settings' rows and the rig
 `fonts.rs`: the egui `shell/fonts_window.rs` on GPUI, opened by View → Fonts (`ShowFonts`) and
 Settings' Choose… buttons.
 - **Installed fonts** come from a `fonts::SystemFonts` (the egui trait's copy: `obs-ui-egui`
-  is not in the GPUI-only build). The app passes one to `run_with` (which installs it with
-  `fonts::install_system_fonts` before the main window opens; `run` passes none), or hands one
-  over later (`Shell::set_system_fonts`). **`apps/openbible` does not pass one yet** (it is
-  outside this crate; a separate, owner-reviewed change): it should call `run_with` with its
-  `fontdb` source, which implements the egui trait and needs the same for this one.
+  is not in the GPUI-only build). The app passes one to `run_with` (`SystemServices::fonts`,
+  installed with `fonts::install_system_fonts` before the main window opens; `run` passes
+  none), or hands one over later (`Shell::set_system_fonts`). `apps/openbible` passes its
+  `fontdb` source (`apps/openbible/src/fonts.rs`), which implements both UIs' traits over the
+  same lists and files (#396).
 - **Without a source** only the bundled fonts can be chosen, and a chosen font is unknown, not
   missing: no notice, `missing_noticed` is left alone, the reading scripts keep the bundled
   faces, and the interface family is still the Look's (GPUI finds it on the computer, as
@@ -3021,14 +3022,18 @@ Settings' Choose… buttons.
   changed): each reading script's family is loaded (its four faces, each file once) into the
   Text settings (`session.text.fonts`), so every pane lays its text out again at once; a font
   not installed or without outlines falls back to the bundled one, with the egui notice once
-  (`font_missing`). Each loaded file is also added to GPUI's text system, and a face is drawn
-  by the GPUI font the chosen family resolves to. **Not the same file for certain** (#396
-  review N1): the check is the family's name only, and GPUI is asked only for bold and
-  italic, so a chosen Light or Condensed style is laid out with its own face but painted with
-  GPUI's Regular file (wrong weight and spacing, or wrong glyphs if the glyph order differs).
-  Unreachable until `apps/openbible` passes a source; the fix (map the style to weight,
-  stretch and slant, and/or check a sample letter's glyph id and advance against the
-  `obs-fonts` face) goes with that wiring change. The interface font is the Look's family (GPUI
+  (`font_missing`). Each loaded file is also added to GPUI's text system, and a face is
+  painted from the face it was listed from (#396 review N1, `fonts::gpui_font_for`): GPUI is
+  asked for the family in the face's own weight and slant (`obs_fonts::Face::attributes`),
+  and the font it resolves is used only when it measures as the face does (the same units per
+  em, and the same advance for each of a few Latin, Greek and Hebrew letters the face maps).
+  A face GPUI draws another face for (a width such as Condensed, which GPUI's `Font` cannot
+  ask for) would paint the wrong glyphs: a bold or italic one is replaced by the family's
+  upright face, and an upright one leaves its script in the bundled font with the notice
+  "cannot be drawn in that style here" (`Unusable::OtherFaceDrawn`; egui has no such case: it
+  paints the face it lays out). All 785 faces installed on the Mac it was checked on
+  measured as listed. GPUI's test platform's text system lists no fonts and draws none, so
+  there the resolved font is taken unchecked. The interface font is the Look's family (GPUI
   falls back per glyph to the system's fonts); one not installed or without outlines is not
   used.
 - **The window:** "Filter installed fonts", then each slot ("<slot> font" drop-down with the
@@ -3044,6 +3049,10 @@ Settings' Choose… buttons.
   review) checks that every subtopic row, in view or out, is built in the first frame in the new
   family (egui compares the rows' heights; the TestPlatform lays out every family alike); it
   sets the Look's family the frame `view.font` would, so that first frame is the one it sees.
+  `painted_from_the_listed_face` (#396 review N1, Linux and macOS: the contrast audit's
+  headless context with a real text system) checks that Gentium Plus's Bold style chosen is
+  painted from the Bold face (and its italic from Bold Italic), not the family's Regular, and
+  that a face GPUI draws another face for leaves Latin in the bundled font with the notice.
 - **Scenes:** `fonts-light-2x`, `fonts-font-chooser-light-2x` (no installed-fonts source
   headless: the bundled ones only, and `NOT_AVAILABLE`).
 - **Intended difference:** the previews are GPUI text in the chosen family (egui lays them out
@@ -3508,8 +3517,11 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
 - **Copy verses** (`copy_verses.rs`, Edit → Copy verses…, `ShowCopyVerses`): Passages, the
   Bibles (switches), the Copy presets (a chooser, Save preset), the options, the preview (Plain
   text, Rich text, Markdown; each line laid out by the layout workers, Hebrew right to left),
-  Copy plain text, Copy rich text, Copy Markdown and Print…. It is the main window's, over the
-  Workspace without blocking it, a `Dialog` with its ×; Esc in it closes it only (#182). What it
+  Copy plain text, Copy rich text, Copy Markdown and Print…. Rich text goes on the system
+  clipboard as HTML with its plain form through the clipboard `apps/openbible` hands `run_with`
+  (`SystemServices::rich_clipboard`, its `arboard` one, as egui's; #396). It is the main
+  window's, over the Workspace without blocking it, a `Dialog` with its ×; Esc in it closes it
+  only (#182). What it
   copies is made again only when its choices, the options or a chosen Bible change. Its Bibles
   are the one shared read (`Shell::resource_doc`, egui's `doc`): one open in a Tab, or read for
   a Tab since closed or a Text Comparison, is copied without reading it again.
@@ -3545,9 +3557,6 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
 - **Not yet:**
   - **the Note margin** in the reading pane (#210): its layout is in
     `obs_reading::note_margin` (#376); the GPUI margin is not drawn yet;
-  - rich-text (HTML) copies: the GPUI app copies Rich text as plain text until
-    `apps/openbible` hands `Shell::set_rich_clipboard` its system clipboard (it hands it to the
-    egui build only; outside this crate);
   - the Copy verses window and the export menus show in the main window only, as egui's.
 - **Tests:** `tests/gpui/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
   part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,
@@ -3674,8 +3683,8 @@ match egui:
   not the Theme's (Paper in Dark), as a Guide's snippets do (#306): its lines are drawn in the
   tone's colours on the chrome's surface, which made the page's ink 1.01:1 there. They keep the
   chrome's surface only when the tone's ink, links, accent and verse numbers all read on it.
-  egui's User guide draws the same way and its audit, which reads text shapes, not glyph
-  quads, does not see it (#462).
+  egui's User guide drew the same way and its audit, which reads text shapes, not glyph
+  quads, did not see it; it keeps its lines' own page the same way since #462.
 - **The Timeline's grid lines** (#392) are strokes the labels cross (a border with no fill), as
   egui's `line_segment`s: drawn as fills, a label's glyph where a line crosses it read as drawn
   on the line, black on #8c8c8c (6.25:1) in High contrast light and white on #777777 (4.48:1)

@@ -19,13 +19,9 @@ use std::sync::Arc;
 #[cfg(feature = "egui")]
 use obs_ui_egui::bench::{BenchConfig, run, scale, synthetic_bible};
 
-// The egui app's glue: what its Shell is handed at launch.
-#[cfg(feature = "egui")]
-#[cfg_attr(feature = "gpui", allow(dead_code))]
+// The apps' glue: what their Shell is handed at launch.
 mod clipboard;
 mod fetch;
-#[cfg(feature = "egui")]
-#[cfg_attr(feature = "gpui", allow(dead_code))]
 mod fonts;
 #[cfg(test)]
 mod live_tests;
@@ -336,11 +332,12 @@ fn run_egui(args: &[String]) -> ExitCode {
     }
 }
 
-/// The GPUI app being built (ADR 0025, #371): the same Session as the egui app's, in a window
-/// that draws an empty Workspace for now. `--smoke` quits once a frame has been drawn.
+/// The GPUI app being built (ADR 0025, #371): the same Session as the egui app's, with the
+/// installed fonts and the rich clipboard the egui app is handed (#396). `--smoke` quits once a
+/// frame has been drawn.
 #[cfg(feature = "gpui")]
 fn run_gpui(started: std::time::Instant, args: &[String]) -> ExitCode {
-    use obs_ui_gpui::{Options, Outcome};
+    use obs_ui_gpui::{Options, Outcome, SystemServices};
     let smoke = args.iter().any(|a| a == "--smoke");
     let file = args
         .iter()
@@ -353,7 +350,11 @@ fn run_gpui(started: std::time::Instant, args: &[String]) -> ExitCode {
         .get_bibles
         .set_system_language(sys_locale::get_locale());
     obs_engine::launch::start_update_checks(&mut launch.session);
-    match obs_ui_gpui::run(launch, Options { smoke }, started) {
+    let system = SystemServices {
+        fonts: Some(Arc::new(fonts::FontdbFonts::system())),
+        rich_clipboard: Some(Arc::new(clipboard::SystemClipboard::default())),
+    };
+    match obs_ui_gpui::run_with(launch, Options { smoke }, system, started) {
         Outcome::Closed => ExitCode::SUCCESS,
         Outcome::SmokePassed { first_frame } => {
             println!(

@@ -113,6 +113,18 @@ pub struct Options {
     pub smoke: bool,
 }
 
+/// What the desktop app hands the GPUI app from the computer ([`run_with`]), as it hands the
+/// egui `App` its `with_system_fonts` and `with_rich_clipboard`.
+#[derive(Default)]
+pub struct SystemServices {
+    /// Where the Fonts window finds installed fonts (#138); without it only the bundled fonts
+    /// can be chosen, and the chosen ones are handed to GPUI by name.
+    pub fonts: Option<std::sync::Arc<dyn fonts::SystemFonts>>,
+    /// The system clipboard Rich text is copied to as HTML (#154); without it Rich text is
+    /// copied as plain text.
+    pub rich_clipboard: Option<std::sync::Arc<dyn copy_verses::RichClipboard>>,
+}
+
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -1006,23 +1018,27 @@ fn reading_asked() -> Option<(String, Option<String>)> {
 
 /// Open the app window over `launch`'s Session and run until it closes (or, for a smoke run,
 /// until a frame has been drawn). `started` is when the process started, for the smoke run's
-/// first-frame time. No installed fonts can be chosen ([`run_with`]).
+/// first-frame time. No installed fonts can be chosen, and Rich text is copied as plain text
+/// ([`run_with`]).
 pub fn run(launch: Launch, options: Options, started: Instant) -> Outcome {
-    run_with(launch, options, None, started)
+    run_with(launch, options, SystemServices::default(), started)
 }
 
-/// [`run`], with `system_fonts` as where the Fonts window finds installed fonts (#138); without
-/// it only the bundled fonts can be chosen, and the chosen ones are handed to GPUI by name.
+/// [`run`], with what the desktop app supplies from the computer: its installed fonts and
+/// its rich clipboard ([`SystemServices`]).
 pub fn run_with(
     launch: Launch,
     options: Options,
-    system_fonts: Option<std::sync::Arc<dyn fonts::SystemFonts>>,
+    system: SystemServices,
     started: Instant,
 ) -> Outcome {
     let outcome: Rc<Cell<Option<Outcome>>> = Rc::new(Cell::new(None));
     let result = outcome.clone();
     let mut session = Some(launch.session);
-    let mut system_fonts = system_fonts;
+    let SystemServices {
+        fonts: mut system_fonts,
+        mut rich_clipboard,
+    } = system;
     gpui_kit::application()
         .with_assets(icons::Assets)
         .run(move |cx: &mut App| {
@@ -1049,6 +1065,9 @@ pub fn run_with(
                     return;
                 }
             };
+            if let Some(clipboard) = rich_clipboard.take() {
+                shell.update(cx, |s, _| s.set_rich_clipboard(clipboard));
+            }
             // The Workspace comes back as it was: the Last session, else the default one.
             // The launch Update check (#276) waits for the first frame, then a few seconds.
             if !catalogue {
