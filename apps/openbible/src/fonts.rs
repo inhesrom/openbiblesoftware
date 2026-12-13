@@ -1,4 +1,6 @@
-//! The fonts installed on this computer, for View → Fonts (#138), read with `fontdb`.
+//! The fonts installed on this computer, for View → Fonts (#138), read with `fontdb`: the
+//! egui and GPUI Fonts windows (#396) each have their own `SystemFonts` trait, and both read
+//! the same lists and files from here.
 //!
 //! Only the app enumerates and reads font files; `obs-fonts` gets their bytes, so the
 //! libraries stay free of platform font code. The system is scanned the first time a font is
@@ -8,7 +10,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use fontdb::{Database, FaceInfo, Family, Query, Stretch, Style, Weight};
-use obs_ui_egui::{FontFile, InstalledFamily, SystemFonts};
+
+/// One face's file: its bytes, its index in the file and the key naming it.
+type FaceFile = (Arc<Vec<u8>>, u32, String);
 
 pub struct FontdbFonts {
     /// Folders to read instead of the system's (tests).
@@ -84,29 +88,29 @@ pub fn style_name(face: &FaceInfo) -> String {
     }
 }
 
-impl SystemFonts for FontdbFonts {
-    fn families(&self) -> Vec<InstalledFamily> {
+impl FontdbFonts {
+    /// Every installed family and the names of its styles, sorted by name.
+    pub fn installed_families(&self) -> Vec<(String, Vec<String>)> {
         let mut faces: Vec<&FaceInfo> = self.db().faces().filter(|f| family(f).is_some()).collect();
         faces.sort_by_key(|f| (f.stretch.to_number(), f.weight, f.style != Style::Normal));
-        let mut out: Vec<InstalledFamily> = Vec::new();
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
         for f in faces {
             let (Some(name), style) = (family(f), style_name(f)) else {
                 continue;
             };
-            match out.iter_mut().find(|fam| fam.name == name) {
-                Some(fam) if !fam.styles.contains(&style) => fam.styles.push(style),
+            match out.iter_mut().find(|(family, _)| family == name) {
+                Some((_, styles)) if !styles.contains(&style) => styles.push(style),
                 Some(_) => {}
-                None => out.push(InstalledFamily {
-                    name: name.to_string(),
-                    styles: vec![style],
-                }),
+                None => out.push((name.to_string(), vec![style])),
             }
         }
-        out.sort_by_key(|f| f.name.to_lowercase());
+        out.sort_by_key(|(name, _)| name.to_lowercase());
         out
     }
 
-    fn load(&self, name: &str, style: &str, bold: bool, italic: bool) -> Option<FontFile> {
+    /// The face of family `name` in `style`; with `bold` or `italic`, the family's face nearest
+    /// to that style made bold or italic. `None` when the family is not installed.
+    pub fn face_file(&self, name: &str, style: &str, bold: bool, italic: bool) -> Option<FaceFile> {
         let db = self.db();
         let in_family = || db.faces().filter(move |f| family(f) == Some(name));
         let base = in_family().find(|f| style_name(f) == style);
@@ -140,11 +144,47 @@ impl SystemFonts for FontdbFonts {
             _ => format!("{id:?}"),
         };
         let data = db.with_face_data(id, |data, _| data.to_vec())?;
-        Some(FontFile {
-            data: Arc::new(data),
-            index,
-            key,
-        })
+        Some((Arc::new(data), index, key))
+    }
+}
+
+#[cfg(feature = "egui")]
+impl obs_ui_egui::SystemFonts for FontdbFonts {
+    fn families(&self) -> Vec<obs_ui_egui::InstalledFamily> {
+        (self.installed_families().into_iter())
+            .map(|(name, styles)| obs_ui_egui::InstalledFamily { name, styles })
+            .collect()
+    }
+
+    fn load(
+        &self,
+        name: &str,
+        style: &str,
+        bold: bool,
+        italic: bool,
+    ) -> Option<obs_ui_egui::FontFile> {
+        let (data, index, key) = self.face_file(name, style, bold, italic)?;
+        Some(obs_ui_egui::FontFile { data, index, key })
+    }
+}
+
+#[cfg(feature = "gpui")]
+impl obs_ui_gpui::fonts::SystemFonts for FontdbFonts {
+    fn families(&self) -> Vec<obs_ui_gpui::fonts::InstalledFamily> {
+        (self.installed_families().into_iter())
+            .map(|(name, styles)| obs_ui_gpui::fonts::InstalledFamily { name, styles })
+            .collect()
+    }
+
+    fn load(
+        &self,
+        name: &str,
+        style: &str,
+        bold: bool,
+        italic: bool,
+    ) -> Option<obs_ui_gpui::fonts::FontFile> {
+        let (data, index, key) = self.face_file(name, style, bold, italic)?;
+        Some(obs_ui_gpui::fonts::FontFile { data, index, key })
     }
 }
 
@@ -176,50 +216,51 @@ mod tests {
     fn families_list_their_styles_and_load_by_name() {
         let dir = installed("families");
         let fonts = FontdbFonts::from_dirs(vec![dir.clone()]);
-        let families = fonts.families();
         assert_eq!(
-            families,
-            [InstalledFamily {
-                name: "Gentium Plus".into(),
-                styles: vec![
-                    "Regular".into(),
+            fonts.installed_families(),
+            [(
+                "Gentium Plus".to_string(),
+                vec![
+                    "Regular".to_string(),
                     "Italic".into(),
                     "Bold".into(),
                     "Bold Italic".into()
                 ],
-            }]
+            )]
         );
-        let regular = fonts.load("Gentium Plus", "Regular", false, false).unwrap();
-        assert_eq!(
-            regular.data.as_slice(),
-            FaceId::Regular.bundled_bytes().unwrap()
-        );
-        assert!(
-            regular.key.ends_with("GentiumPlus-Regular.ttf#0"),
-            "{}",
-            regular.key
-        );
+        let bytes = |style: &str, bold: bool, italic: bool| {
+            fonts
+                .face_file("Gentium Plus", style, bold, italic)
+                .unwrap()
+                .0
+        };
+        let (regular, index, key) = fonts
+            .face_file("Gentium Plus", "Regular", false, false)
+            .unwrap();
+        assert_eq!(regular.as_slice(), FaceId::Regular.bundled_bytes().unwrap());
+        assert!(key.ends_with("GentiumPlus-Regular.ttf#0"), "{key}");
         // Variants are the family's own faces.
-        let bold_italic = fonts.load("Gentium Plus", "Regular", true, true).unwrap();
         assert_eq!(
-            bold_italic.data.as_slice(),
+            bytes("Regular", true, true).as_slice(),
             FaceId::BoldItalic.bundled_bytes().unwrap()
         );
-        let italic = fonts.load("Gentium Plus", "Bold", false, true).unwrap();
         assert_eq!(
-            italic.data.as_slice(),
+            bytes("Bold", false, true).as_slice(),
             FaceId::BoldItalic.bundled_bytes().unwrap(),
             "italic of the Bold style"
         );
         // A style the family lacks falls back to its nearest face; a family it lacks is missing.
-        let light = fonts.load("Gentium Plus", "Light", false, false).unwrap();
         assert_eq!(
-            light.data.as_slice(),
+            bytes("Light", false, false).as_slice(),
             FaceId::Regular.bundled_bytes().unwrap()
         );
-        assert!(fonts.load("Charis SIL", "Regular", false, false).is_none());
+        assert!(
+            fonts
+                .face_file("Charis SIL", "Regular", false, false)
+                .is_none()
+        );
         // The bytes load as a reading font that has no Hebrew letters.
-        let id = load_user_face(regular.data, regular.index).unwrap();
+        let id = load_user_face(regular, index).unwrap();
         assert_eq!(
             script_coverage(&face(id).unwrap(), ReadingScript::Hebrew),
             Coverage::None
@@ -227,26 +268,68 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The egui Fonts window's source lists and loads what this one does.
+    #[cfg(feature = "egui")]
+    #[test]
+    fn the_egui_fonts_window_reads_the_installed_families_and_files() {
+        use obs_ui_egui::{InstalledFamily, SystemFonts};
+        let dir = installed("egui");
+        let fonts = FontdbFonts::from_dirs(vec![dir.clone()]);
+        let families = SystemFonts::families(&fonts);
+        let listed: Vec<_> = (families.into_iter())
+            .map(|InstalledFamily { name, styles }| (name, styles))
+            .collect();
+        assert_eq!(listed, fonts.installed_families());
+        let file = SystemFonts::load(&fonts, "Gentium Plus", "Bold", false, true).unwrap();
+        let (data, index, key) = fonts
+            .face_file("Gentium Plus", "Bold", false, true)
+            .unwrap();
+        assert_eq!((file.data, file.index, file.key), (data, index, key));
+        assert!(SystemFonts::load(&fonts, "Charis SIL", "Regular", false, false).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The GPUI Fonts window's source (#396) lists and loads what the egui one does.
+    #[cfg(feature = "gpui")]
+    #[test]
+    fn the_gpui_fonts_window_reads_the_installed_families_and_files() {
+        use obs_ui_gpui::fonts::{InstalledFamily, SystemFonts};
+        let dir = installed("gpui");
+        let fonts = FontdbFonts::from_dirs(vec![dir.clone()]);
+        let families = SystemFonts::families(&fonts);
+        let listed: Vec<_> = (families.into_iter())
+            .map(|InstalledFamily { name, styles }| (name, styles))
+            .collect();
+        assert_eq!(listed, fonts.installed_families());
+        let file = SystemFonts::load(&fonts, "Gentium Plus", "Bold", false, true).unwrap();
+        let (data, index, key) = fonts
+            .face_file("Gentium Plus", "Bold", false, true)
+            .unwrap();
+        assert_eq!((file.data, file.index, file.key), (data, index, key));
+        assert!(SystemFonts::load(&fonts, "Charis SIL", "Regular", false, false).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// The fonts on this computer: every listed family's first style loads (the first 40).
     #[test]
     fn system_fonts_enumerate_and_load() {
         let fonts = FontdbFonts::system();
-        let families = fonts.families();
+        let families = fonts.installed_families();
         println!("{} installed families", families.len());
         let mut unusable = Vec::new();
-        for f in families.iter().take(40) {
-            let style = &f.styles[0];
-            let file = fonts
-                .load(&f.name, style, false, false)
-                .unwrap_or_else(|| panic!("{} {style}", f.name));
-            assert!(!file.data.is_empty());
-            match load_user_face(file.data, file.index) {
+        for (name, styles) in families.iter().take(40) {
+            let style = &styles[0];
+            let (data, index, _) = fonts
+                .face_file(name, style, false, false)
+                .unwrap_or_else(|| panic!("{name} {style}"));
+            assert!(!data.is_empty());
+            match load_user_face(data, index) {
                 Ok(id) => {
                     let latin = script_coverage(&face(id).unwrap(), ReadingScript::Latin);
                     let hebrew = script_coverage(&face(id).unwrap(), ReadingScript::Hebrew);
-                    println!("{} {style}: Latin {latin:?}, Hebrew {hebrew:?}", f.name);
+                    println!("{name} {style}: Latin {latin:?}, Hebrew {hebrew:?}");
                 }
-                Err(_) => unusable.push(f.name.clone()),
+                Err(_) => unusable.push(name.clone()),
             }
         }
         // Bitmap-only or otherwise odd files may be refused; ordinary fonts must load.

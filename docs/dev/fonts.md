@@ -8,7 +8,7 @@ amendment for the design.
 | Piece | Where |
 |---|---|
 | Choices by name, persisted in the `view` preference, missing-font notice flag | `obs-engine` `appearance.rs` (`FontSlot`, `FontChoice`, `FontChoices`), `Session::font_missing` / `font_found` |
-| Installed fonts (enumerate, read bytes) | `apps/openbible/src/fonts.rs` (`FontdbFonts`, `fontdb`), behind `obs_ui_egui::SystemFonts` |
+| Installed fonts (enumerate, read bytes) | `apps/openbible/src/fonts.rs` (`FontdbFonts`, `fontdb`), behind `obs_ui_egui::SystemFonts` and `obs_ui_gpui::fonts::SystemFonts` (#396) |
 | Loading choices, the Fonts window, coverage notes, previews | `obs-ui-egui` `shell/fonts_window.rs` |
 | Interface font in egui's `FontDefinitions` | `obs-ui-egui` `theme::install_fonts` |
 | Runtime faces, cmap coverage, `smcp` detection | `obs-fonts` `face.rs` (`load_user_face`, `Face::covers`, `Face::has_small_caps`), `reading.rs` (`ReadingFaces`, `script_coverage`) |
