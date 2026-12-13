@@ -353,6 +353,9 @@ pub struct ReadingPane {
     pub(crate) margin_measurement_pending: std::cell::Cell<bool>,
     pub(crate) margin_card_focus: crate::note_margin::MarginFocus,
     pub(crate) margin_placement: std::cell::RefCell<Option<crate::note_margin::MarginPlacement>>,
+    /// The margin cards as last drawn, clipped, in window points: a press on one is the
+    /// card's, not the text's (egui's card body and chevron take the click).
+    margin_card_bounds: Vec<Bounds<Pixels>>,
     expanded_margin_notes: HashMap<String, crate::note_margin::ExpandedCard>,
     /// The Tab's Visual filters' matches (#211).
     filters: FilterPainter,
@@ -435,6 +438,7 @@ impl ReadingPane {
             margin_measurement_pending: Default::default(),
             margin_card_focus: Default::default(),
             margin_placement: Default::default(),
+            margin_card_bounds: Vec::new(),
             expanded_margin_notes: Default::default(),
             filters: FilterPainter::default(),
             mark_layer: MarkLayer::default(),
@@ -478,6 +482,11 @@ impl ReadingPane {
     /// Footnote marker `m`'s keyboard focus, while it is in view.
     pub fn marker_focus(&self, m: &FootnoteHit) -> Option<FocusHandle> {
         self.marker_focus.get(&marker_key(m)).cloned()
+    }
+
+    /// Whether window point `p` is on a margin card as last drawn.
+    fn on_margin_card(&self, p: Point<Pixels>) -> bool {
+        self.margin_card_bounds.iter().any(|b| b.contains(&p))
     }
 
     /// The Footnote marker at window point `p`, with [`mark::HIT_SLOP`] round it.
@@ -1865,6 +1874,10 @@ impl Render for ReadingPane {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pane, ev: &MouseDownEvent, window, cx| {
+                    // A margin card's controls keep the press and the keyboard.
+                    if pane.on_margin_card(ev.position) {
+                        return;
+                    }
                     window.focus(&pane.focus, cx);
                     let b = pane.bounds;
                     let track = f32::from(b.origin.x + b.size.width) - SCROLLBAR;
@@ -1881,6 +1894,9 @@ impl Render for ReadingPane {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|pane, ev: &MouseDownEvent, window, cx| {
+                    if pane.on_margin_card(ev.position) {
+                        return;
+                    }
                     window.focus(&pane.focus, cx);
                     pane.context_click(ev.position);
                     cx.notify();
@@ -2240,6 +2256,13 @@ impl Element for PaneElement {
             self.pane.read(cx).suspend_margin_layout();
             crate::note_margin::clear_focus(&self.pane, window, cx);
         }
+        let card_bounds = out
+            .note_cards
+            .iter()
+            .filter_map(crate::note_margin::PaintedCard::hit_bounds)
+            .collect();
+        self.pane
+            .update(cx, |pane, _| pane.margin_card_bounds = card_bounds);
         if !out.note_cards.iter().any(|card| card.hovered_link_visible)
             && let Some(context) = self.pane.read(cx).margin_context()
             && let Some(hover) = context.hovered_link.clone()

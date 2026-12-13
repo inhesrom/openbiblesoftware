@@ -1048,6 +1048,12 @@ struct CardDecoration {
 }
 
 impl PaintedCard {
+    /// The card's bounds as clipped for hit-testing; `None` for a focus anchor drawn alone.
+    pub(crate) fn hit_bounds(&self) -> Option<Bounds<Pixels>> {
+        let hitbox = &self.decoration.as_ref()?.hitbox;
+        Some(hitbox.bounds.intersect(&hitbox.content_mask.bounds))
+    }
+
     pub fn paint(&mut self, color: Hsla, window: &mut Window, cx: &mut App) {
         if let Some(decoration) = &self.decoration {
             decoration.paint(color, window);

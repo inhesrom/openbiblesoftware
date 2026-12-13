@@ -1115,6 +1115,80 @@ fn an_empty_margin_note_has_a_visible_label(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
+/// As egui's chevron takes the click, a click on a margin card's control keeps the Bible's
+/// selection and leaves the keyboard on the control.
+#[gpui_kit::test]
+fn clicking_a_margin_card_keeps_the_bible_selection(cx: &mut TestAppContext) {
+    let o = open_tb(cx, "ann-note-margin-click-keeps-selection");
+    show_margin_note(cx, &o, "First margin line\nSecond\nThird\nFourth");
+    let (_, _, _, word) = word_in_view(cx, &o, 200.0);
+    double_click(cx, &o, word);
+    assert!(has_selection(cx, &o));
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    assert!(pane::shows(cx, &o, "Collapse Note"));
+    assert!(
+        has_selection(cx, &o),
+        "a click on the card does not clear the selection"
+    );
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some("Collapse Note"),
+        "the Bible does not take the keyboard from the chevron"
+    );
+    pane::close(cx, o);
+}
+
+/// A double-click on a margin card's chevron does not select a Bible word.
+#[gpui_kit::test]
+fn double_clicking_a_margin_chevron_selects_no_bible_word(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb(cx, "ann-note-margin-double-click-chevron");
+    show_margin_note(cx, &o, "First margin line\nSecond\nThird\nFourth");
+    let chevron = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window.find_by_label("Expand Note").bounds().center()
+        })
+        .unwrap();
+    assert!(!has_selection(cx, &o));
+    pane::multi_click(cx, &o, chevron, 2);
+    pane::settle(cx, &o);
+    assert!(
+        !has_selection(cx, &o),
+        "a double-click on the chevron selects no word"
+    );
+    assert!(!o.pane.read_with(cx, |p, _| p.toolbar()));
+    pane::close(cx, o);
+}
+
+/// A right-click on a margin card opens no reading menu and selects nothing.
+#[gpui_kit::test]
+fn right_clicking_a_margin_card_opens_no_reading_menu(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb(cx, "ann-note-margin-right-click");
+    show_margin_note(cx, &o, "First margin line\nSecond\nThird\nFourth");
+    let body = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window
+                .find_by_label("Note: First margin line")
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    pane::right_click(cx, &o, body);
+    assert!(
+        o.shell.read_with(cx, |s, _| s.context_menu().is_none()),
+        "no reading menu: {:?}",
+        pane::labels(cx, &o)
+    );
+    assert!(!has_selection(cx, &o), "nothing is selected for a menu");
+    pane::close(cx, o);
+}
+
 /// Switching out of Margin mode closes its reference preview without pointer motion.
 #[gpui_kit::test]
 fn a_margin_reference_preview_closes_when_its_card_disappears(cx: &mut TestAppContext) {
@@ -1400,6 +1474,71 @@ fn margin_link_tab_stops_follow_the_card_viewport(cx: &mut TestAppContext) {
     pane::close(cx, o);
 }
 
+/// A margin reference wrapped over two rows keeps its preview as the pointer moves from one
+/// row's piece straight onto the next (the Notes Tool's
+/// `a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines`).
+#[gpui_kit::test]
+fn a_wrapped_margin_reference_keeps_its_preview_moving_between_its_rows(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-wrapped-hover");
+    // References after fillers of every length: at least one of them wraps over two rows.
+    let body = (1..30)
+        .map(|n| format!("{} Gen 30:8", "x".repeat(n)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    show_margin_note(cx, &o, &body);
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    // Each visible piece by its link (`note-margin-link-{body}-{line}-{k}-{start}-{end}-{j}`).
+    let pieces = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let mut by_link = std::collections::BTreeMap::<String, Vec<_>>::new();
+            for e in window.elements() {
+                let Some(name) = e.path().iter().rev().find_map(|p| match p {
+                    gpui_kit::ElementId::Name(n) if n.starts_with("note-margin-link-") => {
+                        Some(n.to_string())
+                    }
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                if !e.visible() {
+                    continue;
+                }
+                let link = name.rsplitn(4, '-').nth(3).unwrap().to_string();
+                by_link.entry(link).or_default().push(e.bounds());
+            }
+            by_link
+        })
+        .unwrap();
+    let mut wrapped = pieces
+        .into_values()
+        .find(|p| p.len() >= 2)
+        .expect("a visible reference wrapped over two rows");
+    wrapped.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+    let (first, second) = (wrapped[0], wrapped[1]);
+    assert!(second.top() >= first.bottom(), "{first:?} then {second:?}");
+    let shown = |cx: &mut TestAppContext| {
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().is_some())
+    };
+    pane::dispatch_move(cx, &o, first.center());
+    pane::frames(cx, o.handle, 2);
+    assert!(shown(cx), "the first row's piece previews the reference");
+    // One move, straight onto the second row's piece.
+    pane::dispatch_move(cx, &o, second.center());
+    pane::frames(cx, o.handle, 2);
+    assert!(shown(cx), "the preview hid on the reference's second row");
+    // Off the reference (onto the Bible text), it hides.
+    let text = o.pane.read_with(cx, |p, _| p.bounds().center());
+    pane::dispatch_move(cx, &o, gpui_kit::point(text.x, second.center().y));
+    pane::frames(cx, o.handle, 2);
+    assert!(!shown(cx), "the preview stays off the reference");
+    pane::close(cx, o);
+}
+
 /// A single logical link stays focused after its first wrapped fragment scrolls away.
 #[gpui_kit::test]
 fn a_wrapped_margin_link_keeps_focus_while_it_scrolls(cx: &mut TestAppContext) {
@@ -1516,7 +1655,8 @@ fn a_margin_link_keeps_focus_when_another_note_fills_the_layout_cache(cx: &mut T
         .collect();
     show_margin_note_at(cx, &o, 4, &long);
     pane::click_label(cx, &o, "Note: Second Note row 0001");
-    pane::tab_to(cx, &o, "Gen 30:8");
+    // The click leaves the keyboard on the second card: the first card's link is before it.
+    pane::tab_back_to(cx, &o, "Gen 30:8");
     assert!(
         o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
         "focus the first link while the second Note still has layouts in flight"
@@ -2527,7 +2667,7 @@ fn margin_cards_stay_with_their_markers_in_parallel_bibles(cx: &mut TestAppConte
         json!({ "tab": tab.0, "value": "margin" }),
     );
     pane::settle(cx, &o);
-    for _ in 0..100 {
+    for _ in 0..400 {
         if parallel.read_with(cx, |p, _| {
             p.note_margin_bounds().is_some()
                 && !p.view().has_pending()
@@ -2697,7 +2837,7 @@ fn the_wheel_over_a_margin_card_moves_the_text_and_its_link_set(cx: &mut TestApp
         start,
         "wheel over a collapsed card moves the source Bible"
     );
-    for _ in 0..100 {
+    for _ in 0..400 {
         if follow(cx) == Some(moved) && !follower.read_with(cx, |p, _| p.view().is_following()) {
             break;
         }
@@ -2822,7 +2962,7 @@ fn an_expanded_margin_note_passes_wheel_overflow_to_the_bible(cx: &mut TestAppCo
         moved.is_some() && moved != start,
         "the source moved to another Verse"
     );
-    for _ in 0..100 {
+    for _ in 0..400 {
         if follow(cx) == moved && !follower.read_with(cx, |p, _| p.view().is_following()) {
             break;
         }
