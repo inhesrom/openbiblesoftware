@@ -699,8 +699,9 @@ fn send(
 pub struct WindowScreen<'a>(pub &'a Window);
 
 /// The roles a step's `click` treats as buttons: egui exposes its menus' items and its links
-/// as buttons; GPUI names them as what they are.
-const CLICKABLE: [Role; 3] = [Role::Button, Role::MenuItem, Role::Link];
+/// as buttons; GPUI names them as what they are. The colour buttons (`ColorWell`, as egui's)
+/// too, so the smoke run opens the Theme editor's colour picker by the role's name.
+const CLICKABLE: [Role; 4] = [Role::Button, Role::MenuItem, Role::Link, Role::ColorWell];
 
 /// Of several elements that match, a step takes the first on screen: top to bottom, then left
 /// to right, two on the same line (their middles less than half the lower one apart) by

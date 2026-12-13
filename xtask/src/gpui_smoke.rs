@@ -286,9 +286,10 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
         Surface {
             name: "plus-menu",
             script: String::new(),
-            clicks: vec!["Open a Resource or Tool in this Panel"],
+            clicks: vec!["Open a Tab in this Panel"],
             input: None,
-            when: "Open Easton's Bible Dictionary",
+            // A row of the menu ("abbreviation — title"), not the Library Tab's.
+            when: "Easton — Easton's Bible Dictionary",
             never: None,
         },
         Surface {
@@ -307,12 +308,55 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             when: "john",
             never: None,
         },
+        // Ctrl+Tab held over the centre Panel's KJV and WEB: the switcher stays up while Ctrl
+        // is held (no key-up follows).
+        Surface {
+            name: "tab-switcher",
+            script: at(r#"resource.open {"id":"web"}"#),
+            clicks: Vec::new(),
+            input: Some(json!([[OPEN_FRAME + 30, { "Key": {
+                "key": "Tab", "pressed": true, "repeat": false,
+                "modifiers": { "ctrl": true } } }]])),
+            when: "Tabs in this Panel, last used first",
+            never: None,
+        },
+        // The Theme editor's colour picker, from the Text colour's button.
+        Surface {
+            name: "colour-picker",
+            script: at("view.theme_editor"),
+            clicks: vec!["Text colour"],
+            input: None,
+            when: "U8",
+            never: None,
+        },
+        // The Theme turned dark over a chosen Paper: the hint offers Auto.
+        Surface {
+            name: "page-tone-hint",
+            script: format!(
+                r#"{OPEN_FRAME} view.theme {{"value":"light"}}; {OPEN_FRAME} view.page_tone {{"value":"paper"}}; {} view.theme {{"value":"dark"}}"#,
+                OPEN_FRAME + 20
+            ),
+            clicks: Vec::new(),
+            input: None,
+            when: "Keep Paper",
+            never: None,
+        },
     ];
-    // The toolbar's Launchers. A step clicks the first button of a name, and the menu bar's
-    // Tools comes before the toolbar's: the Tools Launcher is opened by its command (Alt+T).
-    list.push(menu("toolbar-library", "Library", "Import…"));
-    list.push(menu("toolbar-guides", "Guides", "Exegetical Guide"));
-    list.push(opened_by("toolbar-tools", "toolbar.tools", "Reading plans"));
+    // The toolbar's Launchers and their panes, each waited for by its field or note. A step
+    // clicks the first button of a name, and the menu bar's Tools comes before the toolbar's:
+    // the Tools Launcher is opened by its command (Alt+T).
+    list.push(menu("toolbar-library", "Library", "Find a Resource"));
+    list.push(menu(
+        "toolbar-guides",
+        "Guides",
+        "Enter opens the Guide at what you typed",
+    ));
+    list.push(opened_by("toolbar-tools", "toolbar.tools", "Filter tools"));
+    list.push(opened_by(
+        "toolbar-layouts",
+        "toolbar.layouts",
+        "Filter layouts",
+    ));
     // The menu bar's menus.
     for (name, title, when) in [
         ("menu-file", "File", "Get Bibles…"),

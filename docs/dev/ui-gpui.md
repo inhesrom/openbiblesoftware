@@ -314,8 +314,8 @@ screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `
   `skip_if`, `shot`), as egui's, with the same settling (3 frames, 0.4 s). A step reads the frame
   from `gpui-base`'s element snapshots, the ones the tests find elements by: each observed
   element's role, name, value and bounds, and the text the frame drew. `when` matches part of a
-  name, a value or drawn text; `click` an enabled Button, MenuItem or Link (egui exposes its menu
-  items and links as buttons) named exactly that, clicked at its centre with pointer events on
+  name, a value or drawn text; `click` an enabled Button, MenuItem, Link or ColorWell (egui exposes its
+  menu items and links as buttons; a colour button is a ColorWell in both) named exactly that, clicked at its centre with pointer events on
   the `OBS_INPUT` queue. Of several matches it takes the first on screen: top to bottom, then
   left to right (the menu bar's Tools before the toolbar's). The reading pane's text is
   painted glyphs, not drawn text: wait for a Tab by its close button (`"Close KJV"`).
@@ -351,8 +351,11 @@ Credits, Keyboard shortcuts, Settings, Back up & restore, the User guide), the f
 ten Tools, the windows and dialogs (Help → About, Copy verses, the Theme editor, Fonts,
 Highlight styles, Visual filters, Customize toolbar, Report a problem, Save diagnostics as zip,
 the Layout name, the First-run tour, an Update check that fails), the Find bar, a floating
-window, the right-click menu, the + and ⋯ menus, the Command box, the toolbar's three Launchers
-and the menu bar's seven menus: 59 launches (`--list`). Each must show its text (an
+window, the right-click menu, the + and ⋯ menus, the Command box, the Tab switcher (Ctrl+Tab
+held), the Theme editor's colour picker, the Page tone hint (the Theme turned dark over Paper),
+the toolbar's four Launchers' panes (each waited for by its own field or note) and the menu
+bar's seven menus: 63 launches (`--list`). Drags across the Workspace are not photographed
+(egui's automation photographs none either: its steps only click). Each must show its text (an
 `OBS_STEPS` `when`), draw a frame that has colours and differs from the app with nothing opened
 in more than 0.2 % of its pixels, and close by itself, successfully, with no Crash report.
 Screenshots are PNGs in `target/gpui-smoke/shots/` (a surface that never showed its text keeps
@@ -369,9 +372,8 @@ window is checked by what the main window shows: the Library Tab is floated from
 then the main window must show Word Info in its place and no longer show the Library
 (`skip_if`).
 
-What it shows today: the Cross-references Tool is still its placeholder ("comes with its
-Tool's ticket"), and the Starter library says its list could not be loaded (no release source
-in the run). macOS and Windows run `--smoke` only in CI: the GPUI app's `OBS_SHOT` there uses
+What it shows today: the Starter library says its list could not be loaded (no release
+source in the run). macOS and Windows run `--smoke` only in CI: the GPUI app's `OBS_SHOT` there uses
 `render_to_image`, which this run has not been checked on.
 
 ### The update end to end on GPUI
