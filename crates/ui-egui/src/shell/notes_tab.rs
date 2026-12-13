@@ -37,7 +37,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
-use egui::{Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use obs_engine::{
     Card, CardOrder, Content, NoteBodyLine, Notebook, NotesFilter, NotesFormat, TabId,
     link_passages, note_body,
@@ -1165,7 +1165,7 @@ impl State {
         } else {
             let lines = self.notes_ui.body_lines(&a.id, a.body());
             for line in lines.iter() {
-                link_hit |= self.body_line(ui, line, width, run);
+                link_hit |= self.body_line(ui, line, width, None, run);
             }
         }
         let rect = Rect::from_min_max(
@@ -1188,12 +1188,14 @@ impl State {
     /// bold and in the heading colour; a list item after its bullet or number, indented by
     /// its level; a quote line beside a rule; bold, italic, links and Bible references in the
     /// text. Returns whether the pointer is on a link or reference. The User guide's pages
-    /// are drawn by it too (#218).
+    /// are drawn by it too (#218). With `ground`, the line is drawn on it: its own page, where
+    /// the page's text would not read on what is under it (#462).
     pub(super) fn body_line(
         &mut self,
         ui: &mut Ui,
         body: &NoteBodyLine,
         width: f32,
+        ground: Option<Color32>,
         run: &mut Vec<(&'static str, Value)>,
     ) -> bool {
         let line = &body.line;
@@ -1296,6 +1298,9 @@ impl State {
         let text_rect =
             Rect::from_min_size(rect.min + vec2(gutter, 0.0), vec2(text_width, laid.height));
         if ui.is_rect_visible(rect) {
+            if let Some(ground) = ground {
+                ui.painter().rect_filled(rect, 0.0, ground);
+            }
             self.paint_laid(ui, &laid, text_rect.min);
             if let Some((m, at)) = &marker {
                 self.paint_laid(ui, m, rect.min + vec2(*at, 0.0));

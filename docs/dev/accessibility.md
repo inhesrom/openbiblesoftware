@@ -290,7 +290,7 @@ detail.
 | Panel dividers were for the pointer only | "Resize Panels" splitters lying as the divider does, Tab stops that the arrow keys move exactly 24 points, as egui's, however fast the keys come |
 | In a floating Search Tab whose Bible was being indexed, Enter gave the keyboard to a results list not drawn | The Tool holds it until the list is drawn |
 | Dark: the Command box's muted detail on its highlighted row (lapis tint) 4.497:1 | The highlighted row is the selection, framed inside in High contrast, as egui's |
-| The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page unless the tone's ink, links, accent and verse numbers all read on the chrome, as a Guide's snippets do. egui's User guide has the same fault (#462); its audit does not read glyph quads |
+| The User guide in a Page tone not the Theme's (Paper in Dark): the page's ink on the chrome, 1.01:1 | Its lines keep their own page unless the tone's ink, links, accent and verse numbers all read on the chrome, as a Guide's snippets do. egui's User guide had the same fault, which its audit missed (it does not read glyph quads); fixed the same way in #462, its lines on the chrome's field checked by `user_guide_tests::the_guide_text_reads_in_every_theme_and_page_tone` |
 | Customize toolbar's focus was not observed for tests | Observed (tests only) |
 | High contrast: a Timeline label's glyph where a tick's grid line crosses it read as drawn on the line, black on #8c8c8c 6.25:1, white on #777777 4.48:1 (#392) | The grid lines are strokes, as egui's `line_segment`s, which the labels cross, not fills they sit on |
 

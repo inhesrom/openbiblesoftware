@@ -1346,7 +1346,7 @@ fn keyboard_only_floating_window() {
 // Contrast: every theme × Page tone.
 
 /// `top` over `bottom` (sRGB, unmultiplied alpha), as an opaque colour.
-fn over(top: Color32, bottom: Color32) -> Color32 {
+pub(super) fn over(top: Color32, bottom: Color32) -> Color32 {
     let [r, g, b, a] = top.to_srgba_unmultiplied();
     let a = f32::from(a) / 255.0;
     let mix = |t: u8, u: u8| (f32::from(t) * a + f32::from(u) * (1.0 - a)).round() as u8;

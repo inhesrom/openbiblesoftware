@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use obs_engine::{GuideBlock, TabId, USER_GUIDE, guide_blocks, guide_images};
+use obs_engine::{GuideBlock, PageTone, TabId, USER_GUIDE, guide_blocks, guide_images};
 
 use super::*;
 use crate::shell::user_guide_tab::{GUIDE_IMAGES, decode_png};
@@ -238,4 +238,87 @@ fn every_guide_screenshot_is_compiled_in_and_decodes() {
             "{file} is compiled in but unused"
         );
     }
+}
+
+/// Each glyph the text pipeline painted on the guide's lines last frame (the glyph quads the
+/// contrast audit's text runs do not include), with its colour over what was painted under it:
+/// the solid fills drawn before it, within their clip, under its middle.
+fn guide_glyphs(h: &Harness) -> Vec<(Pos2, egui::Color32, egui::Color32)> {
+    fn flatten(shape: &Shape, clip: egui::Rect, out: &mut Vec<(egui::Rect, Shape)>) {
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(|s| flatten(s, clip, out)),
+            s => out.push((clip, s.clone())),
+        }
+    }
+    let lines: Vec<egui::Rect> = (h.shell.st.notes_ui.drawn_lines.iter())
+        .map(|l| l.text_rect)
+        .collect();
+    let mut shapes = Vec::new();
+    for c in &h.last_shapes {
+        flatten(&c.shape, c.clip_rect, &mut shapes);
+    }
+    let mut fills: Vec<(egui::Rect, egui::Color32)> = Vec::new();
+    let mut out = Vec::new();
+    for (clip, shape) in shapes {
+        match shape {
+            Shape::Rect(r) if r.fill.a() > 0 => fills.push((r.rect.intersect(clip), r.fill)),
+            Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                for quad in m.vertices.chunks(4) {
+                    let at =
+                        egui::Rect::from_points(&quad.iter().map(|v| v.pos).collect::<Vec<_>>())
+                            .center();
+                    if !clip.contains(at) || !lines.iter().any(|l| l.contains(at)) {
+                        continue;
+                    }
+                    let ground = (fills.iter())
+                        .filter(|(r, _)| r.contains(at))
+                        .fold(crate::theme::c().shell, |under, (_, fill)| {
+                            super::a11y_audit::over(*fill, under)
+                        });
+                    out.push((at, super::a11y_audit::over(quad[0].color, ground), ground));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// #462 (GPUI's #398): in a Page tone that is not the Theme's (Paper in Dark, Dark in Light),
+/// the guide's lines are drawn on their own page, so their text reads at WCAG AA (AAA in High
+/// contrast) on what is under it. Before, Paper's ink was drawn on Dark's field at 1.01:1.
+#[test]
+fn the_guide_text_reads_in_every_theme_and_page_tone() {
+    let mut h = Harness::new();
+    h.shell.run("help.user_guide", &json!({}));
+    settle_guide(&mut h);
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for theme in ["light", "dark", "high_contrast_light", "high_contrast_dark"] {
+        for (_, tone, _) in PageTone::ALL {
+            h.shell.run("view.theme", &json!({ "value": theme }));
+            h.shell.run("view.page_tone", &json!({ "value": tone }));
+            settle_guide(&mut h);
+            h.frames(15);
+            let needed = crate::theme::text_contrast(&crate::theme::c());
+            let glyphs = guide_glyphs(&h);
+            assert!(
+                glyphs.len() > 100,
+                "{theme}, {tone}: {} glyphs",
+                glyphs.len()
+            );
+            checked += glyphs.len();
+            if let Some((at, ink, ground)) = (glyphs.into_iter())
+                .find(|(_, ink, ground)| crate::palette::contrast(*ink, *ground) < needed)
+            {
+                let ratio = crate::palette::contrast(ink, ground);
+                failures.push(format!(
+                    "{theme}, {tone}: {ink:?} on {ground:?} at {at:?}: {ratio:.2}:1 (needs \
+                     {needed}:1)"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(checked > 1000, "only {checked} glyphs checked");
 }
