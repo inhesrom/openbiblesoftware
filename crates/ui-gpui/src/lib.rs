@@ -65,6 +65,7 @@ pub mod menus;
 pub mod missing;
 pub mod note_editor;
 pub mod note_format;
+pub mod note_margin;
 pub mod note_popup;
 pub mod notes;
 pub mod notices;

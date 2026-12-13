@@ -618,6 +618,14 @@ pub enum ResourcePane {
     Failed { error: String, details: bool },
 }
 
+impl ResourcePane {
+    fn suspend_margin_layout(&self, cx: &App) {
+        if let Self::Reading(pane) = self {
+            pane.read(cx).suspend_margin_layout();
+        }
+    }
+}
+
 /// A Scripture reference under the pointer: its Tab, its document, its unit and span indexes,
 /// and where the pointer is.
 type HoveredReference = (
@@ -900,7 +908,6 @@ fn could_not_open(
                     move |_, _, cx| {
                         if let Some(shell) = retry.upgrade() {
                             shell.update(cx, |s, cx| {
-                                s.panes.remove(&tab);
                                 s.load_pane(tab, cx);
                                 cx.notify();
                             });
@@ -3417,7 +3424,6 @@ impl Shell {
                         });
                         // Back or Forward returns to where it was scrolled here (#151).
                         self.park_scroll(tab, cx);
-                        self.panes.remove(&tab);
                         self.load_pane(tab, cx);
                         // The keyboard stays in the Tab's text (Ctrl+] again goes on).
                         if keyboard && let Some(p) = self.pane(tab) {
@@ -3442,7 +3448,6 @@ impl Shell {
                             .map(|t| t.id)
                             .collect();
                         for tab in tabs {
-                            self.panes.remove(&tab);
                             self.parked.remove(&tab);
                             self.load_pane(tab, cx);
                         }
@@ -3477,7 +3482,7 @@ impl Shell {
                     }
                     Effect::NextArea { forward } => self.next_area(forward, window, cx),
                     Effect::Closed(tab) => {
-                        self.panes.remove(&tab);
+                        self.retire_pane(tab, cx);
                         self.parked.remove(&tab);
                         self.remove_tab_view(tab, window, cx);
                     }
@@ -3600,6 +3605,12 @@ impl Shell {
         insert_view(&dock, &mut self.map, tab, view, placement, window, cx);
     }
 
+    fn retire_pane(&mut self, tab: TabId, cx: &App) {
+        if let Some(pane) = self.panes.remove(&tab) {
+            pane.suspend_margin_layout(cx);
+        }
+    }
+
     /// Read a Resource Tab's Resource into its pane (the egui Shell's `load`; read once, for
     /// every Tab and Text Comparison, [`Shell::resource_doc`]): the Tab learns
     /// the Resource's numbering and Keys, and the pane starts at the Tab's location (else where
@@ -3611,6 +3622,7 @@ impl Shell {
         else {
             return;
         };
+        self.retire_pane(tab, cx);
         let (doc, settings) = match self.resource_doc(&id) {
             Ok(doc) => (doc, self.session.text_settings_of(&id)),
             Err(error) => {
@@ -4053,6 +4065,9 @@ impl Shell {
         self.contents.tabs.clear();
         // The restored Tabs may reuse the ids of those they replace: every pane is read again,
         // at its Tab's location, as the egui Shell's `rebuild` does.
+        for pane in self.panes.values() {
+            pane.suspend_margin_layout(cx);
+        }
         self.panes.clear();
         self.parked.clear();
         self.comparisons_rebuilt();
@@ -4228,7 +4243,13 @@ impl Shell {
             self.shown = shown;
             let live: Vec<TabId> = ws.tabs().map(|t| t.id).collect();
             self.map.views.retain(|t, _| live.contains(t));
-            self.panes.retain(|t, _| live.contains(t));
+            self.panes.retain(|tab, pane| {
+                let keep = live.contains(tab);
+                if !keep {
+                    pane.suspend_margin_layout(cx);
+                }
+                keep
+            });
             self.map.tabs.retain(|_, t| live.contains(t));
         }
         ws.arrangement = arrangement;

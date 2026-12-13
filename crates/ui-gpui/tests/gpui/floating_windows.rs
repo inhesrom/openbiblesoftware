@@ -2772,6 +2772,86 @@ fn a_floated_bibles_selection_toolbar_keys_and_note_preview_work_in_its_window(
     close(cx, handle, shell, lab);
 }
 
+/// Moving an active Bible back to the main window must not strand its expanding Note.
+#[gpui_kit::test]
+fn an_expanding_margin_note_resumes_after_docking_its_bible(cx: &mut TestAppContext) {
+    let (handle, shell, lab, _tb, heb, fh) = native_heb(cx, "float-margin-measurement");
+    resize(cx, handle, 1800.0, 1000.0);
+    resize(cx, fh, 1200.0, 900.0);
+    run(
+        cx,
+        &shell,
+        "tab.go",
+        json!({"tab": heb.0, "text": "Gen 30:1"}),
+    );
+    settle(cx, handle, &shell);
+    let mut params = cx.update(|cx| {
+        let doc = &shell.read(cx).pane(heb).unwrap().read(cx).view().doc;
+        let (unit, byte) = doc
+            .verse_position(Verse::new(Book::Genesis, 30, 2))
+            .unwrap();
+        let range = doc.verse_range_at(unit, byte).unwrap();
+        json!({
+            "resource": "heb-test",
+            "start_unit": doc.units[unit].id.as_str(),
+            "start": range.start,
+            "end": range.end,
+            "revision": doc.manifest.content_hash,
+        })
+    });
+    let body: String = (1..=2150)
+        .map(|row| format!("Docked row {row:04}\n"))
+        .collect();
+    params["body"] = json!(body);
+    run(cx, &shell, "annotation.note", params);
+    run(
+        cx,
+        &shell,
+        "view.note_display",
+        json!({"tab": heb.0, "value": "margin"}),
+    );
+    let note_pending = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .pane(heb)
+                .unwrap()
+                .read(cx)
+                .margin_layout_pending()
+        })
+    };
+    let settle_note = |cx: &mut TestAppContext| {
+        for _ in 0..400 {
+            paced_frame(cx, handle, &shell);
+            if !note_pending(cx) {
+                frame(cx, handle, &shell);
+                return;
+            }
+        }
+        panic!("Note margin never settled");
+    };
+    settle_note(cx);
+    assert!(drew(cx, fh, "Expand Note", None));
+    assert!(!drew(cx, handle, "Expand Note", None));
+    click_label(cx, fh, "Expand Note");
+    frame(cx, handle, &shell);
+    assert!(
+        note_pending(cx),
+        "dock the Bible while its Note is still expanding"
+    );
+
+    run(cx, &shell, "tab.dock", json!({"tab": heb.0}));
+    settle(cx, handle, &shell);
+    settle_note(cx);
+    assert!(floating(cx, &shell).is_empty());
+    assert!(main_titles(cx, &shell).contains(&"HEB".into()));
+    assert!(
+        drew(cx, handle, "Collapse Note", None),
+        "Note stays expanded after docking"
+    );
+    close(cx, handle, shell, lab);
+}
+
 /// A right click at `at` in window `handle`.
 fn right_click_in(
     cx: &mut TestAppContext,

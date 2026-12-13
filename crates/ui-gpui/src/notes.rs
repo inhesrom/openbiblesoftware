@@ -157,19 +157,37 @@ pub struct Reanchor {
     pub to: String,
 }
 
-/// The Bible reference under the pointer in a Note card or a User guide page (#504).
-#[derive(Debug, Clone)]
-pub(crate) struct NoteLinkHover {
-    tab: TabId,
+/// The piece of a Bible reference under the pointer in a Note card, the Note margin or a User
+/// guide page (#504) that owns its preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoteLinkOwner {
+    pub(crate) tab: TabId,
     /// Which reference of the Tab.
-    key: usize,
+    pub(crate) key: usize,
     /// Which of its pieces, one a line it wraps over.
-    fragment: usize,
-    targets: Vec<obs_scripture::PassageList>,
+    pub(crate) fragment: ElementId,
+    pub(crate) window: AnyWindowHandle,
+}
+
+/// The exact hover observed by a frame. A deferred exit may only clear this observation.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HoveredLink {
+    owner: NoteLinkOwner,
     /// Where the pointer is.
     at: gpui_kit::Point<Pixels>,
 }
 
+impl HoveredLink {
+    pub(crate) fn is_over_link(&self, key: usize, window: &Window) -> bool {
+        self.owner.key == key && self.owner.window == window.window_handle()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct NoteLinkHover {
+    observed: HoveredLink,
+    targets: Vec<obs_scripture::PassageList>,
+}
 /// The Shell's part of the Notes Tool: the card being edited (one at a time, wherever its
 /// Tab is), the Move Note box, and the autosave's timer.
 #[derive(Default)]
@@ -187,7 +205,8 @@ pub struct NotesUi {
     now: Option<Instant>,
     /// Messages for the user from a save made without a context, shown at the next tick.
     toasts: Vec<String>,
-    /// The Bible reference under the pointer in a Note card or a User guide page (#504).
+    /// The Bible reference under the pointer in a Note card, the Note margin or a User guide
+    /// page (#504).
     link: Option<NoteLinkHover>,
     /// The panes whose selection a saved popup Note was on: they lose it once drawn again.
     pub(crate) cleared_selection: Vec<Entity<crate::reading::ReadingPane>>,
@@ -858,27 +877,22 @@ impl Shell {
         self.note_editor.is_none() && self.notes.editing.is_none()
     }
 
-    /// The pointer on piece `fragment` (one a line) of Bible reference `key` of Tab `tab`, in
-    /// a Note card or a User guide page (whose lines are drawn as a Note's): its preview, as a
-    /// reference in the text shows one (the egui `note_link`). `None`: the pointer left that
-    /// piece, which hides the preview only if no other piece took the pointer first (GPUI tells
-    /// the piece painted last first, so a move straight onto the next line's piece enters it
-    /// before it leaves this one).
+    /// The pointer on piece `owner.fragment` (one a line) of Bible reference `owner.key`, in a
+    /// Note card, the Note margin or a User guide page (whose lines are drawn as a Note's): its
+    /// preview, as a reference in the text shows one (the egui `note_link`). `None`: the
+    /// pointer left that piece, which hides the preview only if no other piece took the pointer
+    /// first (GPUI tells the piece painted last first, so a move straight onto the next line's
+    /// piece enters it before it leaves this one).
     pub(crate) fn note_link_hovered(
         &mut self,
-        tab: TabId,
-        key: usize,
-        fragment: usize,
+        owner: NoteLinkOwner,
         hovered: Option<(Vec<obs_scripture::PassageList>, gpui_kit::Point<Pixels>)>,
     ) {
         match hovered {
             Some((targets, at)) => {
                 self.notes.link = Some(NoteLinkHover {
-                    tab,
-                    key,
-                    fragment,
+                    observed: HoveredLink { owner, at },
                     targets,
-                    at,
                 });
             }
             None => {
@@ -886,11 +900,53 @@ impl Shell {
                     .notes
                     .link
                     .as_ref()
-                    .is_some_and(|l| (l.tab, l.key, l.fragment) == (tab, key, fragment))
+                    .is_some_and(|hover| hover.observed.owner == owner)
                 {
-                    self.notes.link = None;
+                    self.clear_note_link(owner.tab, owner.key);
                 }
             }
+        }
+    }
+
+    /// The margin preview from this Tab, to check against the links still visible after layout.
+    pub(crate) fn hovered_margin_link(&self, tab: TabId) -> Option<HoveredLink> {
+        let hover = &self.notes.link.as_ref()?.observed;
+        (hover.owner.tab == tab).then(|| hover.clone())
+    }
+
+    /// Drop only the observed hover: prepaint may have been followed by another hover event.
+    pub(crate) fn clear_stale_margin_link(
+        &mut self,
+        hover: HoveredLink,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = hover.owner.tab;
+        let owner = match self.window_showing(tab) {
+            Some(id) => self.floating_window(id),
+            None => self.main_window,
+        };
+        if owner == Some(window.window_handle())
+            && hover.owner.window == window.window_handle()
+            && self
+                .notes
+                .link
+                .as_ref()
+                .is_some_and(|link| link.observed == hover)
+        {
+            self.clear_note_link(tab, hover.owner.key);
+            cx.notify();
+        }
+    }
+
+    fn clear_note_link(&mut self, tab: TabId, key: usize) {
+        self.notes.link = None;
+        if self
+            .reference_preview
+            .as_ref()
+            .is_some_and(|p| p.tab == tab && p.span == crate::references::note_link_span(key))
+        {
+            self.reference_preview = None;
         }
     }
 
@@ -2619,15 +2675,25 @@ impl NotesView {
             for (j, [x0, y0, x1, y1]) in laid_range_rects(&laid, range).into_iter().enumerate() {
                 let bid = ElementId::Name(format!("note-link-{id}-{at}-{k}-{j}").into());
                 let underline = role_color(palette, ColorRole::Link).opacity(alpha::SOFT);
-                let button = self
-                    .link_over(bid, &name, (at, k), j, target, look, cx)
-                    .absolute()
-                    .left(px(gutter + x0))
-                    .top(px(y0))
-                    .w(px(x1 - x0))
-                    .h(px(y1 - y0))
-                    .border_b(px(stroke::HAIR))
-                    .border_color(underline);
+                let button = Self::note_link_button(
+                    self.tab,
+                    &self.shell,
+                    bid,
+                    &name,
+                    at * 1000 + k,
+                    target,
+                )
+                .focus_visible({
+                    let ring = rgba(look.chrome.lapis);
+                    move |s| s.border(px(stroke::MEDIUM)).border_color(ring)
+                })
+                .absolute()
+                .left(px(gutter + x0))
+                .top(px(y0))
+                .w(px(x1 - x0))
+                .h(px(y1 - y0))
+                .border_b(px(stroke::HAIR))
+                .border_color(underline);
                 let button = if j == 0 {
                     button
                 } else {
@@ -2644,19 +2710,15 @@ impl NotesView {
     /// A transparent button over a link's text (the egui `note_link`): the pointer on a Bible
     /// reference previews it, a click shows the Passage (`notes.show_passage`; Ctrl/Cmd: a new
     /// Tab), a web address opens in the browser, a User guide page shows it. A click on it is
-    /// not an edit. `fragment`: which piece of the link this is, one a line it wraps over.
-    #[allow(clippy::too_many_arguments)]
-    fn link_over(
-        &self,
+    /// not an edit.
+    pub(crate) fn note_link_button(
+        tab: TabId,
+        shell: &WeakEntity<Shell>,
         id: ElementId,
         name: &str,
-        key: (usize, usize),
-        fragment: usize,
+        key: usize,
         target: &LinkTarget,
-        look: &Look,
-        cx: &mut Context<Self>,
     ) -> Button {
-        let ring = rgba(look.chrome.lapis);
         let tip = match target {
             LinkTarget::Passages(list) => list
                 .passages()
@@ -2671,51 +2733,66 @@ impl NotesView {
             LinkTarget::Passages(list) => Some(list.clone()),
             _ => None,
         };
-        let tab = self.tab;
-        let shell = self.shell.clone();
+        let hover_shell = shell.clone();
+        let click_shell = shell.clone();
         let target = target.clone();
+        let fragment = id.clone();
         let mut b = Button::new(id)
             .role(Role::Link)
             .accessibility_label(name.to_string())
             .cursor_pointer()
-            .rounded(px(crate::tokens::radius::XS))
-            .focus_visible(move |s| s.border(px(stroke::MEDIUM)).border_color(ring));
+            .rounded(px(crate::tokens::radius::XS));
         // A reference's tooltip is its preview (set on hover); the others say where they go.
         b = match passages {
             Some(list) => b.on_hover(move |hovered, window, cx| {
-                let at = window.mouse_position();
-                let list = list.clone();
-                if let Some(shell) = shell.upgrade() {
+                let owner = NoteLinkOwner {
+                    tab,
+                    key,
+                    fragment: fragment.clone(),
+                    window: window.window_handle(),
+                };
+                if let Some(shell) = hover_shell.upgrade() {
                     shell.update(cx, |s, cx| {
-                        let key = key.0 * 1000 + key.1;
-                        s.note_link_hovered(tab, key, fragment, hovered.then(|| (vec![list], at)));
+                        s.note_link_hovered(
+                            owner,
+                            hovered.then(|| (vec![list.clone()], window.mouse_position())),
+                        );
                         cx.notify();
                     });
                 }
             }),
             None => b.with_tip(tip),
         };
-        b.on_click(cx.listener(move |v, e: &ClickEvent, _, cx| {
+        b.on_click(move |e: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            match &target {
+            let (command, params) = match &target {
                 LinkTarget::Passages(list) => {
-                    if let Some(p) = list.passages().first() {
-                        let passage = format_passage(*p, &Standard, RefStyle::Short);
-                        let split = command_held(&e.modifiers());
-                        v.run(
-                            cx,
-                            "notes.show_passage",
-                            json!({ "passage": passage, "split": split }),
-                        );
-                    }
+                    let Some(p) = list.passages().first() else {
+                        return;
+                    };
+                    let passage = format_passage(*p, &Standard, RefStyle::Short);
+                    let split = command_held(&e.modifiers());
+                    (
+                        "notes.show_passage",
+                        json!({ "passage": passage, "split": split }),
+                    )
                 }
-                LinkTarget::Url(url) => cx.open_url(url),
-                LinkTarget::GuidePage(page) => {
-                    v.run(cx, "help.user_guide", json!({ "page": page.id }));
+                LinkTarget::Url(url) => {
+                    cx.open_url(url);
+                    return;
                 }
-                LinkTarget::Other(_) => {}
-            }
-        }))
+                LinkTarget::GuidePage(page) => ("help.user_guide", json!({ "page": page.id })),
+                LinkTarget::Other(_) => return,
+            };
+            let shell = click_shell.clone();
+            cx.defer(move |cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |s, cx| {
+                        s.run_toasting(command, &params, cx);
+                    });
+                }
+            });
+        })
     }
 
     /// A card's … and right-click menu: go to the text, move, restyle, delete.
@@ -3246,16 +3323,37 @@ impl Shell {
     ) {
         self.clear_saved_selections(cx);
         let Some(NoteLinkHover {
-            tab,
-            key,
+            observed: HoveredLink { owner, at },
             targets,
-            at,
-            ..
         }) = self.notes.link.clone()
         else {
             return;
         };
+        let NoteLinkOwner {
+            tab, key, window, ..
+        } = owner;
         if self.window_showing(tab) != in_window {
+            return;
+        }
+        let current_window = match in_window {
+            Some(id) => self.floating_window(id),
+            None => self.main_window,
+        };
+        if current_window != Some(window) {
+            self.clear_note_link(tab, key);
+            return;
+        }
+        let is_margin = self.pane(tab).is_some();
+        if self.session.workspace.tab(tab).is_none()
+            || (is_margin
+                && self.session.workspace.tab(tab).is_some_and(|t| {
+                    t.note_display != obs_engine::NoteDisplay::Margin
+                        || self
+                            .dock_shown_tabs(cx)
+                            .is_some_and(|shown| !shown.contains(&tab))
+                }))
+        {
+            self.clear_note_link(tab, key);
             return;
         }
         let span = crate::references::note_link_span(key);

@@ -956,6 +956,1885 @@ fn a_note_markers_preview_shows_with_the_pointer_and_a_click_opens_it(cx: &mut T
     pane::close(cx, o);
 }
 
+/// Put a Note on the full text of Genesis 30:2 and show its margin card.
+fn show_margin_note(cx: &mut TestAppContext, o: &Open, body: &str) {
+    show_margin_note_at(cx, o, 2, body);
+}
+
+fn show_margin_note_at(cx: &mut TestAppContext, o: &Open, verse: u16, body: &str) {
+    let mut note = o.pane.read_with(cx, |p, _| {
+        let doc = &p.view().doc;
+        let (unit, byte) = doc
+            .verse_position(Verse::new(Book::Genesis, 30, verse))
+            .unwrap();
+        let range = doc.verse_range_at(unit, byte).unwrap();
+        let selection = obs_reading::Selection {
+            anchor: DocPos {
+                unit,
+                byte: range.start,
+            },
+            head: DocPos {
+                unit,
+                byte: range.end,
+            },
+            granularity: Default::default(),
+        };
+        obs_ui_gpui::annotate::selection_params(doc, &selection).unwrap()
+    });
+    note["body"] = json!(body);
+    pane::run(cx, o, "annotation.note", note);
+    pane::run(
+        cx,
+        o,
+        "view.note_display",
+        json!({"tab": o.tab.0, "value": "margin"}),
+    );
+    pane::settle(cx, o);
+}
+
+/// Static text reaches platform accessibility adapters through the Label's value.
+fn margin_text_visible(cx: &mut TestAppContext, o: &Open, text: &str) -> bool {
+    use crate::support::Driver as _;
+
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window.elements().iter().any(|element| {
+            element.visible()
+                && element.role() == Some(gpui_kit::Role::Label)
+                && element.value() == Some(text)
+        })
+    })
+    .unwrap()
+}
+
+/// A margin card starts compact, expands to show more of the Note, and disappears in Icons mode.
+#[gpui_kit::test]
+fn a_margin_card_expands_and_disappears_in_icons_mode(cx: &mut TestAppContext) {
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb(cx, "ann-note-margin-card");
+    let resize = |cx: &mut TestAppContext, width, height| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(width), px(height)));
+        pane::settle(cx, &o);
+    };
+    resize(cx, 1400.0, 900.0);
+    show_margin_note(
+        cx,
+        &o,
+        "First margin line\nSecond margin line\nThird margin line\nFourth margin line",
+    );
+    assert!(margin_text_visible(cx, &o, "My Notebook"));
+    assert!(!pane::shows(cx, &o, "Open Note in My Notebook"));
+    assert!(margin_text_visible(cx, &o, "First margin line"));
+    assert!(margin_text_visible(cx, &o, "…"));
+    assert!(!margin_text_visible(cx, &o, "Fourth margin line"));
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    assert!(pane::shows(cx, &o, "Collapse Note"));
+    assert!(margin_text_visible(cx, &o, "Fourth margin line"));
+    assert!(!margin_text_visible(cx, &o, "…"));
+    pane::click_label(cx, &o, "Collapse Note");
+    assert!(!margin_text_visible(cx, &o, "Fourth margin line"));
+    pane::click_label(cx, &o, "Note: First margin line");
+    assert!(margin_text_visible(cx, &o, "Fourth margin line"));
+    resize(cx, 380.0, 580.0);
+    o.pane.read_with(cx, |p, _| {
+        assert!(p.note_margin_bounds().is_none(), "narrow pane uses Icons");
+        assert_eq!(p.mark_layer().notes.len(), 1, "the marker stays visible");
+    });
+    assert!(!margin_text_visible(cx, &o, "First margin line"));
+    o.shell.read_with(cx, |s, _| {
+        assert_eq!(
+            s.session().workspace.tab(o.tab).unwrap().note_display,
+            obs_engine::NoteDisplay::Margin
+        );
+    });
+    resize(cx, 1400.0, 900.0);
+    assert!(
+        margin_text_visible(cx, &o, "First margin line"),
+        "widening restores Margin without another command"
+    );
+    pane::run(
+        cx,
+        &o,
+        "view.note_display",
+        json!({"tab": o.tab.0, "value": "icons"}),
+    );
+    pane::settle(cx, &o);
+    assert!(!margin_text_visible(cx, &o, "First margin line"));
+    assert!(!o.pane.read_with(cx, |p, _| p.mark_layer().notes.is_empty()));
+    pane::close(cx, o);
+}
+
+/// Port of egui's `hidden_draws_no_notes_and_the_view_menu_sets_the_focused_tab`.
+#[gpui_kit::test]
+fn hidden_draws_no_notes_and_the_view_menu_sets_the_focused_tab(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-view-menu");
+    show_margin_note(cx, &o, "A Note on this verse");
+    let (_, _, _, word) = word_in_view(cx, &o, 200.0);
+    double_click(cx, &o, word);
+    pane::press(cx, &o, "alt-2");
+    let highlight = green(cx, &o);
+    assert!(!painted(highlight).is_empty());
+    assert!(margin_text_visible(cx, &o, "A Note on this verse"));
+
+    let choose = |cx: &mut TestAppContext, mode| {
+        pane::click_label(cx, &o, "View");
+        pane::click_label(cx, &o, "Note display");
+        for label in ["Icons", "Margin", "Hidden"] {
+            assert!(
+                pane::shows(cx, &o, label),
+                "missing Note display choice {label}"
+            );
+        }
+        pane::click_label(cx, &o, mode);
+        pane::settle(cx, &o);
+    };
+    let display = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            s.session().workspace.tab(o.tab).unwrap().note_display
+        })
+    };
+    choose(cx, "Hidden");
+    assert_eq!(display(cx), obs_engine::NoteDisplay::Hidden);
+    assert!(o.pane.read_with(cx, |p, _| p.mark_layer().notes.is_empty()));
+    assert!(!margin_text_visible(cx, &o, "A Note on this verse"));
+    assert!(!painted(highlight).is_empty(), "Hidden affects only Notes");
+
+    choose(cx, "Margin");
+    assert_eq!(display(cx), obs_engine::NoteDisplay::Margin);
+    assert!(margin_text_visible(cx, &o, "A Note on this verse"));
+    pane::close(cx, o);
+}
+
+#[gpui_kit::test]
+fn an_empty_margin_note_has_a_visible_label(cx: &mut TestAppContext) {
+    let o = open_tb(cx, "ann-note-margin-empty");
+    show_margin_note(cx, &o, "");
+    assert!(margin_text_visible(cx, &o, "Empty Note"));
+    pane::close(cx, o);
+}
+
+/// Switching out of Margin mode closes its reference preview without pointer motion.
+#[gpui_kit::test]
+fn a_margin_reference_preview_closes_when_its_card_disappears(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    let o = open_tb_active(cx, "ann-note-margin-hide-preview");
+    show_margin_note(cx, &o, "See Gen 30:8.");
+    let at = cx
+        .update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.visible()
+                        && e.role() == Some(gpui_kit::Role::Link)
+                        && e.label() == Some("Gen 30:8")
+                })
+                .expect("visible margin link")
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    pane::dispatch_move(cx, &o, at);
+    pane::frames(cx, o.handle, 2);
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().is_some())
+    );
+    pane::run(
+        cx,
+        &o,
+        "view.note_display",
+        json!({"tab": o.tab.0, "value": "icons"}),
+    );
+    pane::settle(cx, &o);
+    assert!(
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().is_none())
+    );
+    pane::close(cx, o);
+}
+
+/// Leaving one reference must not clear a preview claimed by the next reference.
+#[gpui_kit::test]
+fn moving_directly_between_margin_links_switches_the_preview(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-hover-transfer");
+    show_margin_note(cx, &o, "See Gen 30:8.\nSee Gen 30:9.");
+    let link_centers = cx
+        .update_window(o.handle, |_, window, _| {
+            let elements = window.elements();
+            ["Gen 30:8", "Gen 30:9"].map(|label| {
+                elements
+                    .iter()
+                    .find(|e| {
+                        e.visible()
+                            && e.role() == Some(gpui_kit::Role::Link)
+                            && e.label() == Some(label)
+                    })
+                    .expect("visible margin link")
+                    .bounds()
+                    .center()
+            })
+        })
+        .unwrap();
+    let preview = |cx: &mut TestAppContext| {
+        o.shell
+            .read_with(cx, |s, _| s.reference_preview().map(|p| (p.span, p.at)))
+    };
+    pane::dispatch_move(cx, &o, link_centers[0]);
+    pane::frames(cx, o.handle, 2);
+    let (first, at) = preview(cx).expect("first reference preview opens");
+    assert_eq!(at, link_centers[0]);
+
+    pane::dispatch_move(cx, &o, link_centers[1]);
+    pane::frames(cx, o.handle, 2);
+    let (second, at) = preview(cx).expect("second reference preview survives the old link's exit");
+    assert_ne!(first, second);
+    assert_eq!(at, link_centers[1]);
+    pane::close(cx, o);
+}
+
+/// A stationary pointer keeps its preview while the link still covers it, not its entry point.
+#[gpui_kit::test]
+fn a_margin_reference_preview_tracks_the_pointer_while_its_card_scrolls(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{InputEvent as _, Modifiers, ScrollDelta, ScrollEvent, TouchPhase, point, px};
+
+    let o = open_tb_active(cx, "ann-note-margin-scroll-preview");
+    let note: String = (2..=60).map(|n| format!("Note line {n}\n")).collect();
+    show_margin_note(cx, &o, &format!("See Gen 30:8.\n{note}"));
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let link = cx
+        .update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.visible()
+                        && e.role() == Some(gpui_kit::Role::Link)
+                        && e.label() == Some("Gen 30:8")
+                })
+                .expect("visible margin link")
+                .bounds()
+        })
+        .unwrap();
+    let point_at = |fraction| point(link.center().x, link.top() + link.size.height * fraction);
+    let preview = |cx: &mut TestAppContext| {
+        o.shell.read_with(cx, |s, _| {
+            s.reference_preview()
+                .is_some_and(|p| p.parts.iter().any(|p| p.label == "Gen 30:8"))
+        })
+    };
+    pane::dispatch_move(cx, &o, point_at(0.8));
+    assert!(preview(cx), "entering the link shows its preview");
+    let at = point_at(0.2);
+    pane::dispatch_move(cx, &o, at);
+    let wheel = |cx: &mut TestAppContext, rows: f32| {
+        pane::dispatch(
+            cx,
+            &o,
+            ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.0), -link.size.height * rows)),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: Default::default(),
+            }
+            .to_platform_input(),
+        );
+    };
+    wheel(cx, 0.45);
+    assert!(preview(cx), "the live pointer remains over the link");
+    wheel(cx, 1.0);
+    assert!(!preview(cx), "the link has passed the stationary pointer");
+    pane::close(cx, o);
+}
+
+/// As in egui's margin, a reference previews and navigates rather than editing the Note.
+#[gpui_kit::test]
+fn a_bible_reference_in_a_margin_card_previews_and_navigates(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-link");
+    pane::run(cx, &o, "library.move", json!({"id": "test-bible", "to": 0}));
+    show_margin_note(cx, &o, "See Gen 30:8.");
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let link = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window.elements().into_iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(gpui_kit::Role::Link)
+                    && e.label() == Some("Gen 30:8"))
+                .then(|| e.bounds().center())
+            })
+        })
+        .unwrap()
+        .expect("the margin reference is a visible link");
+    pane::dispatch_move(cx, &o, link);
+    pane::frames(cx, o.handle, 2);
+    o.shell.read_with(cx, |s, _| {
+        let preview = s.reference_preview().expect("reference preview on hover");
+        assert_eq!(preview.tab, o.tab);
+        assert!(preview.parts.iter().any(|p| p.label == "Gen 30:8"));
+    });
+    pane::dispatch_click(cx, &o, link);
+    pane::settle(cx, &o);
+    o.shell.read_with(cx, |s, _| {
+        let tab = s.session().workspace.tab(o.tab).unwrap();
+        assert_eq!(
+            tab.history.current(),
+            Some(Verse::new(Book::Genesis, 30, 8))
+        );
+        assert!(
+            s.card_edit().is_none(),
+            "following a link must not edit the Note"
+        );
+    });
+    pane::close(cx, o);
+}
+
+/// Keyboard activation and scrolling stay inside the Note card, not the Bible.
+#[gpui_kit::test]
+fn a_margin_note_opens_and_scrolls_from_the_keyboard(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-keys");
+    let note: String = (1..=60).map(|n| format!("Note line {n}\n")).collect();
+    show_margin_note(cx, &o, &note);
+    let bible_y = |cx: &mut TestAppContext| o.pane.update(cx, |p, _| p.view_mut().position().0);
+    let before = bible_y(cx);
+    pane::tab_to(cx, &o, "Expand Note");
+    pane::dispatch_key(cx, &o, "space");
+    pane::settle(cx, &o);
+    assert!(pane::shows(cx, &o, "Collapse Note"));
+    assert_eq!(bible_y(cx), before, "Space must not page the Bible");
+    pane::dispatch_key(cx, &o, "space");
+    assert!(pane::shows(cx, &o, "Expand Note"));
+    pane::tab_to(cx, &o, "Note: Note line 1");
+    pane::dispatch_key(cx, &o, "enter");
+    pane::settle(cx, &o);
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some("Note text: Note line 1")
+    );
+
+    let last_line_visible = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .any(|e| e.visible() && e.value() == Some("Note line 60"))
+        })
+        .unwrap()
+    };
+    assert!(!last_line_visible(cx));
+    pane::dispatch_key(cx, &o, "end");
+    assert!(
+        last_line_visible(cx),
+        "End reveals the last line in the card"
+    );
+    assert_eq!(bible_y(cx), before, "the Bible stays in place");
+    pane::dispatch_key(cx, &o, "home");
+    assert!(
+        !last_line_visible(cx),
+        "Home returns to the start of the card"
+    );
+    pane::close(cx, o);
+}
+
+/// Links outside the scroll viewport cannot take keyboard focus.
+#[gpui_kit::test]
+fn margin_link_tab_stops_follow_the_card_viewport(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-link-keys");
+    let middle: String = (2..60).map(|n| format!("Note line {n}\n")).collect();
+    show_margin_note(cx, &o, &format!("See Gen 30:8.\n{middle}See Gen 30:9."));
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let links = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .filter_map(|e| {
+                    let label = e.label()?;
+                    (e.role() == Some(gpui_kit::Role::Link)
+                        && matches!(label, "Gen 30:8" | "Gen 30:9"))
+                    .then(|| label.to_string())
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let body = "Note text: See Gen 30:8.";
+    assert_eq!(links(cx), ["Gen 30:8"]);
+    pane::tab_to(cx, &o, "Gen 30:8");
+    pane::dispatch_key(cx, &o, "end");
+    assert_eq!(links(cx), ["Gen 30:9"]);
+    assert_eq!(pane::focused_label(cx, &o).as_deref(), Some(body));
+    pane::dispatch_key(cx, &o, "home");
+    assert_eq!(links(cx), ["Gen 30:8"]);
+    pane::dispatch_key(cx, &o, "end");
+    pane::tab_to(cx, &o, "Gen 30:9");
+    pane::run(
+        cx,
+        &o,
+        "view.note_display",
+        json!({"tab": o.tab.0, "value": "icons"}),
+    );
+    pane::settle(cx, &o);
+    assert!(
+        cx.update_window(o.handle, |_, window, cx| {
+            o.pane.read(cx).focus_handle().is_focused(window)
+        })
+        .unwrap(),
+        "switching to Icons returns focus from the hidden link to the Bible"
+    );
+    pane::close(cx, o);
+}
+
+/// A single logical link stays focused after its first wrapped fragment scrolls away.
+#[gpui_kit::test]
+fn a_wrapped_margin_link_keeps_focus_while_it_scrolls(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-wrap-link");
+    let name = "wrapped reference ".repeat(85);
+    let body = format!(
+        "[{name}](<Gen 30:8>) {} Gen 30:9. Finalword",
+        "ordinary text ".repeat(85)
+    );
+    show_margin_note(cx, &o, &body);
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let link = format!("{}…", &name[..120]);
+    let visible = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .filter_map(|e| {
+                    (e.role() == Some(gpui_kit::Role::Link))
+                        .then_some(e.label()?)
+                        .filter(|l| *l == link || *l == "Gen 30:9")
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    let first_fragment = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .find(|e| {
+                    e.role() == Some(gpui_kit::Role::Link) && e.label() == Some(link.as_str())
+                })
+                .expect("visible reference")
+                .path()
+                .to_vec()
+        })
+        .unwrap()
+    };
+    assert_eq!(visible(cx), [link.as_str()]);
+    pane::tab_to(cx, &o, &link);
+    let focused = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, cx| window.focused(cx))
+            .unwrap()
+    };
+    let original = focused(cx).expect("link holds keyboard focus");
+    let at_top = first_fragment(cx);
+    pane::dispatch_key(cx, &o, "pagedown");
+    assert!(focused(cx).is_some_and(|handle| handle == original));
+    assert_eq!(pane::focused_label(cx, &o).as_deref(), Some(link.as_str()));
+    assert_eq!(visible(cx), [link.as_str()]);
+    assert_ne!(
+        first_fragment(cx),
+        at_top,
+        "a different wrap must not inherit the first fragment's identity"
+    );
+    pane::dispatch_key(cx, &o, "home");
+    assert_eq!(
+        first_fragment(cx),
+        at_top,
+        "the original wrap keeps its identity"
+    );
+    pane::dispatch_key(cx, &o, "end");
+    assert_eq!(visible(cx), ["Gen 30:9"]);
+    assert!(
+        cx.update_window(o.handle, |_, window, _| {
+            window.elements().iter().any(|el| {
+                el.visible()
+                    && el.role() == Some(gpui_kit::Role::Label)
+                    && el.value().is_some_and(|text| text.contains("Finalword"))
+            })
+        })
+        .unwrap(),
+        "the last visible wrap must expose its text separately from the link and card summary"
+    );
+    assert!(
+        focused(cx).is_some_and(|handle| handle != original),
+        "the scrolled-out link must relinquish keyboard focus"
+    );
+    assert!(pane::focused_label(cx, &o).is_some_and(|label| label.starts_with("Note text: ")));
+    pane::press(cx, &o, "tab");
+    assert_eq!(pane::focused_label(cx, &o).as_deref(), Some("Gen 30:9"));
+    pane::dispatch_key(cx, &o, "enter");
+    pane::settle(cx, &o);
+    o.shell.read_with(cx, |shell, _| {
+        let tab = shell.session().workspace.tab(o.tab).unwrap();
+        assert_eq!(
+            tab.history.current(),
+            Some(Verse::new(Book::Genesis, 30, 9))
+        );
+        assert!(
+            shell.card_edit().is_none(),
+            "Enter on a link must not edit the Note"
+        );
+    });
+    pane::close(cx, o);
+}
+
+/// Measuring a second expanded Note must not evict the visible link with keyboard focus.
+#[gpui_kit::test]
+fn a_margin_link_keeps_focus_when_another_note_fills_the_layout_cache(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-cache-focus");
+    show_margin_note_at(cx, &o, 2, "See Gen 30:8.\nFirst card ends here.");
+    pane::click_label(cx, &o, "Note: See Gen 30:8.");
+    pane::settle(cx, &o);
+
+    let long: String = (1..=2150)
+        .map(|row| format!("Second Note row {row:04}\n"))
+        .collect();
+    show_margin_note_at(cx, &o, 4, &long);
+    pane::click_label(cx, &o, "Note: Second Note row 0001");
+    pane::tab_to(cx, &o, "Gen 30:8");
+    assert!(
+        o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+        "focus the first link while the second Note still has layouts in flight"
+    );
+    pane::settle(cx, &o);
+    assert!(margin_text_visible(cx, &o, "See Gen 30:8."));
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some("Gen 30:8"),
+        "measuring the second Note must not steal focus from the first Note's visible link"
+    );
+    pane::close(cx, o);
+}
+
+/// The preview link must keep focus when its own long Note finishes expanding.
+#[gpui_kit::test]
+fn a_margin_link_keeps_focus_when_its_own_long_note_finishes_expanding(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-own-expansion-focus");
+    let mut note = String::from("See Gen 30:8.\n");
+    note.extend((1..=2150).map(|row| format!("Expanded Note row {row:04}\n")));
+    show_margin_note(cx, &o, &note);
+    pane::click_label(cx, &o, "Note: See Gen 30:8.");
+    pane::tab_to(cx, &o, "Gen 30:8");
+    assert!(
+        o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+        "focus the first reference while the same Note is still measuring"
+    );
+    pane::settle(cx, &o);
+    assert!(margin_text_visible(cx, &o, "See Gen 30:8."));
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some("Gen 30:8"),
+        "expanding this Note must not steal focus from its own visible reference"
+    );
+    pane::close(cx, o);
+}
+
+/// Preview blank-row compression must not change a visible link's keyboard identity.
+#[gpui_kit::test]
+fn a_margin_link_keeps_focus_when_expansion_restores_blank_rows(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-blank-row-focus");
+    let mut note = String::from("Opening\n\n\nSee Gen 30:8.\n");
+    note.extend((1..=2150).map(|row| format!("Expanded Note row {row:04}\n")));
+    show_margin_note(cx, &o, &note);
+    pane::click_label(cx, &o, "Expand Note");
+    let link = "Gen 30:8";
+    pane::tab_to(cx, &o, link);
+    assert!(
+        o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+        "focus the link before the blank rows are restored"
+    );
+    pane::settle(cx, &o);
+    assert!(
+        pane::shows(cx, &o, link),
+        "link stays visible after expansion"
+    );
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some(link),
+        "restoring blank rows must not steal focus from the same visible Note link"
+    );
+    pane::close(cx, o);
+}
+
+/// More distinct rows than the pane's snippet cache can hold still settle and remain readable.
+#[gpui_kit::test]
+fn a_margin_note_larger_than_the_snippet_cache_settles(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-long-layout");
+    let note: String = (1..=2050).map(|n| format!("Note row {n:04}\n")).collect();
+    show_margin_note(cx, &o, &note);
+    pane::tab_to(cx, &o, "Note: Note row 0001");
+    // Release Enter to activate the button, then draw one frame, not the whole layout queue.
+    use gpui_kit::InputEvent as _;
+    cx.update_window(o.handle, |_, window, cx| {
+        let enter = gpui_kit::Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(
+            gpui_kit::KeyUpEvent { keystroke: enter }.to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    use crate::support::Driver as _;
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        assert!(o.pane.read(cx).margin_layout_pending());
+        let end = gpui_kit::Keystroke::parse_with_os("end", cx.platform_info().os).unwrap();
+        window.dispatch_keystroke(end, cx);
+    })
+    .unwrap();
+    pane::settle(cx, &o);
+    assert!(margin_text_visible(cx, &o, "Note row 2050"));
+    pane::dispatch_key(cx, &o, "home");
+    assert!(
+        obs_ui_gpui::reading::observed::snippets()
+            .iter()
+            .any(|text| text == "Note row 0001")
+    );
+    pane::close(cx, o);
+}
+
+/// A covered Bible stops measuring its expanded Note and resumes when shown again.
+#[gpui_kit::test]
+fn covering_a_bible_tab_suspends_its_note_margin_measurement(cx: &mut TestAppContext) {
+    let o = pane::open(
+        cx,
+        "ann-note-margin-covered-measurement",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("cover", "Cover Bible", "CB", false),
+        ],
+        "test-bible",
+        "Gen 30:1",
+    );
+    let note: String = (1..=2150)
+        .map(|row| format!("Covered row {row:04}\n"))
+        .collect();
+    show_margin_note(cx, &o, &note);
+    pane::click_label(cx, &o, "Expand Note");
+    assert!(
+        o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+        "cover the Bible while Note measurement is still pending"
+    );
+    pane::run(
+        cx,
+        &o,
+        "resource.open",
+        json!({"id": "cover", "split": false}),
+    );
+    o.shell.read_with(cx, |s, _| {
+        let workspace = &s.session().workspace;
+        let panel = workspace.panel_of(o.tab).expect("original Bible Panel");
+        let active = workspace.active_in(panel).expect("active tab");
+        assert_eq!(
+            workspace.tab(active).and_then(|tab| tab.kind.resource_id()),
+            Some("cover"),
+            "Cover Bible must be active in the same Panel"
+        );
+    });
+    assert!(
+        !pane::shows(cx, &o, "Collapse Note"),
+        "original Tab is covered"
+    );
+    assert!(
+        !o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+        "covering the Bible must suspend its Note margin measurement"
+    );
+    use crate::support::Driver as _;
+    let title = o.shell.read_with(cx, |s, _| {
+        s.session().workspace.tab(o.tab).unwrap().title.clone()
+    });
+    let original_tab = cx
+        .update_window(o.handle, |_, window, _| {
+            window
+                .find_all_by_role(gpui_kit::Role::Tab)
+                .into_iter()
+                .find(|tab| tab.label() == Some(title.as_str()))
+                .expect("original Bible tab in its tab strip")
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    pane::click(cx, &o, original_tab);
+    pane::settle(cx, &o);
+    assert!(pane::shows(cx, &o, "Collapse Note"), "Note stays expanded");
+    pane::tab_to(cx, &o, "Note text: Covered row 0001");
+    pane::dispatch_key(cx, &o, "end");
+    assert!(margin_text_visible(cx, &o, "Covered row 2150"));
+    pane::close(cx, o);
+}
+
+/// Switching Resources retires Note layouts even if the old pane is still held.
+#[gpui_kit::test]
+fn switching_a_bible_cancels_its_replaced_panes_note_layouts(cx: &mut TestAppContext) {
+    let o = pane::open(
+        cx,
+        "ann-note-margin-switch-resource",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("parallel", "Parallel Bible", "PB", false),
+        ],
+        "test-bible",
+        "Gen 30:1",
+    );
+    cx.update_window(o.handle, |_, window, _| window.activate_window())
+        .unwrap();
+    let note: String = (1..=2150)
+        .map(|row| format!("Old Note row {row:04}\n"))
+        .collect();
+    show_margin_note(cx, &o, &note);
+    pane::click_label(cx, &o, "Expand Note");
+    assert!(
+        o.pane.read_with(cx, |pane, _| pane.margin_layout_pending()),
+        "switch while the old Note still has work pending"
+    );
+    pane::run(
+        cx,
+        &o,
+        "tab.parallel",
+        json!({"tab": o.tab.0, "id": "parallel"}),
+    );
+    o.shell.read_with(cx, |shell, _| {
+        let tab = shell.session().workspace.tab(o.tab).expect("same Tab");
+        assert_eq!(tab.kind.resource_id(), Some("parallel"));
+        assert!(shell.pane(o.tab).is_some_and(|pane| pane != &o.pane));
+    });
+    assert!(
+        !o.pane.read_with(cx, |pane, _| pane.margin_layout_pending()),
+        "switching Resources must retire Note layouts even while the old pane is held"
+    );
+    pane::close(cx, o);
+}
+
+/// Closing a Bible stops Note measurement even if something still holds the reading pane.
+#[gpui_kit::test]
+fn closing_a_bible_tab_suspends_its_note_margin_measurement(cx: &mut TestAppContext) {
+    for close_button in [false, true] {
+        let o = pane::open(
+            cx,
+            &format!("ann-note-margin-close-{close_button}"),
+            &[
+                support::numbered_bible("test-bible", "Test Bible", "TB", false),
+                support::numbered_bible("sibling", "Sibling Bible", "SB", false),
+            ],
+            "test-bible",
+            "Gen 30:1",
+        );
+        cx.update_window(o.handle, |_, window, _| window.activate_window())
+            .unwrap();
+        pane::run(
+            cx,
+            &o,
+            "resource.open",
+            json!({"id": "sibling", "split": false}),
+        );
+        let (sibling, title) = o.shell.read_with(cx, |s, _| {
+            let ws = &s.session().workspace;
+            let panel = ws.panel_of(o.tab).unwrap();
+            let sibling = ws.active_in(panel).unwrap();
+            assert_eq!(ws.tab(sibling).unwrap().kind.resource_id(), Some("sibling"));
+            (sibling, ws.tab(o.tab).unwrap().title.clone())
+        });
+        use crate::support::Driver as _;
+        let at = cx
+            .update_window(o.handle, |_, window, _| {
+                window
+                    .find_all_by_role(gpui_kit::Role::Tab)
+                    .into_iter()
+                    .find(|tab| tab.label() == Some(title.as_str()))
+                    .expect("original Bible tab")
+                    .bounds()
+                    .center()
+            })
+            .unwrap();
+        pane::click(cx, &o, at);
+        pane::settle(cx, &o);
+        let note: String = (1..=2150)
+            .map(|row| format!("Closing row {row:04}\n"))
+            .collect();
+        show_margin_note(cx, &o, &note);
+        pane::click_label(cx, &o, "Expand Note");
+        assert!(
+            o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+            "close the Bible while Note measurement is still pending"
+        );
+        // `o.pane` keeps the entity alive. Closing must not rely exclusively on Drop.
+        if close_button {
+            pane::click_label(cx, &o, &format!("Close {title}"));
+            pane::frames(cx, o.handle, 2);
+        } else {
+            pane::run(cx, &o, "tab.close", json!({"tab": o.tab.0}));
+        }
+        o.shell.read_with(cx, |s, _| {
+            let ws = &s.session().workspace;
+            assert!(
+                ws.tab(o.tab).is_none(),
+                "Tab closed (close button: {close_button})"
+            );
+            assert!(ws.tab(sibling).is_some(), "sibling Tab stays open");
+            assert!(s.pane(o.tab).is_none(), "Shell released the pane");
+        });
+        assert!(
+            !o.pane.read_with(cx, |p, _| p.margin_layout_pending()),
+            "closing the Bible must suspend its Note margin measurement (close button: {close_button})"
+        );
+        pane::close(cx, o);
+    }
+}
+
+/// A collapsed Note must still show its elision cue when the pane clips the preview.
+#[gpui_kit::test]
+fn a_clipped_margin_preview_keeps_its_ellipsis_inside_the_pane(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb_active(cx, "ann-note-margin-clipped-preview");
+    let resize = |cx: &mut TestAppContext, height| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), height));
+        pane::settle(cx, &o);
+    };
+    let ellipsis = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .find(|e| e.visible() && e.value() == Some("…"))
+                .map(|e| e.bounds())
+        })
+        .unwrap()
+    };
+    resize(cx, px(900.0));
+    for verse in 1..=4 {
+        show_margin_note_at(cx, &o, verse, "First row\nSecond row\nThird row");
+    }
+    assert!(ellipsis(cx).is_none(), "earlier Notes have no cue");
+    show_margin_note_at(
+        cx,
+        &o,
+        5,
+        "Gen 30:6\nFinal Note second row\nThird row\nHidden row",
+    );
+    let reference = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, _| {
+            window.elements().iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(gpui_kit::Role::Link)
+                    && e.label() == Some("Gen 30:6"))
+                .then(|| e.bounds())
+            })
+        })
+        .unwrap()
+    };
+    let full_link = reference(cx).expect("the final Note's first row contains a link");
+    let original = ellipsis(cx).expect("final Note has a preview cue");
+    let original_bottom = o
+        .pane
+        .read_with(cx, |p, _| p.note_margin_bounds().unwrap().bottom());
+    resize(cx, px(900.0) - (original_bottom - original.top()) - px(1.0));
+    let margin = o.pane.read_with(cx, |p, _| p.note_margin_bounds().unwrap());
+    assert!(
+        margin.bottom() < original.top(),
+        "fixture clips the old cue"
+    );
+    let last = ellipsis(cx)
+        .unwrap_or_else(|| panic!("missing clipped cue: original={original:?}, margin={margin:?}"));
+    assert!(
+        last.size.height == original.size.height && last.bottom() <= margin.bottom(),
+        "the entire cue is visible: original={original:?}, last={last:?}, margin={margin:?}"
+    );
+
+    // The stack moves as the pane shrinks. Step until the measured room below
+    // the link is smaller than a cue row, rather than assuming fixed card tops.
+    let mut height = px(900.0) - (original_bottom - full_link.bottom());
+    let mut clipped = false;
+    for _ in 0..24 {
+        resize(cx, height);
+        let link = reference(cx).expect("the first readable row still has its link");
+        let margin = o.pane.read_with(cx, |p, _| p.note_margin_bounds().unwrap());
+        assert_eq!(
+            link.size, full_link.size,
+            "the link must remain fully visible"
+        );
+        let space = margin.bottom() - link.bottom();
+        assert!(space >= px(0.0));
+        if space < original.size.height {
+            clipped = true;
+            break;
+        }
+        height -= px(4.0);
+    }
+    assert!(
+        clipped,
+        "fixture must leave less than a cue row below the link"
+    );
+    assert!(margin_text_visible(cx, &o, "Gen 30:6"));
+    assert!(
+        ellipsis(cx).is_none(),
+        "a separate cue must not take the text's room"
+    );
+    pane::close(cx, o);
+}
+
+/// Clipping the last wrap must not hide the cue when it still fits below the first row.
+#[gpui_kit::test]
+fn a_clipped_rtl_margin_preview_keeps_its_cue_and_first_link(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+    use obs_ui_gpui::reading::observed::inline_cue_bounds;
+
+    let o = open_tb_active(cx, "ann-note-margin-clipped-inline-cue");
+    let resize = |cx: &mut TestAppContext, height| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), height));
+        pane::settle(cx, &o);
+    };
+    resize(cx, px(900.0));
+    for verse in 1..=4 {
+        show_margin_note_at(cx, &o, verse, "First row\nSecond row\nThird row");
+    }
+    let note = format!(
+        "בראשית Gen 30:6 {}",
+        "בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32)
+    );
+    show_margin_note_at(cx, &o, 5, &note);
+
+    let observe = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let elements = window.elements();
+            let link = elements.iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(gpui_kit::Role::Link)
+                    && e.label() == Some("Gen 30:6"))
+                .then(|| e.bounds())
+            });
+            let separate = elements
+                .iter()
+                .find_map(|e| (e.visible() && e.value() == Some("…")).then(|| e.bounds()));
+            (link, inline_cue_bounds(), separate)
+        })
+        .unwrap()
+    };
+    let (link, cues, separate) = observe(cx);
+    let original_link = link.expect("the first wrap contains a reference");
+    let [original_cue] = cues.as_slice() else {
+        panic!("expected one inline cue before resizing: {cues:?}");
+    };
+    assert!(separate.is_none());
+    let original_bottom = o
+        .pane
+        .read_with(cx, |p, _| p.note_margin_bounds().unwrap().bottom());
+    // The replacement is a chrome label, not a shaped Hebrew wrap. Its own full
+    // row must fit, while an inline cue must still keep the original wrap height.
+    let standalone_height =
+        cx.update(|cx| px(obs_ui_gpui::theme::look(cx).pt(obs_ui_gpui::tokens::text::SMALL * 1.4)));
+    let room_for_cue = original_cue.size.height.max(standalone_height);
+    let old_offset = original_cue.bottom() - original_link.bottom();
+    assert!(old_offset > room_for_cue + px(4.0));
+
+    let mut height = px(900.0) - (original_bottom - original_cue.bottom()) - px(2.0);
+    for _ in 0..32 {
+        resize(cx, height);
+        let (link, inline, separate) = observe(cx);
+        if let Some(link) = link {
+            let bottom = o
+                .pane
+                .read_with(cx, |p, _| p.note_margin_bounds().unwrap().bottom());
+            let room = bottom - link.bottom();
+            if link.size == original_link.size
+                && room >= room_for_cue
+                && room < old_offset - px(1.0)
+            {
+                assert!(
+                    inline.into_iter().any(|cue| {
+                        cue.bottom() <= bottom
+                            && cue.size.height >= original_cue.size.height - px(1.0)
+                    }) || separate.is_some_and(|cue| {
+                        cue.top() >= link.bottom()
+                            && cue.bottom() <= bottom
+                            && cue.size.height >= standalone_height - px(1.0)
+                    }),
+                    "cue must remain fully visible when the original wrap is clipped but room remains below the intact first link"
+                );
+                pane::close(cx, o);
+                return;
+            }
+        }
+        height -= px(2.0);
+    }
+    panic!(
+        "fixture must clip the original cue without clipping the first link or using up the cue's room"
+    );
+}
+
+/// A standalone ellipsis may fit even when the clipped shaped wrap is taller.
+#[gpui_kit::test]
+fn a_clipped_rtl_margin_preview_uses_room_for_a_shorter_cue(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+    use obs_ui_gpui::reading::observed::inline_cue_bounds;
+
+    let o = open_tb_active(cx, "ann-note-margin-shorter-cue");
+    let resize = |cx: &mut TestAppContext, height| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), height));
+        pane::settle(cx, &o);
+    };
+    resize(cx, px(900.0));
+    // An earlier card gives the standalone cue's height at the same Look and scale.
+    show_margin_note_at(cx, &o, 1, "First row\nSecond row\nThird row\nHidden row");
+    for verse in 2..=4 {
+        show_margin_note_at(cx, &o, verse, "First row\nSecond row\nThird row");
+    }
+    let note = format!(
+        "בראשית Gen 30:6 {}",
+        "בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32)
+    );
+    show_margin_note_at(cx, &o, 5, &note);
+
+    let observe = |cx: &mut TestAppContext| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let elements = window.elements();
+            let first = elements.iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(gpui_kit::Role::Label)
+                    && e.value()
+                        .is_some_and(|text| text.starts_with("בראשית Gen 30:6")))
+                .then(|| e.bounds())
+            });
+            let link = elements.iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(gpui_kit::Role::Link)
+                    && e.label() == Some("Gen 30:6"))
+                .then(|| e.bounds())
+            });
+            let separate = elements
+                .iter()
+                .filter(|e| e.visible() && e.value() == Some("…"))
+                .map(|e| e.bounds())
+                .collect::<Vec<_>>();
+            (first, link, inline_cue_bounds(), separate)
+        })
+        .unwrap()
+    };
+    let (first, link, inline, separate) = observe(cx);
+    let first = first.expect("visible first RTL wrap");
+    let link_size = link.expect("visible first link").size;
+    let ([inline], [separate]) = (inline.as_slice(), separate.as_slice()) else {
+        panic!("expected an inline cue on the RTL Note and a standalone calibration cue");
+    };
+    let step = px(1.0);
+    let cue_height = separate.size.height;
+    assert!(
+        inline.size.height > cue_height + step,
+        "fixture needs a taller shaped wrap: inline={:?} standalone={:?}",
+        inline.size.height,
+        cue_height
+    );
+    let margin_bottom = |cx: &mut TestAppContext| {
+        o.pane
+            .read_with(cx, |p, _| p.note_margin_bounds().unwrap().bottom())
+    };
+    let mut height = px(900.0) - (margin_bottom(cx) - first.bottom()) + inline.size.height;
+    // The stack moves upward until its leading card reaches the pane's top.
+    // Keep shrinking beyond that point so the clearance below the first wrap changes.
+    for _ in 0..128 {
+        resize(cx, height);
+        let (row, link, _, separate) = observe(cx);
+        let bottom = margin_bottom(cx);
+        if let (Some(row), Some(link)) = (row, link) {
+            let room = bottom - row.bottom();
+            if row.size.height == first.size.height
+                && link.size == link_size
+                && room >= cue_height
+                && room < inline.size.height
+            {
+                assert!(
+                    separate.iter().any(|cue| cue.top() >= row.bottom()
+                        && cue.bottom() <= bottom
+                        && cue.size.height >= cue_height),
+                    "standalone ellipsis must fit below first wrap even if discarded wrap is taller"
+                );
+                pane::close(cx, o);
+                return;
+            }
+        }
+        height -= step;
+    }
+    panic!("fixture never exposed the first wrap with clearance for only the shorter cue");
+}
+
+/// When only the header remains, keep keyboard focus on the clipped Note's chevron.
+#[gpui_kit::test]
+fn a_margin_note_keeps_focus_when_clipped_to_its_header(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb_active(cx, "ann-note-margin-clipped-focus");
+    let resize = |cx: &mut TestAppContext, height| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), height));
+        pane::settle(cx, &o);
+    };
+    resize(cx, px(900.0));
+    for verse in 1..=4 {
+        show_margin_note_at(cx, &o, verse, "First row\nSecond row\nThird row");
+    }
+    show_margin_note_at(cx, &o, 5, "Gen 30:6\nAnother row\nThird row");
+    pane::tab_to(cx, &o, "Gen 30:6");
+    assert_eq!(pane::focused_label(cx, &o).as_deref(), Some("Gen 30:6"));
+
+    let mut height = px(900.0);
+    // Stop while the final Note's header is still visible. The stack shifts as the pane shrinks.
+    let seen_header_only = (0..240).any(|_| {
+        height -= px(3.0);
+        resize(cx, height);
+        cx.update_window(o.handle, |_, window, _| {
+            let elements = window.elements();
+            let chevrons = elements
+                .iter()
+                .filter(|e| e.visible() && e.label() == Some("Expand Note"))
+                .count();
+            chevrons == 5
+                && !elements.iter().any(|e| e.label() == Some("Note: Gen 30:6"))
+                && !elements
+                    .iter()
+                    .any(|e| e.visible() && e.label() == Some("Gen 30:6"))
+        })
+        .unwrap()
+    });
+    assert!(
+        seen_header_only,
+        "the last Note's header must outlast its body"
+    );
+    let last_has_focus = cx
+        .update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .into_iter()
+                .filter(|e| e.visible() && e.label() == Some("Expand Note"))
+                .max_by(|a, b| f32::from(a.bounds().top()).total_cmp(&f32::from(b.bounds().top())))
+                .is_some_and(|e| e.focused() == Some(true))
+        })
+        .unwrap();
+    assert!(last_has_focus, "keyboard focus stays on the clipped Note");
+    pane::dispatch_key(cx, &o, "enter");
+    assert!(
+        pane::shows(cx, &o, "Collapse Note"),
+        "the visible chevron is operable"
+    );
+    pane::close(cx, o);
+}
+
+/// Like egui, a paragraph that wraps past the preview puts its ellipsis in the third row.
+#[gpui_kit::test]
+fn a_wrapped_margin_preview_elides_its_third_row_inline(cx: &mut TestAppContext) {
+    check_inline_margin_ellipsis(
+        cx,
+        "ann-note-margin-inline-ellipsis",
+        &"A short phrase wraps across the Note margin. ".repeat(32),
+    );
+}
+
+/// The Note's own paragraph direction applies even in a left-to-right Bible.
+#[gpui_kit::test]
+fn a_wrapped_rtl_margin_preview_elides_its_third_row_inline(cx: &mut TestAppContext) {
+    check_inline_margin_ellipsis(
+        cx,
+        "ann-note-margin-rtl-ellipsis",
+        &"בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32),
+    );
+}
+
+/// The shortened mixed-direction preview keeps visible links live without expanding the card.
+#[gpui_kit::test]
+fn a_collapsed_rtl_margin_note_keeps_only_visible_references_live(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+
+    let o = open_tb_active(cx, "ann-note-margin-rtl-collapsed-link");
+    pane::run(cx, &o, "library.move", json!({"id": "test-bible", "to": 0}));
+    let link = format!(
+        "בראשית Gen 30:3 {}",
+        "בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32)
+    );
+    let note = format!("[{}](<Gen 30:3>) Gen 30:9", link.trim_end());
+    let label = format!("{}…", link.chars().take(120).collect::<String>());
+    show_margin_note_at(cx, &o, 4, &note);
+    let column = o.pane.read_with(cx, |p, _| p.note_margin_bounds().unwrap());
+    let (at, cue) = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            let elements = window.elements();
+            let inside =
+                |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| column.contains(&bounds.center());
+            assert!(
+                elements.iter().any(|el| {
+                    el.visible()
+                        && el.role() == Some(gpui_kit::Role::Label)
+                        && el.value().is_some_and(|s| s != "…" && s.ends_with('…'))
+                        && inside(el.bounds())
+                }),
+                "fixture must show inline truncation"
+            );
+            let links: Vec<_> = elements
+                .iter()
+                .filter(|el| {
+                    el.visible() && el.role() == Some(gpui_kit::Role::Link) && inside(el.bounds())
+                })
+                .collect();
+            assert_eq!(
+                links.iter().map(|el| el.label()).collect::<Vec<_>>(),
+                [Some(label.as_str())]
+            );
+            let bounds = links[0].bounds();
+            assert!(
+                bounds.size.width > gpui_kit::px(0.0) && bounds.size.height > gpui_kit::px(0.0)
+            );
+            let cues = obs_ui_gpui::reading::observed::inline_cue_bounds();
+            let [cue] = cues.as_slice() else {
+                panic!("expected one painted inline cue: {cues:?}")
+            };
+            assert!(inside(*cue));
+            (bounds.center(), cue.center())
+        })
+        .unwrap();
+    pane::dispatch_move(cx, &o, cue);
+    pane::frames(cx, o.handle, 2);
+    o.shell.read_with(cx, |s, _| {
+        assert!(
+            s.reference_preview().is_none(),
+            "the cue has no link hitbox"
+        );
+    });
+    pane::dispatch_move(cx, &o, at);
+    pane::frames(cx, o.handle, 2);
+    o.shell.read_with(cx, |s, _| {
+        let preview = s
+            .reference_preview()
+            .expect("retained reference previews on hover");
+        assert!(preview.parts.iter().any(|p| p.label == "Gen 30:3"));
+    });
+    pane::dispatch_click(cx, &o, at);
+    pane::settle(cx, &o);
+    o.shell.read_with(cx, |s, _| {
+        let tab = s.session().workspace.tab(o.tab).unwrap();
+        assert_eq!(
+            tab.history.current(),
+            Some(Verse::new(Book::Genesis, 30, 3))
+        );
+        assert!(s.card_edit().is_none());
+    });
+    assert!(
+        pane::shows(cx, &o, "Expand Note"),
+        "following a link leaves its card collapsed"
+    );
+    assert!(!pane::shows(cx, &o, "Collapse Note"));
+    pane::close(cx, o);
+}
+
+/// The first strong character can be beyond the retained preview prefix.
+#[gpui_kit::test]
+fn a_numeric_prefix_of_an_rtl_margin_note_elides_inline(cx: &mut TestAppContext) {
+    let note = format!("**{}בראשית**", "12345 67890 ".repeat(32));
+    check_inline_margin_ellipsis(cx, "ann-note-margin-numeric-rtl-ellipsis", &note);
+}
+
+/// A separator-only third wrap still leaves no room for a fourth-row cue.
+#[gpui_kit::test]
+fn an_rtl_margin_note_with_a_blank_wrap_keeps_its_cue_in_three_rows(cx: &mut TestAppContext) {
+    let o = open_tb_active(cx, "ann-note-margin-rtl-blank-wrap");
+    show_margin_note(cx, &o, "א\u{2028}ב\u{2028}\u{2028}ג");
+    let rows = margin_preview_rows(cx, &o);
+    assert!(
+        rows.len() <= 3,
+        "the cue must stay within three rows: {rows:?}"
+    );
+    assert!(rows.iter().any(|row| row.contains('א')));
+    assert!(rows.last().is_some_and(|row| row.ends_with('…')));
+    assert!(rows.iter().all(|row| !row.contains('ג')));
+    pane::close(cx, o);
+}
+
+fn margin_preview_rows(cx: &mut TestAppContext, o: &Open) -> Vec<String> {
+    use crate::support::Driver as _;
+
+    let column = o.pane.read_with(cx, |p, _| p.note_margin_bounds().unwrap());
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        let mut rows: Vec<_> = window
+            .elements()
+            .iter()
+            .filter(|e| {
+                e.visible()
+                        && e.role() == Some(gpui_kit::Role::Label)
+                        // The passive Notebook heading is not part of the preview body.
+                        && e.value() != Some("My Notebook")
+                        && column.contains(&e.bounds().center())
+            })
+            .filter_map(|e| Some((f32::from(e.bounds().top()), e.value()?.to_owned())))
+            .collect();
+        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rows.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+    })
+    .unwrap()
+}
+
+fn check_inline_margin_ellipsis(cx: &mut TestAppContext, fixture: &str, note: &str) {
+    let o = open_tb_active(cx, fixture);
+    show_margin_note(cx, &o, note);
+    let rows = margin_preview_rows(cx, &o);
+    assert_eq!(
+        rows.len(),
+        3,
+        "the ellipsis must not add a fourth row: {rows:?}"
+    );
+    let last = rows.last().unwrap();
+    assert!(
+        last.ends_with('…')
+            && last
+                .trim_end_matches('…')
+                .chars()
+                .any(char::is_alphanumeric),
+        "the final preview row contains both text and its ellipsis: {last:?}"
+    );
+    pane::close(cx, o);
+}
+
+/// A width change must not move focus away from a reference that stays visible.
+#[gpui_kit::test]
+fn a_visible_margin_link_keeps_focus_when_the_note_rewraps(cx: &mut TestAppContext) {
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb_active(cx, "ann-note-margin-rewrap-focus");
+    pane::run(cx, &o, "view.column_width", json!({"value": "full"}));
+    let resize = |cx: &mut TestAppContext, width| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(width), px(800.0)));
+        pane::settle(cx, &o);
+        o.pane
+            .read_with(cx, |p, _| p.note_margin_bounds().expect("Note margin"))
+            .size
+            .width
+    };
+    show_margin_note(cx, &o, "See Gen 30:8.\nAnother line of Note text.");
+    let original = resize(cx, 1400.0);
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let link = "Gen 30:8";
+    pane::tab_to(cx, &o, link);
+    assert_eq!(pane::focused_label(cx, &o).as_deref(), Some(link));
+    assert!(resize(cx, 720.0) < original, "the Note must rewrap");
+    assert!(pane::shows(cx, &o, link), "link stays visible after reflow");
+    assert_eq!(
+        pane::focused_label(cx, &o).as_deref(),
+        Some(link),
+        "rewrapping must not steal focus from the same visible Note link"
+    );
+    pane::close(cx, o);
+}
+
+/// Changing the wrap width must not send a scrolled expanded Note back to the beginning.
+#[gpui_kit::test]
+fn an_expanded_margin_note_keeps_its_scroll_when_it_rewraps(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb_active(cx, "ann-note-margin-resize-scroll");
+    pane::run(cx, &o, "view.column_width", json!({"value": "full"}));
+    let resize = |cx: &mut TestAppContext, width| {
+        VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(width), px(800.0)));
+        pane::settle(cx, &o);
+        o.pane
+            .read_with(cx, |p, _| p.note_margin_bounds().expect("Note margin"))
+            .size
+            .width
+    };
+    let note = format!(
+        "Firstword {} Lastword",
+        "a wrapped note paragraph ".repeat(300)
+    );
+    show_margin_note(cx, &o, &note);
+    let original_width = resize(cx, 1400.0);
+    let summary = pane::labels(cx, &o)
+        .into_iter()
+        .find(|label| label.starts_with("Note: Firstword"))
+        .expect("collapsed Note body");
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+
+    let visible = |cx: &mut TestAppContext, word: &str| {
+        cx.update_window(o.handle, |_, window, _| {
+            window.elements().iter().any(|element| {
+                element.visible()
+                    && element.role() == Some(gpui_kit::Role::Label)
+                    && element.value().is_some_and(|text| text.contains(word))
+            })
+        })
+        .unwrap()
+    };
+    assert!(visible(cx, "Firstword"));
+    assert!(!visible(cx, "Lastword"));
+    let body = summary.replacen("Note: ", "Note text: ", 1);
+    pane::tab_to(cx, &o, &body);
+    pane::dispatch_key(cx, &o, "end");
+    assert!(visible(cx, "Lastword"), "End reached the Note's last wrap");
+    assert!(!visible(cx, "Firstword"));
+    assert!(resize(cx, 720.0) < original_width, "the Note must rewrap");
+    assert!(pane::shows(cx, &o, "Collapse Note"));
+    assert!(
+        !visible(cx, "Firstword"),
+        "rewrapping the expanded Note must not reset its scroll to the first wrap"
+    );
+    pane::close(cx, o);
+}
+
+/// Stacked cards can clip the expanded card at the pane's foot without hiding its last row.
+#[gpui_kit::test]
+fn a_clipped_margin_card_can_scroll_to_its_last_row(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let o = open_tb_active(cx, "ann-note-margin-clipped-end");
+    for verse in 1..=4 {
+        show_margin_note_at(
+            cx,
+            &o,
+            verse,
+            &format!("Card {verse}\nSecond row\nThird row\nHidden row"),
+        );
+    }
+    let tail: String = (1..=60).map(|n| format!("Trailing row {n}\n")).collect();
+    show_margin_note_at(cx, &o, 5, &tail);
+    pane::click_label(cx, &o, "Note: Trailing row 1");
+    VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), px(700.0)));
+    pane::settle(cx, &o);
+    let visible_bounds = |cx: &mut TestAppContext, label: &str| {
+        cx.update_window(o.handle, |_, window, _| {
+            window.elements().iter().find_map(|e| {
+                ((e.label() == Some(label) || e.value() == Some(label)) && e.visible())
+                    .then(|| e.bounds())
+            })
+        })
+        .unwrap()
+    };
+    assert!(visible_bounds(cx, "Card 4").is_some());
+    let first = visible_bounds(cx, "Trailing row 1").expect("the trailing card is partly visible");
+    let margin = o.pane.read_with(cx, |p, _| p.note_margin_bounds().unwrap());
+    assert!(
+        first.top() + margin.size.height / 2.0 > margin.bottom(),
+        "fixture must clip the expanded body"
+    );
+    assert!(visible_bounds(cx, "Trailing row 60").is_none());
+    pane::tab_to(cx, &o, "Note text: Trailing row 1");
+    pane::dispatch_key(cx, &o, "end");
+    assert!(
+        visible_bounds(cx, "Trailing row 60").is_some_and(|row| row.bottom() <= margin.bottom()),
+        "End must bring the entire final row inside the clipped viewport"
+    );
+
+    pane::tab_to(cx, &o, "Collapse Note");
+    let header = visible_bounds(cx, "Collapse Note").expect("trailing card header is visible");
+    // The stack already starts at the pane top. Shorten the pane to end just
+    // before the final header, leaving only the card's top padding in view.
+    let height = px(700.0) - (margin.bottom() - header.top()) - px(2.0);
+    VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1400.0), height));
+    pane::settle(cx, &o);
+    assert!(visible_bounds(cx, "Card 4").is_some());
+    assert!(
+        !pane::shows(cx, &o, "Collapse Note"),
+        "clipped header must not register a focus stop"
+    );
+    assert!(
+        cx.update_window(o.handle, |_, window, cx| {
+            o.pane.read(cx).focus_handle().is_focused(window)
+        })
+        .unwrap(),
+        "clipping the focused chevron must return focus to the Bible"
+    );
+    pane::close(cx, o);
+}
+
+/// Port the parallel-Bible alignment case from egui's `three_notes_in_romans_8_show_as_aligned_margin_cards_that_stay_aligned_while_scrolling`.
+#[gpui_kit::test]
+fn margin_cards_stay_with_their_markers_in_parallel_bibles(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{
+        InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px, size,
+    };
+
+    let o = pane::open(
+        cx,
+        "ann-note-margin-parallel-alignment",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("parallel", "Parallel Bible", "PB", false),
+        ],
+        "test-bible",
+        "Gen 30:1",
+    );
+    VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1800.0), px(1200.0)));
+    let notes = [(4, "First Note"), (7, "Second Note"), (10, "Third Note")];
+    for (verse, text) in notes {
+        show_margin_note_at(cx, &o, verse, text);
+    }
+    pane::run(
+        cx,
+        &o,
+        "resource.open",
+        json!({ "id": "parallel", "split": true }),
+    );
+    let (tab, parallel) = o.shell.read_with(cx, |s, _| {
+        let tab = s
+            .session()
+            .workspace
+            .tabs()
+            .find(|t| t.kind.resource_id() == Some("parallel"))
+            .unwrap()
+            .id;
+        (tab, s.pane(tab).unwrap().clone())
+    });
+    pane::run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": tab.0, "text": "Gen 30:1" }),
+    );
+    pane::run(
+        cx,
+        &o,
+        "view.note_display",
+        json!({ "tab": tab.0, "value": "margin" }),
+    );
+    pane::settle(cx, &o);
+    for _ in 0..100 {
+        if parallel.read_with(cx, |p, _| {
+            p.note_margin_bounds().is_some()
+                && !p.view().has_pending()
+                && !p.margin_layout_pending()
+        }) {
+            break;
+        }
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let measure = |cx: &mut TestAppContext,
+                   pane: &gpui_kit::Entity<obs_ui_gpui::reading::ReadingPane>| {
+        let (column, markers) = pane.read_with(cx, |p, _| {
+            (
+                p.note_margin_bounds().unwrap(),
+                p.mark_layer().notes.clone(),
+            )
+        });
+        assert_eq!(markers.len(), notes.len(), "in {column:?}: {markers:?}");
+        let rows = cx
+            .update_window(o.handle, |_, window, _| {
+                let elements = window.elements();
+                notes.map(|(_, text)| {
+                    elements
+                        .iter()
+                        .find(|e| {
+                            e.visible()
+                                && e.value() == Some(text)
+                                && column.contains(&e.bounds().center())
+                        })
+                        .unwrap()
+                        .bounds()
+                })
+            })
+            .unwrap();
+        assert!(
+            rows.windows(2).all(|w| w[0].bottom() <= w[1].top()),
+            "cards keep reading order and do not overlap"
+        );
+        let offsets = std::array::from_fn::<_, 3, _>(|i| rows[i].top() - markers[i].bounds.top());
+        (markers, offsets)
+    };
+    let (first, offsets) = measure(cx, &o.pane);
+    let (other, _) = measure(cx, &parallel);
+    assert!(
+        first
+            .iter()
+            .zip(&other)
+            .all(|(a, b)| a.id == b.id && b.at_verse_number),
+        "parallel Bible shows the same Notes beside its verse markers"
+    );
+
+    let at = o.pane.read_with(cx, |p, _| p.bounds().center());
+    pane::dispatch_move(cx, &o, at);
+    pane::dispatch(
+        cx,
+        &o,
+        ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-20.0))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    );
+    pane::settle(cx, &o);
+    let (scrolled, scrolled_offsets) = measure(cx, &o.pane);
+    assert!(
+        scrolled[0].bounds.top() < first[0].bounds.top(),
+        "wheel actually moved text"
+    );
+    assert!(
+        scrolled_offsets
+            .iter()
+            .zip(offsets)
+            .all(|(a, b)| f32::from(*a - b).abs() < 1.0),
+        "card text stays aligned with its marker"
+    );
+    pane::run(
+        cx,
+        &o,
+        "view.note_display",
+        json!({"tab": o.tab.0, "value": "hidden"}),
+    );
+    pane::settle(cx, &o);
+    o.pane.read_with(cx, |p, _| {
+        assert!(p.note_margin_bounds().is_none());
+        assert!(p.mark_layer().notes.is_empty());
+    });
+    let (still_visible, _) = measure(cx, &parallel);
+    assert!(still_visible.iter().zip(&other).all(|(a, b)| a.id == b.id));
+    pane::close(cx, o);
+}
+
+/// Port the collapsed-card case of egui's `the_wheel_over_a_card_moves_the_text_and_its_link_set`.
+#[gpui_kit::test]
+fn the_wheel_over_a_margin_card_moves_the_text_and_its_link_set(cx: &mut TestAppContext) {
+    use crate::support::Driver as _;
+    use gpui_kit::{
+        InputEvent as _, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px, size,
+    };
+
+    let o = pane::open(
+        cx,
+        "ann-note-margin-wheel-link-set",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("follower", "Follower Bible", "FB", false),
+        ],
+        "test-bible",
+        "Gen 30:1",
+    );
+    VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1600.0), px(900.0)));
+    pane::run(cx, &o, "tab.link", json!({ "tab": o.tab.0, "set": "A" }));
+    pane::run(
+        cx,
+        &o,
+        "resource.open",
+        json!({ "id": "follower", "split": true }),
+    );
+    let follower = o.shell.read_with(cx, |s, _| {
+        let tab = s
+            .session()
+            .workspace
+            .tabs()
+            .find(|t| t.kind.resource_id() == Some("follower"))
+            .unwrap();
+        assert_eq!(tab.link, Some('A'));
+        s.pane(tab.id).unwrap().clone()
+    });
+    show_margin_note_at(cx, &o, 4, "A wheel target");
+    let at = cx
+        .update_window(o.handle, |_, window, _| {
+            window
+                .elements()
+                .iter()
+                .find(|e| e.visible() && e.value() == Some("A wheel target"))
+                .unwrap()
+                .bounds()
+                .center()
+        })
+        .unwrap();
+    let source =
+        |cx: &mut TestAppContext| o.pane.update(cx, |p, _| p.view_mut().current_location());
+    let follow =
+        |cx: &mut TestAppContext| follower.update(cx, |p, _| p.view_mut().current_location());
+    let start = Some(Verse::new(Book::Genesis, 30, 1));
+    assert_eq!(source(cx), start);
+    assert_eq!(follow(cx), start);
+    pane::dispatch_move(cx, &o, at);
+    pane::dispatch(
+        cx,
+        &o,
+        ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-240.0))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    );
+    pane::settle(cx, &o);
+    let moved = source(cx).expect("wheel leaves the source at a verse");
+    assert_ne!(
+        Some(moved),
+        start,
+        "wheel over a collapsed card moves the source Bible"
+    );
+    for _ in 0..100 {
+        if follow(cx) == Some(moved) && !follower.read_with(cx, |p, _| p.view().is_following()) {
+            break;
+        }
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        follow(cx),
+        Some(moved),
+        "the linked Bible follows the margin wheel"
+    );
+    assert!(!follower.read_with(cx, |p, _| p.view().is_following()));
+    pane::close(cx, o);
+}
+
+/// A long expanded Note scrolls first; a step crossing its end sends the remainder to the Bible.
+#[gpui_kit::test]
+fn an_expanded_margin_note_passes_wheel_overflow_to_the_bible(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        InputEvent as _, Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point,
+        px, size,
+    };
+    let o = pane::open(
+        cx,
+        "ann-note-margin-wheel",
+        &[
+            support::numbered_bible("test-bible", "Test Bible", "TB", false),
+            support::numbered_bible("follower", "Follower Bible", "FB", false),
+        ],
+        "test-bible",
+        "Gen 30:1",
+    );
+    VisualTestContext::from_window(o.handle, cx).simulate_resize(size(px(1600.0), px(900.0)));
+    pane::run(cx, &o, "tab.link", json!({ "tab": o.tab.0, "set": "A" }));
+    pane::run(
+        cx,
+        &o,
+        "resource.open",
+        json!({ "id": "follower", "split": true }),
+    );
+    let follower = o.shell.read_with(cx, |s, _| {
+        let tab = s
+            .session()
+            .workspace
+            .tabs()
+            .find(|t| t.kind.resource_id() == Some("follower"))
+            .unwrap();
+        assert_eq!(tab.link, Some('A'));
+        s.pane(tab.id).unwrap().clone()
+    });
+    pane::run(cx, &o, "view.scroll_speed", json!({ "value": 2.0 }));
+    let note: String = (1..=60).map(|n| format!("Note line {n}\n")).collect();
+    show_margin_note_at(cx, &o, 4, &note);
+    pane::click_label(cx, &o, "Expand Note");
+    pane::settle(cx, &o);
+    let line = |cx: &mut TestAppContext, label: &str| {
+        use crate::support::Driver as _;
+        cx.update_window(o.handle, |_, window, _| {
+            window.elements().iter().find_map(|e| {
+                (e.visible() && e.value() == Some(label)).then(|| e.bounds().center())
+            })
+        })
+        .unwrap()
+    };
+    let at = line(cx, "Note line 1").expect("the beginning of the Note is visible");
+    assert!(
+        !margin_text_visible(cx, &o, "Note line 60"),
+        "offscreen rows should not be built"
+    );
+    let bible_y = |cx: &mut TestAppContext| o.pane.update(cx, |p, _| p.view_mut().position().0);
+    let before = bible_y(cx);
+    pane::dispatch_move(cx, &o, at);
+    let wheel = |cx: &mut TestAppContext, dy| {
+        pane::dispatch(
+            cx,
+            &o,
+            ScrollEvent {
+                position: at,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(dy))),
+                modifiers: Modifiers::default(),
+                touch_phase: TouchPhase::Moved,
+                source: Default::default(),
+            }
+            .to_platform_input(),
+        );
+    };
+    let follow =
+        |cx: &mut TestAppContext| follower.update(cx, |p, _| p.view_mut().current_location());
+    let start = Some(Verse::new(Book::Genesis, 30, 1));
+    assert_eq!(follow(cx), start);
+    let row_before = line(cx, "Note line 8").expect("a visible row").y;
+    wheel(cx, -40.0);
+    let row_after = line(cx, "Note line 8")
+        .expect("the same row remains visible")
+        .y;
+    assert!(
+        (f32::from(row_before - row_after) - 80.0).abs() < 1.0,
+        "a 40-point wheel step at 2× moves the card 80 points"
+    );
+    assert_eq!(bible_y(cx), before, "scroll the Note, not the Bible");
+    assert_eq!(
+        follow(cx),
+        start,
+        "card-only scrolling does not drive the Link set"
+    );
+    assert!(line(cx, "Note line 1").is_none(), "wheel moved the Note");
+    assert!(
+        line(cx, "Note line 60").is_none(),
+        "the Note can still scroll"
+    );
+    // This single input is larger than the remaining Note height. The Bible
+    // need not retain the card on screen once it consumes the remaining delta.
+    wheel(cx, -600.0);
+    assert!(
+        bible_y(cx) > before,
+        "wheel must pass its remaining delta to the Bible in the same event"
+    );
+    pane::settle(cx, &o);
+    let moved = o.pane.update(cx, |p, _| p.view_mut().current_location());
+    assert!(
+        moved.is_some() && moved != start,
+        "the source moved to another Verse"
+    );
+    for _ in 0..100 {
+        if follow(cx) == moved && !follower.read_with(cx, |p, _| p.view().is_following()) {
+            break;
+        }
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(follow(cx), moved, "the crossing step drives the Link set");
+    assert!(!follower.read_with(cx, |p, _| p.view().is_following()));
+    pane::close(cx, o);
+}
+
 /// The popup Note editor's text, if it is open.
 fn popup_body(cx: &mut TestAppContext, o: &Open) -> Option<String> {
     o.shell

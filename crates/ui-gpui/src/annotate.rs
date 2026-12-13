@@ -105,6 +105,7 @@ pub struct MarkCache {
     looks: HighlightLooks,
     /// Notebook names by id (for Note previews).
     notebooks: BTreeMap<String, String>,
+    margin_text: Option<(Option<u64>, Arc<crate::note_margin::CardTexts>)>,
     by_resource: BTreeMap<String, Arc<Vec<Mark>>>,
 }
 
@@ -136,6 +137,35 @@ impl MarkCache {
         self.styles = StyleBook::load(session);
         self.looks = HighlightLooks::new(&self.styles.all);
         self.by_resource.clear();
+    }
+
+    fn margin_text(&mut self) -> Arc<crate::note_margin::CardTexts> {
+        if let Some((revision, cards)) = &self.margin_text
+            && *revision == self.revision
+        {
+            return Arc::clone(cards);
+        }
+        let previous = self.margin_text.take().map(|(_, cards)| cards);
+        let cards: Arc<crate::note_margin::CardTexts> = Arc::new(
+            self.annotations
+                .iter()
+                .filter(|a| a.is_note())
+                .map(|a| {
+                    let notebook = self
+                        .notebooks
+                        .get(&a.notebook_id)
+                        .cloned()
+                        .unwrap_or_default();
+                    let old = previous.as_ref().and_then(|cards| cards.get(&a.id));
+                    (
+                        a.id.clone(),
+                        crate::note_margin::CardText::reusing(notebook, a.body(), old),
+                    )
+                })
+                .collect(),
+        );
+        self.margin_text = Some((self.revision, Arc::clone(&cards)));
+        cards
     }
 
     /// The Highlight styles as of the engine's annotation revision now.
@@ -441,11 +471,25 @@ impl Shell {
         let panes: Vec<(TabId, Entity<ReadingPane>)> = self
             .panes
             .iter()
-            .filter_map(|(t, p)| match p {
-                ResourcePane::Reading(p) => Some((*t, p.clone())),
-                ResourcePane::Failed { .. } => None,
+            .filter_map(|(tab, pane)| {
+                let ResourcePane::Reading(pane) = pane else {
+                    return None;
+                };
+                let drawn = pane.read(cx).drawn();
+                let shown = shown.as_ref().is_none_or(|tabs| tabs.contains(tab));
+                if !shown {
+                    let workspace = &self.session.workspace;
+                    let active = workspace
+                        .panel_of(*tab)
+                        .and_then(|p| workspace.active_in(p));
+                    // A Tab moving between docks can be absent from this snapshot.
+                    if active != Some(*tab) && !self.floating_insert_pending(*tab) {
+                        pane.read(cx).suspend_margin_layout();
+                        return None;
+                    }
+                }
+                (drawn || shown).then(|| (*tab, pane.clone()))
             })
-            .filter(|(t, p)| p.read(cx).drawn() || shown.as_ref().is_none_or(|s| s.contains(t)))
             .collect();
         for (tab, pane) in panes {
             let (doc, current) = {
@@ -458,10 +502,19 @@ impl Shell {
                 .workspace
                 .tab(tab)
                 .map_or_else(Default::default, |t| t.note_display);
+            let cards =
+                (display == obs_engine::NoteDisplay::Margin).then(|| self.marks.margin_text());
+            let margin = crate::note_margin::MarginContext {
+                tab,
+                column: self.session.reading_layout(tab).column,
+                shell: cx.weak_entity(),
+                hovered_link: self.hovered_margin_link(tab),
+            };
             let filters = crate::filters::source_for(&self.session, tab);
             let lines = self.interlinear_for(tab, &doc, current.as_ref());
             pane.update(cx, |p, _| {
                 p.set_marks(&marks, display);
+                p.set_margin_text(cards, margin);
                 p.set_filters(filters);
                 if let Some(source) = lines {
                     p.view_mut().set_interlinear(source);
@@ -877,8 +930,11 @@ impl Shell {
 /// after its bullet or number, a quote line in quotation marks (#186), as the egui
 /// `note_preview_lines`. A blank line is an empty row.
 pub fn note_preview_lines(body: &str) -> Vec<String> {
+    note_lines(body, 600)
+}
+
+fn note_lines(body: &str, mut left: usize) -> Vec<String> {
     let mut out = Vec::new();
-    let mut left = 600usize;
     for line in obs_model::parse_note_text(body) {
         if left == 0 {
             out.push("…".into());

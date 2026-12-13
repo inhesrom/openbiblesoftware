@@ -33,12 +33,12 @@ use gpui_kit::{
     A11ySubtreeBuilder, AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask,
     Context, DispatchPhase, Element, ElementId, FocusHandle, FontId, Global, GlobalElementId,
     GlyphId, Hsla, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString,
-    Style, Window, accesskit, div, fill, font, point, px, relative, size,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, ScrollHandle,
+    SharedString, Style, Window, accesskit, div, fill, font, point, px, relative, size,
 };
 use obs_engine::{NoteDisplay, Session};
 use obs_fonts::FaceId;
-use obs_layout::{ColorRole, LaidBlock, TextSettings, UnitPos};
+use obs_layout::{ColorRole, LaidBlock, LaidItem, LaidLine, TextSettings, UnitPos};
 use obs_model::SpanKind;
 use obs_reading::reading_tokens::{motion, space};
 use obs_reading::selection::text_range_rects;
@@ -340,6 +340,20 @@ pub struct ReadingPane {
     pressed_marker: Option<FootnoteHit>,
     /// The Highlights and Notes it shows, oldest first (#382), as the Shell last gave them.
     marks: Arc<Vec<Mark>>,
+    note_display: NoteDisplay,
+    /// The margin column as last drawn; absent in Icons, Hidden and narrow panes.
+    note_margin: Option<Bounds<Pixels>>,
+    /// Document positions before and after the effective scroll input since the last draw.
+    margin_viewport_scroll: std::cell::Cell<Option<(f64, f64)>>,
+    /// Only a glide started by the Bible's keyboard scroll handler.
+    margin_key_glide: std::cell::Cell<bool>,
+    margin_text: Option<Arc<crate::note_margin::CardTexts>>,
+    margin_context: Option<crate::note_margin::MarginContext>,
+    pub(crate) margin_layouts: std::cell::RefCell<crate::note_margin::CardLayouts>,
+    pub(crate) margin_measurement_pending: std::cell::Cell<bool>,
+    pub(crate) margin_card_focus: crate::note_margin::MarginFocus,
+    pub(crate) margin_placement: std::cell::RefCell<Option<crate::note_margin::MarginPlacement>>,
+    expanded_margin_notes: HashMap<String, crate::note_margin::ExpandedCard>,
     /// The Tab's Visual filters' matches (#211).
     filters: FilterPainter,
     /// What the last frame drew of the Marks and filters: its Note markers are hovered and
@@ -411,6 +425,17 @@ impl ReadingPane {
             clicked_footnote: None,
             pressed_marker: None,
             marks: Arc::new(Vec::new()),
+            note_display: NoteDisplay::default(),
+            note_margin: None,
+            margin_viewport_scroll: Default::default(),
+            margin_key_glide: Default::default(),
+            margin_text: None,
+            margin_context: None,
+            margin_layouts: Default::default(),
+            margin_measurement_pending: Default::default(),
+            margin_card_focus: Default::default(),
+            margin_placement: Default::default(),
+            expanded_margin_notes: Default::default(),
             filters: FilterPainter::default(),
             mark_layer: MarkLayer::default(),
             toolbar: false,
@@ -497,6 +522,107 @@ impl ReadingPane {
         };
         self.view.set_note_ends(crate::marks::note_ends(&shown));
         self.marks = shown;
+        self.note_display = display;
+    }
+
+    pub(crate) fn set_margin_text(
+        &mut self,
+        text: Option<Arc<crate::note_margin::CardTexts>>,
+        context: crate::note_margin::MarginContext,
+    ) {
+        if let Some(cards) = &text
+            && !self
+                .margin_text
+                .as_ref()
+                .is_some_and(|prior| Arc::ptr_eq(prior, cards))
+        {
+            // The cache holds all margin Notes, not just the ones drawn. Keep the
+            // expansion of a scrolled-away Note, but release layouts of deleted Notes.
+            self.expanded_margin_notes
+                .retain(|id, _| cards.contains_key(id));
+            self.margin_layouts.borrow_mut().retain_requests(cards);
+        } else if text.is_none() && self.margin_text.is_some() {
+            self.suspend_margin_layout();
+        }
+        self.margin_context = (text.is_some() || context.hovered_link.is_some()).then_some(context);
+        self.margin_text = text;
+    }
+
+    pub(crate) fn margin_context(&self) -> Option<&crate::note_margin::MarginContext> {
+        self.margin_context.as_ref()
+    }
+
+    /// Whether the worker has Note margin text still to lay out.
+    pub fn margin_layout_pending(&self) -> bool {
+        self.margin_measurement_pending.get() || self.margin_layouts.borrow().has_pending()
+    }
+
+    pub(crate) fn suspend_margin_layout(&self) {
+        self.clear_margin_scroll();
+        self.margin_measurement_pending.set(false);
+        self.margin_layouts.borrow_mut().suspend();
+    }
+
+    pub(crate) fn expanded_margin_note(
+        &self,
+        id: &str,
+    ) -> Option<&crate::note_margin::ExpandedCard> {
+        self.expanded_margin_notes.get(id)
+    }
+
+    pub(crate) fn margin_note_scroll(&self, id: &str) -> Option<&ScrollHandle> {
+        self.expanded_margin_note(id).map(|card| &card.scroll)
+    }
+
+    pub(crate) fn toggle_margin_note(&mut self, id: &str) {
+        if self.expanded_margin_notes.remove(id).is_some() {
+            if let Some(card) = self.margin_text.as_ref().and_then(|cards| cards.get(id)) {
+                self.margin_layouts.borrow_mut().collapse(card);
+            }
+        } else {
+            self.expanded_margin_notes
+                .insert(id.into(), crate::note_margin::ExpandedCard::default());
+        }
+    }
+
+    /// The Note margin's bounds, in window points, if the last frame made room for it.
+    pub fn note_margin_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.note_margin
+    }
+
+    fn record_margin_viewport_scroll(&self, before: f64, after: f64) {
+        if before != after {
+            let start = self
+                .margin_viewport_scroll
+                .get()
+                .map_or(before, |(start, _)| start);
+            self.margin_viewport_scroll.set(Some((start, after)));
+        }
+    }
+
+    /// Consume the net movement attributable to scrolling since the last draw.
+    pub(crate) fn take_margin_viewport_scroll(&self) -> bool {
+        self.margin_viewport_scroll
+            .take()
+            .is_some_and(|(start, end)| start != end)
+    }
+
+    fn clear_margin_scroll(&self) {
+        self.margin_viewport_scroll.set(None);
+        self.margin_key_glide.set(false);
+    }
+
+    fn advance_view_clock(&mut self, now: f64) {
+        let before = self
+            .margin_key_glide
+            .get()
+            .then(|| self.view.shown_position());
+        self.view.set_clock(now);
+        if let Some(before) = before {
+            let after = self.view.shown_position();
+            self.record_margin_viewport_scroll(before, after);
+            self.margin_key_glide.set(self.view.is_gliding());
+        }
     }
 
     /// The Page tone's palette it draws in.
@@ -1082,11 +1208,14 @@ impl ReadingPane {
     pub fn jump_to(&mut self, verse: Verse) -> bool {
         self.pending_jump = None;
         let now = self.now();
-        self.view.set_clock(now);
+        self.advance_view_clock(now);
         let from = self.view.shown_position();
         let jumped = self.view.jump_to(verse);
-        if jumped && !self.reduce_motion {
-            self.view.glide_from(from, motion::JUMP, motion::ease_out);
+        if jumped {
+            self.clear_margin_scroll();
+            if !self.reduce_motion {
+                self.view.glide_from(from, motion::JUMP, motion::ease_out);
+            }
         }
         jumped
     }
@@ -1098,11 +1227,14 @@ impl ReadingPane {
     pub fn follow(&mut self, verse: Verse) -> bool {
         self.pending_jump = None;
         let now = self.now();
-        self.view.set_clock(now);
+        self.advance_view_clock(now);
         let from = self.view.shown_position();
         let followed = self.view.follow(verse);
-        if followed && !self.reduce_motion && !self.view.is_following() {
-            self.view.glide_from(from, motion::JUMP, motion::ease_out);
+        if followed {
+            self.clear_margin_scroll();
+            if !self.reduce_motion && !self.view.is_following() {
+                self.view.glide_from(from, motion::JUMP, motion::ease_out);
+            }
         }
         followed
     }
@@ -1110,14 +1242,22 @@ impl ReadingPane {
     /// Jump to entry `key` of a Lexicon or Dictionary (`ReadingView::jump_to_entry`).
     pub fn jump_to_entry(&mut self, key: &obs_model::Key) -> bool {
         self.pending_jump = None;
-        self.view.jump_to_entry(key)
+        let jumped = self.view.jump_to_entry(key);
+        if jumped {
+            self.clear_margin_scroll();
+        }
+        jumped
     }
 
     /// Jump to a Verse without easing (`ReadingView::jump_to`): the Key a Text range falls back
     /// on.
     pub fn jump_to_now(&mut self, verse: Verse) -> bool {
         self.pending_jump = None;
-        self.view.jump_to(verse)
+        let jumped = self.view.jump_to(verse);
+        if jumped {
+            self.clear_margin_scroll();
+        }
+        jumped
     }
 
     /// Move to a place in the text when the pane is next drawn: in its prepaint, at its width,
@@ -1142,11 +1282,14 @@ impl ReadingPane {
         let Some(jump) = self.pending_jump.take() else {
             return false;
         };
-        match jump {
+        let landed = match jump {
             TextJump::Text { unit, byte } => self.view.jump_to_text(unit, byte),
             TextJump::Reveal { unit, byte } => self.view.jump_to_pos(unit, byte),
             TextJump::Restore { at, verse } => self.view.restore_text_anchor(at, verse),
         };
+        if landed {
+            self.clear_margin_scroll();
+        }
         true
     }
 
@@ -1168,12 +1311,12 @@ impl ReadingPane {
         }
     }
 
-    /// Scroll by `dy` points of input (positive: down the text) at the Scroll speed. An eased
-    /// scroll (a key with motion) glides from where the text is drawn.
+    /// Scroll by `dy` points (positive: down the text). An eased scroll (a key with
+    /// motion) glides from where the text is drawn.
     fn scroll(&mut self, dy: f32, eased: bool) {
         self.pending_jump = None;
         let now = self.now();
-        self.view.set_clock(now);
+        self.advance_view_clock(now);
         let shown = self.view.shown_position();
         self.view.scroll_by(dy);
         self.user_moved = true;
@@ -1181,23 +1324,41 @@ impl ReadingPane {
             self.view
                 .glide_from(shown, motion::SCROLL, motion::ease_in_out);
         }
+        self.margin_key_glide.set(self.view.is_gliding());
+        let drawn = self.view.shown_position();
+        self.record_margin_viewport_scroll(shown, drawn);
     }
 
     /// A wheel or trackpad scroll event: trackpad points and wheel lines alike at the Scroll
     /// speed (#293). The command key (Ctrl; Cmd on macOS) with the wheel is a zoom, never a
     /// scroll.
     pub fn wheel(&mut self, ev: &ScrollEvent) -> bool {
+        self.wheel_distance(ev)
+            .is_some_and(|dy| self.scroll_wheel_distance(dy))
+    }
+
+    pub(crate) fn scroll_speed(&self) -> f32 {
+        self.scroll_speed
+    }
+
+    /// Distance after applying Scroll speed, or `None` for command-wheel zoom.
+    pub(crate) fn wheel_distance(&self, ev: &ScrollEvent) -> Option<f32> {
         if crate::workspace::command_held(&ev.modifiers) {
-            return false;
+            return None;
         }
         let dy = match ev.delta {
             ScrollDelta::Pixels(d) => -f32::from(d.y),
             ScrollDelta::Lines(d) => -d.y * LINE_STEP,
         };
+        Some(dy * self.scroll_speed)
+    }
+
+    /// Apply an already scaled wheel distance, possibly the remainder from a Note card.
+    pub(crate) fn scroll_wheel_distance(&mut self, dy: f32) -> bool {
         if dy == 0.0 {
             return false;
         }
-        self.scroll(dy * self.scroll_speed, false);
+        self.scroll(dy, false);
         true
     }
 
@@ -1251,7 +1412,11 @@ impl ReadingPane {
         let frac = ((f32::from(y - bounds.origin.y)) / height).clamp(0.0, 1.0);
         let (_, total) = self.view.position();
         self.pending_jump = None;
+        let shown = self.view.shown_position();
         self.view.scroll_to_position(f64::from(frac) * total);
+        self.margin_key_glide.set(false);
+        let target = self.view.position().0;
+        self.record_margin_viewport_scroll(shown, target);
         self.user_moved = true;
     }
 }
@@ -1642,7 +1807,7 @@ impl Render for ReadingPane {
             .size_full()
             .overflow_hidden()
             .bg(page)
-            .on_key_down(cx.listener(|pane, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|pane, ev: &KeyDownEvent, window, cx| {
                 let ks = &ev.keystroke;
                 let command = crate::workspace::command_held(&ks.modifiers);
                 if command && ks.key == "c" {
@@ -1666,7 +1831,12 @@ impl Render for ReadingPane {
                 }
                 // A modifier (Ctrl, Alt, Cmd) leaves the key to the Shell: Alt+arrows go Back and
                 // Forward, Ctrl+Page keys move by chapter (#386).
-                if pane.key_with(ks.key.as_str(), &ks.modifiers) {
+                // Margin controls own their scroll keys. Other descendants (e.g. Footnote
+                // markers) still bubble unhandled scroll keys to the Bible.
+                if (pane.focus.is_focused(window)
+                    || !crate::note_margin::has_focus(&pane.margin_card_focus, window))
+                    && pane.key_with(ks.key.as_str(), &ks.modifiers)
+                {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -1768,6 +1938,7 @@ struct PanePrepaint {
     paras: Vec<AnyElement>,
     /// The Footnote markers' controls, over the text (#208).
     markers: Vec<AnyElement>,
+    note_cards: Vec<crate::note_margin::PaintedCard>,
     placeholders: Vec<Bounds<Pixels>>,
     thumb: Option<Bounds<Pixels>>,
     placeholder_color: Option<Hsla>,
@@ -1877,17 +2048,42 @@ impl Element for PaneElement {
                 pane.height = height;
                 pane.drawn = true;
                 let now = pane.now();
-                pane.view.set_clock(now);
+                pane.advance_view_clock(now);
                 // The Reading column (#209), centred in wide panes, as the egui pane does.
                 let room = (width - 2.0 * MARGIN - SCROLLBAR)
                     .max(obs_reading::reading_tokens::size::TEXT_MIN);
                 let settings = *pane.view.settings();
-                let measure = settings
-                    .layout
-                    .column
-                    .ems()
-                    .map_or(room, |ems| room.min(settings.size * ems));
-                let left = MARGIN + ((room - measure) / 2.0).floor();
+                let split = if pane.note_display == NoteDisplay::Margin {
+                    obs_reading::note_margin::split(
+                        room,
+                        settings.size,
+                        pane.margin_context
+                            .as_ref()
+                            .map_or(settings.layout.column, |margin| margin.column),
+                        pane.view.doc.direction() == obs_model::Direction::Rtl,
+                    )
+                } else {
+                    None
+                };
+                let (left, measure) = if let Some(s) = split {
+                    (MARGIN + s.text_left, s.measure)
+                } else {
+                    let measure = settings
+                        .layout
+                        .column
+                        .ems()
+                        .map_or(room, |ems| room.min(settings.size * ems));
+                    (MARGIN + ((room - measure) / 2.0).floor(), measure)
+                };
+                pane.note_margin = split.map(|s| {
+                    Bounds::new(
+                        point(
+                            bounds.origin.x + px(MARGIN + s.margin_left),
+                            bounds.origin.y,
+                        ),
+                        size(px(s.margin), bounds.size.height),
+                    )
+                });
                 pane.view.set_width(measure);
                 // A move into the text lands here, after the Shell asked where the pane is:
                 // the next frame tells the engine where it now is.
@@ -2026,6 +2222,35 @@ impl Element for PaneElement {
             }
         }
         out.markers = marker_elements(&self.pane, markers, bounds, window, cx);
+        let margin = {
+            let pane = self.pane.read(cx);
+            pane.note_margin.zip(pane.margin_text.clone())
+        };
+        if let Some((column, cards)) = margin {
+            out.note_cards = crate::note_margin::card_elements(
+                &self.pane,
+                &out.overlay.marks.notes,
+                column,
+                doc.direction() == obs_model::Direction::Rtl,
+                &cards,
+                window,
+                cx,
+            );
+        } else {
+            self.pane.read(cx).suspend_margin_layout();
+            crate::note_margin::clear_focus(&self.pane, window, cx);
+        }
+        if !out.note_cards.iter().any(|card| card.hovered_link_visible)
+            && let Some(context) = self.pane.read(cx).margin_context()
+            && let Some(hover) = context.hovered_link.clone()
+        {
+            let shell = context.shell.clone();
+            window.defer(cx, move |window, cx| {
+                if let Some(shell) = shell.upgrade() {
+                    shell.update(cx, |s, cx| s.clear_stale_margin_link(hover, window, cx));
+                }
+            });
+        }
         out.thumb = thumb.map(|[x, y, w, h]| Bounds {
             origin: point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
             size: size(px(w), px(h)),
@@ -2122,6 +2347,9 @@ impl Element for PaneElement {
                 window.paint_quad(fill(*r, o.colors.underline));
             }
             paint_marks(&o.marks, o.page, o.note_marker, window);
+            for card in &mut pp.note_cards {
+                card.paint(o.note_marker, window, cx);
+            }
             // The Footnote markers' controls over the marks, as the egui pane draws them last.
             for el in &mut pp.markers {
                 el.paint(window, cx);
@@ -2323,7 +2551,7 @@ impl Element for ParaElement {
         _cx: &mut App,
     ) {
         let painted = paint_laid(
-            &self.laid,
+            self.laid.glyphs(),
             bounds.origin,
             self.visible,
             &self.fonts,
@@ -2397,8 +2625,8 @@ impl ParaElement {
 /// (top, bottom, in block points) only, each in its role's colour unless a text-colour
 /// Highlight in `colors` holds it (#181). Returns where each painted glyph is (just inside
 /// its start, a third of an em over its baseline) and its colour.
-fn paint_laid(
-    laid: &LaidBlock,
+fn paint_laid<'a>(
+    glyphs: impl Iterator<Item = (&'a LaidLine, &'a LaidItem, f32, f32, u32)>,
     origin: Point<Pixels>,
     (top, bottom): (f32, f32),
     fonts: &ReadingFonts,
@@ -2409,7 +2637,7 @@ fn paint_laid(
     let ox = f32::from(origin.x);
     let oy = f32::from(origin.y);
     let mut painted = Vec::new();
-    for (line, item, x, y, glyph) in laid.glyphs() {
+    for (line, item, x, y, glyph) in glyphs {
         let size = item.style.size;
         // A line's ink can reach past its box (marks, descenders): a text size of slack.
         if line.bottom + size < top || line.top - size > bottom {
@@ -2489,6 +2717,7 @@ pub struct SnippetElement {
     palette: Arc<TonePalette>,
     /// How much of the laid text shows, from its top.
     height: f32,
+    clip_rows: bool,
     /// Rectangles painted under the glyphs (a search's hits, #394), in block points.
     tints: Vec<[f32; 4]>,
     tint: Hsla,
@@ -2499,6 +2728,7 @@ impl SnippetElement {
     pub fn from_laid(laid: Arc<LaidBlock>, palette: TonePalette, cx: &App) -> Self {
         Self {
             height: laid.height,
+            clip_rows: false,
             laid,
             fonts: Arc::new(cx.try_global::<ReadingFonts>().cloned().unwrap_or_default()),
             palette: Arc::new(palette),
@@ -2526,6 +2756,12 @@ impl SnippetElement {
             self.laid.lines.iter().map(|line| line.bottom),
             max,
         );
+        self
+    }
+
+    /// A scrollable plain-text snippet visits only wrapped rows in the paint mask.
+    pub(crate) fn clip_wrapped_rows(mut self) -> Self {
+        self.clip_rows = true;
         self
     }
 
@@ -2611,15 +2847,49 @@ impl Element for SnippetElement {
                 #[cfg(feature = "test-support")]
                 observed::record_tint(r);
             }
-            let painted = paint_laid(
-                &self.laid,
-                bounds.origin,
-                (0.0, self.height),
-                &self.fonts,
-                &self.palette,
-                None,
-                window,
-            );
+            let painted = if self.clip_rows && self.laid.cells.is_empty() {
+                let mask = window.content_mask().bounds;
+                let top = f32::from(mask.top() - bounds.top());
+                let bottom = f32::from(mask.bottom() - bounds.top());
+                let rows = visible_laid_rows(&self.laid, top, bottom);
+                #[cfg(feature = "test-support")]
+                observed::record_inline_cue(&self.laid, rows.clone(), bounds, mask);
+                // Include adjacent rows for ink that overhangs a line box.
+                let start = rows.start.saturating_sub(1);
+                let end = (rows.end + 1).min(self.laid.lines.len());
+                let glyphs = self.laid.lines[start..end].iter().flat_map(|line| {
+                    line.items.iter().flat_map(move |item| {
+                        item.shaped.glyphs.iter().map(move |g| {
+                            (
+                                line,
+                                item,
+                                item.x + g.x,
+                                line.baseline - item.style.raise - g.y,
+                                g.id,
+                            )
+                        })
+                    })
+                });
+                paint_laid(
+                    glyphs,
+                    bounds.origin,
+                    (top, bottom),
+                    &self.fonts,
+                    &self.palette,
+                    None,
+                    window,
+                )
+            } else {
+                paint_laid(
+                    self.laid.glyphs(),
+                    bounds.origin,
+                    (0.0, self.height),
+                    &self.fonts,
+                    &self.palette,
+                    None,
+                    window,
+                )
+            };
             #[cfg(feature = "test-support")]
             {
                 let shown = window.content_mask().bounds;
@@ -2639,11 +2909,26 @@ impl Element for SnippetElement {
 /// line: one rectangle per stretch of a line, not per word, so a band has no notches where
 /// words meet (#305; the egui `compare_view::range_rects`).
 pub fn laid_range_rects(laid: &LaidBlock, range: &Range<usize>) -> Vec<[f32; 4]> {
+    laid_range_rects_in(laid, range, &laid.lines)
+}
+
+/// The wrapped rows that intersect a clip in laid-block coordinates.
+pub(crate) fn visible_laid_rows(laid: &LaidBlock, top: f32, bottom: f32) -> Range<usize> {
+    let start = laid.lines.partition_point(|line| line.bottom <= top);
+    let end = start + laid.lines[start..].partition_point(|line| line.top < bottom);
+    start..end
+}
+
+pub(crate) fn laid_range_rects_in(
+    laid: &LaidBlock,
+    range: &Range<usize>,
+    rows: &[LaidLine],
+) -> Vec<[f32; 4]> {
     let mut out = Vec::new();
     if range.is_empty() {
         return out;
     }
-    for line in &laid.lines {
+    for line in rows {
         let mut run: Option<[f32; 4]> = None;
         for item in &line.items {
             for (bytes, x0, x1) in item.clusters() {
@@ -2759,6 +3044,7 @@ pub mod observed {
         static TINTS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
         static SNIPPET_GLYPHS: RefCell<Vec<(String, Glyphs)>> =
             const { RefCell::new(Vec::new()) };
+        static INLINE_CUES: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Glyphs painted, each where it is (as [`Paragraph::glyph_colors`]) and in its colour.
@@ -2770,6 +3056,7 @@ pub mod observed {
         SNIPPETS.with(|f| f.borrow_mut().clear());
         TINTS.with(|f| f.borrow_mut().clear());
         SNIPPET_GLYPHS.with(|f| f.borrow_mut().clear());
+        INLINE_CUES.with(|f| f.borrow_mut().clear());
     }
 
     pub(super) fn record_snippet_glyphs(text: String, glyphs: Glyphs) {
@@ -2811,6 +3098,44 @@ pub mod observed {
     /// shows.
     pub fn snippet_bounds() -> Vec<Bounds<Pixels>> {
         SNIPPETS.with(|f| f.borrow().iter().map(|(_, b)| *b).collect())
+    }
+
+    pub(super) fn record_inline_cue(
+        laid: &obs_layout::LaidBlock,
+        rows: std::ops::Range<usize>,
+        bounds: Bounds<Pixels>,
+        clip: Bounds<Pixels>,
+    ) {
+        let Some(prefix) = laid.text.strip_suffix('…') else {
+            return;
+        };
+        let Some(last) = laid
+            .lines
+            .last()
+            .filter(|line| line.bytes.contains(&prefix.len()))
+        else {
+            return;
+        };
+        if !rows.contains(&(laid.lines.len() - 1)) {
+            return;
+        }
+        for (bytes, x0, x1) in last.items.iter().flat_map(|item| item.clusters()) {
+            if bytes.contains(&prefix.len()) {
+                let rect = Bounds::new(
+                    bounds.origin + gpui_kit::point(gpui_kit::px(x0), gpui_kit::px(last.top)),
+                    gpui_kit::size(gpui_kit::px(x1 - x0), gpui_kit::px(last.bottom - last.top)),
+                )
+                .intersect(&clip);
+                if rect.size.width > gpui_kit::px(0.0) && rect.size.height > gpui_kit::px(0.0) {
+                    INLINE_CUES.with(|f| f.borrow_mut().push(rect));
+                }
+            }
+        }
+    }
+
+    /// Trailing ellipsis clusters in clipped snippets painted in the last frame.
+    pub fn inline_cue_bounds() -> Vec<Bounds<Pixels>> {
+        INLINE_CUES.with(|f| f.borrow().clone())
     }
 
     pub(super) fn record_overlay(o: Overlay) {
