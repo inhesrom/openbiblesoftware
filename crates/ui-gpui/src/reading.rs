@@ -1360,7 +1360,8 @@ impl ReadingPane {
         }
         let text_size = self.view.settings().size;
         // Highlights, Note markers and the Visual filters' matches (#382).
-        let filtered = self.filters.rects(&self.view, height);
+        // No repaint callback: the pane asks for frames while matches are pending.
+        let filtered = self.filters.rects(&self.view, height, None);
         let b = self.bounds;
         self.mark_layer = crate::marks::layer(
             &self.view,

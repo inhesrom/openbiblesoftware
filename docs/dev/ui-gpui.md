@@ -1170,10 +1170,9 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   records what it painted of its Marks (`reading::observed::overlays()[i].marks`, with the pane's
   bounds) and each glyph's colour (`observed::Paragraph::glyph_colors`).
 - **Intended differences:**
-  - the Visual filters painter (`filters.rs`) is a copy of the egui crate's without egui: on
-    `master` it is only in `obs-ui-egui`; it moves to `obs-reading` with #376 (PR #438), and
-    this copy then gives way to `obs_reading::filters`. Its pane asks for frames while matches
-    are pending instead of being woken by the worker;
+  - the Visual filters painter is egui's, shared in `obs_reading::filters` (#376) and
+    re-exported by `filters.rs`; the GPUI pane gives it no repaint callback and asks for
+    frames while matches are pending instead of being woken by the worker;
   - the Filters button stays in the header in a narrow Panel, on the second line with the
     Resource's other controls (#303): with Filters among them they would leave a narrow
     header's box too little room on the first (the Tab header's Intended differences), where
@@ -1284,9 +1283,9 @@ its pane's flash:
   - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
     of the Resource (no document cache yet).
 - **Not yet:**
-  - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) moves into
-    `obs_reading::note_margin` with #376 (PR #438); the GPUI margin is drawn once that has
-    merged. Notes are drawn with #382, and written in the popup Note editor (#395);
+  - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) is in
+    `obs_reading::note_margin` since #376; the GPUI margin is not drawn yet. Notes are drawn
+    with #382, and written in the popup Note editor (#395);
   - the Contents' loading state has no placeholder bars (the shared loading component's).
 
 ## The chrome (#387)
@@ -3420,8 +3419,8 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
     it: Tab in the Note editor's field moves the keyboard on (above), so the tab inside the
     text comes in by pasting; what it checks, the text saved as written, is the same.
 - **Not yet:**
-  - **the Note margin** in the reading pane (#210): waits for `obs_reading::note_margin`
-    (#376, PR #438);
+  - **the Note margin** in the reading pane (#210): its layout is in
+    `obs_reading::note_margin` (#376); the GPUI margin is not drawn yet;
   - rich-text (HTML) copies: the GPUI app copies Rich text as plain text until
     `apps/openbible` hands `Shell::set_rich_clipboard` its system clipboard (it hands it to the
     egui build only; outside this crate);

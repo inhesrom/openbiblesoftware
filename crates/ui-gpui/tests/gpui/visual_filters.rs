@@ -432,7 +432,7 @@ fn cached_rectangles_follow_each_relayout() {
     let painted = |view: &mut obs_reading::ReadingView, painter: &mut FilterPainter| {
         for _ in 0..5000 {
             view.frame(height, None);
-            let rects = painter.rects(view, height);
+            let rects = painter.rects(view, height, None);
             if !view.has_pending() && !painter.is_pending() && painter.missing() == 0 {
                 return rects;
             }
