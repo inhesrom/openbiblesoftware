@@ -1,0 +1,72 @@
+preference command-box.recent
+["Matt 5:43"]
+
+preference copy.options
+{"reference":"after","verse_numbers":true,"layout":"verse_per_line","quotation_marks":false,"book_names":"full"}
+
+preference copy.presets
+[{"name":"Handout","options":{"reference":"after","verse_numbers":true,"layout":"verse_per_line","quotation_marks":false,"book_names":"full"}}]
+
+preference custom-theme
+{"format":"openbible-theme","version":1,"base":"light","colors":{"lapis":"#ffd000"}}
+
+preference guide-arrangement/passage_guide
+{"sections":[{"id":"commentaries","collapsed":false,"hidden":true},{"id":"cross_references","collapsed":false,"hidden":false},{"id":"parallel_passages","collapsed":false,"hidden":false},{"id":"key_words","collapsed":false,"hidden":false},{"id":"people_and_places","collapsed":false,"hidden":false}]}
+
+preference home
+{"cards":[{"id":"todays_reading","hidden":false},{"id":"continue","hidden":false},{"id":"history_favorites","hidden":true},{"id":"verse_of_the_day","hidden":true},{"id":"quick_start","hidden":false},{"id":"library","hidden":false}],"open_at_launch":true}
+
+preference key_bindings
+{"view.text_larger":"Ctrl+Up"}
+
+preference library.collections
+[{"name":"Bibles","rules":[{"resource_type":"bible"}],"resources":[]}]
+
+preference library.tags
+{"kjv":["older"]}
+
+preference log_level
+error
+
+preference reading.visual_filters
+[{"id":"words-of-christ","name":"Words of Christ","query":"","marked":"words_of_christ","scope":"","look":"text_color","color":"#c82828","all_tabs":false},{"id":"divine-names","name":"Divine names","query":"strong:H3068 OR strong:H3069 OR strong:H3050 OR strong:H136 OR strong:H430 OR strong:H410 OR strong:H433 OR strong:H7706 OR strong:G2316","marked":"divine_names","scope":"","look":"box","color":"#c9a227","all_tabs":false},{"id":"imperatives","name":"Imperatives","query":"@imperative","scope":"","look":"underline","color":"#148278","all_tabs":false},{"id":"filter-1","name":"Grace","query":"grace","scope":"","look":"background","color":"#ffd6aa","all_tabs":false}]
+
+preference reading.visual_filters_next_id
+2
+
+preference resource-attribution/kjv/sha256:3a94b46f8f169e4c8356174dfd06f0c3d24f2a576346077ef759fb678bfa54f2
+{"credit":"","confirmed_at":1700000000000}
+
+preference resource-attribution/web/sha256:09c51203eb82f42a39915bccc38bf895cf283312fc9d1d9ab6cdf42ef3bb5845
+{"credit":"","confirmed_at":1700000000000}
+
+preference search.history
+[{"search":{"mode":"notes","query":"grace","scope":"","types":["commentary","lexicon","dictionary"],"resources":[]},"at":1700000000}]
+
+preference search.recent.notes
+["grace"]
+
+preference search.saved
+[{"name":"Grace","search":{"mode":"notes","query":"grace","scope":"","types":["commentary","lexicon","dictionary"],"resources":[]}}]
+
+preference search.word_forms
+true
+
+preference toolbar
+{"auto_hide":true,"expanded":true,"labels":"icons","launchers":[{"id":"layouts","shown":true},{"id":"library","shown":true},{"id":"guides","shown":false},{"id":"tools","shown":true}],"position":"bottom"}
+
+preference tour
+{"shown":true}
+
+preference updates
+{"auto_check":false,"explained":true,"prereleases":true,"skipped":null}
+
+preference view
+{"fonts":{"greek":{"family":"Charis SIL","missing_noticed":false,"style":"Regular"},"hebrew":{"family":"Charis SIL","missing_noticed":false,"style":"Regular"},"interface":{"family":"Charis SIL","missing_noticed":false,"style":"Regular"},"latin":{"family":"Charis SIL","missing_noticed":false,"style":"Regular"}},"highlights":false,"interface_size":"smaller","line_spacing":1.100000023841858,"page_tone":"paper","reading_layout":{"column":"narrow","flow":"verse_per_line","justified":true,"large_chapter_numbers":true,"section_headings":false},"red_letter":false,"reduce_motion":true,"scroll_speed":2.5,"text_size":21.0,"text_size_default":20.0,"theme":"custom","verse_numbers":"inline"}
+
+preference view.resource_text_sizes
+{"kjv":26.0}
+
+layout Study
+{"version":1,"tabs":[{"id":1,"kind":{"Tool":"Search"},"title":"Search","location":null,"link":null,"search":{"mode":"notes","query":"grace","scope":"","types":["commentary","lexicon","dictionary"],"resources":[]}},{"id":2,"kind":{"Resource":"kjv"},"title":"KJV","location":null,"link":null},{"id":3,"kind":{"Resource":"kjv"},"title":"KJV","location":{"book":"MAT","chapter":5,"verse":43},"link":null}],"layout":null,"focused":3,"remembered":[["\"Resource\"",2],["{\"Tool\":\"Search\"}",1]],"last_reading_panel":2,"last_other_panel":1}
+

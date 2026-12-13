@@ -1,0 +1,17 @@
+[
+  {
+    "added_at": 1700000000,
+    "folder": "",
+    "label": "Matthew 5:43 · KJV",
+    "location": {
+      "kind": {
+        "Resource": "kjv"
+      },
+      "verse": {
+        "book": "MAT",
+        "chapter": 5,
+        "verse": 43
+      }
+    }
+  }
+]

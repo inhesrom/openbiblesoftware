@@ -1,0 +1,66 @@
+[
+  {
+    "name": "Study",
+    "snapshot": {
+      "focused": 3,
+      "last_other_panel": 1,
+      "last_reading_panel": 2,
+      "layout": null,
+      "remembered": [
+        [
+          "\"Resource\"",
+          2
+        ],
+        [
+          "{\"Tool\":\"Search\"}",
+          1
+        ]
+      ],
+      "tabs": [
+        {
+          "id": 1,
+          "kind": {
+            "Tool": "Search"
+          },
+          "link": null,
+          "location": null,
+          "search": {
+            "mode": "notes",
+            "query": "grace",
+            "resources": [],
+            "scope": "",
+            "types": [
+              "commentary",
+              "lexicon",
+              "dictionary"
+            ]
+          },
+          "title": "Search"
+        },
+        {
+          "id": 2,
+          "kind": {
+            "Resource": "kjv"
+          },
+          "link": null,
+          "location": null,
+          "title": "KJV"
+        },
+        {
+          "id": 3,
+          "kind": {
+            "Resource": "kjv"
+          },
+          "link": null,
+          "location": {
+            "book": "MAT",
+            "chapter": 5,
+            "verse": 43
+          },
+          "title": "KJV"
+        }
+      ],
+      "version": 1
+    }
+  }
+]

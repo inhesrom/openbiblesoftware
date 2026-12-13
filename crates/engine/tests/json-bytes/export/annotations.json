@@ -1,0 +1,108 @@
+{
+  "annotations": [
+    {
+      "anchor": null,
+      "content": {
+        "body": "grace",
+        "kind": "note"
+      },
+      "created_at": 1700000000000,
+      "id": "<id 1>",
+      "modified_at": 1700000000000,
+      "notebook_id": "<id 2>"
+    }
+  ],
+  "highlight_palettes": [
+    {
+      "created_at": 0,
+      "id": "standard",
+      "modified_at": 0,
+      "name": "Standard",
+      "position": 0
+    }
+  ],
+  "highlight_styles": [
+    {
+      "color": "#ffec8c",
+      "created_at": 0,
+      "dark": "#463c10",
+      "id": "yellow",
+      "look": "background",
+      "modified_at": 0,
+      "name": "Yellow",
+      "palette_id": "standard",
+      "position": 0,
+      "sepia": "#f8e080"
+    },
+    {
+      "color": "#c8eebe",
+      "created_at": 0,
+      "dark": "#1a3824",
+      "id": "green",
+      "look": "background",
+      "modified_at": 0,
+      "name": "Green",
+      "palette_id": "standard",
+      "position": 1,
+      "sepia": "#cce2b0"
+    },
+    {
+      "color": "#c4defa",
+      "created_at": 0,
+      "dark": "#182e4c",
+      "id": "blue",
+      "look": "background",
+      "modified_at": 0,
+      "name": "Blue",
+      "palette_id": "standard",
+      "position": 2,
+      "sepia": "#c4d6e8"
+    },
+    {
+      "color": "#facee0",
+      "created_at": 0,
+      "dark": "#482032",
+      "id": "pink",
+      "look": "background",
+      "modified_at": 0,
+      "name": "Pink",
+      "palette_id": "standard",
+      "position": 3,
+      "sepia": "#f0c8d0"
+    },
+    {
+      "color": "#c82828",
+      "created_at": 0,
+      "dark": "#f07878",
+      "id": "red_underline",
+      "look": "underline",
+      "modified_at": 0,
+      "name": "Red underline",
+      "palette_id": "standard",
+      "position": 4,
+      "sepia": "#b82820"
+    }
+  ],
+  "notebooks": [
+    {
+      "created_at": 1700000000000,
+      "id": "<id 2>",
+      "is_default": true,
+      "modified_at": 1700000000000,
+      "name": "My Notebook",
+      "show_in_text": false
+    }
+  ],
+  "resource_names": [
+    {
+      "abbreviation": "KJV",
+      "resource_id": "kjv",
+      "title": "KJV (test)"
+    },
+    {
+      "abbreviation": "WEB",
+      "resource_id": "web",
+      "title": "WEB (test)"
+    }
+  ]
+}

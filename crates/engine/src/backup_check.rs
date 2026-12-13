@@ -65,6 +65,11 @@ fn written(v: &impl Serialize) -> Option<String> {
     serde_json::to_string(v).ok()
 }
 
+/// A record the app builds as a `Value`, as its writer stores it: keys sorted (#424).
+fn written_value(v: &Value) -> Option<String> {
+    Some(obs_model::canonical_json(v).to_string())
+}
+
 /// What a User database holds that the trial restore compares, read before anything loads
 /// it: loading writes to it (a Text size too small to read is reset, the Attributions of the
 /// library's Resources are confirmed).
@@ -240,7 +245,7 @@ impl Session {
             held(
                 crate::session::VIEW_PREF,
                 "View settings",
-                Some(view.to_string()),
+                written_value(&view),
             ),
             held(
                 crate::custom_theme::CUSTOM_THEME_PREF,
@@ -250,7 +255,7 @@ impl Session {
             held(
                 crate::toolbar_settings::TOOLBAR_PREF,
                 "Toolbar",
-                Some(self.toolbar.to_json().to_string()),
+                written_value(&self.toolbar.to_json()),
             ),
             held(
                 crate::appearance::PAGE_TONE_HINT_PREF,
@@ -301,7 +306,7 @@ impl Session {
             held(
                 crate::key_bindings::KEY_BINDINGS_PREF,
                 "Keyboard shortcuts",
-                Some(self.keys.to_json().to_string()),
+                written_value(&self.keys.to_json()),
             ),
             held(
                 crate::diagnostics::LOG_LEVEL_PREF,
@@ -311,17 +316,17 @@ impl Session {
             held(
                 crate::updates::UPDATES_PREF,
                 "Update check settings",
-                Some(self.updates().to_json().to_string()),
+                written_value(&self.updates().to_json()),
             ),
             held(
                 crate::tour::TOUR_PREF,
                 "First-run tour",
-                Some(json!({ "shown": self.tour().shown() }).to_string()),
+                written_value(&json!({ "shown": self.tour().shown() })),
             ),
             held(
                 crate::resource_text_size::RESOURCE_TEXT_SIZES_PREF,
                 "Resources' own Text sizes",
-                Some(self.resource_text_sizes.to_json().to_string()),
+                written_value(&self.resource_text_sizes.to_json()),
             ),
             held(
                 crate::starter::STATE_PREF,

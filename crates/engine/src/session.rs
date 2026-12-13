@@ -331,7 +331,7 @@ impl Session {
             return Ok(());
         };
         let v = crate::appearance::to_json(&self.appearance, &self.text, &self.fonts);
-        user.set_preference(VIEW_PREF, &v.to_string())
+        user.set_preference(VIEW_PREF, &obs_model::canonical_json(&v).to_string())
     }
 
     /// The chosen font for `slot` is not installed here. Returns whether to tell the user:

@@ -4,7 +4,8 @@
 //! order instead of sorted order. GPUI turns it on (ADR 0025), and cargo unifies features
 //! across a build, so in any build that includes the GPUI UI (and in every whole-workspace test
 //! run) the same `Value` is written with its keys in another order. Text that is compared or
-//! stored, such as golden snapshots, goes through [`canonical_json`] first.
+//! stored, such as golden snapshots, the app's preference records and its exports, goes
+//! through [`canonical_json`] first (`docs/dev/canonical-json.md`, #424).
 
 use serde_json::{Map, Value};
 

@@ -219,10 +219,13 @@ impl KeyBindings {
     }
 
     /// The keys of a saved record; a key that no longer reads is dropped (its default
-    /// applies). Keys saved under a Selection key's old id apply to its new one.
+    /// applies). Keys saved under a Selection key's old id apply to its new one. The record is
+    /// read in sorted id order, whatever order the object keeps (#424): when it holds both
+    /// ids of a Selection key, the old id (letters) is read after the new one (digits) and wins.
     fn from_json(v: &Value) -> Self {
+        let sorted: BTreeMap<&String, &Value> = v.as_object().into_iter().flatten().collect();
         let mut overrides = BTreeMap::new();
-        for (id, key) in v.as_object().into_iter().flatten() {
+        for (id, key) in sorted {
             let id = current_binding_id(id);
             match key {
                 Value::Null => {
@@ -599,7 +602,10 @@ impl Session {
         let Some(user) = &self.user else {
             return Ok(());
         };
-        user.set_preference(KEY_BINDINGS_PREF, &self.keys.to_json().to_string())
+        user.set_preference(
+            KEY_BINDINGS_PREF,
+            &obs_model::canonical_json(&self.keys.to_json()).to_string(),
+        )
     }
 
     /// Read the user's own keys from the User database.
