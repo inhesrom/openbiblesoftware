@@ -580,7 +580,8 @@ fn ui_sources() -> Vec<PathBuf> {
         for e in std::fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
-                if !p.ends_with("ui-egui/src/bench") {
+                // The bench's synthetic text, as before its libraries moved to obs-reading (#376).
+                if !p.ends_with("ui-egui/src/bench") && !p.ends_with("reading/src/bench") {
                     dirs.push(p);
                 }
             } else if p.extension().is_some_and(|x| x == "rs") {

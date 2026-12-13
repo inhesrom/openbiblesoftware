@@ -50,7 +50,7 @@ words in that one Resource; the Search Tool finds them across the library.
   `find_match` palette role, the current one in `search_hit` with a `find_current` outline
   (WCAG: every ink on `find_match` ≥ 4.5:1, the outline ≥ 3:1 on the page and on
   `search_hit`; see `every_ink_on_every_highlight_meets_wcag_aa_in_every_tone`).
-- Rectangles come from the laid-out clusters each frame (`pane::found_rects`), like the
+- Rectangles come from the laid-out clusters each frame (`obs_reading::find::found_rects`), like the
   selection and Highlights, so they follow scrolling, Text size, width and Page tone. Only
   the matches reaching into the blocks laid out in view are looked at (binary search), so a
   Resource with tens of thousands of matches costs the frame nothing extra.

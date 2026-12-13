@@ -2729,7 +2729,7 @@ impl State {
         let found_moved = t
             .find
             .as_mut()
-            .is_some_and(|bar| bar.update_reading(view, viewport, ui.ctx()));
+            .is_some_and(|bar| bar.update_reading(view, viewport, &crate::repaint(ui.ctx())));
         let found = t
             .find
             .as_ref()
@@ -3147,7 +3147,7 @@ impl State {
         let found_moved = tab_ui
             .find
             .as_mut()
-            .is_some_and(|bar| bar.update_comparison(view, ui.ctx()));
+            .is_some_and(|bar| crate::find::update_comparison(bar, view, ui.ctx()));
         let found = tab_ui
             .find
             .as_ref()

@@ -27,6 +27,12 @@ pub mod tokens;
 // code reads them as it did before they moved to `obs-reading`.
 use obs_reading::{doc, heights, interlinear, marks, selection, view, workers};
 
+/// A [`obs_reading::Repaint`] that asks egui for a new frame of `ctx`'s viewport.
+pub(crate) fn repaint(ctx: &egui::Context) -> obs_reading::Repaint {
+    let ctx = ctx.clone();
+    std::sync::Arc::new(move || ctx.request_repaint())
+}
+
 use std::path::PathBuf;
 
 pub use compare_view::{
