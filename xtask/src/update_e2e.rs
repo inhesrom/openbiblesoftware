@@ -47,7 +47,7 @@ use serde_json::json;
 
 use crate::release::{self, ArchiveSpec, Format};
 
-const USAGE: &str = "usage: cargo xtask update-e2e [--real-release X.Y.Z]
+const USAGE: &str = "usage: cargo xtask update-e2e [--gpui] [--real-release X.Y.Z]
 
 Builds the app as this version and as the next patch version, installs the first from a
 Release archive, serves the second from a mock release source on localhost, clicks Update
@@ -56,6 +56,8 @@ same folder with the user's data intact. Screenshots go to target/update-e2e/sho
 
 --real-release X.Y.Z  instead build this tree as 0.0.9 and update it from this repository's
                       real published release X.Y.Z on GitHub (network; on demand only).
+--gpui                build the GPUI app (`--no-default-features --features gpui`, ADR 0025)
+                      instead of the egui app (#400).
 
 Needs a display (CI: xvfb-run).";
 
@@ -83,16 +85,39 @@ const UPDATE_FAILED: [&str; 4] = [
 /// The log line of the launch clean-up once `.openbible-update` is gone.
 const CLEANED_UP: &str = "removed the files the last update replaced";
 
+/// Which UI the app is built with (ADR 0025): both are tested until the cutover (#401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ui {
+    Egui,
+    Gpui,
+}
+
+impl Ui {
+    /// `cargo build`'s feature arguments for this UI.
+    pub(crate) fn features(self) -> &'static [&'static str] {
+        match self {
+            Ui::Egui => &[],
+            Ui::Gpui => &["--no-default-features", "--features", "gpui"],
+        }
+    }
+}
+
 pub fn run(root: &Path, args: &[String]) -> Result<()> {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{USAGE}");
         return Ok(());
     }
-    match args {
-        [] => mock_release(root),
-        [flag, version] if flag == "--real-release" => {
+    let ui = if args.iter().any(|a| a == "--gpui") {
+        Ui::Gpui
+    } else {
+        Ui::Egui
+    };
+    let args: Vec<&String> = args.iter().filter(|a| *a != "--gpui").collect();
+    match args.as_slice() {
+        [] => mock_release(root, ui),
+        [flag, version] if *flag == "--real-release" => {
             let to = Version::parse(version).context("--real-release takes a version, X.Y.Z")?;
-            real_release(root, &to)
+            real_release(root, &to, ui)
         }
         [other, ..] => bail!("unknown option `{other}`\n\n{USAGE}"),
     }
@@ -108,7 +133,7 @@ struct Work {
 
 impl Work {
     fn new(root: &Path) -> Result<Self> {
-        let dir = root.join("target/update-e2e");
+        let dir = target_dir(root).join("update-e2e");
         if dir.exists() {
             fs::remove_dir_all(&dir).with_context(|| format!("{}", dir.display()))?;
         }
@@ -245,7 +270,7 @@ fn update_steps(work: &Work, to: &Version, prefix: &str) -> String {
     .to_string()
 }
 
-fn mock_release(root: &Path) -> Result<()> {
+fn mock_release(root: &Path, ui: Ui) -> Result<()> {
     platform_target().context("no Release archive is published for this platform")?;
     let old = Version::parse(APP_VERSION).context("this build's version is not semver")?;
     let new = Version {
@@ -256,8 +281,8 @@ fn mock_release(root: &Path) -> Result<()> {
     let work = Work::new(root)?;
 
     // 1. Two builds of the app.
-    let old_bin = build(root, Some(&old.to_string()), &work.dir.join("bin-old"))?;
-    let new_bin = build(root, Some(&new.to_string()), &work.dir.join("bin-new"))?;
+    let old_bin = build(root, ui, Some(&old.to_string()), &work.dir.join("bin-old"))?;
+    let new_bin = build(root, ui, Some(&new.to_string()), &work.dir.join("bin-new"))?;
 
     // 2. Release archives, and vN installed from one.
     let starter = work.dir.join("starter");
@@ -357,7 +382,7 @@ fn mock_release(root: &Path) -> Result<()> {
         installed.app.display()
     );
     data.check_kept()?;
-    let shots = convert_shots(&work)?;
+    let shots = convert_shots(&work.shots)?;
     eprintln!(
         "update-e2e: v{old} updated itself to v{new} in {}, restarted into it, and kept the \
          User database and the Library; screenshots: {}",
@@ -367,7 +392,7 @@ fn mock_release(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn real_release(root: &Path, to: &Version) -> Result<()> {
+fn real_release(root: &Path, to: &Version, ui: Ui) -> Result<()> {
     let target = platform_target().context("no Release archive is published for this platform")?;
     let from = Version::parse(REAL_RELEASE_FROM).context("REAL_RELEASE_FROM")?;
     ensure!(
@@ -376,7 +401,7 @@ fn real_release(root: &Path, to: &Version) -> Result<()> {
          run checks the update from an unsigned release"
     );
     let work = Work::new(root)?;
-    let bin = build(root, Some(REAL_RELEASE_FROM), &work.dir.join("bin-old"))?;
+    let bin = build(root, ui, Some(REAL_RELEASE_FROM), &work.dir.join("bin-old"))?;
     let starter = work.dir.join("starter");
     write_starter(&starter)?;
     let installed = install(&work, &archive(root, &work, &bin, &starter, &from)?)?;
@@ -446,7 +471,7 @@ fn real_release(root: &Path, to: &Version) -> Result<()> {
     stop_app_at(&installed.app);
     relaunched?;
     data.check_kept()?;
-    let shots = convert_shots(&work)?;
+    let shots = convert_shots(&work.shots)?;
     eprintln!(
         "update-e2e: v{from} updated itself from the published release {to} ({asset}) in {} \
          and restarted into it; screenshots: {}",
@@ -513,11 +538,12 @@ fn run_until_restart(
     Ok(())
 }
 
-/// Build the app as `version` and copy it into `dir`.
-fn build(root: &Path, version: Option<&str>, dir: &Path) -> Result<PathBuf> {
+/// Build the app with `ui` as `version` and copy it into `dir`.
+fn build(root: &Path, ui: Ui, version: Option<&str>, dir: &Path) -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(&cargo);
     cmd.args(["build", "--locked", "-p", "openbible"])
+        .args(ui.features())
         .current_dir(root);
     match version {
         Some(v) => cmd.env("OBS_BUILD_VERSION", v),
@@ -528,8 +554,16 @@ fn build(root: &Path, version: Option<&str>, dir: &Path) -> Result<PathBuf> {
     let name = format!("openbible{}", std::env::consts::EXE_SUFFIX);
     fs::create_dir_all(dir)?;
     let to = dir.join(&name);
-    fs::copy(root.join("target/debug").join(&name), &to)?;
+    fs::copy(target_dir(root).join("debug").join(&name), &to)?;
     Ok(to)
+}
+
+/// Where cargo builds: `CARGO_TARGET_DIR` (relative to the workspace), else `target/`.
+pub(crate) fn target_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(t) if !t.is_empty() => root.join(t),
+        _ => root.join("target"),
+    }
 }
 
 /// A Starter library of one tiny public-domain Bible (John 1:1, KJV wording).
@@ -665,7 +699,7 @@ fn serve_release(tag: &str, archive: &Path, download_time: Duration) -> Result<S
 
 /// The app at `app` with every data path under `data` and the release source at `base`
 /// (`None`: GitHub's).
-fn command(app: &Path, data: &Path, base: Option<&str>) -> Command {
+pub(crate) fn command(app: &Path, data: &Path, base: Option<&str>) -> Command {
     let home = data.join("home");
     let _ = fs::create_dir_all(&home);
     let mut cmd = Command::new(app);
@@ -794,10 +828,10 @@ fn stop_app_at(app: &Path) {
     }
 }
 
-/// Every screenshot in `work.shots` as PNG (the PPMs removed); returns their file names.
-fn convert_shots(work: &Work) -> Result<Vec<String>> {
+/// Every screenshot in `shots` as PNG (the PPMs removed); returns their file names.
+pub(crate) fn convert_shots(shots: &Path) -> Result<Vec<String>> {
     let mut names = Vec::new();
-    let mut ppms: Vec<PathBuf> = fs::read_dir(&work.shots)?
+    let mut ppms: Vec<PathBuf> = fs::read_dir(shots)?
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e == "ppm"))
