@@ -328,6 +328,14 @@ impl Harness {
         self.frame();
     }
 
+    /// A paced frame drawn at the same moment as the last one: waiting for a worker moves
+    /// nothing on that moves with time (a flash, a fade), however long the worker takes.
+    fn still_frame(&mut self) {
+        // A frame steps the clock 1/60 s on before it draws.
+        self.time -= 1.0 / 60.0;
+        self.paced_frame();
+    }
+
     fn frames(&mut self, n: usize) {
         for _ in 0..n {
             self.frame();

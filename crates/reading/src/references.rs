@@ -124,6 +124,11 @@ impl<T: Send + 'static, K: Clone + Eq + Hash + Send + 'static> Queries<T, K> {
         self.held = true;
     }
 
+    /// Tests: whether a query is still running on the worker (a held queue runs none).
+    fn is_running(&self) -> bool {
+        !self.held && !self.pending.is_empty()
+    }
+
     /// Tests: every pending query fails with `why`, as a worker reporting an error would.
     fn fail_pending(&mut self, why: &str) {
         for (id, key) in std::mem::take(&mut self.pending) {
@@ -279,6 +284,16 @@ impl References {
         self.groups.hold();
         self.places.hold();
         self.timeline.hold();
+    }
+
+    /// Tests: whether a Cross-references, preview, places or Timeline query is still
+    /// running on its worker (held ones are not running).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn queries_running(&self) -> bool {
+        self.groups.is_running()
+            || self.previews.is_running()
+            || self.places.is_running()
+            || self.timeline.is_running()
     }
 
     /// Tests: fail the held queries with `why` (#223's error states).

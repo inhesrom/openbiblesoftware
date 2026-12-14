@@ -53,14 +53,16 @@ fn add(h: &mut Harness, resources: &[obs_model::Resource]) {
     }
 }
 
-/// Run jobs and draw until `done` holds.
+/// Run jobs and draw until `done` holds. The clock stands still meanwhile: what the opening
+/// command started (a linked Bible's flash) is as far along however long the workers take on a
+/// busy machine, as the Screenshot gallery needs.
 fn settle_until(h: &mut Harness, what: &str, done: impl Fn(&Harness) -> bool) {
     for _ in 0..600 {
         if done(h) {
             return;
         }
         h.shell.st.session.jobs().pump(16);
-        h.frames(1);
+        h.still_frame();
     }
     panic!("never saw {what}: {:?}", h.texts());
 }
