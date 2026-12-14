@@ -6,39 +6,66 @@
 //! an `m` on screen. `obs-fonts` lays the face out from the original file, which still has no
 //! `m`.
 //!
-//! Each Unicode or symbol subtable of format 4 or 12 that does not map `m` gets an entry for it,
-//! every other mapping unchanged. The patched subtables are added after the table's own bytes
-//! and their encoding records pointed at them (records that shared a subtable still share one);
-//! the old subtables stay in place, unreferenced.
+//! Each Unicode or symbol subtable of format 4 or 12 that does not map U+006D gets an entry for
+//! it, every other mapping unchanged. The patched subtables are added after the table's own
+//! bytes and their encoding records pointed at them (records that shared a subtable still share
+//! one); the old subtables stay in place, unreferenced.
 
 /// U+006D, the letter GPUI's text systems look for.
 const M: u32 = 0x6D;
 
-/// What `m` is mapped to: the glyph of the first of these the subtable maps (Hebrew mem, Greek
+/// Where a symbol subtable maps `m`: U+F06D. skrifa, harfrust and swash (cosmic-text) look for
+/// a character up to U+00FF there in a symbol subtable that does not map the character itself;
+/// CoreText does not, and refuses a font whose `m` is only there, so such a subtable gets
+/// U+006D too, mapped to the same glyph.
+const SYMBOL_M: u32 = 0xF000 + M;
+
+/// What `m` is mapped to when no subtable has a glyph for it (at U+006D, or a symbol
+/// subtable's at U+F06D): the glyph of the first of these the subtable maps (Hebrew mem, Greek
 /// mu), else of its first character after the space.
 const M_STAND_INS: [u32; 2] = [0x05DE, 0x03BC];
 
-/// The `cmap` table `cmap` with `m` mapped in every Unicode or symbol subtable of format 4 or
-/// 12 that lacks it. `None` when no subtable needed it or could take it (a subtable that cannot
-/// be read, or would not fit its format, is left as it is).
+/// The `cmap` table `cmap` with U+006D mapped in every Unicode or symbol subtable of format 4
+/// or 12 that lacks it: to the glyph `m` has in one of them (at U+006D, else in a symbol one at
+/// [`SYMBOL_M`]), so a face whose symbol subtable maps `m` and whose Unicode one does not keeps
+/// its own `m` in both (#521's review); else to a [`M_STAND_INS`] stand-in. `None` when no
+/// subtable needed it or could take it (a subtable that cannot be read, or would not fit its
+/// format, is left as it is).
 pub(crate) fn cmap_with_m(cmap: &[u8]) -> Option<Vec<u8>> {
     let count = usize::from(u16_at(cmap, 2)?);
-    let mut out = cmap.to_vec();
-    // Old subtable offset → the patched copy's offset.
-    let mut patched: Vec<(u32, u32)> = Vec::new();
+    // Each Unicode or symbol record: where it is, its subtable's offset, whether it is a
+    // symbol record, and its subtable (`None`: not of format 4 or 12, or not readable).
+    let mut subtables: Vec<(usize, u32, bool, Option<Subtable>)> = Vec::new();
     for i in 0..count {
         let record = 4 + 8 * i;
         let platform = u16_at(cmap, record)?;
         let encoding = u16_at(cmap, record + 2)?;
         let offset = u32_at(cmap, record + 4)?;
-        if !matches!((platform, encoding), (0, _) | (3, 0 | 1 | 10)) {
-            continue;
+        if matches!((platform, encoding), (0, _) | (3, 0 | 1 | 10)) {
+            let symbol = (platform, encoding) == (3, 0);
+            subtables.push((record, offset, symbol, Subtable::read(cmap, offset)));
         }
+    }
+    let read = || {
+        subtables
+            .iter()
+            .filter_map(|(_, _, symbol, t)| Some((*symbol, t.as_ref()?)))
+    };
+    let own_m = (read().map(|(_, t)| t.glyph(M)))
+        .chain(
+            read()
+                .filter(|(symbol, _)| *symbol)
+                .map(|(_, t)| t.glyph(SYMBOL_M)),
+        )
+        .find(|g| *g != 0);
+    let mut out = cmap.to_vec();
+    // Old subtable offset → the patched copy's offset.
+    let mut patched: Vec<(u32, u32)> = Vec::new();
+    for (record, offset, _, subtable) in subtables {
         let new_offset = match patched.iter().find(|(old, _)| *old == offset) {
             Some((_, new)) => *new,
             None => {
-                let symbol = (platform, encoding) == (3, 0);
-                let Some(subtable) = subtable_with_m(cmap, offset, symbol) else {
+                let Some(subtable) = subtable.and_then(|t| t.with_m(own_m)) else {
                     continue;
                 };
                 out.resize(out.len().div_ceil(4) * 4, 0);
@@ -54,35 +81,61 @@ pub(crate) fn cmap_with_m(cmap: &[u8]) -> Option<Vec<u8>> {
     (!patched.is_empty()).then_some(out)
 }
 
-/// The subtable at `offset` in `cmap` with `m` mapped. `None` when it maps `m` already (a
-/// `symbol` subtable also at U+F06D, where text systems look for it in one), is not of format
-/// 4 or 12, or cannot be read or patched.
-fn subtable_with_m(cmap: &[u8], offset: u32, symbol: bool) -> Option<Vec<u8>> {
-    let start = usize::try_from(offset).ok()?;
-    // Whether a subtable mapping characters by `glyph` lacks `m`, and if so what stands in.
-    let stand_in = |glyph: &dyn Fn(u32) -> u16, first_after_space: &dyn Fn() -> Option<u16>| {
-        if glyph(M) != 0 || (symbol && glyph(0xF000 + M) != 0) {
+/// A subtable `cmap_with_m` can patch.
+enum Subtable {
+    Format4(Format4),
+    Format12(Format12),
+}
+
+impl Subtable {
+    /// The subtable at `offset` in `cmap`. `None` when it is not of format 4 or 12 or cannot
+    /// be read.
+    fn read(cmap: &[u8], offset: u32) -> Option<Self> {
+        let start = usize::try_from(offset).ok()?;
+        match u16_at(cmap, start)? {
+            4 => {
+                let len = usize::from(u16_at(cmap, start + 2)?);
+                let table = cmap.get(start..start.checked_add(len)?)?;
+                Format4::read(table).map(Self::Format4)
+            }
+            12 => {
+                let len = usize::try_from(u32_at(cmap, start + 4)?).ok()?;
+                let table = cmap.get(start..start.checked_add(len)?)?;
+                Format12::read(table).map(Self::Format12)
+            }
+            _ => None,
+        }
+    }
+
+    /// The glyph `c` is mapped to (0: none).
+    fn glyph(&self, c: u32) -> u16 {
+        match self {
+            Self::Format4(t) => t.glyph(c),
+            Self::Format12(t) => t.glyph(c),
+        }
+    }
+
+    /// The subtable's bytes with U+006D mapped to `own_m` (the glyph `m` has in the face's
+    /// `cmap`), else to a [`M_STAND_INS`] stand-in. `None` when it maps U+006D already or
+    /// cannot be patched.
+    fn with_m(self, own_m: Option<u16>) -> Option<Vec<u8>> {
+        if self.glyph(M) != 0 {
             return None;
         }
-        (M_STAND_INS.into_iter())
-            .map(glyph)
-            .find(|g| *g != 0)
-            .or_else(first_after_space)
-    };
-    match u16_at(cmap, start)? {
-        4 => {
-            let len = usize::from(u16_at(cmap, start + 2)?);
-            let table = Format4::read(cmap.get(start..start.checked_add(len)?)?)?;
-            let glyph = stand_in(&|c| table.glyph(c), &|| table.first_glyph_after(0x20))?;
-            table.with(M, glyph)?.write()
+        let glyph = own_m
+            .or_else(|| {
+                (M_STAND_INS.into_iter())
+                    .map(|c| self.glyph(c))
+                    .find(|g| *g != 0)
+            })
+            .or_else(|| match &self {
+                Self::Format4(t) => t.first_glyph_after(0x20),
+                Self::Format12(t) => t.first_glyph_after(0x20),
+            })?;
+        match self {
+            Self::Format4(t) => t.with(M, glyph)?.write(),
+            Self::Format12(t) => t.with(M, glyph).write(),
         }
-        12 => {
-            let len = usize::try_from(u32_at(cmap, start + 4)?).ok()?;
-            let table = Format12::read(cmap.get(start..start.checked_add(len)?)?)?;
-            let glyph = stand_in(&|c| table.glyph(c), &|| table.first_glyph_after(0x20))?;
-            table.with(M, glyph).write()
-        }
-        _ => None,
     }
 }
 
@@ -535,15 +588,27 @@ pub(super) mod tests {
 
     /// A `cmap` table of one subtable, under each of the (platform, encoding) `records`.
     fn cmap(records: &[(u16, u16)], subtable: Vec<u8>) -> Vec<u8> {
+        cmap_of_subtables(&[(records, subtable)])
+    }
+
+    /// (platform, encoding) records, and the subtable they point to.
+    type RecordedSubtable<'a> = (&'a [(u16, u16)], Vec<u8>);
+
+    /// A `cmap` table of `subtables`, each under its (platform, encoding) records.
+    fn cmap_of_subtables(subtables: &[RecordedSubtable]) -> Vec<u8> {
+        let count: usize = subtables.iter().map(|(records, _)| records.len()).sum();
         let mut out = vec![0, 0];
-        out.extend((records.len() as u16).to_be_bytes());
-        let at = 4 + 8 * records.len() as u32;
-        for (platform, encoding) in records {
-            out.extend(platform.to_be_bytes());
-            out.extend(encoding.to_be_bytes());
-            out.extend(at.to_be_bytes());
+        out.extend((count as u16).to_be_bytes());
+        let mut at = 4 + 8 * count as u32;
+        for (records, subtable) in subtables {
+            for (platform, encoding) in *records {
+                out.extend(platform.to_be_bytes());
+                out.extend(encoding.to_be_bytes());
+                out.extend(at.to_be_bytes());
+            }
+            at += subtable.len() as u32;
         }
-        out.extend(subtable);
+        subtables.iter().for_each(|(_, s)| out.extend(s));
         out
     }
 
@@ -640,17 +705,121 @@ pub(super) mod tests {
         assert_eq!(u32_at(&after, 12), Some(4), "60–6C, 6D, 6E–70, α–ω");
     }
 
-    /// A cmap whose subtables map `m` is left as it is: the bundled fonts', and a symbol
-    /// subtable that maps it at U+F06D.
+    /// A cmap whose subtables map `m` is left as it is: the bundled fonts'.
     #[test]
     fn a_cmap_that_maps_m_is_left_as_it_is() {
         for id in [FaceId::Regular, FaceId::Hebrew] {
             assert_eq!(cmap_with_m(cmap_of(id.bundled_bytes().unwrap())), None);
         }
+    }
+
+    /// The patched subtables of `cmap_with_m(table)`, by record, each checked to be valid and
+    /// to map what it did before plus `m`; and the glyph each maps `m` to.
+    fn patched_all(table: &[u8]) -> Vec<u16> {
+        let out = cmap_with_m(table).expect("patched");
+        let (old, new) = (records(table), records(&out));
+        (old.iter().zip(&new))
+            .map(|((p, e, from), (_, _, to))| {
+                let after = subtable(&out, *to);
+                assert_valid(after);
+                let mut expected = decoded(subtable(table, *from));
+                let m = *decoded(after).get(&0x6D).expect("m is mapped");
+                expected.insert(0x6D, m);
+                assert_eq!(decoded(after), expected, "({p}, {e})");
+                m
+            })
+            .collect()
+    }
+
+    /// A symbol subtable that maps `m` only at U+F06D (where skrifa and swash look for it,
+    /// but CoreText does not) gets U+006D too, mapped to that glyph: the font's own `m`.
+    #[test]
+    fn a_symbol_subtable_maps_m_to_its_glyph_at_f06d() {
         let symbol = format4(&[(0xF020, 0xF0FF, 3u16.wrapping_sub(0xF020), 0)], &[]);
-        assert_eq!(cmap_with_m(&cmap(&[(3, 0)], symbol.clone())), None);
-        // Under a Unicode record the same subtable has no `m`.
-        assert!(cmap_with_m(&cmap(&[(3, 1)], symbol)).is_some());
+        let f06d = decoded(&symbol)[&0xF06D];
+        assert_eq!(patched_all(&cmap(&[(3, 0)], symbol.clone())), [f06d]);
+        // Under a Unicode record the same subtable has no `m`: its first character stands in.
+        assert_eq!(patched_all(&cmap(&[(3, 1)], symbol)), [3]);
+    }
+
+    /// A subtable without `m` takes the glyph `m` has in another subtable (#521 review), not
+    /// a stand-in: a Unicode one the symbol subtable's at U+F06D, and a format 12 one the
+    /// format 4 one's at U+006D. A record that shares the symbol subtable shares its patch.
+    #[test]
+    fn a_subtable_without_m_takes_the_glyph_m_has_in_another() {
+        let symbol = format4(&[(0xF020, 0xF07F, 3u16.wrapping_sub(0xF020), 0)], &[]);
+        let f06d = decoded(&symbol)[&0xF06D];
+        let hebrew = format4(&[(0x5D0, 0x5EA, 100u16.wrapping_sub(0x5D0), 0)], &[]);
+        let table = cmap_of_subtables(&[(&[(0, 3), (3, 0)], symbol), (&[(3, 1)], hebrew)]);
+        assert_eq!(patched_all(&table), [f06d; 3], "not mem's glyph");
+
+        let latin = format4(&[(0x20, 0x7E, 3u16.wrapping_sub(0x20), 0)], &[]);
+        let m = decoded(&latin)[&0x6D];
+        let greek = format12(&[(0x20, 0x40, 3), (0x3B1, 0x3C9, 500)]);
+        let table = cmap_of_subtables(&[(&[(3, 1)], latin.clone()), (&[(3, 10)], greek)]);
+        let out = cmap_with_m(&table).expect("patched");
+        let (_, _, latin_at) = records(&out)[0];
+        assert_eq!(
+            subtable(&out, latin_at),
+            &latin[..],
+            "the format 4 one as it was"
+        );
+        let (_, _, greek_at) = records(&out)[1];
+        let greek = subtable(&out, greek_at);
+        assert_valid(greek);
+        assert_eq!(decoded(greek)[&0x6D], m, "not mu's glyph");
+    }
+
+    /// A closing 0xFFFF segment whose `idRangeOffset` points anywhere (past the subtable
+    /// here), as some fonts have it, does not stop the subtable being patched; it is written
+    /// as the specification has it (`idDelta` 1, `idRangeOffset` 0).
+    #[test]
+    fn a_closing_segment_with_a_range_offset_is_written_as_the_specification_has_it() {
+        let canonical = format4(&[(0x5D0, 0x5EA, 100u16.wrapping_sub(0x5D0), 0)], &[]);
+        let n = 2;
+        let (delta, range) = (16 + 4 * n + 2 * (n - 1), 16 + 6 * n + 2 * (n - 1));
+        let mut odd = canonical.clone();
+        odd[delta..delta + 2].copy_from_slice(&0u16.to_be_bytes());
+        odd[range..range + 2].copy_from_slice(&0x8000u16.to_be_bytes());
+        let out = cmap_with_m(&cmap(&[(3, 1)], odd)).expect("patched");
+        let (_, _, offset) = records(&out)[0];
+        let after = subtable(&out, offset);
+        assert_valid(after);
+        let mut expected = decoded(&canonical);
+        expected.insert(0x6D, 100 + 0x0E);
+        assert_eq!(decoded(after), expected);
+        let n = 3;
+        let word = |o: usize| u16_at(after, o).unwrap();
+        let closing = (16 + 4 * n + 2 * (n - 1), 16 + 6 * n + 2 * (n - 1));
+        assert_eq!(
+            (word(closing.0), word(closing.1)),
+            (1, 0),
+            "closing segment"
+        );
+    }
+
+    /// `cmap_with_m` never panics on a cut or damaged `cmap`: every prefix of the bundled
+    /// fonts' cmaps, and of them without Latin letters (which it patches), and every copy
+    /// with one byte flipped.
+    #[test]
+    fn a_cut_or_damaged_cmap_does_not_panic() {
+        for id in [FaceId::Regular, FaceId::Hebrew] {
+            let font = id.bundled_bytes().unwrap();
+            let without_latin = without_latin(font);
+            for table in [cmap_of(font), cmap_of(&without_latin)] {
+                for len in 0..table.len() {
+                    let _ = cmap_with_m(&table[..len]);
+                }
+                let mut damaged = table.to_vec();
+                for at in 0..table.len() {
+                    for flip in [0xFF, 0x01] {
+                        damaged[at] ^= flip;
+                        let _ = cmap_with_m(&damaged);
+                        damaged[at] ^= flip;
+                    }
+                }
+            }
+        }
     }
 
     /// A subtable that cannot take `m` is left as it is: one whose segments are out of order,

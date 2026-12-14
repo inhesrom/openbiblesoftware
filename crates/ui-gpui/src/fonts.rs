@@ -142,7 +142,7 @@ pub enum Unusable {
     /// Installed and readable, but GPUI's text system cannot load it (it cannot be made a font
     /// file of its own, or GPUI refuses it), or draws another face for it, or one that measures
     /// otherwise (a variable face drawn at another instance): its glyphs would be the wrong
-    /// ones. No style of it works.
+    /// ones.
     GpuiCannotLoad,
 }
 
@@ -912,4 +912,18 @@ pub fn open(
     (shell.dialog_keyboard).opened(crate::fonts::TITLE, None, &focus, window, cx);
     window.focus(&focus, cx);
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No preview has an `m`: GPUI lays a preview out in the reading face's own family, where
+    /// a face without an `m` maps it to a stand-in glyph (`cmap_with_m`, #517).
+    #[test]
+    fn the_previews_have_no_m() {
+        for (script, preview) in PREVIEWS {
+            assert!(!preview.contains('m'), "{script:?}");
+        }
+    }
 }
