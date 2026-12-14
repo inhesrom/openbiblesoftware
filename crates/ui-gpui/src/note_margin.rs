@@ -33,7 +33,7 @@ use obs_reading::note_margin::{fit, stack};
 
 use crate::marks::NoteMarker;
 use crate::note_editor::{NoteEditor, NoteEditorEvent};
-use crate::notes::EditPlace;
+use crate::notes::{CardClick, EditPlace};
 use crate::reading::{ReadingPane, SnippetElement, laid_range_rects_in, visible_laid_rows};
 use crate::tokens::{radius, rgba, space, stroke, text};
 use crate::user_guide::{LinkTarget, link_targets};
@@ -1905,7 +1905,8 @@ pub(crate) fn card_elements(
                 body = body.child(div().h(head).w_full());
             }
             let mut hovered_link_visible = false;
-            // Where the card's links are, in window points: a press there is the link's.
+            // Where the card's links are, in window points, and where each goes: a press there
+            // is the link's.
             let mut link_rects = Vec::new();
             for (i, line) in (first..end).zip(&lines[first..end]) {
                 let top = origin + line.top;
@@ -2046,9 +2047,12 @@ pub(crate) fn card_elements(
                                     continue;
                                 };
                                 let left = pos.bounds.left() + pad + border;
-                                link_rects.push(Bounds::from_corners(
-                                    point(left + px(x0), top + start),
-                                    point(left + px(x1), top + end),
+                                link_rects.push((
+                                    Bounds::from_corners(
+                                        point(left + px(x0), top + start),
+                                        point(left + px(x1), top + end),
+                                    ),
+                                    target.clone(),
                                 ));
                                 hovered_link_visible |=
                                     ctx.hovered_link.as_ref().is_some_and(|hover| {
@@ -2204,12 +2208,21 @@ pub(crate) fn card_elements(
                     let move_shell = shell.clone();
                     let move_id = card_id.clone();
                     let body_text = text.body.source.clone();
+                    let (press_pane, click_pane) = (pane.clone(), pane.clone());
                     preview
                         .cursor_text()
                         // The same Note edited elsewhere moves here with its text on the
-                        // press, before the editor it leaves hears the press leave it.
+                        // press, before the editor it leaves hears the press leave it; a
+                        // press on a link is the link's (egui: `!link_hit`) and moves nothing.
                         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-                            if link_rects.iter().any(|r| r.contains(&event.position)) {
+                            let link = (link_rects.iter())
+                                .find(|(r, _)| r.contains(&event.position))
+                                .map(|(_, target)| {
+                                    (move_id.clone(), event.position, target.clone())
+                                });
+                            let on_link = link.is_some();
+                            press_pane.update(cx, |p, _| p.margin_link_press = link);
+                            if on_link {
                                 return;
                             }
                             if let Some(shell) = move_shell.upgrade() {
@@ -2218,7 +2231,25 @@ pub(crate) fn card_elements(
                                 });
                             }
                         })
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |e, _, cx| {
+                            // A click begun on a link is the link's, never an edit: followed
+                            // here when its button was gone by the release (the text laid out
+                            // again after the press saved it from another editor), or by the
+                            // pane when the card was gone too (`ReadingPane::render`).
+                            let press = click_pane.update(cx, |p, _| p.margin_link_click.take());
+                            match crate::notes::card_click(press, &card_id, e) {
+                                CardClick::Text => {}
+                                CardClick::Link(target) => {
+                                    crate::notes::NotesView::follow_note_link(
+                                        &shell,
+                                        &target,
+                                        &e.modifiers(),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                CardClick::Dragged => return,
+                            }
                             if let Some(shell) = shell.upgrade() {
                                 shell.update(cx, |s, cx| {
                                     s.start_card_edit(

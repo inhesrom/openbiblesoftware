@@ -1445,10 +1445,11 @@ its pane's flash:
   `a_note_edited_in_the_narrowest_margin_keeps_every_toolbar_button_in_its_card`, by their
   names; saving as you type, on losing the keys, on Ctrl+Enter and Esc; one Note at a time
   with the Notes Tool, between margins with the press and the release in separate frames, and
-  not by a reference in its Notes Tool card, which is followed; the caret kept in view; the
-  wheel inside a long card being edited; a save that fails; Ctrl+C and Shift+F10 in the
-  editor; the tooltips and the text's name; the editor moving with its Tab to a floating
-  window) and the editing half of `annotations.rs`
+  not by a reference in its Notes Tool card or in its margin card, which is followed; a press
+  on a link dragged off it, which clicks nothing; the caret kept in view; the wheel inside a
+  long card being edited; a save that fails; Ctrl+C and Shift+F10 in the editor; the
+  tooltips and the text's name; the editor moving with its Tab to a floating window) and the
+  editing half of `annotations.rs`
   `the_wheel_over_a_margin_card_moves_the_text_and_its_link_set`; scene
   `reading-note-margin-editing-light-2x` (the egui preview `note-margin-editing-kittest`).
   A press on a card is the card's: it does not reach the reading pane's
@@ -1467,11 +1468,15 @@ its pane's flash:
     chevron or the reading pane when what had it scrolls out;
   - Esc or Ctrl+Enter in a card's editor leaves the keyboard on that card's text (egui leaves
     nothing focused), as in the Notes Tool;
-  - the same Note's card in another margin or in the Notes Tool takes the edit on the press,
-    not on the click as in egui: pressing it and letting go off it still moves the edit (egui
-    leaves it where it was). GPUI's editor hears a press outside it as leaving it, which ends
-    the edit, so the move has to come first for the text typed to go with it unsaved; no text
-    is lost either way. A press on a link in that card is the link's and moves nothing.
+  - the same Note's card in a margin (another one) or in the Notes Tool takes the edit on the
+    press, not on the click as in egui: pressing it and letting go off it still moves the edit
+    (egui leaves it where it was). GPUI's editor hears a press outside it as leaving it, which
+    ends the edit, so the move has to come first for the text typed to go with it unsaved; no
+    text is lost either way. A press on a link in that card is the link's and moves nothing:
+    its release follows the link even when the press's save laid the card out again in
+    between (the card's text, or the reading pane when the card was not drawn for a frame,
+    follows it, `notes::card_click`), and a release past `CLICK_SLOP` from the press is a
+    drag that clicks nothing (egui's `max_click_dist`), as in the Notes Tool.
 - **A Resource Tab's states** (#223, since #380): nothing to read (where the Resource's data
   shows, and a button that goes there) and could not be opened (Retry and Details).
 - **Intended differences:**

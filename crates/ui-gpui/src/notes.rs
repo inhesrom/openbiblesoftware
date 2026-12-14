@@ -60,7 +60,7 @@ use crate::drag_drop::{Dragged, WorkspaceDrag};
 use crate::icons::Icon;
 use crate::menu_state::MenuState;
 use crate::note_editor::{NoteEditor, NoteEditorEvent};
-use crate::reading::{SnippetElement, laid_range_rects, palette_for, role_color};
+use crate::reading::{CLICK_SLOP, SnippetElement, laid_range_rects, palette_for, role_color};
 use crate::theme::{self, Look};
 use crate::tokens::{alpha, radius, rgba, scale, share, size, space, stroke, text};
 use crate::user_guide::{LinkTarget, link_targets};
@@ -291,6 +291,57 @@ type WindowField = (AnyWindowHandle, Entity<InputState>);
 type BodyLines = Arc<Vec<(NoteBodyLine, Vec<(Range<usize>, LinkTarget)>)>>;
 /// Where a card's links are drawn, in window points, as of its last frame, and where each goes.
 type LinkRects = Rc<RefCell<Vec<(Bounds<Pixels>, LinkTarget)>>>;
+/// A press on a link in a Note card's text: the card, where it went down, and the link.
+pub(crate) type LinkPress = (String, gpui_kit::Point<Pixels>, LinkTarget);
+
+/// What a click on a Note card's text is, given the last press on one of its links.
+pub(crate) enum CardClick {
+    /// Not begun on a link: it edits the Note.
+    Text,
+    /// Begun on this link, and released within [`CLICK_SLOP`] of the press: it follows the
+    /// link, even if the link's button was not drawn for a frame in between (the text laid
+    /// out again after the press saved it from another editor).
+    Link(LinkTarget),
+    /// Begun on a link and released past [`CLICK_SLOP`]: a drag, which clicks nothing
+    /// (egui's `max_click_dist`).
+    Dragged,
+}
+
+/// The click `e` on the text of the Note `card`, after `press` (taken: one click each).
+pub(crate) fn card_click(press: Option<LinkPress>, card: &str, e: &ClickEvent) -> CardClick {
+    match (e, press) {
+        (ClickEvent::Mouse(m), Some((pressed, at, target)))
+            if pressed == card && at == m.down.position =>
+        {
+            link_released(at, m.up.position, target)
+        }
+        _ => CardClick::Text,
+    }
+}
+
+/// A press on the link to `target` at `at`, released at `up`: a click on it, or a drag.
+pub(crate) fn link_released(
+    at: gpui_kit::Point<Pixels>,
+    up: gpui_kit::Point<Pixels>,
+    target: LinkTarget,
+) -> CardClick {
+    let moved = up - at;
+    if f32::from(moved.x).hypot(f32::from(moved.y)) < CLICK_SLOP {
+        CardClick::Link(target)
+    } else {
+        CardClick::Dragged
+    }
+}
+
+/// The Notes Tool's editor of the card being edited, made in `window` for one arrival of the
+/// edit (`CardEdit::arrival`).
+struct ToolEditor {
+    window: AnyWindowHandle,
+    id: String,
+    arrival: u64,
+    editor: Entity<NoteEditor>,
+    _changes: Subscription,
+}
 
 /// Which menu of the Notes Tab is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,7 +386,7 @@ pub struct NotesView {
     /// The Shell's `drafts_forgotten` this view last forgot its Notebook actions at.
     drafts_forgotten: u64,
     /// The editor of the card being edited, made in the window that shows the Tab.
-    editor: Option<(AnyWindowHandle, String, Entity<NoteEditor>, Subscription)>,
+    editor: Option<ToolEditor>,
     /// Each card's body and … button, each Notebook row, by id.
     focus: HashMap<String, FocusHandle>,
     /// The width the cards were laid out at in the last frame.
@@ -344,10 +395,9 @@ pub struct NotesView {
     drawn_lines: Vec<DrawnLine>,
     /// Text still waiting for a layout worker.
     pending: bool,
-    /// The last press on a card's text that was on a link: the card, where, and the link. Its
-    /// click is the link's even if the link's button was not drawn for a frame in between (the
-    /// text laid out again after the press saved it from a margin's editor).
-    link_press: Option<(String, gpui_kit::Point<Pixels>, LinkTarget)>,
+    /// The last press on a card's text that was on a link: its click is the link's
+    /// ([`card_click`]).
+    link_press: Option<LinkPress>,
 }
 
 impl NotesView {
@@ -414,7 +464,7 @@ impl NotesView {
 
     /// The editor of the card being edited, if it is made.
     pub fn editor(&self) -> Option<&Entity<NoteEditor>> {
-        self.editor.as_ref().map(|(_, _, e, _)| e)
+        self.editor.as_ref().map(|e| &e.editor)
     }
 
     fn focus_of(&mut self, key: String, cx: &mut App) -> FocusHandle {
@@ -2517,17 +2567,13 @@ impl NotesView {
             .on_click(cx.listener(move |v, e: &ClickEvent, _, cx| {
                 // A click begun on a link is the link's, never an edit (egui: `!link_hit`):
                 // followed here when its button was gone by the release.
-                let link = match (e, v.link_press.take()) {
-                    (ClickEvent::Mouse(m), Some((card, at, target)))
-                        if card == edit_id && at == m.down.position =>
-                    {
-                        Some(target)
+                match card_click(v.link_press.take(), &edit_id, e) {
+                    CardClick::Text => {}
+                    CardClick::Link(target) => {
+                        Self::follow_note_link(&v.shell, &target, &e.modifiers(), cx);
+                        return;
                     }
-                    _ => None,
-                };
-                if let Some(target) = link {
-                    Self::follow_note_link(&v.shell, &target, &e.modifiers(), cx);
-                    return;
+                    CardClick::Dragged => return,
                 }
                 let shell = v.shell.clone();
                 let (id, body) = (edit_id.clone(), body_text.clone());
@@ -2568,7 +2614,8 @@ impl NotesView {
     }
 
     /// The editor of the card being edited, made in `window` (again when the Tab moved to
-    /// another window, keeping the text typed).
+    /// another window, keeping the text typed, and for each arrival of the edit here, so an
+    /// editor left from an earlier one never brings its text back).
     fn editor_for(
         &mut self,
         ed: &CardEdit,
@@ -2576,11 +2623,12 @@ impl NotesView {
         cx: &mut Context<Self>,
     ) -> Entity<NoteEditor> {
         let here = window.window_handle();
-        if let Some((w, id, editor, _)) = &self.editor
-            && *w == here
-            && *id == ed.id
+        if let Some(kept) = &self.editor
+            && kept.window == here
+            && kept.id == ed.id
+            && kept.arrival == ed.arrival
         {
-            let editor = editor.clone();
+            let editor = kept.editor.clone();
             self.focus_editor_once(ed, &editor, window, cx);
             return editor;
         }
@@ -2600,7 +2648,7 @@ impl NotesView {
                 }
                 NoteEditorEvent::Finished | NoteEditorEvent::Left => {
                     let finished = *event == NoteEditorEvent::Finished;
-                    let id = v.editor.as_ref().map(|(_, id, _, _)| id.clone());
+                    let id = v.editor.as_ref().map(|e| e.id.clone());
                     // The edit moved to a margin: this editor giving up the keys does not
                     // end it there.
                     if let Some(shell) = shell.upgrade() {
@@ -2620,7 +2668,13 @@ impl NotesView {
             }
         });
         self.focus_editor_once(ed, &editor, window, cx);
-        self.editor = Some((here, ed.id.clone(), editor.clone(), sub));
+        self.editor = Some(ToolEditor {
+            window: here,
+            id: ed.id.clone(),
+            arrival: ed.arrival,
+            editor: editor.clone(),
+            _changes: sub,
+        });
         editor
     }
 
@@ -2951,7 +3005,7 @@ impl NotesView {
     /// Where a click on a Note's link goes: a reference shows its Passage
     /// (`notes.show_passage`; Ctrl/Cmd held: in a new Tab), a web address opens in the
     /// browser, a User guide page shows it.
-    fn follow_note_link(
+    pub(crate) fn follow_note_link(
         shell: &WeakEntity<Shell>,
         target: &LinkTarget,
         modifiers: &gpui_kit::Modifiers,
@@ -3432,7 +3486,7 @@ impl Render for NotesView {
         if self
             .editor
             .as_ref()
-            .is_some_and(|(_, id, _, _)| Some(id) != editing.as_ref())
+            .is_some_and(|e| Some(&e.id) != editing.as_ref())
         {
             self.editor = None;
         }

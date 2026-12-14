@@ -359,6 +359,14 @@ pub struct ReadingPane {
     margin_cards: Vec<(String, Bounds<Pixels>)>,
     /// The Note editor of the card the margin edits (#513).
     pub(crate) margin_editor: Option<crate::note_margin::MarginEditor>,
+    /// The last press on a margin card's text that was on a link, until the next press or
+    /// release over the pane: its click is the link's (`notes::card_click`).
+    pub(crate) margin_link_press: Option<crate::notes::LinkPress>,
+    /// That press, taken by its release over the pane (in the capture phase): the card's text,
+    /// or else the pane, follows the link if neither the link's button nor the card's text was
+    /// drawn through the click to take it (the text laid out again after the press saved it
+    /// from another editor).
+    pub(crate) margin_link_click: Option<crate::notes::LinkPress>,
     expanded_margin_notes: HashMap<String, crate::note_margin::ExpandedCard>,
     /// The Tab's Visual filters' matches (#211).
     filters: FilterPainter,
@@ -443,6 +451,8 @@ impl ReadingPane {
             margin_placement: Default::default(),
             margin_cards: Vec::new(),
             margin_editor: None,
+            margin_link_press: None,
+            margin_link_click: None,
             expanded_margin_notes: Default::default(),
             filters: FilterPainter::default(),
             mark_layer: MarkLayer::default(),
@@ -1892,6 +1902,13 @@ impl Render for ReadingPane {
                     crate::drag_drop::started(drag, offset, cx)
                 }
             })
+            // A press on a margin card's link lasts until the next press or release here.
+            .capture_any_mouse_down(cx.listener(|pane, _: &MouseDownEvent, _, _| {
+                pane.margin_link_press = None;
+            }))
+            .capture_any_mouse_up(cx.listener(|pane, _: &MouseUpEvent, _, _| {
+                pane.margin_link_click = pane.margin_link_press.take();
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|pane, ev: &MouseDownEvent, window, cx| {
@@ -1945,6 +1962,15 @@ impl Render for ReadingPane {
                 cx.listener(|pane, ev: &MouseUpEvent, _, cx| {
                     pane.dragging = false;
                     let m = ev.modifiers;
+                    // A click on a margin card's link whose button and card were both laid
+                    // out again between the press and the release (egui follows it).
+                    if let Some((_, at, target)) = pane.margin_link_click.take()
+                        && let crate::notes::CardClick::Link(target) =
+                            crate::notes::link_released(at, ev.position, target)
+                        && let Some(context) = &pane.margin_context
+                    {
+                        crate::notes::NotesView::follow_note_link(&context.shell, &target, &m, cx);
+                    }
                     let now = cx.background_executor().now();
                     pane.release(ev.position, crate::workspace::command_held(&m), now);
                     cx.notify();

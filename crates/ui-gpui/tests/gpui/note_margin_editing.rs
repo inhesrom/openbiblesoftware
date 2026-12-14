@@ -715,7 +715,13 @@ fn a_long_note_edited_in_its_margin_card_keeps_the_caret_in_view(cx: &mut TestAp
 /// The press and the release of a click as a platform sends them, each followed by what it
 /// set off and a frame (`pane::click` sends both in one go, before any of it runs).
 fn press_then_release(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>) {
-    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    press_then_release_at(cx, o, at, at);
+}
+
+/// A press at `at` and its release at `to`, the pointer moved there with the button down in
+/// between, each followed by what it set off and a frame.
+fn press_then_release_at(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>, to: Point<Pixels>) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
     pane::pointer_move(cx, o, at);
     cx.run_until_parked();
     pane::frames(cx, o.handle, 1);
@@ -738,15 +744,22 @@ fn press_then_release(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>) {
         }
         .to_platform_input(),
     );
-    eprintln!(
-        "DBG pressed {:?}",
-        o.shell.read_with(cx, |s, _| s.card_edit().map(|e| e.place))
-    );
+    if to != at {
+        send(
+            cx,
+            MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    }
     send(
         cx,
         MouseUpEvent {
             button: MouseButton::Left,
-            position: at,
+            position: to,
             modifiers: Modifiers::default(),
             click_count: 1,
         }
@@ -818,36 +831,146 @@ fn a_reference_in_the_notes_tool_card_of_a_note_edited_in_its_margin_is_followed
     pane::press(cx, &o, "secondary-end");
     pane::type_text(cx, &o, " Drafted.");
     settle_notes(cx, &o);
-    let column = tb.read_with(cx, |p, _| p.note_margin_bounds()).unwrap();
-    let link = cx
-        .update_window(o.handle, |_, window, cx| {
-            window.frame(cx);
-            window.elements().into_iter().find_map(|e| {
-                (e.visible()
-                    && e.role() == Some(Role::Link)
-                    && e.label() == Some("Gen 30:8")
-                    && !column.contains(&e.bounds().center()))
-                .then(|| e.bounds().center())
-            })
-        })
-        .unwrap()
-        .unwrap_or_else(|| {
-            panic!(
-                "the reference in the Notes Tool: {:?}",
-                pane::labels(cx, &o)
-            )
-        });
+    let link = tool_link(cx, &o, "Gen 30:8");
     press_then_release(cx, &o, link);
     pane::settle(cx, &o);
     assert!(edit(cx, &o).is_none(), "the edit ended: {:?}", edit(cx, &o));
     assert_eq!(saved(cx, &o, &id), "See Gen 30:8. Drafted.");
     assert_eq!(
-        o.shell.read_with(cx, |s, _| {
-            s.session().workspace.tab(o.tab).unwrap().history.current()
-        }),
+        shown(cx, &o),
         Some(Verse::new(Book::Genesis, 30, 8)),
         "the reference was followed"
     );
+    pane::close(cx, o);
+}
+
+/// Where the link named `label` is drawn in the Notes Tool (outside TB's margin).
+fn tool_link(cx: &mut TestAppContext, o: &Open, label: &str) -> Point<Pixels> {
+    let column = o.pane.read_with(cx, |p, _| p.note_margin_bounds()).unwrap();
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window.elements().into_iter().find_map(|e| {
+            (e.visible()
+                && e.role() == Some(Role::Link)
+                && e.label() == Some(label)
+                && !column.contains(&e.bounds().center()))
+            .then(|| e.bounds().center())
+        })
+    })
+    .unwrap()
+    .unwrap_or_else(|| panic!("{label:?} in the Notes Tool: {:?}", pane::labels(cx, o)))
+}
+
+/// Where TB's Tab is.
+fn shown(cx: &mut TestAppContext, o: &Open) -> Option<Verse> {
+    o.shell.read_with(cx, |s, _| {
+        s.session().workspace.tab(o.tab).unwrap().history.current()
+    })
+}
+
+/// The text of the Note `id`'s card in the Notes Tool.
+fn tool_card_text(cx: &mut TestAppContext, o: &Open, id: &str) -> Bounds<Pixels> {
+    let reference = o.shell.read_with(cx, |s, cx| {
+        let view = s.notes_view().unwrap();
+        let v = view.read(cx);
+        v.cards()
+            .iter()
+            .find(|c| c.annotation.id == id)
+            .unwrap()
+            .reference
+            .clone()
+    });
+    let label = format!("Edit the Note on {reference}");
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window.find_by_label(&label).bounds()
+    })
+    .unwrap()
+}
+
+/// The margin's mirror of the Notes Tool's: a click on a Bible reference in the margin card of
+/// a Note being edited in the Notes Tool is the reference's (egui: `r.clicked() &&
+/// !link_hit`), even though the press ends the Notes Tool's edit and lays the card's text out
+/// again before the release: the edit ends, saved, without moving to the margin, and the Bible
+/// shows the Passage.
+#[gpui_kit::test]
+fn a_reference_in_the_margin_card_of_a_note_edited_in_the_notes_tool_is_followed(
+    cx: &mut TestAppContext,
+) {
+    let o = open_tb(cx, "margin-edit-margin-link");
+    let id = note_at(cx, &o, 2, "See Gen 30:8.");
+    margin(cx, &o, o.tab);
+    pane::run(cx, &o, "tool.notes", json!({}));
+    settle_notes(cx, &o);
+    let tb = o.pane.clone();
+    click_in_margin(cx, &o, &tb, "Note: See Gen 30:8.");
+    assert!(pane::shows(cx, &o, "Collapse Note"), "the card expanded");
+    let text = tool_card_text(cx, &o, &id);
+    pane::click(
+        cx,
+        &o,
+        point(text.right() - px(8.0), text.bottom() - px(8.0)),
+    );
+    settle_notes(cx, &o);
+    assert_eq!(
+        edit(cx, &o).map(|(_, place, _)| place),
+        Some(EditPlace::NotesTool)
+    );
+    assert!(field_has_keyboard(cx, &o));
+    pane::press(cx, &o, "secondary-end");
+    pane::type_text(cx, &o, " Drafted.");
+    settle_pane(cx, &o, &tb);
+    let link = in_margin(cx, &o, &tb, "Gen 30:8")
+        .expect("the reference in the margin card")
+        .center();
+    press_then_release(cx, &o, link);
+    pane::settle(cx, &o);
+    assert!(edit(cx, &o).is_none(), "the edit ended: {:?}", edit(cx, &o));
+    assert_eq!(saved(cx, &o, &id), "See Gen 30:8. Drafted.");
+    assert_eq!(
+        shown(cx, &o),
+        Some(Verse::new(Book::Genesis, 30, 8)),
+        "the reference was followed"
+    );
+    pane::close(cx, o);
+}
+
+/// A press on a link in a Note's card that is dragged off the link past egui's
+/// `max_click_dist` before the release is a drag, not a click: it follows no link and edits
+/// nothing, in the Notes Tool and in a margin card; released on the link, it follows it.
+#[gpui_kit::test]
+fn a_press_on_a_link_dragged_off_it_follows_nothing_and_edits_nothing(cx: &mut TestAppContext) {
+    let o = open_tb(cx, "margin-edit-link-drag");
+    let id = note_at(cx, &o, 2, "See Gen 30:8.");
+    margin(cx, &o, o.tab);
+    pane::run(cx, &o, "tool.notes", json!({}));
+    settle_notes(cx, &o);
+    let tb = o.pane.clone();
+    let body = "Note: See Gen 30:8.";
+    click_in_margin(cx, &o, &tb, body);
+    assert!(pane::shows(cx, &o, "Collapse Note"), "the card expanded");
+    let before = shown(cx, &o);
+    assert_ne!(before, Some(Verse::new(Book::Genesis, 30, 8)));
+    // In the Notes Tool: off the link, along the card's text.
+    let link = tool_link(cx, &o, "Gen 30:8");
+    let text = tool_card_text(cx, &o, &id);
+    press_then_release_at(cx, &o, link, point(text.right() - px(8.0), link.y));
+    settle_notes(cx, &o);
+    assert_eq!(edit(cx, &o), None, "no edit in the Notes Tool");
+    assert_eq!(shown(cx, &o), before, "no link followed in the Notes Tool");
+    // In the margin card.
+    let link = in_margin(cx, &o, &tb, "Gen 30:8").unwrap().center();
+    let text = in_margin(cx, &o, &tb, body).unwrap();
+    press_then_release_at(cx, &o, link, point(text.right() - px(4.0), link.y));
+    settle_pane(cx, &o, &tb);
+    assert_eq!(edit(cx, &o), None, "no edit in the margin");
+    assert_eq!(shown(cx, &o), before, "no link followed in the margin");
+    // Released on the link, it is followed.
+    let link = in_margin(cx, &o, &tb, "Gen 30:8").unwrap().center();
+    press_then_release(cx, &o, link);
+    pane::settle(cx, &o);
+    assert_eq!(edit(cx, &o), None);
+    assert_eq!(shown(cx, &o), Some(Verse::new(Book::Genesis, 30, 8)));
     pane::close(cx, o);
 }
 
@@ -922,8 +1045,9 @@ fn a_margin_card_whose_save_fails_keeps_its_text_and_says_why(cx: &mut TestAppCo
 }
 
 /// Ctrl+C and Shift+F10 in a margin card's editor are the editor's, not the reading pane's:
-/// Ctrl+C copies the text selected in the editor, not the pane's selection with its reference,
-/// and Shift+F10 opens no menu on the pane's text and leaves the editor the keys.
+/// Ctrl+C copies the text selected in the editor, and with nothing selected there copies
+/// nothing (not the pane's selection with its reference), and Shift+F10 opens no menu on the
+/// pane's text and leaves the editor the keys.
 #[gpui_kit::test]
 fn copy_and_shift_f10_in_a_margin_card_s_editor_are_the_editor_s(cx: &mut TestAppContext) {
     let (o, _) = edit_in_margin(cx, "margin-edit-keys-kept", "First line");
@@ -954,6 +1078,15 @@ fn copy_and_shift_f10_in_a_margin_card_s_editor_are_the_editor_s(cx: &mut TestAp
     pane::press(cx, &o, "secondary-a");
     pane::press(cx, &o, "secondary-c");
     assert_eq!(pane::clipboard(cx).as_deref(), Some("First line"));
+    // Nothing selected in the editor: the field leaves Ctrl+C alone, and the pane must too.
+    pane::press(cx, &o, "right");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("Kept".into()));
+    pane::press(cx, &o, "secondary-c");
+    assert_eq!(
+        pane::clipboard(cx).as_deref(),
+        Some("Kept"),
+        "the pane's selection was not copied"
+    );
     pane::press(cx, &o, "shift-f10");
     assert!(
         o.shell.read_with(cx, |s, _| s.context_menu().is_none()),
