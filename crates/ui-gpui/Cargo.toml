@@ -66,6 +66,11 @@ automation = [
     "dep:x11rb",
     "dep:raw-window-handle",
 ]
+# The benches' hooks (#384): the windowed bench's (`windowed_bench`: `openbible
+# --bench-windowed` drives the Shell frame by frame and times each frame's paint) and the
+# headless bench's shared frame budget (`reading::bench_budget`). `openbible`'s
+# `bench-windowed` feature and this crate's own benches and tests turn it on.
+bench = []
 
 [dev-dependencies]
 # GPUI's own test support, named directly at the versions gpui-kit pins, not GPUI Kit's
@@ -76,7 +81,7 @@ automation = [
 gpui-pre = { version = "=0.3.12", features = ["test-support"] }
 gpui-pre-platform = { version = "=0.3.12", features = ["test-support"] }
 gpui-base = { version = "=0.10.0", features = ["test-support"] }
-obs-ui-gpui = { path = ".", features = ["test-support"] }
+obs-ui-gpui = { path = ".", features = ["test-support", "bench"] }
 # The fixtures the egui tests use: the Starter subset, the BSB's Genesis 1, the fixed clock.
 obs-engine = { workspace = true, features = ["test-support"] }
 obs-store = { workspace = true, features = ["test-support"] }
@@ -115,6 +120,14 @@ gpui-pre-apple = { version = "=0.3.12", features = ["font-kit"] }
 [[test]]
 name = "rendering"
 path = "tests/rendering.rs"
+harness = false
+
+# The headless bench (#384): `cargo xtask bench --ui gpui` runs it (docs/dev/bench.md). A bench
+# target, so it may use GPUI's test support (a dev-dependency) and the reading bench's
+# synthetic Bible (`obs_reading::bench`), and nothing of it ships in the app.
+[[bench]]
+name = "headless"
+path = "benches/headless.rs"
 harness = false
 
 [lints]

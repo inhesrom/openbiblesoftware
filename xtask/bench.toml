@@ -2,6 +2,10 @@
 # panes headlessly at `refresh_hz`; each frame does the UI thread's work (apply worker
 # layouts, lay out within the 2 ms budget, build glyph-atlas quads) and is timed.
 #
+# Both UIs are held to the same thresholds until the cutover (#384, ADR 0025): the egui app's
+# bench and GPUI's (`crates/ui-gpui/benches/headless.rs`, a frame being GPUI's whole
+# `Window::draw` of the 4 panes, our glyphs through `paint_glyph`).
+#
 # CI runs at 60 Hz, the floor machine's refresh. The developer machine meets the same
 # numbers at 120 Hz (see PR #33's description). Raise a threshold only with a reason.
 
@@ -127,6 +131,24 @@ max_missed_pct = 1.0
 max_sync_p99_ms = 2.0
 max_settle_frames = 9
 max_action_ms = 150.0
+
+# The GPUI headless bench (#384) drives the reading panes' scenarios (steady, fling, jumps,
+# interlinear, reading-layout, find, filters, resize). The Shell-driven feature scenarios
+# below are not driven through GPUI yet (#459): the gate reports them and holds the rest. One
+# listed here that the GPUI bench measures fails the gate: take it out when it lands.
+[gpui]
+not_yet = [
+    "atlas",
+    "search-grid",
+    "search-chart",
+    "exegetical-guide",
+    "topic-guide",
+    "get-resources",
+    "text-size",
+    "text-size-tools",
+    "resource-text-size",
+    "search-preview",
+]
 
 # The scale scenario (#227): `cargo xtask bench --scale`, a manual gate (its library needs
 # about 22 GB of disk, about 4 GB where files are cloned; docs/dev/bench.md). The app over a
