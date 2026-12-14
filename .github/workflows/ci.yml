@@ -55,6 +55,15 @@ jobs:
           name: gallery-diff-${{ matrix.os }}
           path: target/gallery/
           if-no-files-found: ignore
+      # A GPUI rendering or gallery failure (#379, #399) leaves its frames here, with
+      # `*-actual.png` for one off its golden.
+      - name: Upload GPUI frames
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpui-frames-${{ matrix.os }}
+          path: target/ui-gpui-frames/
+          if-no-files-found: ignore
 
   # Every link in the README resolves (#296): repository paths and their #anchors, the
   # badges, the release pages and the sites it cites. Retries and GitHub's rate limit (429)
