@@ -796,8 +796,10 @@ mod painted_from_the_listed_face {
     use crate::page_tone::{Open, close, launch, run, settle};
     use gpui_kit::HeadlessAppContext;
     use obs_engine::FontSlot;
-    use obs_ui_gpui::fonts::Unusable;
+    use obs_ui_gpui::fonts::renamed_face::renamed_face;
+    use obs_ui_gpui::fonts::{Unusable, gpui_family, gpui_font_for};
     use obs_ui_gpui::reading::ReadingFonts;
+    use std::borrow::Cow;
 
     /// The table `tag` of a font file: where it starts and its length.
     fn table(bytes: &[u8], tag: &[u8; 4]) -> (usize, usize) {
@@ -1044,6 +1046,29 @@ mod painted_from_the_listed_face {
             "the interface in the Condensed face"
         );
         close(&mut cx, o);
+    }
+
+    /// `gpui_font_for`'s family check alone: a family GPUI has no font for resolves to the
+    /// first of GPUI's fallbacks (`.ZedMono`, which is "Lilex": here Gentium Plus Regular under
+    /// that name), which measures as Gentium Plus Regular does; it is still not that family's
+    /// font. Asked for by its own name, the same font passes.
+    #[test]
+    fn a_fallback_that_measures_as_the_face_is_not_taken_for_its_family() {
+        let mut cx = support::paint::context();
+        let regular = FaceId::Regular.bundled_bytes().unwrap();
+        let lilex = renamed_face(regular, 0, "Lilex", "Lilex-Regular").unwrap();
+        cx.update(|cx| cx.text_system().add_fonts(vec![Cow::Owned(lilex)]))
+            .unwrap();
+        let face = obs_fonts::face(FaceId::Regular).unwrap();
+        let unregistered = gpui_family("installed/NotAdded.ttf");
+        let (lilex, fallback) = cx.update(|cx| {
+            (
+                gpui_font_for(cx, "Lilex", &face),
+                gpui_font_for(cx, &unregistered, &face),
+            )
+        });
+        assert!(lilex.is_some(), "the fallback measures as the face");
+        assert_eq!(fallback, None, "a fallback is not the family's font");
     }
 
     /// A face GPUI cannot load (a Hebrew-only font: GPUI refuses a font without an `m`) would

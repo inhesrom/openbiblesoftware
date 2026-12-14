@@ -5,6 +5,8 @@
 //! signing the old bytes, is left out), so its glyph ids, outlines and metrics are the ones
 //! `obs-fonts` lays out with.
 
+use std::collections::HashMap;
+
 /// Name IDs given the new name (family, full name, PostScript name) or left out (typographic
 /// and WWS family and subfamily, which would put the face back in its family).
 const RENAMED: [u16; 7] = [1, 4, 6, 16, 17, 21, 22];
@@ -14,9 +16,14 @@ const WINDOWS_ENGLISH: (u16, u16, u16) = (3, 1, 0x0409);
 
 /// Face `index` of font file `data` (a `.ttf`, `.otf` or `.ttc`) as one font file whose family
 /// and full name are `family` and PostScript name `postscript` (ASCII both). `None` when
-/// `data` is not a font file with that face.
+/// `data` is not a font file with that face, or the face does not fit one (4096 tables or more,
+/// a `name` table whose strings pass 64 KiB).
 pub fn renamed_face(data: &[u8], index: u32, family: &str, postscript: &str) -> Option<Vec<u8>> {
     let offset = if data.get(0..4)? == b"ttcf" {
+        // Past `numFonts` the offsets would be read from the first face's tables.
+        if index >= u32_at(data, 8)? {
+            return None;
+        }
         let at = 12 + 4 * usize::try_from(index).ok()?;
         usize::try_from(u32_at(data, at)?).ok()?
     } else if index == 0 {
@@ -49,10 +56,12 @@ pub fn renamed_face(data: &[u8], index: u32, family: &str, postscript: &str) -> 
     }
     let mut out = Vec::new();
     let n = u16::try_from(tables.len()).ok()?;
+    // 4096 tables or more do not fit the header's u16 fields.
+    let size = n.checked_mul(16)?;
     let selector = 15 - n.leading_zeros() as u16;
     let range = (1u16 << selector) * 16;
     out.extend(version.to_be_bytes());
-    for v in [n, range, selector, n.checked_mul(16)? - range] {
+    for v in [n, range, selector, size - range] {
         out.extend(v.to_be_bytes());
     }
     let mut at = 12 + 16 * tables.len();
@@ -81,32 +90,36 @@ pub fn renamed_face(data: &[u8], index: u32, family: &str, postscript: &str) -> 
 
 /// The `name` table (format 0) with `names`' records but [`RENAMED`]'s, and the family, full
 /// and PostScript names in every platform, encoding and language the family was named in, and
-/// in US English on Windows.
+/// in US English on Windows. A record that cannot be read is left out, as are language-tag
+/// records (format 1), which have no language in format 0. Identical strings are stored once.
 fn renamed_names(names: Option<&[u8]>, family: &str, postscript: &str) -> Option<Vec<u8>> {
     // (platform, encoding, language, name ID, string)
     let mut records: Vec<(u16, u16, u16, u16, Vec<u8>)> = Vec::new();
     let mut named_in = vec![WINDOWS_ENGLISH];
-    if let Some(table) = names {
-        let count = usize::from(u16_at(table, 2)?);
-        let storage = usize::from(u16_at(table, 4)?);
-        for i in 0..count {
+    let header = names.and_then(|table| Some((table, u16_at(table, 2)?, u16_at(table, 4)?)));
+    if let Some((table, count, storage)) = header {
+        for i in 0..usize::from(count) {
             let r = 6 + 12 * i;
             let [platform, encoding, language, id, len, at] =
                 [0, 2, 4, 6, 8, 10].map(|o| u16_at(table, r + o));
             let (Some(platform), Some(encoding), Some(language), Some(id), Some(len), Some(at)) =
                 (platform, encoding, language, id, len, at)
             else {
-                return None;
+                continue;
             };
+            if language >= 0x8000 {
+                continue;
+            }
             if id == 1 && !named_in.contains(&(platform, encoding, language)) {
                 named_in.push((platform, encoding, language));
             }
-            // A language-tag record (format 1) has no language in format 0.
-            if RENAMED.contains(&id) || language >= 0x8000 {
+            if RENAMED.contains(&id) {
                 continue;
             }
-            let start = storage + usize::from(at);
-            let string = table.get(start..start + usize::from(len))?;
+            let start = usize::from(storage) + usize::from(at);
+            let Some(string) = table.get(start..start + usize::from(len)) else {
+                continue;
+            };
             records.push((platform, encoding, language, id, string.to_vec()));
         }
     }
@@ -128,13 +141,21 @@ fn renamed_names(names: Option<&[u8]>, family: &str, postscript: &str) -> Option
         out.extend(v.to_be_bytes());
     }
     let mut storage: Vec<u8> = Vec::new();
+    let mut stored: HashMap<&[u8], u16> = HashMap::new();
     for (platform, encoding, language, id, string) in &records {
         let len = u16::try_from(string.len()).ok()?;
-        let at = u16::try_from(storage.len()).ok()?;
+        let at = match stored.get(string.as_slice()) {
+            Some(at) => *at,
+            None => {
+                let at = u16::try_from(storage.len()).ok()?;
+                storage.extend(string);
+                stored.insert(string, at);
+                at
+            }
+        };
         for v in [*platform, *encoding, *language, *id, len, at] {
             out.extend(v.to_be_bytes());
         }
-        storage.extend(string);
     }
     out.extend(storage);
     Some(out)
@@ -299,5 +320,123 @@ mod tests {
             renamed_face(b"not a font", 0, "OBS Face 6", "OBSFace-6"),
             None
         );
+    }
+
+    /// A face of a collection past its `numFonts` is not taken from where its offset would
+    /// be (the first face's tables).
+    #[test]
+    fn a_face_past_the_collections_count_is_none() {
+        let regular = FaceId::Regular.bundled_bytes().unwrap();
+        let bold = FaceId::Bold.bundled_bytes().unwrap();
+        let mut ttc = collection([regular, bold]);
+        ttc[8..12].copy_from_slice(&1u32.to_be_bytes());
+        assert!(renamed_face(&ttc, 0, "OBS Face 7", "OBSFace-7").is_some());
+        assert_eq!(renamed_face(&ttc, 1, "OBS Face 8", "OBSFace-8"), None);
+    }
+
+    /// 4096 tables (with the new `name`) do not fit the table directory's u16 fields: no file,
+    /// and no overflow.
+    #[test]
+    fn a_face_with_4096_tables_is_none() {
+        let count = 4095u16;
+        let mut font = 0x0001_0000_u32.to_be_bytes().to_vec();
+        font.extend(count.to_be_bytes());
+        font.extend([0; 6]);
+        for i in 0..count {
+            let [hi, lo] = i.to_be_bytes();
+            font.extend([b'x', hi, lo, b'x']);
+            font.extend([0; 12]);
+        }
+        assert_eq!(renamed_face(&font, 0, "OBS Face 9", "OBSFace-9"), None);
+    }
+
+    /// A format-0 `name` table: records (platform, encoding, language, ID, length, offset)
+    /// over `storage`.
+    fn name_table(records: &[[u16; 6]], storage: &[u8]) -> Vec<u8> {
+        let count = records.len() as u16;
+        let mut out = Vec::new();
+        for v in [0, count, 6 + 12 * count] {
+            out.extend(v.to_be_bytes());
+        }
+        for record in records {
+            for v in record {
+                out.extend(v.to_be_bytes());
+            }
+        }
+        out.extend(storage);
+        out
+    }
+
+    /// A `name` table's records: platform, encoding, language, ID and string.
+    fn name_records(table: &[u8]) -> Vec<(u16, u16, u16, u16, Vec<u8>)> {
+        let storage = usize::from(u16_at(table, 4).unwrap());
+        (0..usize::from(u16_at(table, 2).unwrap()))
+            .map(|i| {
+                let [p, e, l, id, len, at] =
+                    [0, 2, 4, 6, 8, 10].map(|o| u16_at(table, 6 + 12 * i + o).unwrap());
+                let at = storage + usize::from(at);
+                (p, e, l, id, table[at..at + usize::from(len)].to_vec())
+            })
+            .collect()
+    }
+
+    /// Language-tag records (language 0x8000 and up) have no language in format 0: the family
+    /// is not named in them, and their strings are left out.
+    #[test]
+    fn language_tag_records_are_left_out() {
+        let input = name_table(
+            &[
+                [3, 1, 0x0409, 1, 2, 0],
+                [3, 1, 0x8000, 1, 2, 0],
+                [3, 1, 0x8001, 2, 2, 0],
+            ],
+            b"\0F",
+        );
+        let out = renamed_names(Some(&input), "OBS Face 10", "OBSFace-10").unwrap();
+        let records = name_records(&out);
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|r| r.2 < 0x8000), "{records:?}");
+    }
+
+    /// A record whose string is not in the table is left out; the others, and the face, stay.
+    #[test]
+    fn a_bad_name_record_is_left_out() {
+        let input = name_table(
+            &[[3, 1, 0x0409, 0, 4, 1000], [3, 1, 0x0409, 2, 2, 0]],
+            b"\0R",
+        );
+        let out = renamed_names(Some(&input), "OBS Face 11", "OBSFace-11").unwrap();
+        let records = name_records(&out);
+        assert!(records.iter().all(|r| r.3 != 0), "{records:?}");
+        assert!(records.contains(&(3, 1, 0x0409, 2, b"\0R".to_vec())));
+    }
+
+    /// Identical strings are stored once: a 40 KB string under two IDs, and the new names in
+    /// several languages, fit the table's 64 KiB of storage.
+    #[test]
+    fn identical_name_strings_are_stored_once() {
+        let long = vec![b'a'; 40_000];
+        let input = name_table(
+            &[
+                [3, 1, 0x0409, 0, 40_000, 0],
+                [3, 1, 0x0409, 13, 40_000, 0],
+                [3, 1, 0x0407, 1, 0, 0],
+                [3, 1, 0x040C, 1, 0, 0],
+            ],
+            &long,
+        );
+        let out = renamed_names(Some(&input), "OBS Face 12", "OBSFace-12").unwrap();
+        let records = name_records(&out);
+        assert_eq!(
+            records.len(),
+            2 + 3 * 3,
+            "{:?}",
+            records.iter().map(|r| r.3).collect::<Vec<_>>()
+        );
+        assert!(records.iter().any(|r| r.3 == 13 && r.4 == long));
+        let family = "OBS Face 12".encode_utf16().count() * 2;
+        let postscript = "OBSFace-12".encode_utf16().count() * 2;
+        let storage = out.len() - (6 + 12 * records.len());
+        assert_eq!(storage, 40_000 + family + postscript);
     }
 }

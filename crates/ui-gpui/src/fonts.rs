@@ -45,7 +45,7 @@ use crate::popups::{self, HasPopups, Popups};
 use crate::theme::{DISPLAY_FAMILY, Look};
 use crate::tokens::{rgba, size, space, text};
 
-mod renamed_face;
+pub mod renamed_face;
 
 /// The window's title.
 pub const TITLE: &str = "Fonts";
@@ -204,7 +204,11 @@ impl FontsUi {
             let Some(bytes) =
                 renamed_face::renamed_face(&file.data, file.index, &family, &postscript)
             else {
-                log::warn!("{}: face {} not found in the file", file.key, file.index);
+                log::warn!(
+                    "{}: face {} could not be made a font file of its own",
+                    file.key,
+                    file.index
+                );
                 return false;
             };
             let added = cx.text_system().add_fonts(vec![Cow::Owned(bytes)]);
