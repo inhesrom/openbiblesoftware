@@ -927,6 +927,36 @@ fn the_keyboard_reaches_markers_and_the_popovers_links(cx: &mut TestAppContext) 
     pane::close(cx, o);
 }
 
+/// Note display must not swallow Bible scroll keys from a focused Footnote marker.
+#[gpui_kit::test]
+fn a_focused_footnote_marker_still_allows_reading_scroll(cx: &mut TestAppContext) {
+    for mode in ["icons", "hidden"] {
+        let o = bsb(cx, &format!("marker-scroll-{mode}"), "Jn 1:19");
+        pane::run(
+            cx,
+            &o,
+            "view.reduce_motion",
+            serde_json::json!({"on": true}),
+        );
+        pane::run(
+            cx,
+            &o,
+            "view.note_display",
+            serde_json::json!({"tab": o.tab.0, "value": mode}),
+        );
+        let reading = o.pane.clone();
+        let marker = focus_marker(cx, &o, &reading, "Isaiah 40:3");
+        assert!(marker_focused(cx, &o, &reading, &marker));
+        let before = scrolled(cx, &reading);
+        pane::press(cx, &o, "down");
+        assert!(
+            scrolled(cx, &reading) > before,
+            "Down from a focused Footnote marker must scroll its Bible in {mode} mode"
+        );
+        pane::close(cx, o);
+    }
+}
+
 /// 2 Kings 12:4-5 of the WEB from its USFM download: 12:4 has a cross-reference note
 /// (`\x + \xo 12:4 \xt Exodus 30:12\x*`), imported as a note and its zero-width
 /// Cross-reference.

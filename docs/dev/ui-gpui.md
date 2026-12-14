@@ -1096,7 +1096,6 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   index, unique in its paragraph; the tests read the nodes the paragraph hands GPUI
   (`reading::observed::Paragraph::link_nodes`), as GPUI's test windows build no AccessKit tree.
 - **Not yet:**
-  - the Note margin (#210, below);
   - a face loaded from the computer (#138) that GPUI cannot load is not drawn: its script
     stays in the bundled font (see Fonts). That is some variable faces: on macOS New York, SF
     and the other SF script faces (an optical-size axis), on Linux one whose default instance
@@ -1331,11 +1330,11 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
     menu's actions have egui's icons since #479 (`context_menu::action_icon`, egui's
     `with_icon`: Note, Copy, Search, the Dictionary's, Word Study, the Guides, Text
     Comparison, the Lexicon, Pin; none for Highlight styles, as egui's);
-  - the Note marker's preview shows the Note's lines plainly (egui bolds a heading);
-- **Not yet:**
-  - the Note margin (Note display Margin, #210, below) shows Notes as Icons.
+  - the Note marker's preview shows the Note's lines plainly (egui bolds a heading).
+- **The Note margin** (Note display Margin, #210): see #383 below. Icons remains the
+  fallback when the pane is too narrow for the margin.
 
-## Footnotes, the Contents pane, the jump flash and a Resource Tab's states (#383)
+## Footnotes, the Note margin, the Contents pane, the jump flash and a Resource Tab's states (#383)
 
 The reading pane's in-text extras, as the egui Shell's `footnotes.rs`, `contents_pane.rs` and
 its pane's flash:
@@ -1415,6 +1414,27 @@ its pane's flash:
   itself) and a revealed Text-range anchor (`Effect::RevealText`, the Verse holding it);
   Back or Forward to another unit (`Effect::ShowUnit`) ends the flash, as it marks a place in
   the unit left.
+- **The Note margin** (#210): `obs_reading::note_margin::{split, stack, fit}` sets the
+  column on the side where lines end, keeps cards in reading order, and falls back to Icons
+  in narrow panes. Cards use the Page tone and show formatted text with live reference
+  links. Expand a card by pointer or keyboard; the expanded body scrolls within the visible
+  column. Links keep their keyboard stop across visible wrapped fragments. When a focused
+  link scrolls out, focus returns to the card, or to the reading pane if the card is gone.
+  The card's Notebook name is a passive label, as in egui. Editing a Note in its card is
+  #513 (Not yet, below). A press on a card is the card's: it does not reach the reading pane's
+  selection, its double-click word select or its right-click menu, and does not take the
+  keyboard from the card (egui's card body and chevron take the click); the wheel over a card
+  and a selection drag let go over one still reach the pane, as in egui.
+  Differences from egui's margin (`shell/note_margin.rs`):
+  - a collapsed paragraph keeps its own base direction when cut, so in mixed Hebrew/Latin text
+    the "…" ends the third row inline. egui's `card_lines` lays each line out as one galley
+    with `TextWrapping { max_rows, overflow_character: Some('…') }` and no base direction per
+    paragraph, so its "…" goes where the galley's last row ends;
+  - the chevron, the card body (collapsed or expanded) and each visible link (Bible
+    references, web links and User guide links; one stop per link across its wrapped pieces)
+    are keyboard stops; egui's margin links have none. Up/Down, Page Up/Page Down, Home and
+    End scroll an expanded card that has the keyboard, and focus falls back to the card, its
+    chevron or the reading pane when what had it scrolls out.
 - **A Resource Tab's states** (#223, since #380): nothing to read (where the Resource's data
   shows, and a button that goes there) and could not be opened (Retry and Details).
 - **Intended differences:**
@@ -1432,9 +1452,13 @@ its pane's flash:
   - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
     of the Resource (no document cache yet).
 - **Not yet:**
-  - **the Note margin** (#210): its layout (`split`, `stack`, `fit`) is in
-    `obs_reading::note_margin` since #376; the GPUI margin is not drawn yet. Notes are drawn
-    with #382, and written in the popup Note editor (#395);
+  - editing a Note in its margin card (#513): a click on an expanded card's text opens no
+    editor, and a Note is written in the popup Note editor or the Notes Tool (egui's
+    `editing_a_note_in_another_margin_keeps_its_unsaved_text` and
+    `a_note_edited_in_the_narrowest_margin_keeps_every_toolbar_button_in_its_card` are not
+    ported). Also #513: the card's hover tooltips ("Click to show the whole Note", "Click to
+    edit this Note"), the Text cursor over an expanded body, and the expanded body's
+    accessible name (egui: Button "Note: …"; GPUI: Group "Note text: …");
   - the Contents' loading state has no placeholder bars (the shared loading component's).
 
 ## The chrome (#387)
@@ -3346,9 +3370,10 @@ holds every word, with the lines that hold one; a click shows the page and clear
   it is on (`NoteLinkHover::fragment`), and leaving a piece hides the preview only if no other
   piece took the pointer first, since GPUI tells the piece painted last first, so a move
   straight onto the next line's piece enters it before it leaves this one (`notes.rs`
-  `a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines`). egui tests every
-  piece each frame, so its preview also hides while the pointer crosses the plain text
-  between two pieces, as GPUI's does.
+  `a_wrapped_note_reference_keeps_its_preview_moving_between_its_lines`; a margin card's,
+  `annotations.rs` `a_wrapped_margin_reference_keeps_its_preview_moving_between_its_rows`).
+  egui tests every piece each frame, so its preview also hides while the pointer crosses the
+  plain text between two pieces, as GPUI's does.
 
 ### Back up & restore (#217)
 
@@ -3639,8 +3664,8 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
     it: Tab in the Note editor's field moves the keyboard on (above), so the tab inside the
     text comes in by pasting; what it checks, the text saved as written, is the same.
 - **Not yet:**
-  - **the Note margin** in the reading pane (#210): its layout is in
-    `obs_reading::note_margin` (#376); the GPUI margin is not drawn yet;
+  - editing a Note in its margin card, with its draft kept across margins (#513; see the Note
+    margin under #383);
   - the Copy verses window and the export menus show in the main window only, as egui's.
 - **Tests:** `tests/gpui/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
   part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,

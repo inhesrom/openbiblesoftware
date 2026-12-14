@@ -593,7 +593,7 @@ impl GuideView {
                     role_color(palette, ColorRole::Link).opacity(crate::tokens::alpha::SOFT);
                 let key = (at.0 * 1000 + at.1) * 1000 + k;
                 let button = self
-                    .link_over(id, &name, key, j, target, look, cx)
+                    .link_over(id, &name, key, target, look, cx)
                     .absolute()
                     .left(px(gutter + x0))
                     .top(px(y0))
@@ -619,20 +619,19 @@ impl GuideView {
     /// A transparent button over a link's text, link `key` of the page (the egui `note_link`, as
     /// a Note card's): the pointer on a Bible reference shows its reference preview (#504), a
     /// click goes where it says (Ctrl/Cmd for a Passage: a new Tab), and the other links'
-    /// tooltips say where. `fragment`: which piece of the link this is, one a line it wraps
-    /// over.
-    #[allow(clippy::too_many_arguments)]
+    /// tooltips say where. `id` also tells which piece of the link this is, one a line it
+    /// wraps over.
     fn link_over(
         &self,
         id: ElementId,
         name: &str,
         key: usize,
-        fragment: usize,
         target: &LinkTarget,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> Button {
         let ring = rgba(look.chrome.lapis);
+        let fragment = id.clone();
         let b = Button::new(id)
             .role(Role::Link)
             .accessibility_label(name.to_string())
@@ -644,14 +643,15 @@ impl GuideView {
                 let (shell, tab, list) = (self.shell.clone(), self.tab, list.clone());
                 b.on_hover(move |hovered, window, cx| {
                     let at = window.mouse_position();
+                    let owner = crate::notes::NoteLinkOwner {
+                        tab,
+                        key,
+                        fragment: fragment.clone(),
+                        window: window.window_handle(),
+                    };
                     if let Some(shell) = shell.upgrade() {
                         shell.update(cx, |s, cx| {
-                            s.note_link_hovered(
-                                tab,
-                                key,
-                                fragment,
-                                hovered.then(|| (vec![list.clone()], at)),
-                            );
+                            s.note_link_hovered(owner, hovered.then(|| (vec![list.clone()], at)));
                             cx.notify();
                         });
                     }

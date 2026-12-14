@@ -256,9 +256,8 @@ mod rendering {
         ),
     ];
 
-    /// The Highlights, Visual filters and interlinear surfaces of #382, beside the egui
-    /// gallery's frames of the same names.
-    const ANNOTATION_SURFACES: [Surface; 8] = [
+    /// Highlight, Note, Visual filter and interlinear surfaces (#382, #383).
+    const ANNOTATION_SURFACES: [Surface; 10] = [
         (
             "selection-toolbar-light-2x",
             &[("kjv-strongs", "Gen 1:1")],
@@ -273,6 +272,16 @@ mod rendering {
             "a-note-marker-before-the-next-verse-number-light-2x",
             &[("bsb", "Gen 1:1")],
             note_on_verse_2,
+        ),
+        (
+            "reading-note-margin-light-2x",
+            &[("bsb", "Gen 1:1")],
+            note_margin_card,
+        ),
+        (
+            "reading-note-margin-rtl-elision-light-2x",
+            &[("bsb", "Gen 1:1")],
+            wrapped_rtl_note_margin_card,
         ),
         (
             "workspace-margin-marks-light-2x",
@@ -318,17 +327,21 @@ mod rendering {
         })
     }
 
-    /// Frames until every pane's layouts and Visual filters have settled, then one more (#382).
+    /// Frames until every pane's layouts, Visual filters and Note cards have settled.
     fn settle_marked_panes(
         cx: &mut HeadlessAppContext,
         handle: AnyWindowHandle,
         panes: &[Entity<ReadingPane>],
     ) {
         frames_until(cx, handle, |cx| {
+            // Headless GPUI queues Note parsing on its own background executor.
+            cx.run_until_parked();
             cx.update(|cx| {
                 panes.iter().all(|p| {
                     let p = p.read(cx);
-                    !p.view().has_pending() && !p.filters().is_pending()
+                    !p.view().has_pending()
+                        && !p.filters().is_pending()
+                        && !(p.note_margin_bounds().is_some() && p.margin_layout_pending())
                 })
             })
         });
@@ -446,6 +459,94 @@ mod rendering {
         params["body"] = json!("The Spirit hovering.");
         run_all(cx, shell, &[("annotation.note", params)]);
         settle_marked_panes(cx, handle, panes);
+    }
+
+    /// A truncated Note preview with a live reference beside the Genesis 1:2 marker (#383).
+    fn note_margin_card(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        note_margin_preview(
+            cx,
+            handle,
+            shell,
+            panes,
+            "The Spirit hovering.\nSee Gen 1:3.\nA third line.\nBeyond the preview.",
+            false,
+        );
+    }
+
+    /// RTL text and a styled reference in a left-to-right Bible's Note margin (#383).
+    fn wrapped_rtl_note_margin_card(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let body = format!(
+            "בראשית **Gen 1:3** {}",
+            "בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32)
+        );
+        note_margin_preview(cx, handle, shell, panes, &body, true);
+    }
+
+    fn note_margin_preview(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+        body: &str,
+        inline: bool,
+    ) {
+        const REFERENCE: &str = "Gen 1:3";
+        let tab = tab_of(cx, shell, &panes[0]);
+        let mut params = bsb_verse_2(cx, &panes[0]);
+        params["body"] = json!(body);
+        run_all(
+            cx,
+            shell,
+            &[
+                ("annotation.note", params),
+                (
+                    "view.note_display",
+                    json!({ "tab": tab.0, "value": "margin" }),
+                ),
+            ],
+        );
+        settle_marked_panes(cx, handle, panes);
+        let column = cx.update(|cx| panes[0].read(cx).note_margin_bounds().expect("Note margin"));
+        cx.update_window(handle, |_, window, _| {
+            assert!(
+                window.elements().iter().any(|el| {
+                    el.visible()
+                        && el.role() == Some(gpui_kit::Role::Link)
+                        && el.label() == Some(REFERENCE)
+                        && column.contains(&el.bounds().center())
+                }),
+                "the card's reference should be visible in the Note margin"
+            );
+            let elements = window.elements();
+            let rows: Vec<_> = elements
+                .iter()
+                .filter(|el| {
+                    el.visible()
+                        && el.role() == Some(gpui_kit::Role::Label)
+                        // The default Notebook label is a header, not a body row.
+                        && el.value() != Some("My Notebook")
+                        && column.contains(&el.bounds().center())
+                })
+                .filter_map(|el| el.value())
+                .collect();
+            if inline {
+                assert_eq!(rows.len(), 3, "the preview must fit three rows: {rows:?}");
+                assert!(rows.iter().any(|text| *text != "…" && text.ends_with('…')));
+            } else {
+                assert!(rows.contains(&"…"), "the separate preview cue is visible");
+            }
+        })
+        .unwrap();
     }
 
     /// "God created" of the KJV's Genesis 1:1 highlighted: the BSB beside it shows a margin

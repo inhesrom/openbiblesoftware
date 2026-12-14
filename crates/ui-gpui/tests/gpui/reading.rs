@@ -25,6 +25,83 @@ struct Open {
     lab: support::Lab,
 }
 
+#[gpui_kit::test]
+fn note_margin_reserves_room_at_line_end_and_falls_back_in_narrow_panes(cx: &mut TestAppContext) {
+    use crate::support::pane;
+    use serde_json::json;
+
+    for (id, rtl) in [("kjv-strongs", false), ("tahot-test", true)] {
+        let fixtures = if rtl {
+            vec![support::hebrew_genesis_1()]
+        } else {
+            Vec::new()
+        };
+        let o = pane::open(cx, &format!("note-margin-{id}"), &fixtures, id, "Gen 1:1");
+        pane::settle(cx, &o);
+        let geometry = |cx: &mut TestAppContext| {
+            o.pane.read_with(cx, |p, _| {
+                (
+                    p.note_margin_bounds(),
+                    p.view().text_origin[0],
+                    p.view().width(),
+                )
+            })
+        };
+        let (icons, normal_left, normal_width) = geometry(cx);
+        assert!(icons.is_none());
+        pane::run(
+            cx,
+            &o,
+            "tab.reading_layout",
+            json!({"tab": o.tab.0, "column": "narrow"}),
+        );
+        pane::settle(cx, &o);
+        assert_eq!(
+            geometry(cx),
+            (None, normal_left, normal_width),
+            "the margin override must not alter Icons mode"
+        );
+        pane::run(
+            cx,
+            &o,
+            "view.note_display",
+            json!({"tab": o.tab.0, "value": "margin"}),
+        );
+        pane::settle(cx, &o);
+        let (margin, left, width) = geometry(cx);
+        let margin = margin.expect("room for the Note margin");
+        assert!(
+            width < normal_width,
+            "text width {width} versus {normal_width}"
+        );
+        pane::run(
+            cx,
+            &o,
+            "tab.reading_layout",
+            json!({"tab": o.tab.0, "column": "full"}),
+        );
+        pane::settle(cx, &o);
+        let (wider_margin, _, wider) = geometry(cx);
+        assert!(wider_margin.is_some() && wider > width);
+        if rtl {
+            assert!(
+                f32::from(margin.right()) < left,
+                "RTL margin belongs at left"
+            );
+        } else {
+            assert!(
+                left + width < f32::from(margin.left()),
+                "LTR margin belongs at right"
+            );
+        }
+        gpui_kit::VisualTestContext::from_window(o.handle, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(380.0), gpui_kit::px(580.0)));
+        pane::settle(cx, &o);
+        assert!(geometry(cx).0.is_none(), "a narrow pane shows Icons");
+        pane::close(cx, o);
+    }
+}
+
 /// The Shell over the fixtures' Session (plus the reading fixtures), showing `resource` at
 /// `reference` in its reading pane, with motion as asked.
 fn open(

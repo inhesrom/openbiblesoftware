@@ -172,9 +172,9 @@ fn click_at(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>) {
     settle(cx, o);
 }
 
-/// Click the visible element labelled `label` that is in `scope` (part of its GPUI path).
-fn click_in(cx: &mut TestAppContext, o: &Open, label: &str, scope: &str) {
-    let at = with_window(cx, o.handle, |w, _| {
+/// The center of the visible control labelled `label` in the specified GPUI path.
+fn control_center(cx: &mut TestAppContext, o: &Open, label: &str, scope: &str) -> Point<Pixels> {
+    with_window(cx, o.handle, |w, _| {
         w.elements()
             .into_iter()
             .find(|e| {
@@ -183,7 +183,11 @@ fn click_in(cx: &mut TestAppContext, o: &Open, label: &str, scope: &str) {
             .unwrap_or_else(|| panic!("no {label:?} in {scope}"))
             .bounds()
             .center()
-    });
+    })
+}
+
+fn click_in(cx: &mut TestAppContext, o: &Open, label: &str, scope: &str) {
+    let at = control_center(cx, o, label, scope);
     click_at(cx, o, at);
 }
 
@@ -363,11 +367,25 @@ fn a_finished_report_shows_the_summary_warnings_and_actions_and_remove_import_de
     assert!(has(cx, &o, "\\ip ×1"), "{:?}", shown(cx, &o));
     click_in(cx, &o, "Source files and Bible books", "import-files");
     assert!(has(cx, &o, "GEN.usfm"), "{:?}", shown(cx, &o));
-    assert!(
-        has(cx, &o, "JHN · 1 chapters · 1 Verses"),
-        "{:?}",
-        shown(cx, &o)
-    );
+    let john = "JHN · 1 chapters · 1 Verses";
+    // The displayed source path can wrap, leaving the final book below the viewport.
+    if !has(cx, &o, john) {
+        let at = control_center(cx, &o, "Source files and Bible books", "import-files");
+        with_window(cx, o.handle, |window, cx| {
+            window.pointer_move(at, cx);
+            window.dispatch_event(
+                gpui_kit::InputEvent::to_platform_input(gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(point(px(0.0), px(-64.0))),
+                    touch_phase: gpui_kit::TouchPhase::Moved,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        settle(cx, &o);
+    }
+    assert!(has(cx, &o, john), "{:?}", shown(cx, &o));
     // Closed again, so the actions are in view; then Open, and Remove import….
     click_in(cx, &o, "Dropped markup (1)", "import-dropped");
     click_in(cx, &o, "Source files and Bible books", "import-files");

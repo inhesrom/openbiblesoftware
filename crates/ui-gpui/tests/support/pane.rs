@@ -133,6 +133,7 @@ pub fn settle(cx: &mut TestAppContext, o: &Open) {
         let busy = o.pane.read_with(cx, |p, _| {
             p.view().is_gliding()
                 || p.view().has_pending()
+                || (p.note_margin_bounds().is_some() && p.margin_layout_pending())
                 || p.find().is_some_and(|f| f.is_finding())
         });
         if !busy {
