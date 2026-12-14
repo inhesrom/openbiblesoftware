@@ -116,37 +116,91 @@ ten times the frame.
   as it is in both UIs; neither app changes how it lays out, the headless gate keeps its one
   shared budget (so both UIs' benches compare alike), and the windowed bench reports every
   pane's layout together, not held.
-- Not measured on GPUI yet, so reported and not held: the Shell-driven feature scenarios
-  (`[gpui] not_yet` in `xtask/bench.toml`: `atlas`, `search-grid`, `search-chart`,
-  `exegetical-guide`, `topic-guide`, `get-resources`, `text-size`, `text-size-tools`,
-  `resource-text-size`, `search-preview`; #459), and the text GPU memory (GPUI's sprite
-  atlas is its own; the headless test platform does not tell its size). A scenario in
-  `not_yet` that the GPUI bench measures fails the gate, so the list shrinks as they land.
+- The Shell-driven feature scenarios (#459, `benches/headless/feature.rs`): the real GPUI Shell
+  in a 1400 × 900 window over the egui bench's fixtures, driven by the same inputs (keys, clicks
+  and wheel events dispatched to the window), each checked to have drawn its result (the
+  requested text size in every Tab's glyphs, the typed query's hits in the Command box's rows,
+  each Verse's text laid out and its glyphs painted through the text pipeline, the filtered
+  catalog rows). The feature Tab's own work a frame, its element's build, `request_layout`,
+  prepaint and paint (`obs_ui_gpui::feature_bench`, feature `bench`, as egui's `TimedTab`), is
+  held to the 2 ms budget; an action's settle frames and milliseconds as egui's. GPUI's layout
+  solve (taffy, for the whole window, between those calls) is not in it, where egui's `TimedTab`
+  includes egui's layout: it counts only in the frame's CPU time and missed frames. These
+  scenarios' reading panes each lay out within their own 2 ms, as in the app (and as egui's
+  Shell scenarios do): the reading scenarios' shared budget ends with each of their frames
+  (`reading::bench_budget::shared`). Held: `text-size`, `text-size-tools`,
+  `resource-text-size` and `search-preview`.
+- Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`, with
+  the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
+  `topic-guide`, driven (`--only NAME`) but over budget on Linux with #499's work in (#500,
+  #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; `get-resources`, within
+  2 ms on the 16-thread Ryzen (1.55–1.70 ms) but 2.16 ms on CI's 4-vCPU runner, so not
+  reliably within it on CI's hardware; and the text GPU memory
+  (GPUI's sprite atlas is its own; the headless test platform does not tell its size;
+  [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench measures
+  fails the gate, so the list shrinks as they land. CI drives each of them alone
+  (`--quick --only NAME`) after the gate, so a driver that no longer reaches its result fails;
+  their numbers are not held. **Decided (#499):** #19's 2 ms a frame stays their goal, and each
+  stays in `not_yet`, with its number, until it meets it. The cutover does not wait on this
+  list: its bar is the windowed bench at the display's refresh rate (#371's checklist,
+  [below](#the-owners-120-hz-check-372-386)), where what counts is frames missed, not a
+  headless budget.
+- **Missed frames are reported on GPUI, not held** (`[gpui] hold_missed_frames = false`): the
+  gate prints each GPUI missed-frame budget broken as `WARN …: reported, not held` and fails
+  on none, in every scenario, the reading panes' too. It holds GPUI to the rest: synchronous
+  work, settle frames, placeholders, the UI-thread layout and each action's milliseconds.
+  **Decided (#459):** the headless bench's missed frames depend on the runner's cores. On CI's
+  runner (GitHub's `ubuntu-latest`, 4 vCPUs) `text-size`, `text-size-tools` and
+  `resource-text-size` missed 6.04%, 4.15% and 5.47% of their frames, where the 16-thread Ryzen
+  misses within 1%; their synchronous work was within 2 ms on both. GPUI's missed frames are
+  held by the owner's windowed run on real hardware (#384's owner step, the cutover's bar,
+  [below](#the-owners-120-hz-check-372-386)). egui's missed frames stay held in the gate.
+
+### Text GPU memory on GPUI (#459)
+
+`[budget] max_text_gpu_mib` (32 MiB, #19) is held for egui, whose bench counts the glyph atlas
+it uploads. GPUI's report leaves it out and the gate does not hold it: GPUI keeps its sprite
+atlas in each renderer (`gpui-pre-wgpu`'s `wgpu_atlas.rs`, `gpui-pre-apple`'s `metal_atlas.rs`,
+`gpui-pre-windows`'s `directx_atlas.rs`) and `PlatformAtlas` tells no size, and the headless test
+platform has no renderer. What can be measured is the atlas's logical texture storage, by a
+counter of its pages in the renderer: a diagnostic one on Linux (wgpu over lavapipe, under
+Xvfb, 2,000 Resources) counted 5 MiB (a 1024 × 1024 page each of monochrome and colour
+sprites) through the Library scrolled 180 steps, glyphs and icons together: under the 32 MiB.
+That needs a patch to GPUI's renderers, and is the textures' size, not the driver's memory:
+holding it in the gate is the owner's decision (#459).
 
 ## The seeded slowdowns
 
-CI runs the gate four more times, each with a seeded slowdown that must fail it, on a
+CI runs the gate six more times, each with a seeded slowdown that must fail it, on a
 threshold: the step passes only when the run exits non-zero and its output says
 `performance threshold(s) exceeded` (a panic, a build error or the OOM killer fails it):
 
 - `OBS_BENCH_SLOWDOWN_MS=3` adds 3 ms to every reading layout (`obs_reading::set_layout_slowdown`,
   the layout both UIs share), once with `--ui egui` and once with `--ui gpui`.
 - `OBS_BENCH_FEATURE_SLOWDOWN_MS=3` adds 3 ms to every frame of each feature Tab, which still
-  fits in a 60 Hz frame (`--ui egui`: the GPUI bench drives no feature Tab yet).
+  fits in a 60 Hz frame, once with `--ui egui` and once with `--ui gpui`; GPUI's step also
+  requires each held Shell scenario (`text-size`, `text-size-tools`, `resource-text-size`,
+  `search-preview`) to fail on its own synchronous budget.
 - `OBS_BENCH_ACTION_SLOWDOWN_MS=3` adds 3 ms to each feature Tab only in an action's own
-  frame: in Get Resources, each frame its catalog query or type filter changes (`--ui egui`).
+  frame: in Get Resources, each frame its catalog query or type filter changes; in the
+  Search preview, the frame its query's last key is typed. Once with `--ui egui`, once with
+  `--ui gpui` (where `search-preview` must fail on its synchronous budget; GPUI's
+  `get-resources` is not held yet).
 
-The GPUI one, by hand (a Mac mini, Apple M-series, while other builds ran):
+The GPUI one, by hand (Linux, Ryzen 7 7840HS, pinned to 4 cores with `taskset -c 0-3`):
 
 ```
 $ OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui
-bench (gpui): REGRESSION jumps: 63.79% missed frames (max 5%)
-bench (gpui): REGRESSION jumps: origin settled in 3 frames (max 1)
-bench (gpui): REGRESSION jumps: all panes settled in 13 frames (max 3)
-bench (gpui): REGRESSION UI-thread layout p99 26.81 ms (max 2)
-bench (gpui): REGRESSION find: 80.65% missed frames (max 1%)
 …
-xtask: 9 performance threshold(s) exceeded
+bench (gpui): WARN resize: 99.17% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN resource-text-size: 6.25% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN text-size: 6.04% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN text-size-tools: 3.72% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): REGRESSION jumps: all panes settled in 6 frames (max 3)
+bench (gpui): REGRESSION UI-thread layout p99 4.01 ms (max 2)
+bench (gpui): REGRESSION find: synchronous work p99 4.58 ms a frame (max 2)
+bench (gpui): REGRESSION resize: synchronous work p99 4.69 ms a frame (max 2)
+xtask: 4 performance threshold(s) exceeded
 ```
 
 ## Running it
@@ -157,7 +211,9 @@ xtask: 9 performance threshold(s) exceeded
 - `cargo run --release -p openbible -- --bench --quick`: egui's, shorter, for a quick look;
   `--no-shell-scenarios` leaves out the feature scenarios, `--json OUT` writes the report.
 - `cargo bench -p obs-ui-gpui --bench headless -- --quick [--json OUT] [--reduce-motion]`:
-  GPUI's, the same way.
+  GPUI's, the same way; `--only NAME` runs one Shell-driven scenario alone (one not held
+  too: `atlas`, `exegetical-guide`, `search-grid`, `search-chart`, `topic-guide`,
+  `get-resources`) and prints its report.
 - `cargo test -p obs-ui-egui -- every_shell_scenario`: every feature scenario sets up and
   shows its feature (unpaced, a few frames each).
 - `cargo test -p obs-ui-egui -- get_resources_holds`: catalog filtering frames count toward
@@ -166,14 +222,14 @@ xtask: 9 performance threshold(s) exceeded
 ## The scale scenario (#227)
 
 `cargo xtask bench --scale` runs the app over a library of 2,000 Resources, as Get Resources
-makes possible, and holds it to `[scale]` in `xtask/bench.toml`. It runs the egui app; the
-GPUI app's run is not built yet (#459). Until then the windowed bench measures the GPUI
-app's startup and memory, over its four Bibles. It is a manual gate, not run
-in CI: its library is about 22 GB of `.obr` files and Search index caches, more than a CI
-runner's disk. Run it before a release, and after any change to the launch, the Library Tab,
-Library search or the Passage Guide.
+makes possible, and holds it to `[scale]` in `xtask/bench.toml`: the egui app, then the GPUI
+app (#459; `--ui egui` or `--ui gpui` runs one). It is a manual gate, not run in CI: its
+library is about 22 GB of `.obr` files and Search index caches, more than a CI runner's disk.
+Run it before a release, and after any change to the launch, the Library Tab, Library search
+or the Passage Guide.
 
-- `cargo xtask bench --scale [--dir DIR] [--quick]`: the gate. The library is generated under
+- `cargo xtask bench --scale [--ui egui|gpui|both] [--dir DIR] [--quick]`: the gate. Both UIs
+  run over one library. The library is generated under
   `DIR` (default `target/bench-scale`) the first time, in seconds, and kept for later runs
   (it is made again when the generator or the Search index format changes). On a filesystem
   that clones files (APFS, Btrfs, XFS) its copies share their data, so it takes about 4 GB of
@@ -181,8 +237,13 @@ Library search or the Passage Guide.
   a scale folder from an earlier run (it has a `stamp` file): any other folder is refused,
   never cleared.
 - `cargo run --release -p openbible -- --bench --scale --dir DIR [--resources N] [--quick]
-  [--json OUT]`: the scenario alone, with a smaller library for a quick look (the gate needs
-  2,000).
+  [--json OUT]`: egui's scenario alone, with a smaller library for a quick look (the gate
+  needs 2,000).
+- `cargo run --release -p openbible --features bench-windowed -- --bench-scale-gpui --dir DIR
+  [--resources N] [--library] [--get-resources] [--library-search] [--passage-guide]
+  [--six-panel-rss] [--json OUT]`: GPUI's alone, cold start only or with the steps asked for
+  (the gate asks for all). It opens a real window, so it needs a display with frames (on
+  Linux without one, Xvfb; a Mac whose display sleeps delivers none).
 
 The library (`crates/ui-egui/src/bench/scale.rs`) mixes kinds as the live SWORD repositories
 do: 880 whole Bibles and New Testaments of about 25 words a verse (one in eight with Strong's
@@ -210,7 +271,59 @@ peak RSS is the kernel's; on macOS a thread samples the resident set (`ps`) ever
 Where the resident set cannot be read (Windows, which has neither), the peak is 0 and the
 gate fails: memory not measured is not memory met.
 
-### Results
+### On GPUI (#459)
+
+GPUI's run (`openbible --bench-scale-gpui`, `apps/openbible/src/bench_scale_gpui.rs` and
+`obs_ui_gpui::windowed_bench`, feature `bench-windowed`) is the real GPUI app in a real window
+over the same library: a preparation process saves the Last session, then the measured
+process launches from `main`, proves the Last session was restored and waits for the ★ Bible's
+own glyphs (not chrome or a placeholder), then takes egui's steps with real keys and wheel
+events, each checked on screen before the next: the Library's Filter typed and erased a key at
+a time and the list scrolled both ways; Get Resources the same (over a catalog written fresh
+for the run, so it is not refreshed); the Library search, until its results are drawn; the
+Passage Guide opened and moved, until every section is drawn; then six Panels, each Bible's
+text drawn. The peak RSS is the kernel's (Linux) or sampled (macOS) over the whole run.
+
+It is held to `[scale]` less `[gpui] scale_not_yet`: the Library's frames (the run times its
+keys and scrolls it but does not record its frames yet), and the peak RSS, which is over the
+cap. Both are reported. The Library's frames measured fail the gate until they leave the
+list. The peak RSS within the cap only warns (`WARN … report it to #459`): a run on real
+hardware (Metal, or a hardware Vulkan driver) may meet the cap that every Xvfb run breaks, so
+the budget stays in the list until the owner decides.
+
+**Decided (RSS, #459):** #19's cap, 476.8 MiB, stays, and this run's peak stays reported, not
+held. Under Xvfb GPUI renders with lavapipe, a software Vulkan, so its textures and buffers
+count in the app's own resident set, where a hardware GPU keeps them outside it. **Nothing
+holds GPUI's RSS to #19's cap yet.** The owner's windowed run on real hardware (#384's owner
+step, [below](#the-owners-120-hz-check-372-386)) reports each UI's peak RSS in its
+`summary.md` and checks none; the owner compares GPUI's with egui's and with the cap. That run
+is 4 synthetic Bibles in 4 Panels, not #19's 2,000 Resources with 6 Panels: for #19's own
+measure the owner runs `cargo xtask bench --scale --ui gpui` on real hardware.
+
+On Linux (Ryzen 7 7840HS, under Xvfb, software rendering, 60 Hz), 2,000 Resources, at
+`master` 4f0afbbf. The Library search and the Passage Guide read the library and its Search
+indexes from disk: **cold** is a run with them dropped from the page cache first
+(`posix_fadvise(DONTNEED)` over the 20 GiB library), **warm** the run right after it.
+
+| | GPUI cold | GPUI warm | Budget |
+|---|---|---|---|
+| cold start | 1,888 ms (launch 907 ms) | 1,898 ms (launch 911 ms) | ≤ 3 s |
+| Library filter, slowest key | 30.9 ms (median 22.9 ms) | 30.7 ms (median 15.6 ms) | ≤ 50 ms |
+| Get Resources filter, slowest key | 28.6 ms | 22.4 ms | reported |
+| Library search `lord` (240 Resources, 192,434 hits) | 2,015 ms | 579 ms | reported |
+| Passage Guide opened / moved | 3,334 / 186 ms | 1,647 / 193 ms | reported |
+| RSS with 6 Panels (peak) | 626 MiB | 621 MiB | ≤ 476.8 MiB, not held |
+
+RSS after each step (cold), MiB: startup 423, Library 462, Get Resources 474, Library search
+567, Passage Guide 626, 6 Panels 625. The growth is anonymous memory (file-backed RSS stays flat).
+Measured and ruled out as its cause: GPUI's glyph atlas (5 MiB, constant while the Library
+scrolls), its line layout caches and Cosmic's pending glyph images (steady), the Library Tab's
+row geometry and focus handles (under 0.2 MiB). Measured contributions, by diagnostic builds
+not in the app: the Library search opening every Search index before its worker (about
+36 MiB), then grouping its 192,434 hits (about 19 MiB); the Passage Guide keeping every
+Commentary's whole navigation (about 38 MiB).
+
+### Results (egui)
 
 On a Mac mini (Apple M6, 16 GB), 2,000 Resources and a People & places index, 60 Hz, before
 and after the fixes made with the scenario (before: the same harness over the earlier code,
@@ -344,6 +457,10 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    - `GPUI UI-thread layout a frame …` is `PASS` or `WARN`, never `FAIL` (the budget is per
      pane, #461); note its p99 in the report to #384.
    - `SKIP … entry-keyed Lexicon` is expected until #433.
+   - Note GPUI's `Peak RSS (MiB)` beside egui's and compare them: the run reports it and
+     checks nothing, and it is over 4 Bibles in 4 Panels, not #19's 2,000 Resources with 6
+     Panels (476.8 MiB). Nothing holds GPUI's RSS yet (#459): the scale run's, under Xvfb, is
+     reported only.
 5. Look at the frame interval table, `scroll` and `fling` rows: GPUI's `p50_ms` near 8.33 and
    its `missed_pct` beside egui's in the same run, which #372 compares against.
 6. Optionally again over the real Bibles:

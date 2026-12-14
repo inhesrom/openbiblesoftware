@@ -9,17 +9,50 @@ use crate::support;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, TestAppContext};
 use obs_scripture::{Book, Verse};
 use obs_ui_gpui::windowed_bench::{BenchFrame, WindowedBench, start};
+
+#[gpui_kit::test]
+fn feature_bench_timing_requires_paint_and_counts_seeded_work(cx: &mut TestAppContext) {
+    use gpui_kit::AppContext as _;
+    use obs_engine::TabId;
+    use obs_ui_gpui::feature_bench::{begin_frame, finish_frame};
+    use serde_json::json;
+
+    let (handle, shell, _lab) = support::windows::open(cx, "feature-bench");
+    let search = cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            let opened = s.run("tool.search", &json!({}));
+            cx.notify();
+            opened.and_then(|v| v["tab"].as_u64()).map(TabId)
+        })
+    });
+    let search = search.expect("the Search Tool did not open");
+    support::windows::settle(cx, handle);
+    let measure = |cx: &mut TestAppContext, tab: TabId, slowdown: Duration| {
+        cx.update_window(handle, |_, window, cx| {
+            begin_frame(tab, slowdown);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            finish_frame()
+        })
+        .unwrap()
+    };
+    assert!(measure(cx, TabId(u64::MAX), Duration::ZERO).is_none());
+    assert!(measure(cx, search, Duration::ZERO).is_some());
+    let slowdown = Duration::from_millis(5);
+    assert!(measure(cx, search, slowdown).unwrap().request_layout >= slowdown);
+}
 
 /// What the script saw.
 #[derive(Default)]
 struct Seen {
     frames: usize,
     ready_at: Option<usize>,
+    first_text: Option<Instant>,
     painted_after_start: usize,
     /// The most the panes laid out on the UI thread in one frame, all together.
     most_ui_layout: Duration,
@@ -59,6 +92,11 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
             s.most_ui_layout = s.most_ui_layout.max(f.last_ui_layout);
             s.most_glyphs = s.most_glyphs.max(f.last_glyphs);
             s.window_size = Some(f.window_size);
+            assert!(f.first_text_paint(obs_engine::TabId(u64::MAX)).is_none());
+            if let Some(first) = f.leader_first_text_paint() {
+                assert!(first <= f.started);
+                assert_eq!(*s.first_text.get_or_insert(first), first);
+            }
             let Some(ready) = s.ready_at else {
                 if f.ready() {
                     s.ready_at = Some(k);
@@ -116,6 +154,10 @@ fn the_windowed_bench_scrolls_and_jumps_the_leader_and_times_its_followers(
     }
     let s = seen.borrow();
     assert!(s.ready_at.is_some(), "the Panels never showed their text");
+    assert!(
+        s.first_text.is_some(),
+        "no reading glyph paint was observed"
+    );
     assert!(s.painted_after_start > 0, "no frame's paint end was told");
     assert!(
         s.most_ui_layout > Duration::ZERO,

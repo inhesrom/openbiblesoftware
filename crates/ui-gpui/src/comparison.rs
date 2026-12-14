@@ -529,6 +529,9 @@ pub struct ComparisonPane {
     shell: WeakEntity<Shell>,
     tab: TabId,
     view: ComparisonView,
+    /// Text size measured from the actual painted snippets (#459).
+    #[cfg(feature = "bench")]
+    pub bench_text_paint: crate::reading::SnippetPaintProbe,
     chips: Chips,
     /// The Bibles that could not be opened, with why, kept until Retry (the egui Tab's
     /// `comparison_errors`): a failed read is not tried again each frame.
@@ -570,6 +573,8 @@ impl ComparisonPane {
             shell,
             tab,
             view: ComparisonView::new(settings),
+            #[cfg(feature = "bench")]
+            bench_text_paint: Default::default(),
             chips: Chips::default(),
             errors: BTreeMap::new(),
             error_state: None,
@@ -1904,8 +1909,15 @@ impl Element for BlocksElement {
             for r in &pp.placeholders {
                 window.paint_quad(fill(*r, pp.wash).corner_radii(px(radius::XS)));
             }
+            #[cfg(feature = "bench")]
+            self.pane.read(cx).bench_text_paint.begin();
             for el in &mut pp.children {
                 el.paint(window, cx);
+            }
+            #[cfg(feature = "bench")]
+            {
+                let pane = self.pane.read(cx);
+                pane.bench_text_paint.finish(pane.view.drew_all_text());
             }
             for &(x, b, size_) in &pp.carets {
                 let s = size_ * mark::CARET_EMS;

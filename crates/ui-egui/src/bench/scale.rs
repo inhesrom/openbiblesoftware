@@ -56,7 +56,7 @@ const MIX: [(Template, u32); 5] = [
 const VARIANTS: u64 = 3;
 
 /// What the typed Library filter and Get Resources search look for, a key at a time.
-const LIBRARY_QUERY: &str = "rabe";
+pub const LIBRARY_QUERY: &str = "rabe";
 
 /// What the Library search looks for, unless the run is given another word: about as common
 /// as in the Starter library ([`LORD_IN_COMMENTARY`]).
@@ -186,6 +186,18 @@ pub struct ScaleLibrary {
     /// Whether it was made now (else one made earlier for the same build was kept).
     pub made: bool,
     pub seconds: f64,
+}
+
+/// Get Resources' catalog in the scale folder, as fetched now: fresh for
+/// `REFRESH_AFTER_SECS`, so a run over a kept library does not refresh it (GPUI's run, #459,
+/// writes it again before each run).
+pub fn write_scale_catalog(dirs: &ScaleDirs) -> Result<(), String> {
+    let fetched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let catalog = dirs.root.join("sword-catalog.json");
+    let json = serde_json::to_string(&library::catalog(fetched_at)).map_err(|e| e.to_string())?;
+    std::fs::write(&catalog, json).map_err(|e| format!("{}: {e}", catalog.display()))
 }
 
 /// The stamp of a scale folder whose library is being made (or whose making was stopped).
@@ -408,13 +420,7 @@ pub fn write_scale_library(dirs: &ScaleDirs, resources: usize) -> Result<ScaleLi
         &dirs.library(),
         &[library::places().ok_or("the places index is invalid")?],
     )?;
-    // Get Resources' catalog, as last fetched.
-    let fetched_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let catalog = dirs.root.join("sword-catalog.json");
-    let json = serde_json::to_string(&library::catalog(fetched_at)).map_err(|e| e.to_string())?;
-    std::fs::write(&catalog, json).map_err(|e| fail(&catalog, &e))?;
+    write_scale_catalog(dirs)?;
     std::fs::remove_dir_all(dirs.templates()).map_err(|e| fail(&dirs.templates(), &e))?;
     std::fs::write(dirs.stamp(), &stamp).map_err(|e| fail(&dirs.stamp(), &e))?;
     Ok(ScaleLibrary {
@@ -663,7 +669,7 @@ pub fn rss_mib() -> (f64, f64) {
 /// Samples the resident set every [`PeakSampler::EVERY`] on a thread of its own until
 /// dropped, keeping its peak: between the steps of a run, where the platform does not tell it
 /// (macOS, whose `ps` tells only the current resident set).
-struct PeakSampler {
+pub struct PeakSampler {
     peak: std::sync::Arc<std::sync::Mutex<f64>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -672,7 +678,8 @@ struct PeakSampler {
 impl PeakSampler {
     const EVERY: Duration = Duration::from_millis(250);
 
-    fn start() -> Self {
+    /// Start capturing process RSS, including on platforms without a kernel peak counter.
+    pub fn start() -> Self {
         let peak = std::sync::Arc::new(std::sync::Mutex::new(0.0f64));
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let thread = {
@@ -694,7 +701,8 @@ impl PeakSampler {
         }
     }
 
-    fn peak(&self) -> f64 {
+    /// Highest resident set observed so far, in MiB.
+    pub fn peak(&self) -> f64 {
         *self.peak.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

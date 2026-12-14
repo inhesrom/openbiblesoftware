@@ -539,6 +539,8 @@ pub struct GetResources {
     language_search: Entity<InputState>,
     language_button: FocusHandle,
     scroll: ScrollHandle,
+    #[cfg(feature = "bench")]
+    paint_probe: Option<crate::library::LibraryPaintProbe>,
     /// The catalog error's Details are shown.
     details: bool,
 }
@@ -576,6 +578,8 @@ impl GetResources {
             language_search,
             language_button: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            #[cfg(feature = "bench")]
+            paint_probe: None,
             details: false,
         }
     }
@@ -641,6 +645,27 @@ impl GetResources {
         self.language_open = false;
         self.window = here;
         cx.notify();
+    }
+
+    /// The catalog list's viewport and offset, for the headless benchmark.
+    #[cfg(feature = "bench")]
+    pub fn bench_viewport(&self) -> (gpui_kit::Bounds<gpui_kit::Pixels>, gpui_kit::Pixels) {
+        (self.scroll.bounds(), self.scroll.offset().y)
+    }
+
+    #[cfg(feature = "bench")]
+    pub(crate) fn observe_paint(
+        &mut self,
+        probe: Option<crate::library::LibraryPaintProbe>,
+        cx: &mut Context<Self>,
+    ) {
+        self.paint_probe = probe;
+        cx.notify();
+    }
+
+    #[cfg(feature = "bench")]
+    pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// The search as typed.
@@ -710,6 +735,10 @@ struct Seen {
     licence: LicenceFilter,
     items: Vec<Item>,
     nothing: bool,
+    #[cfg(feature = "bench")]
+    matching_rows: usize,
+    #[cfg(feature = "bench")]
+    all_top: f32,
     total: f32,
 }
 
@@ -783,6 +812,8 @@ impl Render for GetResources {
                 f => format!("All {}", f.label()),
             };
             let nothing = all.is_empty();
+            #[cfg(feature = "bench")]
+            let (matching_rows, all_top) = (all.len(), top);
             items.push(Item::Header(all_title, all.len()));
             top += header_h;
             for b in all {
@@ -799,6 +830,10 @@ impl Render for GetResources {
                 licence,
                 items,
                 nothing,
+                #[cfg(feature = "bench")]
+                matching_rows,
+                #[cfg(feature = "bench")]
+                all_top,
                 total: (top - ITEM_GAP).max(0.0),
             }
         };
@@ -970,7 +1005,74 @@ impl Render for GetResources {
             }
             top += h;
         }
-        components::page(&look)
+        let list = div()
+            .id(("get-resources-list", tab.0))
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            // The scroll bar's room: rows' buttons stay clear of it (LIBRARY-14).
+            .pr(px(look.pt(size::SCROLLBAR)))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(content);
+        #[cfg(feature = "bench")]
+        let wheel_reached_list = self
+            .paint_probe
+            .as_ref()
+            .map(|_| std::rc::Rc::new(std::cell::Cell::new(false)));
+        #[cfg(feature = "bench")]
+        let list = list.when_some(wheel_reached_list.clone(), |list, reached| {
+            list.on_scroll(move |_, _, _| reached.set(true))
+        });
+        #[cfg(feature = "bench")]
+        let paint_probe = self.paint_probe.as_ref().map(|probe| {
+            let probe = probe.clone();
+            let first_row = seen.items.iter().find_map(|item| match item {
+                Item::Listing(listing) => Some(listing.0.module.clone()),
+                _ => None,
+            });
+            let matching_rows = seen.matching_rows;
+            // Featured rows above All Resources don't change with the query. Observe
+            // the All heading (when empty) or one of the filtered rows instead.
+            let result_top = seen.all_top
+                + if matching_rows == 0 {
+                    HEADER_GAP
+                } else {
+                    header_h
+                };
+            let result_bottom = seen.all_top + header_h + matching_rows as f32 * row_h;
+            let rendered_results = result_top < offset + view_h && result_bottom > offset;
+            let scroll = self.scroll.clone();
+            gpui_kit::canvas(
+                |_, _, _| (),
+                move |_, (), window, _| {
+                    let list = scroll.bounds();
+                    let bounds = list.intersect(&window.content_mask().bounds);
+                    if bounds.size.width > px(0.0) && bounds.size.height > px(0.0) {
+                        let origin = list.top() + scroll.offset().y;
+                        let visible = rendered_results
+                            && origin + px(result_top * zoom) < bounds.bottom()
+                            && origin + px(result_bottom * zoom) > bounds.top();
+                        probe.replace(Some(crate::library::LibraryPaint {
+                            filter: query,
+                            first_row,
+                            matching_rows,
+                            reveal_results: (!visible).then(|| px(seen.all_top * zoom)),
+                            bounds,
+                            scroll_offset: scroll.offset().y,
+                            rendered_offset: px(-offset * zoom),
+                            max_scroll: scroll.max_offset().y,
+                            scroll,
+                            wheel_reached_list,
+                            at: std::time::Instant::now(),
+                        }));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
+        let page = components::page(&look)
             .id(("get-resources", tab.0))
             .track_focus(&self.focus)
             .size_full()
@@ -980,19 +1082,14 @@ impl Render for GetResources {
             .child(licences)
             .child(search_row)
             .children(nothing)
-            .child(
-                div()
-                    .id(("get-resources-list", tab.0))
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    // The scroll bar's room: rows' buttons stay clear of it (LIBRARY-14).
-                    .pr(px(look.pt(size::SCROLLBAR)))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(content),
-            )
-            .into_any_element()
+            .child(list);
+        #[cfg(feature = "bench")]
+        let page = if let Some(probe) = paint_probe {
+            page.relative().child(probe)
+        } else {
+            page
+        };
+        page.into_any_element()
     }
 }
 

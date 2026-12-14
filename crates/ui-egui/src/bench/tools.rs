@@ -31,7 +31,9 @@ use obs_scripture::{Book, Passage, RefStyle, Standard, format_passage};
 use serde_json::json;
 
 use super::library;
-use super::{BenchConfig, SETTLE_LIMIT, Samples, ScenarioReport};
+use super::{
+    BenchConfig, SETTLE_LIMIT, Samples, ScenarioReport, TOPIC_BENCH_TOPICS, topic_bench_resources,
+};
 use crate::Shell;
 
 /// The window, in points (the shell tests' size).
@@ -452,12 +454,12 @@ fn chapter_label(book: Book, chapter: u16) -> String {
 /// the pointer and zoomed with the wheel, then the Bible moved to other chapters (the Atlas
 /// follows, finding each chapter's places on a worker).
 fn atlas(cfg: &BenchConfig) -> Result<Samples, String> {
-    let resources = [torah_bible()?, built(library::places(), "places")?];
+    let (resources, busy) =
+        super::atlas_bench_resources().ok_or("building the Atlas fixture failed")?;
     let mut b = ShellBench::new(cfg, "atlas", &resources, |_, _| {})?;
     let bible = b
         .tab_of(&TabKind::Resource("bench-bible".into()))
         .ok_or("no Bible Tab")?;
-    let busy = library::BUSY_CHAPTER;
     b.shell.run(
         "tab.go",
         &json!({ "tab": bible.0, "text": format!("Gen {busy}:1") }),
@@ -527,17 +529,7 @@ fn atlas(cfg: &BenchConfig) -> Result<Samples, String> {
 /// Bibles) and the Chart (bars by book, then by chapter of Psalms), each scrolled.
 fn search_views(cfg: &BenchConfig) -> Result<(Samples, Samples), String> {
     let ids = ["bench-a", "bench-b", "bench-c"];
-    let resources = ids
-        .iter()
-        .zip(["BA", "BB", "BC"])
-        .zip(1u64..)
-        .map(|((id, abbreviation), seed)| {
-            built(
-                library::english_bible(id, abbreviation, &Book::ALL, 6..18, false, seed),
-                "whole Bible",
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let resources = super::search_view_bench_resources()?;
     let mut b = ShellBench::new(cfg, "search", &resources, |s, root| {
         s.set_search_cache_dir(root.join("cache"));
         s.refresh_search_indexes();
@@ -621,23 +613,10 @@ fn search_views(cfg: &BenchConfig) -> Result<(Samples, Samples), String> {
 /// The Exegetical Guide on a whole chapter of the Hebrew Torah (Genesis 24: 67 verses, about
 /// 1,300 words) scrolled from top to bottom, then moved to other chapters.
 fn exegetical_guide(cfg: &BenchConfig) -> Result<Samples, String> {
-    let hebrew = built(library::hebrew_bible(), "Hebrew Bible")?;
-    let chapters = [
-        (Book::Numbers, 7),
-        (Book::Exodus, 20),
-        (Book::Genesis, 1),
-        (Book::Deuteronomy, 28),
-    ];
+    let (resources, chapters) =
+        super::exegetical_bench_resources().ok_or("building the Exegetical fixture failed")?;
     // What the Word by word header counts, chapter by chapter: it shows once the words are in.
-    let counts: Vec<String> = chapters
-        .iter()
-        .map(|&(book, chapter)| library::tagged_words(&hebrew, book, chapter).to_string())
-        .collect();
-    let resources = [
-        torah_bible()?,
-        hebrew,
-        built(library::lexicon(), "Lexicon")?,
-    ];
+    let counts: Vec<String> = chapters.iter().map(|&(_, _, n)| n.to_string()).collect();
     let mut b = ShellBench::new(cfg, "exegetical", &resources, |_, _| {})?;
     let bible = b
         .tab_of(&TabKind::Resource("bench-bible".into()))
@@ -658,7 +637,7 @@ fn exegetical_guide(cfg: &BenchConfig) -> Result<Samples, String> {
     b.wheel(&mut s, over, -60.0, cfg.tool_frames);
     b.wheel(&mut s, over, 60.0, cfg.tool_frames / 2);
     for k in 0..cfg.tool_steps {
-        let (book, chapter) = chapters[k % chapters.len()];
+        let (book, chapter, _) = chapters[k % chapters.len()];
         let count = &counts[k % chapters.len()];
         let label = format!("{} {chapter}", book.name());
         let go = chapter_label(book, chapter);
@@ -679,14 +658,9 @@ fn exegetical_guide(cfg: &BenchConfig) -> Result<Samples, String> {
 /// The Topic Guide on a long topic (Prayer: 60 subtopics, 1,200 Passages in each of two
 /// topical indexes) scrolled, then moved between topics.
 fn topic_guide(cfg: &BenchConfig) -> Result<Samples, String> {
-    let resources = [
-        torah_bible()?,
-        built(library::topical_index("nave"), "Nave's")?,
-        built(library::topical_index("torrey"), "Torrey's")?,
-        built(library::dictionary(), "Dictionary")?,
-    ];
+    let resources = topic_bench_resources().ok_or("building the Topic Guide fixture failed")?;
     let mut b = ShellBench::new(cfg, "topic", &resources, |_, _| {})?;
-    let (first, _, _) = library::LONG_TOPICS[0];
+    let (first, subtopics, _) = TOPIC_BENCH_TOPICS[0];
     let guide = b.open(
         "guide.topic_guide",
         &json!({ "topic": first, "split": true }),
@@ -701,7 +675,6 @@ fn topic_guide(cfg: &BenchConfig) -> Result<Samples, String> {
     b.wheel(&mut s, over, -60.0, cfg.tool_frames / 2);
     b.wheel(&mut s, over, 60.0, cfg.tool_frames / 2);
     // Show every subtopic (two entries of 60, 1,200 Passages each), then scroll through them.
-    let (_, subtopics, _) = library::LONG_TOPICS[0];
     let show_all = format!("Show all {subtopics} subtopics");
     for _ in 0..SETTLE_LIMIT {
         if b.has_text(&show_all) {
@@ -715,7 +688,7 @@ fn topic_guide(cfg: &BenchConfig) -> Result<Samples, String> {
     b.wheel(&mut s, over, 120.0, cfg.tool_frames / 2);
     b.wheel(&mut s, over, -60.0, cfg.tool_frames);
     for k in 0..cfg.tool_steps {
-        let (topic, _, _) = library::LONG_TOPICS[(k + 1) % library::LONG_TOPICS.len()];
+        let (topic, _, _) = TOPIC_BENCH_TOPICS[(k + 1) % TOPIC_BENCH_TOPICS.len()];
         let frames = b.settle(
             &mut s,
             ActionWork::Exempt,
