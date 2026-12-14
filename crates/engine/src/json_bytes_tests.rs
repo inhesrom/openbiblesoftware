@@ -11,8 +11,9 @@
 //! - `cargo test -p obs-engine --features serde_json/preserve_order json_bytes`, or the
 //!   whole-workspace run (keys in insertion order, as the GPUI build).
 //!
-//! The fixtures are in `tests/json-bytes/`; rewrite them with `UPDATE_GOLDEN=1` and review the
-//! diff. Ids made at random are numbered in order of first use, and the app version is a
+//! `cargo xtask ci` runs both. The fixtures are in `tests/json-bytes/`; rewrite them with
+//! `UPDATE_GOLDEN=1 cargo test -p obs-engine json_bytes` (keys sorted: the test refuses to
+//! rewrite them with `preserve_order` on) and review the diff. Ids made at random are numbered in order of first use, and the app version is a
 //! placeholder, so the fixtures do not change from run to run or release to release.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -113,12 +114,19 @@ fn uuid_at(text: &str) -> Option<&str> {
     Some(&text[..at])
 }
 
-/// Compare `text` with the fixture `name`, or write it there with `UPDATE_GOLDEN`.
+/// Compare `text` with the fixture `name`, or write it there with `UPDATE_GOLDEN`. Fixtures
+/// are written only with keys sorted, as the egui build writes them: written in insertion order
+/// they would hide a typed record that starts holding a `Value`.
 fn check_fixture(name: &str, text: &str, failures: &mut Vec<String>) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/json-bytes")
         .join(name);
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        assert!(
+            !preserve_order(),
+            "UPDATE_GOLDEN with preserve_order on would write keys in insertion order: \
+             regenerate with `cargo test -p obs-engine json_bytes`"
+        );
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
         return;
@@ -143,6 +151,8 @@ fn json_bytes_of_a_backup_an_export_and_a_layout_match_the_fixtures() {
     let f = Fixture::new();
     let mut s = f.session();
     crate::backups_tests::write_everything(&mut s);
+    // The Last session, as the app writes it within a second of a change.
+    s.save_last_session().unwrap();
     let mut ids = Vec::new();
     let mut failures = Vec::new();
 
@@ -221,7 +231,8 @@ fn json_bytes_of_a_backup_an_export_and_a_layout_match_the_fixtures() {
 
     assert!(
         failures.is_empty(),
-        "with preserve_order {}: rerun with UPDATE_GOLDEN=1 and review\n\n{}",
+        "with preserve_order {}: regenerate with \
+         `UPDATE_GOLDEN=1 cargo test -p obs-engine json_bytes` and review\n\n{}",
         if preserve_order() { "on" } else { "off" },
         failures.join("\n\n")
     );

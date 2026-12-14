@@ -13,8 +13,9 @@ name: Release
 # 0017); the app's Update now checks that signature once the public key is compiled in. The
 # step is skipped, with a notice, while the secret is not set.
 #
-# TODO(#1): code signing, macOS notarization and installers (msi/dmg/AppImage) wait for the
-# packaging decisions in #1. Until then the archives themselves are unsigned.
+# TODO(#1): installers (msi/dmg/AppImage), and code signing on a tag, wait for the packaging
+# decisions in #1. Until then a tag's archives are unsigned; the macOS executable is signed and
+# notarized on request only, by a dispatch with `macos_sign` (below).
 #
 # A GPUI release candidate (ADR 0025, #400): run the workflow from the Actions tab with `ui:
 # gpui`. It builds the app with `--no-default-features --features gpui` and is a dry run like
@@ -44,8 +45,9 @@ on:
 
 concurrency:
   # Keyed by event too, so a dry run dispatched on a tag never cancels or queues behind the
-  # publishing run of that tag. Never cancel a release half-published.
-  group: release-${{ github.event_name }}-${{ github.ref }}
+  # publishing run of that tag, and by UI, so an egui and a gpui dispatch on one ref do not
+  # cancel each other. Never cancel a release half-published.
+  group: release-${{ github.event_name }}-${{ github.ref }}-${{ inputs.ui || 'egui' }}
   cancel-in-progress: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) }}
 
 permissions:
@@ -83,7 +85,10 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      # One cache per UI, so a gpui dispatch never leaves its target as the next tag's cache.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ env.UI }}
       - name: GPUI's build dependencies (Linux, GPUI)
         if: runner.os == 'Linux' && env.UI == 'gpui'
         run: |
@@ -136,10 +141,11 @@ jobs:
           codesign --verify --strict --verbose=2 target/release/openbible
           ditto -c -k target/release/openbible "$RUNNER_TEMP/openbible-notarize.zip"
           # notarytool's exit status does not say whether Apple accepted the submission: its
-          # status does. Anything but Accepted fails the step, with Apple's log of why.
+          # status does. Anything but Accepted fails the step, with Apple's log of why; a queue
+          # that has not answered in an hour fails it too, rather than holding the runner.
           auth=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")
           if ! result="$(xcrun notarytool submit "$RUNNER_TEMP/openbible-notarize.zip" "${auth[@]}" \
-            --wait --output-format json)"; then
+            --wait --timeout 1h --output-format json)"; then
             echo "$result"
             echo "::error::notarytool submit failed"
             exit 1

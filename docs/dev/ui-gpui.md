@@ -334,7 +334,13 @@ screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `
   Xvfb, not a Wayland window (run it under Xvfb or XWayland). The feature adds no crate to
   `Cargo.lock` (the tests build the same ones) and about 0.9 MB to the macOS release binary
   (below). `OBS_SCRIPT` and `OBS_INPUT` work without it; without it a step finds nothing and a
-  screenshot says it cannot.
+  screenshot says it cannot. Shipping GPUI's and `gpui-base`'s test support in the GPUI build
+  is the trade-off #400 chose (its D1) to find elements without an assistive technology, and it
+  has two risks: with `gpui-base/test-support`, `.test_support()` asserts that its element has
+  an id (`Observed::new`, and `prepaint`'s `id.expect`), so on a path no test and no smoke
+  surface reaches, a missing id is a real panic rather than a no-op; and `gpui-base`'s
+  per-window `TEXTS` snapshots are never cleared for a Floating window that closed (a small
+  leak). #469 replaces it with a production snapshot API before the cutover (#401).
 - **Tests:** `src/automation.rs` (the egui `automation_injects_input_before_its_scheduled_ui_frame`,
   the egui-to-GPUI event translation, the script and step parsing) and `tests/gpui/automation.rs`
   (the egui `automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label`, on a
@@ -913,10 +919,13 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
 
 ## The look and the shared components (#378)
 
-- `tokens.rs`: the design tokens (ADR 0015), copied from the egui app's `tokens.rs` and
-  `Palette`: spacing, type scale, radii, strokes, insets, elevations, sizes, motion durations,
-  the chrome colour roles (Light, Dark, High contrast light and dark) and the page colours of
-  each Page tone. `tests/gpui/tokens.rs` fails if any value differs from the egui one.
+- `tokens.rs`: the design tokens (ADR 0015), the egui app's: spacing, type scale, radii,
+  strokes, alpha, scale, share, motion durations, the chrome colour roles (Light, Dark, High
+  contrast light and dark) and the Highlight and Visual filter presets are re-exported from
+  `obs_reading::tokens`, which egui's `tokens.rs` re-exports too; insets, elevations, sizes,
+  marks, charts, the map colours and the page colours of each Page tone are copied from the
+  egui app's `tokens.rs` and `Palette` in GPUI's shapes (tuples, not arrays).
+  `tests/gpui/tokens.rs` fails if any value differs from the egui one.
 - `theme.rs`: the `Look`, a GPUI global that holds the chrome, page, Interface font, Interface
   size and the app's own Reduce motion setting. It is resolved from the Session's appearance
   and Custom theme (ADR 0018) as the egui app's `theme.rs` does. `set_look` replaces it and

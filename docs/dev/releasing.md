@@ -92,7 +92,7 @@ A pull request from a fork has no secrets, so its dry run skips the signing step
 
 ## Dry runs
 
-**Actions → Release → Run workflow** (`gh workflow run release.yml --ref <branch>`) runs everything except `publish`; its `ui` input builds the GPUI app instead ([A GPUI release candidate](#a-gpui-release-candidate-400)), even when `--ref` is a `v*` tag (only the `push` event publishes); the archives are named `openbible-dev-<sha7>-<target>` and land in the run's `release-assets` artifact with the Starter assets. Pull requests that change `release.yml`, `starter.yml` or `xtask/src/release.rs` run the same dry run.
+**Actions → Release → Run workflow** (`gh workflow run release.yml --ref <branch>`) runs everything except `publish`, even when `--ref` is a `v*` tag (only the `push` event publishes); its `ui` input builds the GPUI app instead ([A GPUI release candidate](#a-gpui-release-candidate-400)). The archives are named `openbible-dev-<sha7>-<target>` (`openbible-dev-<sha7>-gpui-<target>` for GPUI) and land in the run's `release-assets` artifact with the Starter assets. Pull requests that change `release.yml`, `starter.yml` or `xtask/src/release.rs` run the same dry run.
 
 ## A GPUI release candidate (#400)
 
@@ -125,7 +125,9 @@ GPUI release candidate is a dry run asked for by hand:
    `release-smoke-screenshot` (the Linux archive's first frame: it must show the GPUI app).
 2. **On each system** (macOS on Apple silicon, Windows 10/11 x64, Linux x64 with a desktop; on
    each, a user account that has used the egui app, so its Library and User database are
-   there):
+   there). **Back up first:** in the egui app, File → Back up & restore… → Back up now, or copy
+   the app's data folder. A candidate whose User database format is newer upgrades it, and the
+   published egui release then refuses to open it until that Backup is restored:
    1. **Install:** unpack `openbible-dev-<sha7>-gpui-<target>.<tar.gz|zip>` somewhere new.
       - macOS, unsigned: `xattr -dr com.apple.quarantine <folder>` or right-click → Open;
         signed and notarized: downloaded with a browser, it opens with a double click and no
@@ -186,7 +188,7 @@ A tag that fails part way can be re-run (`gh run rerun`); `publish` uploads over
 
 These wait for the packaging decisions in #1 (marked `TODO(#1)` in the workflow and in `xtask/src/release.rs`):
 
-- **Code signing.** No code signing on any platform (release signing of `SHA256SUMS` is [above](#release-signing)). macOS Gatekeeper refuses an unsigned, quarantined binary downloaded by a browser: remove the quarantine with `xattr -dr com.apple.quarantine openbible-<tag>-aarch64-apple-darwin` or open it with right-click → Open. Windows SmartScreen warns on first run.
-- **Notarization** for macOS, and an `.app` bundle (`Contents/Resources/starter/` is already a place the app looks).
+- **Code signing.** A tag's archives are signed on no platform (release signing of `SHA256SUMS` is [above](#release-signing)); only a dispatch signs, on request, and only the macOS executable (`macos_sign`, [A GPUI release candidate](#a-gpui-release-candidate-400)). macOS Gatekeeper refuses a release's unsigned, quarantined binary downloaded by a browser: remove the quarantine with `xattr -dr com.apple.quarantine openbible-<tag>-aarch64-apple-darwin` or open it with right-click → Open. Windows SmartScreen warns on first run.
+- **Notarization** for macOS on a tag (a dispatch notarizes on request, with `macos_sign`), and an `.app` bundle (`Contents/Resources/starter/` is already a place the app looks).
 - **Installers**: msi, dmg, AppImage/deb. They must bundle the whole of `dist/starter/` ([ADR 0007](../adr/0007-starter-library-is-copied-into-the-library-from-a-bundle-or-the-release.md)). Each becomes a new `kind` of the install marker that Update now knows how to replace (a whole `.app` bundle, a quiet `msiexec`, the AppImage file; [ADR 0017](../adr/0017-the-app-may-ask-github-for-its-latest-release-and-replace-its-own-release-archive.md)); until then Update now offers only the download page for them.
 - **More targets**: Intel macOS (`x86_64-apple-darwin`), Linux and Windows on ARM.
