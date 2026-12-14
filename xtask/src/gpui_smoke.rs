@@ -128,7 +128,18 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
         // The app with nothing opened: what the others are compared with.
         opened_by("home", "", "Close Home"),
         // Tab kinds.
-        opened_by("library", "library.open", "Close Library"),
+        // The default Workspace opens with the Library and Word Info Tabs, the Library shown:
+        // each of the two waits for text only its Tab's page shows, so the screenshot cannot
+        // be taken before its command has run. Word Info is shown first, from frame 1, so the
+        // Library's page is not on screen until `library.open` shows it again.
+        Surface {
+            name: "library",
+            script: format!("1 tool.word_info; {OPEN_FRAME} library.open"),
+            clicks: Vec::new(),
+            input: None,
+            when: "New Collection",
+            never: None,
+        },
         // The KJV is open at launch (the default Workspace): another Bible.
         opened_by("bible", r#"resource.open {"id":"web"}"#, "Close WEB"),
         opened_by("commentary", r#"resource.open {"id":"mhc"}"#, "Close MHC"),
@@ -198,7 +209,7 @@ fn surfaces(import_file: &Path) -> Vec<Surface> {
             "Close Text Comparison",
         ),
         opened_by("notes", "tool.notes", "Close Notes"),
-        opened_by("word-info", "tool.word_info", "Close Word Info"),
+        opened_by("word-info", "tool.word_info", "Follows hover"),
         opened_by(
             "cross-references",
             r#"tool.cross_references {"passage":"Genesis 1:1"}"#,
@@ -732,6 +743,28 @@ mod tests {
         assert_eq!(names.len(), list.len());
         assert_eq!(list[0].name, "home", "the baseline comes first");
         assert!(list.iter().all(|s| !s.when.is_empty()));
+    }
+
+    /// A surface waiting for text the app shows at launch could be photographed before its
+    /// command runs, once its step's `after_secs` pass before [`OPEN_FRAME`] (a slow runner):
+    /// its screenshot is then the `home` one. The default Workspace's Tabs are there at launch.
+    #[test]
+    fn no_surface_waits_for_a_tab_the_app_opens_with() {
+        let launch = [
+            "Close KJV",
+            "Close Home",
+            "Close Library",
+            "Close Word Info",
+        ];
+        let early: Vec<(&str, &str)> = (surfaces(Path::new("JHN.usfm")).into_iter())
+            .filter(|s| s.name != "home")
+            .filter_map(|s| {
+                (launch.iter())
+                    .find(|shown| shown.contains(s.when))
+                    .map(|shown| (s.name, *shown))
+            })
+            .collect();
+        assert!(early.is_empty(), "shown at launch: {early:?}");
     }
 
     #[test]

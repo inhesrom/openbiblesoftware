@@ -365,6 +365,11 @@ bar's seven menus: 63 launches (`--list`). Drags across the Workspace are not ph
 (egui's automation photographs none either: its steps only click). Each must show its text (an
 `OBS_STEPS` `when`), draw a frame that has colours and differs from the app with nothing opened
 in more than 0.2 % of its pixels, and close by itself, successfully, with no Crash report.
+A `when` is text the app shows only once its surface has opened: the screenshot's step counts
+its second from the first frame, and a slow runner reaches it before the command's frame (30).
+The default Workspace opens with the Library and Word Info Tabs, so those two surfaces wait
+for their pages' text (`New Collection`, `Follows hover`), not their Tabs' names; Word Info is
+shown at frame 1 so the Library's page shows again only once `library.open` has run.
 Screenshots are PNGs in `target/gpui-smoke/shots/` (a surface that never showed its text keeps
 the frame the app closed on as `<surface>-failed.png`); `--only a,b` runs some, `--bin` takes
 a built app. It needs a display: CI's `gpui-smoke` job runs it on Linux under `xvfb-run` and
