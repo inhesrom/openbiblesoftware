@@ -1125,6 +1125,8 @@ impl CardDecoration {
 pub(crate) struct MarginEditor {
     window: AnyWindowHandle,
     pub(crate) id: String,
+    /// The edit's `CardEdit::arrival` it was made for.
+    arrival: u64,
     pub(crate) editor: Entity<NoteEditor>,
     /// How far its card's body is scrolled.
     scroll: ScrollHandle,
@@ -1175,15 +1177,21 @@ pub(crate) fn sync_editor(
                 ed.id.clone(),
                 ed.text.clone(),
                 ed.focus,
+                ed.arrival,
             )
         })
     });
-    let Some((tab, shell, id, text, focus)) = wanted else {
+    let Some((tab, shell, id, text, focus, arrival)) = wanted else {
         pane.margin_editor = None;
         return;
     };
     let here = window.window_handle();
-    if !(pane.margin_editor.as_ref()).is_some_and(|e| e.window == here && e.id == id) {
+    // Kept while the same arrival of the edit is here in this window: an editor left behind by
+    // an edit that moved away and back (or ended and started again) unseen is made again from
+    // the text typed.
+    let current = (pane.margin_editor.as_ref())
+        .is_some_and(|e| e.window == here && e.id == id && e.arrival == arrival);
+    if !current {
         let editor = cx.new(|cx| NoteEditor::new(&text, EDITOR_ROWS, window, cx));
         let edited = id.clone();
         let shell = shell.clone();
@@ -1224,6 +1232,7 @@ pub(crate) fn sync_editor(
         pane.margin_editor = Some(MarginEditor {
             window: here,
             id,
+            arrival,
             editor,
             scroll: ScrollHandle::new(),
             caret: Rc::default(),

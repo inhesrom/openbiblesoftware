@@ -1444,8 +1444,11 @@ its pane's flash:
   `editing_a_note_in_another_margin_keeps_its_unsaved_text` and
   `a_note_edited_in_the_narrowest_margin_keeps_every_toolbar_button_in_its_card`, by their
   names; saving as you type, on losing the keys, on Ctrl+Enter and Esc; one Note at a time
-  with the Notes Tool; the caret kept in view; the tooltips and the text's name; the editor
-  moving with its Tab to a floating window) and the editing half of `annotations.rs`
+  with the Notes Tool, between margins with the press and the release in separate frames, and
+  not by a reference in its Notes Tool card, which is followed; the caret kept in view; the
+  wheel inside a long card being edited; a save that fails; Ctrl+C and Shift+F10 in the
+  editor; the tooltips and the text's name; the editor moving with its Tab to a floating
+  window) and the editing half of `annotations.rs`
   `the_wheel_over_a_margin_card_moves_the_text_and_its_link_set`; scene
   `reading-note-margin-editing-light-2x` (the egui preview `note-margin-editing-kittest`).
   A press on a card is the card's: it does not reach the reading pane's
@@ -1463,7 +1466,12 @@ its pane's flash:
     End scroll an expanded card that has the keyboard, and focus falls back to the card, its
     chevron or the reading pane when what had it scrolls out;
   - Esc or Ctrl+Enter in a card's editor leaves the keyboard on that card's text (egui leaves
-    nothing focused), as in the Notes Tool.
+    nothing focused), as in the Notes Tool;
+  - the same Note's card in another margin or in the Notes Tool takes the edit on the press,
+    not on the click as in egui: pressing it and letting go off it still moves the edit (egui
+    leaves it where it was). GPUI's editor hears a press outside it as leaving it, which ends
+    the edit, so the move has to come first for the text typed to go with it unsaved; no text
+    is lost either way. A press on a link in that card is the link's and moves nothing.
 - **A Resource Tab's states** (#223, since #380): nothing to read (where the Resource's data
   shows, and a button that goes there) and could not be opened (Retry and Details).
 - **Intended differences:**

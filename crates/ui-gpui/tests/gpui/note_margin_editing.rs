@@ -12,8 +12,8 @@ use std::time::Duration;
 use crate::support::{self, Driver as _};
 
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, Pixels, Point, Role, TestAppContext, VisualTestContext, point,
-    px, size,
+    AppContext as _, Bounds, Entity, InputEvent as _, Pixels, Point, Role, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use obs_engine::TabId;
 use obs_reading::DocPos;
@@ -192,13 +192,12 @@ fn edit_in_margin(cx: &mut TestAppContext, name: &str, body: &str) -> (Open, Str
     (o, id)
 }
 
-/// Editing a Note in one margin and then in another (or in the same one again) never puts
-/// back text from before the last keystrokes, saved or not.
-#[gpui_kit::test]
-fn editing_a_note_in_another_margin_keeps_its_unsaved_text(cx: &mut TestAppContext) {
+/// TB and PB side by side at Genesis 30:1, both in Margin mode, with one Note on Genesis 30:2:
+/// the Open, the Note, PB's Tab and pane.
+fn two_margins(cx: &mut TestAppContext, name: &str) -> (Open, String, TabId, Entity<ReadingPane>) {
     let o = pane::open(
         cx,
-        "margin-edit-transfer",
+        name,
         &[
             support::numbered_bible("test-bible", "Test Bible", "TB", false),
             support::numbered_bible("parallel", "Parallel Bible", "PB", false),
@@ -226,11 +225,19 @@ fn editing_a_note_in_another_margin_keeps_its_unsaved_text(cx: &mut TestAppConte
         (tab, s.pane(tab).unwrap().clone())
     });
     pane::run(cx, &o, "tab.go", json!({ "tab": pb.0, "text": "Gen 30:1" }));
-    let tb = o.tab;
-    margin(cx, &o, tb);
+    margin(cx, &o, o.tab);
     margin(cx, &o, pb);
-    let tb_pane = o.pane.clone();
     settle_pane(cx, &o, &parallel);
+    (o, id, pb, parallel)
+}
+
+/// Editing a Note in one margin and then in another (or in the same one again) never puts
+/// back text from before the last keystrokes, saved or not.
+#[gpui_kit::test]
+fn editing_a_note_in_another_margin_keeps_its_unsaved_text(cx: &mut TestAppContext) {
+    let (o, id, pb, parallel) = two_margins(cx, "margin-edit-transfer");
+    let tb = o.tab;
+    let tb_pane = o.pane.clone();
     let body = "Note: No condemnation.";
     // Both cards expanded; edit TB's and type, before the autosave.
     click_in_margin(cx, &o, &parallel, body);
@@ -702,5 +709,311 @@ fn a_long_note_edited_in_its_margin_card_keeps_the_caret_in_view(cx: &mut TestAp
     pane::type_text(cx, &o, "\nLine 61\nLine 62\nLine 63");
     pane::frames(cx, o.handle, 2);
     assert!(caret_in_card(cx), "the caret after the new lines, in view");
+    pane::close(cx, o);
+}
+
+/// The press and the release of a click as a platform sends them, each followed by what it
+/// set off and a frame (`pane::click` sends both in one go, before any of it runs).
+fn press_then_release(cx: &mut TestAppContext, o: &Open, at: Point<Pixels>) {
+    use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    pane::pointer_move(cx, o, at);
+    cx.run_until_parked();
+    pane::frames(cx, o.handle, 1);
+    let send = |cx: &mut TestAppContext, event: gpui_kit::PlatformInput| {
+        cx.update_window(o.handle, |_, window, cx| {
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+    };
+    send(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    eprintln!(
+        "DBG pressed {:?}",
+        o.shell.read_with(cx, |s, _| s.card_edit().map(|e| e.place))
+    );
+    send(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// The same Note's card in another margin takes the edit with its unsaved text when the press
+/// and the release come in separate frames, as a person clicks: the editor it leaves hears the
+/// press before the release reaches the card.
+#[gpui_kit::test]
+fn a_note_s_edit_moves_to_another_margin_with_the_press_and_release_apart(cx: &mut TestAppContext) {
+    let (o, id, pb, parallel) = two_margins(cx, "margin-edit-press-release");
+    let tb_pane = o.pane.clone();
+    let body = "Note: No condemnation.";
+    click_in_margin(cx, &o, &parallel, body);
+    click_in_margin(cx, &o, &tb_pane, body);
+    click_in_margin(cx, &o, &tb_pane, body);
+    assert!(field_has_keyboard(cx, &o));
+    pane::press(cx, &o, "secondary-end");
+    pane::type_text(cx, &o, " Draft.");
+    let at = in_margin(cx, &o, &parallel, body)
+        .expect("PB's card, expanded")
+        .center();
+    press_then_release(cx, &o, at);
+    settle_pane(cx, &o, &parallel);
+    assert_eq!(
+        edit(cx, &o).map(|(_, place, text)| (place, text)),
+        Some((EditPlace::Margin(pb), "No condemnation. Draft.".to_string())),
+        "the edit moved to PB with the draft"
+    );
+    assert_eq!(
+        saved(cx, &o, &id),
+        "No condemnation.",
+        "the draft moved, unsaved"
+    );
+    assert!(parallel.read_with(cx, |p, _| p.margin_editor().is_some()));
+    assert!(tb_pane.read_with(cx, |p, _| p.margin_editor().is_none()));
+    assert!(field_has_keyboard(cx, &o), "PB's editor has the keys");
+    pane::close(cx, o);
+}
+
+/// A click on a Bible reference in the Notes Tool's card of a Note being edited in its margin
+/// card is the reference's (egui `notes_tab.rs`: `r.clicked() && !link_hit`): the margin's
+/// edit ends, saved, without moving to the Notes Tool, and the Bible shows the Passage.
+#[gpui_kit::test]
+fn a_reference_in_the_notes_tool_card_of_a_note_edited_in_its_margin_is_followed(
+    cx: &mut TestAppContext,
+) {
+    let o = open_tb(cx, "margin-edit-tool-link");
+    let id = note_at(cx, &o, 2, "See Gen 30:8.");
+    margin(cx, &o, o.tab);
+    pane::run(cx, &o, "tool.notes", json!({}));
+    settle_notes(cx, &o);
+    let tb = o.pane.clone();
+    let body = "Note: See Gen 30:8.";
+    click_in_margin(cx, &o, &tb, body);
+    let text = in_margin(cx, &o, &tb, body).unwrap();
+    pane::click(
+        cx,
+        &o,
+        point(text.right() - px(4.0), text.bottom() - px(4.0)),
+    );
+    settle_pane(cx, &o, &tb);
+    assert_eq!(
+        edit(cx, &o).map(|(_, place, _)| place),
+        Some(EditPlace::Margin(o.tab))
+    );
+    pane::press(cx, &o, "secondary-end");
+    pane::type_text(cx, &o, " Drafted.");
+    settle_notes(cx, &o);
+    let column = tb.read_with(cx, |p, _| p.note_margin_bounds()).unwrap();
+    let link = cx
+        .update_window(o.handle, |_, window, cx| {
+            window.frame(cx);
+            window.elements().into_iter().find_map(|e| {
+                (e.visible()
+                    && e.role() == Some(Role::Link)
+                    && e.label() == Some("Gen 30:8")
+                    && !column.contains(&e.bounds().center()))
+                .then(|| e.bounds().center())
+            })
+        })
+        .unwrap()
+        .unwrap_or_else(|| {
+            panic!(
+                "the reference in the Notes Tool: {:?}",
+                pane::labels(cx, &o)
+            )
+        });
+    press_then_release(cx, &o, link);
+    pane::settle(cx, &o);
+    assert!(edit(cx, &o).is_none(), "the edit ended: {:?}", edit(cx, &o));
+    assert_eq!(saved(cx, &o, &id), "See Gen 30:8. Drafted.");
+    assert_eq!(
+        o.shell.read_with(cx, |s, _| {
+            s.session().workspace.tab(o.tab).unwrap().history.current()
+        }),
+        Some(Verse::new(Book::Genesis, 30, 8)),
+        "the reference was followed"
+    );
+    pane::close(cx, o);
+}
+
+/// The User database's writes fail while the count returned is above 0 (a full disk).
+fn failing_store(
+    cx: &mut TestAppContext,
+    o: &Open,
+) -> std::sync::Arc<std::sync::atomic::AtomicU32> {
+    let (store, _) = obs_store::UserStore::open(&o.lab.root.join("failing.db")).unwrap();
+    let (store, failures) = obs_engine::testing::WritesFail::changes(store);
+    o.shell
+        .update(cx, |s, _| s.session_mut().attach_user(Box::new(store)));
+    failures
+}
+
+/// The "Not saved: …" line in TB's margin.
+fn margin_not_saved(cx: &mut TestAppContext, o: &Open) -> bool {
+    let column = o.pane.read_with(cx, |p, _| p.note_margin_bounds()).unwrap();
+    cx.update_window(o.handle, |_, window, cx| {
+        window.frame(cx);
+        window.elements().iter().any(|e| {
+            e.visible()
+                && column.contains(&e.bounds().center())
+                && e.label().is_some_and(|l| {
+                    l.starts_with("Not saved:")
+                        && l.contains("disk is full")
+                        && l.ends_with("Trying again…")
+                })
+        })
+    })
+    .unwrap()
+}
+
+/// A save the database refuses keeps the margin card's editor open, with the text typed, and
+/// says why under it (egui's `margin_editor`: "Not saved: … Trying again…"); a moment later it
+/// is tried again and, once it saves, the line goes.
+#[gpui_kit::test]
+fn a_margin_card_whose_save_fails_keeps_its_text_and_says_why(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+    let o = open_tb(cx, "margin-edit-fails");
+    let failures = failing_store(cx, &o);
+    let id = note_at(cx, &o, 2, "First line");
+    margin(cx, &o, o.tab);
+    let tb = o.pane.clone();
+    click_in_margin(cx, &o, &tb, "Note: First line");
+    click_in_margin(cx, &o, &tb, "Note: First line");
+    assert!(field_has_keyboard(cx, &o));
+    failures.store(u32::MAX, Ordering::SeqCst);
+    pane::press(cx, &o, "secondary-end");
+    pane::type_text(cx, &o, ", typed");
+    autosave_passes(cx, &o);
+    settle_pane(cx, &o, &tb);
+    assert_eq!(saved(cx, &o, &id), "First line");
+    let (_, place, text) = edit(cx, &o).expect("the edit goes on");
+    assert_eq!(
+        (place, text.as_str()),
+        (EditPlace::Margin(o.tab), "First line, typed")
+    );
+    assert!(
+        margin_not_saved(cx, &o),
+        "the card says why: {:?}",
+        pane::labels(cx, &o)
+    );
+    assert!(field_has_keyboard(cx, &o), "the editor kept the keys");
+    failures.store(0, Ordering::SeqCst);
+    autosave_passes(cx, &o);
+    settle_pane(cx, &o, &tb);
+    assert_eq!(saved(cx, &o, &id), "First line, typed");
+    assert!(!margin_not_saved(cx, &o), "{:?}", pane::labels(cx, &o));
+    assert!(edit(cx, &o).is_some_and(|(_, place, _)| place == EditPlace::Margin(o.tab)));
+    pane::close(cx, o);
+}
+
+/// Ctrl+C and Shift+F10 in a margin card's editor are the editor's, not the reading pane's:
+/// Ctrl+C copies the text selected in the editor, not the pane's selection with its reference,
+/// and Shift+F10 opens no menu on the pane's text and leaves the editor the keys.
+#[gpui_kit::test]
+fn copy_and_shift_f10_in_a_margin_card_s_editor_are_the_editor_s(cx: &mut TestAppContext) {
+    let (o, _) = edit_in_margin(cx, "margin-edit-keys-kept", "First line");
+    // A selection in the Bible's text (Genesis 30:3), which the pane would copy.
+    o.pane.update(cx, |p, cx| {
+        let doc = &p.view().doc;
+        let (unit, byte) = doc
+            .verse_position(Verse::new(Book::Genesis, 30, 3))
+            .unwrap();
+        let range = doc.verse_range_at(unit, byte).unwrap();
+        let selection = obs_reading::Selection {
+            anchor: DocPos {
+                unit,
+                byte: range.start,
+            },
+            head: DocPos {
+                unit,
+                byte: range.end,
+            },
+            granularity: Default::default(),
+        };
+        p.view_mut().selection = Some(selection);
+        cx.notify();
+    });
+    pane::frames(cx, o.handle, 1);
+    assert!(o.pane.read_with(cx, |p, _| p.copy_text().is_some()));
+    assert!(field_has_keyboard(cx, &o));
+    pane::press(cx, &o, "secondary-a");
+    pane::press(cx, &o, "secondary-c");
+    assert_eq!(pane::clipboard(cx).as_deref(), Some("First line"));
+    pane::press(cx, &o, "shift-f10");
+    assert!(
+        o.shell.read_with(cx, |s, _| s.context_menu().is_none()),
+        "no menu on the pane's text"
+    );
+    assert!(field_has_keyboard(cx, &o), "the editor kept the keys");
+    assert_eq!(
+        edit(cx, &o).map(|(_, place, text)| (place, text)),
+        Some((EditPlace::Margin(o.tab), "First line".to_string()))
+    );
+    pane::close(cx, o);
+}
+
+/// The wheel over a long Note's card being edited scrolls the editor inside the card while it
+/// can, and leaves the Bible's text where it is.
+#[gpui_kit::test]
+fn the_wheel_inside_a_long_margin_card_being_edited_scrolls_the_editor(cx: &mut TestAppContext) {
+    use gpui_kit::{ScrollDelta, ScrollEvent, TouchPhase};
+    let body: Vec<String> = (1..=60).map(|n| format!("Line {n}")).collect();
+    let (o, _) = edit_in_margin(cx, "margin-edit-wheel", &body.join("\n"));
+    pane::frames(cx, o.handle, 2);
+    // The caret is at the end, the card scrolled down to it.
+    let caret_top = |cx: &mut TestAppContext| {
+        o.pane.read_with(cx, |p, cx| {
+            let state = p.margin_editor().unwrap().read(cx).state().read(cx);
+            let c = state.cursor();
+            state.range_to_bounds(&(c..c)).unwrap().top()
+        })
+    };
+    let card = o.pane.read_with(cx, |p, _| p.margin_cards()[0].1);
+    let top = caret_top(cx);
+    assert!(
+        card.contains(&point(card.center().x, top + px(1.0))),
+        "the caret in view: {top:?} in {card:?}"
+    );
+    let text_at = o.pane.update(cx, |p, _| p.view_mut().position().0);
+    pane::dispatch_move(cx, &o, card.center());
+    pane::dispatch(
+        cx,
+        &o,
+        ScrollEvent {
+            position: card.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(160.0))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    );
+    settle_pane(cx, &o, &o.pane.clone());
+    let scrolled = caret_top(cx);
+    assert!(
+        scrolled > top + px(100.0),
+        "the editor scrolled up inside its card: {top:?} → {scrolled:?}"
+    );
+    assert_eq!(
+        o.pane.update(cx, |p, _| p.view_mut().position().0),
+        text_at,
+        "the Bible's text stayed"
+    );
+    assert!(edit(cx, &o).is_some(), "the edit goes on");
+    assert!(field_has_keyboard(cx, &o), "the editor kept the keys");
     pane::close(cx, o);
 }

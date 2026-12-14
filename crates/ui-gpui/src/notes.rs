@@ -42,8 +42,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnchoredPositionMode, AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, Div,
     ElementId, Entity, FocusHandle, Focusable as _, KeyDownEvent, ListAlignment, ListState,
-    MouseButton, MouseUpEvent, Pixels, Render, Role, SharedString, Stateful, Subscription,
-    WeakEntity, Window, anchored, canvas, deferred, div, list, point, px,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, Role, SharedString, Stateful,
+    Subscription, WeakEntity, Window, anchored, canvas, deferred, div, list, point, px,
 };
 use obs_engine::{
     Card, CardOrder, Content, NoteBodyLine, Notebook, NotesFilter, NotesFormat, TabId, note_body,
@@ -142,6 +142,9 @@ pub struct CardEdit {
     changed_at: Instant,
     /// The editor takes the keyboard when it is next made.
     pub(crate) focus: bool,
+    /// Which arrival at `place` this is (`NotesUi::arrivals`): an editor made for an earlier
+    /// one is made again from `text`.
+    pub(crate) arrival: u64,
     /// Why the last save failed: the editor keeps the text and shows this; the save is tried
     /// again a moment later.
     pub error: Option<String>,
@@ -204,6 +207,8 @@ struct NoteLinkHover {
 #[derive(Default)]
 pub struct NotesUi {
     pub(crate) editing: Option<CardEdit>,
+    /// Edits started or moved to another place so far, which numbers `CardEdit::arrival`.
+    arrivals: u64,
     /// The Notes Tab's view (it has one Tab at most).
     pub(crate) view: Option<WeakEntity<NotesView>>,
     /// The Move Note box.
@@ -284,6 +289,8 @@ fn library_key(library: &obs_engine::Library) -> u64 {
 type WindowField = (AnyWindowHandle, Entity<InputState>);
 
 type BodyLines = Arc<Vec<(NoteBodyLine, Vec<(Range<usize>, LinkTarget)>)>>;
+/// Where a card's links are drawn, in window points, as of its last frame, and where each goes.
+type LinkRects = Rc<RefCell<Vec<(Bounds<Pixels>, LinkTarget)>>>;
 
 /// Which menu of the Notes Tab is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,6 +344,10 @@ pub struct NotesView {
     drawn_lines: Vec<DrawnLine>,
     /// Text still waiting for a layout worker.
     pending: bool,
+    /// The last press on a card's text that was on a link: the card, where, and the link. Its
+    /// click is the link's even if the link's button was not drawn for a frame in between (the
+    /// text laid out again after the press saved it from a margin's editor).
+    link_press: Option<(String, gpui_kit::Point<Pixels>, LinkTarget)>,
 }
 
 impl NotesView {
@@ -366,6 +377,7 @@ impl NotesView {
             width: Rc::new(std::cell::Cell::new(0.0)),
             drawn: Vec::new(),
             drawn_lines: Vec::new(),
+            link_press: None,
             pending: false,
         }
     }
@@ -659,6 +671,8 @@ impl Shell {
             if ed.place != place {
                 ed.place = place;
                 ed.focus = true;
+                self.notes.arrivals += 1;
+                ed.arrival = self.notes.arrivals;
                 self.notify_notes(cx);
             }
             return;
@@ -672,6 +686,7 @@ impl Shell {
         let saved = self.session.annotation(id).ok();
         let body = saved.as_ref().map_or(body, |a| a.body());
         let now = self.notes_now(cx);
+        self.notes.arrivals += 1;
         self.notes.editing = Some(CardEdit {
             id: id.to_string(),
             place,
@@ -680,6 +695,7 @@ impl Shell {
             saved_once: false,
             changed_at: now,
             focus: true,
+            arrival: self.notes.arrivals,
             error: None,
         });
         self.notify_notes(cx);
@@ -2463,9 +2479,12 @@ impl NotesView {
         let edit_id = id.clone();
         let body_text = a.body().to_string();
         // The same Note edited in a margin moves here with its text on the press, before its
-        // editor there hears the press leave it (`move_card_edit`).
+        // editor there hears the press leave it (`move_card_edit`); a press on a link in the
+        // text is the link's (egui `notes_tab.rs`: `r.clicked() && !link_hit`).
         let elsewhere = editing.is_some_and(|e| e.id == id);
         let move_id = id.clone();
+        let link_rects: LinkRects = Rc::default();
+        let pressed_links = Rc::clone(&link_rects);
         let mut b = Button::new(ElementId::Name(format!("card-body-{id}").into()))
             .accessibility_label(format!("Edit the Note on {}", card.reference))
             .track_focus(&focus)
@@ -2478,19 +2497,38 @@ impl NotesView {
             .border(px(look.focus_width()))
             .border_color(gpui_kit::transparent_black())
             .focus_visible(move |s| s.border_color(ring))
-            .when(elsewhere, |b| {
-                b.on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |v, _, _, cx| {
-                        if let Some(shell) = v.shell.upgrade() {
-                            shell.update(cx, |s, cx| {
-                                s.move_card_edit(&move_id, EditPlace::NotesTool, cx);
-                            });
-                        }
-                    }),
-                )
-            })
-            .on_click(cx.listener(move |v, _, _, cx| {
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |v, event: &MouseDownEvent, _, cx| {
+                    // A press on a link is the link's (its click follows it): it moves no edit.
+                    v.link_press = (pressed_links.borrow().iter())
+                        .find(|(r, _)| r.contains(&event.position))
+                        .map(|(_, target)| (move_id.clone(), event.position, target.clone()));
+                    if v.link_press.is_some() || !elsewhere {
+                        return;
+                    }
+                    if let Some(shell) = v.shell.upgrade() {
+                        shell.update(cx, |s, cx| {
+                            s.move_card_edit(&move_id, EditPlace::NotesTool, cx);
+                        });
+                    }
+                }),
+            )
+            .on_click(cx.listener(move |v, e: &ClickEvent, _, cx| {
+                // A click begun on a link is the link's, never an edit (egui: `!link_hit`):
+                // followed here when its button was gone by the release.
+                let link = match (e, v.link_press.take()) {
+                    (ClickEvent::Mouse(m), Some((card, at, target)))
+                        if card == edit_id && at == m.down.position =>
+                    {
+                        Some(target)
+                    }
+                    _ => None,
+                };
+                if let Some(target) = link {
+                    Self::follow_note_link(&v.shell, &target, &e.modifiers(), cx);
+                    return;
+                }
                 let shell = v.shell.clone();
                 let (id, body) = (edit_id.clone(), body_text.clone());
                 cx.defer(move |cx| {
@@ -2512,8 +2550,18 @@ impl NotesView {
         } else {
             let lines = self.body_lines(&id, a.body());
             for (i, (line, links)) in lines.iter().enumerate() {
-                b = b
-                    .child(self.body_line(&id, i, line, links, width, settings, palette, look, cx));
+                b = b.child(self.body_line(
+                    &id,
+                    i,
+                    line,
+                    links,
+                    &link_rects,
+                    width,
+                    settings,
+                    palette,
+                    look,
+                    cx,
+                ));
             }
         }
         b.into_any_element()
@@ -2623,6 +2671,7 @@ impl NotesView {
         at: usize,
         body: &NoteBodyLine,
         links: &[(Range<usize>, LinkTarget)],
+        link_rects: &LinkRects,
         width: f32,
         settings: &obs_layout::TextSettings,
         palette: &TonePalette,
@@ -2728,6 +2777,15 @@ impl NotesView {
             None => line.text.clone(),
         };
         let text_rect = Rc::new(RefCell::new(None));
+        let link_pieces: Vec<([f32; 4], LinkTarget)> = links
+            .iter()
+            .flat_map(|(range, target)| {
+                laid_range_rects(&laid, range)
+                    .into_iter()
+                    .map(move |piece| (piece, target.clone()))
+            })
+            .collect();
+        let line_links = Rc::clone(link_rects);
         self.drawn_lines.push(DrawnLine {
             kind: line.kind,
             text_rect: Rc::clone(&text_rect),
@@ -2751,7 +2809,18 @@ impl NotesView {
                     .h(px(laid.height))
                     .child(
                         canvas(
-                            move |b, _, _| *text_rect.borrow_mut() = Some(b),
+                            move |b: Bounds<Pixels>, _, _| {
+                                *text_rect.borrow_mut() = Some(b);
+                                line_links.borrow_mut().extend(link_pieces.into_iter().map(
+                                    |([x0, y0, x1, y1], target)| {
+                                        let piece = Bounds::from_corners(
+                                            point(b.origin.x + px(x0), b.origin.y + px(y0)),
+                                            point(b.origin.x + px(x1), b.origin.y + px(y1)),
+                                        );
+                                        (piece, target)
+                                    },
+                                ));
+                            },
                             |_, _, _, _| {},
                         )
                         .absolute()
@@ -2875,34 +2944,46 @@ impl NotesView {
         };
         b.on_click(move |e: &ClickEvent, _, cx| {
             cx.stop_propagation();
-            let (command, params) = match &target {
-                LinkTarget::Passages(list) => {
-                    let Some(p) = list.passages().first() else {
-                        return;
-                    };
-                    let passage = format_passage(*p, &Standard, RefStyle::Short);
-                    let split = command_held(&e.modifiers());
-                    (
-                        "notes.show_passage",
-                        json!({ "passage": passage, "split": split }),
-                    )
-                }
-                LinkTarget::Url(url) => {
-                    cx.open_url(url);
-                    return;
-                }
-                LinkTarget::GuidePage(page) => ("help.user_guide", json!({ "page": page.id })),
-                LinkTarget::Other(_) => return,
-            };
-            let shell = click_shell.clone();
-            cx.defer(move |cx| {
-                if let Some(shell) = shell.upgrade() {
-                    shell.update(cx, |s, cx| {
-                        s.run_toasting(command, &params, cx);
-                    });
-                }
-            });
+            Self::follow_note_link(&click_shell, &target, &e.modifiers(), cx);
         })
+    }
+
+    /// Where a click on a Note's link goes: a reference shows its Passage
+    /// (`notes.show_passage`; Ctrl/Cmd held: in a new Tab), a web address opens in the
+    /// browser, a User guide page shows it.
+    fn follow_note_link(
+        shell: &WeakEntity<Shell>,
+        target: &LinkTarget,
+        modifiers: &gpui_kit::Modifiers,
+        cx: &mut App,
+    ) {
+        let (command, params) = match target {
+            LinkTarget::Passages(list) => {
+                let Some(p) = list.passages().first() else {
+                    return;
+                };
+                let passage = format_passage(*p, &Standard, RefStyle::Short);
+                let split = command_held(modifiers);
+                (
+                    "notes.show_passage",
+                    json!({ "passage": passage, "split": split }),
+                )
+            }
+            LinkTarget::Url(url) => {
+                cx.open_url(url);
+                return;
+            }
+            LinkTarget::GuidePage(page) => ("help.user_guide", json!({ "page": page.id })),
+            LinkTarget::Other(_) => return,
+        };
+        let shell = shell.clone();
+        cx.defer(move |cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |s, cx| {
+                    s.run_toasting(command, &params, cx);
+                });
+            }
+        });
     }
 
     /// A card's … and right-click menu: go to the text, move, restyle, delete.
