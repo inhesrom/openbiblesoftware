@@ -461,8 +461,9 @@ keeps its keys in insertion order. JSON the app stores or exports goes through
   licence there fails the gate. Until the cutover the GPUI build's Credits list the egui
   build's crates; at the cutover (#401) the GPUI build becomes the default, and so the
   listing's: #401 regenerates it (`cargo xtask licenses`) in the same pull request.
-- **Clippy:** `cargo xtask clippy` lints the workspace, then `openbible` with `--features gpui`
-  and with `--no-default-features --features gpui`.
+- **Clippy:** `cargo xtask clippy` lints the workspace, then `openbible` with `--features gpui`,
+  with `--features gpui,bench-windowed` (the windowed bench, #384) and with
+  `--no-default-features --features gpui`.
 
 ## Tests
 

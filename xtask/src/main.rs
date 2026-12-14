@@ -202,10 +202,11 @@ fn clippy(root: &Path) -> Result<()> {
             "warnings",
         ],
     )?;
-    // The app with the GPUI UI (ADR 0025, rule 2): beside egui (with the windowed bench,
-    // #384, which needs both), then on its own.
+    // The app with the GPUI UI (ADR 0025, rule 2): beside egui, then beside egui with the
+    // windowed bench (#384, which needs both), then on its own.
     for features in [
-        &["--features", "gpui,bench-windowed"][..],
+        &["--features", "gpui"][..],
+        &["--features", "gpui,bench-windowed"],
         &["--no-default-features", "--features", "gpui"],
     ] {
         let mut args = vec!["clippy", "-p", "openbible", "--all-targets", "--locked"];
