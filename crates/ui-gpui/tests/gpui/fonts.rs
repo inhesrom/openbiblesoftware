@@ -435,9 +435,15 @@ fn the_choice_survives_a_restart_and_a_missing_font_falls_back_once(cx: &mut Tes
     close(cx, handle, shell, lab);
 }
 
-/// GPUI's counterpart of the egui test: the chosen interface font is the Look's interface
-/// family (GPUI falls back per glyph to the system's fonts, so symbols keep drawing); the
-/// reading fonts are separate, and choosing none brings the bundled font back.
+/// The GPUI family TestFonts' face of `family` in `style` is painted in (#515).
+fn painted_family(family: &str, style: &str) -> String {
+    obs_ui_gpui::fonts::gpui_family(&TestFonts.load(family, style, false, false).unwrap().key)
+}
+
+/// GPUI's counterpart of the egui test: the chosen interface face is the Look's interface
+/// family, under the family GPUI paints it in (#515; GPUI falls back per glyph to the system's
+/// fonts, so symbols keep drawing); the reading fonts are separate, and choosing none brings
+/// the bundled font back.
 #[gpui_kit::test]
 fn the_interface_font_goes_first_and_keeps_the_symbol_fallbacks(cx: &mut TestAppContext) {
     let (session, lab) = session("fonts-interface");
@@ -450,7 +456,11 @@ fn the_interface_font_goes_first_and_keeps_the_symbol_fallbacks(cx: &mut TestApp
     );
     settle(cx, handle);
     let family = cx.update(|cx| obs_ui_gpui::theme::look(cx).interface_family);
-    assert_eq!(family, "Test Serif");
+    assert_eq!(
+        family,
+        painted_family("Test Serif", "Regular"),
+        "the chosen face, as GPUI paints it (#515)"
+    );
     assert_eq!(
         reading_fonts(cx, &shell),
         ReadingFaces::default(),
@@ -749,7 +759,7 @@ fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppCo
         let look = obs_ui_gpui::theme::look(cx);
         obs_ui_gpui::theme::set_look(
             obs_ui_gpui::theme::Look {
-                interface_family: "Test Serif".into(),
+                interface_family: painted_family("Test Serif", "Regular"),
                 ..look
             },
             cx,
@@ -766,7 +776,7 @@ fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppCo
     settle(cx, handle);
     assert_eq!(
         cx.update(|cx| obs_ui_gpui::theme::look(cx).interface_family),
-        "Test Serif"
+        painted_family("Test Serif", "Regular")
     );
     assert!(
         built(cx) < 60,
@@ -775,9 +785,10 @@ fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppCo
     close(cx, handle, shell, lab);
 }
 
-/// What a computer font is painted with (#396 review N1), on a real text system (the contrast
-/// audit's headless context, `support::paint`): each reading face is painted from the GPUI font
-/// that measures as the face it was listed from, never from another face of its family.
+/// What a computer font is painted with (#396 review N1, #515), on a real text system (the
+/// contrast audit's headless context, `support::paint`): each face is painted from the face it
+/// was listed from, as egui paints it, never from another face of its family; only a face
+/// GPUI cannot load leaves its script in the bundled font.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod painted_from_the_listed_face {
     use super::*;
@@ -785,39 +796,127 @@ mod painted_from_the_listed_face {
     use crate::page_tone::{Open, close, launch, run, settle};
     use gpui_kit::HeadlessAppContext;
     use obs_engine::FontSlot;
-    use obs_ui_gpui::fonts::Unusable;
+    use obs_ui_gpui::fonts::renamed_face::renamed_face;
+    use obs_ui_gpui::fonts::{Unusable, gpui_family, gpui_font_for};
     use obs_ui_gpui::reading::ReadingFonts;
+    use std::borrow::Cow;
 
-    /// Gentium Plus installed with its four styles: the bundled files, as fontdb lists them.
+    /// The table `tag` of a font file: where it starts and its length.
+    fn table(bytes: &[u8], tag: &[u8; 4]) -> (usize, usize) {
+        let n = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+        let r = (0..n)
+            .map(|i| 12 + 16 * i)
+            .find(|r| &bytes[*r..*r + 4] == tag)
+            .unwrap();
+        let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        (word(r + 8), word(r + 12))
+    }
+
+    /// `bytes` restyled as a Condensed face of weight `weight` (its OS/2 width and weight
+    /// class, bold bits and `head` style): another face of the same family, as Avenir Next
+    /// Condensed is of Avenir Next. Its outlines and advances stay its own.
+    fn condensed(bytes: &[u8], weight: u16) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let (os2, _) = table(&out, b"OS/2");
+        out[os2 + 4..os2 + 6].copy_from_slice(&weight.to_be_bytes());
+        out[os2 + 6..os2 + 8].copy_from_slice(&3u16.to_be_bytes());
+        let bold = weight >= 700;
+        // fsSelection: BOLD (bit 5) or REGULAR (bit 6), never ITALIC.
+        let selection = if bold { 1u16 << 5 } else { 1 << 6 };
+        out[os2 + 62..os2 + 64].copy_from_slice(&selection.to_be_bytes());
+        let (head, _) = table(&out, b"head");
+        // macStyle: bold (bit 0) and condensed (bit 5).
+        let style = u16::from(bold) | 1 << 5;
+        out[head + 44..head + 46].copy_from_slice(&style.to_be_bytes());
+        out
+    }
+
+    /// Ezra SIL without Latin letters, as a Hebrew-only font: its cmaps no longer map `A`–`~`
+    /// (the Unicode subtable's segment for them ends at `@`). GPUI's text systems refuse a
+    /// font without an `m`; egui draws it.
+    fn without_latin(bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let (cmap, _) = table(bytes, b"cmap");
+        let at = |o: usize| u16::from_be_bytes([bytes[o], bytes[o + 1]]) as usize;
+        for i in 0..at(cmap + 2) {
+            let sub = cmap
+                + u32::from_be_bytes(bytes[cmap + 8 + 8 * i..][..4].try_into().unwrap()) as usize;
+            match at(sub) {
+                // Byte encoding: glyph ids by character code.
+                0 => out[sub + 6 + 0x41..=sub + 6 + 0x7E].fill(0),
+                4 => {
+                    let segments = at(sub + 6) / 2;
+                    for k in 0..segments {
+                        let (end, start) = (sub + 14 + 2 * k, sub + 16 + 2 * (segments + k));
+                        if at(start) <= 0x6D && 0x6D <= at(end) {
+                            out[end..end + 2].copy_from_slice(&0x40u16.to_be_bytes());
+                        }
+                    }
+                }
+                other => panic!("cmap format {other}"),
+            }
+        }
+        out
+    }
+
+    /// Gentium Plus installed with its four styles (the bundled files, as fontdb lists them),
+    /// plus a Condensed style and its bold (`condensed`, made from the Bold and Regular
+    /// files so each measures unlike the face GPUI resolves for "Gentium Plus"); and "Hebrew
+    /// Only" (`without_latin`).
     struct InstalledGentium;
 
     impl SystemFonts for InstalledGentium {
         fn families(&self) -> Vec<InstalledFamily> {
-            vec![InstalledFamily {
-                name: "Gentium Plus".into(),
-                styles: ["Regular", "Italic", "Bold", "Bold Italic"]
-                    .map(Into::into)
-                    .to_vec(),
-            }]
+            vec![
+                InstalledFamily {
+                    name: "Gentium Plus".into(),
+                    styles: ["Regular", "Italic", "Bold", "Bold Italic", "Condensed"]
+                        .map(Into::into)
+                        .to_vec(),
+                },
+                InstalledFamily {
+                    name: "Hebrew Only".into(),
+                    styles: vec!["Regular".into()],
+                },
+            ]
         }
 
         fn load(&self, family: &str, style: &str, bold: bool, italic: bool) -> Option<FontFile> {
+            let file = |data: Vec<u8>, key: &str| FontFile {
+                data: Arc::new(data),
+                index: 0,
+                key: format!("installed/{key}"),
+            };
+            if family == "Hebrew Only" {
+                let bytes = without_latin(FaceId::Hebrew.bundled_bytes()?);
+                return Some(file(bytes, "HebrewOnly.ttf"));
+            }
             if family != "Gentium Plus" {
                 return TestFonts.load(family, style, bold, italic);
             }
+            if style == "Condensed" {
+                return match (bold, italic) {
+                    (false, false) => {
+                        let bytes = condensed(FaceId::Bold.bundled_bytes()?, 400);
+                        Some(file(bytes, "GentiumPlus-Condensed.ttf"))
+                    }
+                    (true, false) => {
+                        let bytes = condensed(FaceId::Regular.bundled_bytes()?, 700);
+                        Some(file(bytes, "GentiumPlus-CondensedBold.ttf"))
+                    }
+                    // No Condensed Italic: the upright face stands for it.
+                    _ => None,
+                };
+            }
             let bold = bold || style.starts_with("Bold");
             let italic = italic || style.ends_with("Italic");
-            let file = match (bold, italic) {
+            let face = match (bold, italic) {
                 (false, false) => FaceId::Regular,
                 (false, true) => FaceId::Italic,
                 (true, false) => FaceId::Bold,
                 (true, true) => FaceId::BoldItalic,
             };
-            Some(FontFile {
-                data: Arc::new(file.bundled_bytes()?.to_vec()),
-                index: 0,
-                key: format!("installed/{}", file.file()),
-            })
+            Some(file(face.bundled_bytes()?.to_vec(), face.file()))
         }
     }
 
@@ -826,12 +925,12 @@ mod painted_from_the_listed_face {
         launch(cx, name)
     }
 
-    fn choose(cx: &mut HeadlessAppContext, o: &Open, family: &str, style: &str) {
+    fn choose(cx: &mut HeadlessAppContext, o: &Open, slot: &str, family: &str, style: &str) {
         run(
             cx,
             o,
             "view.font",
-            json!({ "slot": "latin", "family": family, "style": style }),
+            json!({ "slot": slot, "family": family, "style": style }),
         );
         settle(cx, o);
     }
@@ -850,6 +949,10 @@ mod painted_from_the_listed_face {
         obs_fonts::face(face).unwrap().advance_of('m').unwrap()
     }
 
+    fn toast(cx: &mut HeadlessAppContext, o: &Open) -> Option<String> {
+        cx.update(|cx| o.shell.read(cx).toast().map(str::to_string))
+    }
+
     /// Choosing Gentium Plus's Bold style: its upright face is the Bold file, which GPUI must
     /// paint from the Bold face, not from the family's Regular (what asking GPUI for the family
     /// alone gives). Its italic is the Bold Italic file, painted from that face.
@@ -857,7 +960,7 @@ mod painted_from_the_listed_face {
     fn a_chosen_style_is_painted_from_the_face_it_was_listed_from() {
         let mut cx = support::paint::context();
         let o = open(&mut cx, "fonts-painted-style");
-        choose(&mut cx, &o, "Gentium Plus", "Bold");
+        choose(&mut cx, &o, "latin", "Gentium Plus", "Bold");
         let latin = cx.update(|cx| o.shell.read(cx).session().text.fonts.latin);
         assert!(!latin.regular.is_bundled(), "{latin:?}");
         assert!(!latin.italic.is_bundled(), "{latin:?}");
@@ -872,31 +975,119 @@ mod painted_from_the_listed_face {
             Some(advance(FaceId::BoldItalic)),
             "its italic painted from the Bold Italic face"
         );
+        assert_eq!(toast(&mut cx, &o), None);
+        close(&mut cx, o);
+    }
+
+    /// #515: a Condensed style (a width GPUI's `Font` cannot ask for: asked for "Gentium
+    /// Plus", GPUI resolves the normal-width face) is painted from the Condensed face, and its
+    /// bold from the Condensed Bold face, as egui paints them; no notice. Before #515 the
+    /// script kept the bundled font with "cannot be drawn in that style here".
+    #[test]
+    fn a_condensed_style_and_its_bold_are_painted_from_their_faces() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-condensed");
+        choose(&mut cx, &o, "latin", "Gentium Plus", "Condensed");
+        let latin = cx.update(|cx| o.shell.read(cx).session().text.fonts.latin);
+        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Latin));
+        assert_eq!((missing, toast(&mut cx, &o)), (None, None));
+        assert!(!latin.regular.is_bundled(), "{latin:?}");
+        assert_ne!(
+            latin.bold, latin.regular,
+            "the Condensed Bold face is its own"
+        );
         assert_eq!(
-            cx.update(|cx| o.shell.read(cx).toast().map(str::to_string)),
-            None
+            painted_advance(&mut cx, latin.regular),
+            Some(advance(FaceId::Bold)),
+            "the Condensed face (made from the Bold file) painted from itself"
+        );
+        assert_eq!(
+            painted_advance(&mut cx, latin.bold),
+            Some(advance(FaceId::Regular)),
+            "the Condensed Bold face (made from the Regular file) painted from itself"
         );
         close(&mut cx, o);
     }
 
-    /// A face GPUI's text system draws another face for (here a family GPUI does not find by
-    /// the name it was listed under) would paint the wrong glyphs: the script keeps the bundled
-    /// font, with a notice, as for a font without outlines.
+    /// #515: a family GPUI does not know by the name it was listed under ("Test Serif", the
+    /// Bold and Bold Italic files) and an interface font in a Condensed style are painted from
+    /// the faces they were listed from.
     #[test]
-    fn a_face_gpui_draws_another_face_for_falls_back_to_the_bundled_font() {
+    fn a_family_gpui_knows_by_another_name_and_the_interface_font_are_painted_from_their_faces() {
         let mut cx = support::paint::context();
-        let o = open(&mut cx, "fonts-painted-other");
-        choose(&mut cx, &o, "Test Serif", "Regular");
+        let o = open(&mut cx, "fonts-painted-renamed");
+        choose(&mut cx, &o, "latin", "Test Serif", "Regular");
+        choose(&mut cx, &o, "interface", "Gentium Plus", "Condensed");
+        let latin = cx.update(|cx| o.shell.read(cx).session().text.fonts.latin);
+        assert_eq!(toast(&mut cx, &o), None);
+        assert_eq!(
+            painted_advance(&mut cx, latin.regular),
+            Some(advance(FaceId::Bold))
+        );
+        assert_eq!(
+            painted_advance(&mut cx, latin.italic),
+            Some(advance(FaceId::BoldItalic))
+        );
+        let condensed = InstalledGentium
+            .load("Gentium Plus", "Condensed", false, false)
+            .unwrap();
+        let family = cx.update(|cx| obs_ui_gpui::theme::look(cx).interface_family);
+        assert_eq!(family, obs_ui_gpui::fonts::gpui_family(&condensed.key));
+        let interface = cx.update(|cx| {
+            let font = cx
+                .text_system()
+                .resolve_font(&gpui_kit::font(family.clone()));
+            let em = gpui_kit::px(cx.text_system().units_per_em(font) as f32);
+            f32::from(cx.text_system().advance(font, em, 'm').unwrap().width)
+        });
+        assert_eq!(
+            interface,
+            advance(FaceId::Bold),
+            "the interface in the Condensed face"
+        );
+        close(&mut cx, o);
+    }
+
+    /// `gpui_font_for`'s family check alone: a family GPUI has no font for resolves to the
+    /// first of GPUI's fallbacks (`.ZedMono`, which is "Lilex": here Gentium Plus Regular under
+    /// that name), which measures as Gentium Plus Regular does; it is still not that family's
+    /// font. Asked for by its own name, the same font passes.
+    #[test]
+    fn a_fallback_that_measures_as_the_face_is_not_taken_for_its_family() {
+        let mut cx = support::paint::context();
+        let regular = FaceId::Regular.bundled_bytes().unwrap();
+        let lilex = renamed_face(regular, 0, "Lilex", "Lilex-Regular").unwrap();
+        cx.update(|cx| cx.text_system().add_fonts(vec![Cow::Owned(lilex)]))
+            .unwrap();
+        let face = obs_fonts::face(FaceId::Regular).unwrap();
+        let unregistered = gpui_family("installed/NotAdded.ttf");
+        let (lilex, fallback) = cx.update(|cx| {
+            (
+                gpui_font_for(cx, "Lilex", &face),
+                gpui_font_for(cx, &unregistered, &face),
+            )
+        });
+        assert!(lilex.is_some(), "the fallback measures as the face");
+        assert_eq!(fallback, None, "a fallback is not the family's font");
+    }
+
+    /// A face GPUI cannot load (a Hebrew-only font: GPUI refuses a font without an `m`) would
+    /// paint the wrong glyphs: the script keeps the bundled font, with a notice, as for a font
+    /// without outlines.
+    #[test]
+    fn a_face_gpui_cannot_load_falls_back_to_the_bundled_font() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-unloadable");
+        choose(&mut cx, &o, "hebrew", "Hebrew Only", "Regular");
         let fonts = cx.update(|cx| o.shell.read(cx).session().text.fonts);
         assert_eq!(fonts, ReadingFaces::default());
-        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Latin));
-        assert_eq!(missing, Some(Unusable::OtherFaceDrawn));
+        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Hebrew));
+        assert_eq!(missing, Some(Unusable::GpuiCannotLoad));
         assert_eq!(
-            cx.update(|cx| o.shell.read(cx).toast().map(str::to_string))
-                .as_deref(),
+            toast(&mut cx, &o).as_deref(),
             Some(
-                "The font “Test Serif Regular” cannot be drawn in that style here; Gentium Plus \
-                 is used for Latin text."
+                "The font “Hebrew Only Regular” cannot be drawn in that style here; Ezra SIL is \
+                 used for Hebrew text."
             )
         );
         close(&mut cx, o);

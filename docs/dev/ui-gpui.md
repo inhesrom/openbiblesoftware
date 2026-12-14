@@ -1092,9 +1092,11 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   (`reading::observed::Paragraph::link_nodes`), as GPUI's test windows build no AccessKit tree.
 - **Not yet:**
   - the Note margin (#210, below);
-  - faces loaded from the computer (#138) are drawn only when GPUI resolves the chosen family
-    by name (`fonts::register_reading_faces`, #396), otherwise laid out but not drawn; the
-    face GPUI paints is not checked to be the file or style that was laid out (see Fonts);
+  - a face loaded from the computer (#138) that GPUI cannot load is not drawn: its script
+    stays in the bundled font (see Fonts). That is one without an `m`, such as a Hebrew-only
+    font (#517), and some variable faces: on macOS New York and SF (an optical-size axis), on
+    Linux one whose default instance is not `wght` 400 (cosmic-text loads it at 400; when its
+    advances do not change with weight it is drawn at 400 instead);
   - the Interface size does not scale the reading text: only the Text size and the
     Resource's own text size do.
 
@@ -3034,24 +3036,47 @@ Settings' Choose… buttons.
   faces, and the interface family is still the Look's (GPUI finds it on the computer, as
   before the Fonts window). The window says "Installed fonts are not available in this
   build" (`fonts::NOT_AVAILABLE`); a source with no fonts says `fonts::NONE_FOUND`.
-- **Applying the choices** (`Shell::apply_fonts`, each frame, work only when a choice
-  changed): each reading script's family is loaded (its four faces, each file once) into the
-  Text settings (`session.text.fonts`), so every pane lays its text out again at once; a font
-  not installed or without outlines falls back to the bundled one, with the egui notice once
-  (`font_missing`). Each loaded file is also added to GPUI's text system, and a face is
-  painted from the face it was listed from (#396 review N1, `fonts::gpui_font_for`): GPUI is
-  asked for the family in the face's own weight and slant (`obs_fonts::Face::attributes`),
-  and the font it resolves is used only when it measures as the face does (the same units per
-  em, and the same advance for each of a few Latin, Greek and Hebrew letters the face maps).
-  A face GPUI draws another face for (a width such as Condensed, which GPUI's `Font` cannot
-  ask for) would paint the wrong glyphs: a bold or italic one is replaced by the family's
-  upright face, and an upright one leaves its script in the bundled font with the notice
-  "cannot be drawn in that style here" (`Unusable::OtherFaceDrawn`; egui has no such case: it
-  paints the face it lays out). All 785 faces installed on the Mac it was checked on
-  measured as listed. GPUI's test platform's text system lists no fonts and draws none, so
-  there the resolved font is taken unchecked. The interface font is the Look's family (GPUI
-  falls back per glyph to the system's fonts); one not installed or without outlines is not
-  used.
+- **Applying the choices** (`Shell::apply_fonts`, each frame, work only when a choice changed):
+  each reading script's family is loaded (its four faces, each file once) into the Text settings
+  (`session.text.fonts`), so every pane lays its text out again at once; a font not installed or
+  without outlines falls back to the bundled one, with the egui notice once (`font_missing`).
+  Every face is painted from the face it was listed from, as egui paints it (#515): each face
+  (not its whole file: one face of a `.ttc`) is added to GPUI's text system once, as a font file
+  of its own whose family, full and PostScript names are its own (`fonts::gpui_family`, "OBS
+  Face" and a number made from the face's file and index; `fonts/renamed_face.rs` rewrites the
+  `name` table, leaves out `DSIG`, whose signature would no longer hold, and rewrites
+  `head.checkSumAdjustment` and the table checksums; every other table is the face's byte for
+  byte, so glyph ids, outlines and metrics are the face's). A `name` record that cannot be read,
+  or has a language tag (format 1), is left out rather than refusing the face, and identical
+  strings are stored once. GPUI then resolves no other face for it: not another width of its
+  family (Condensed, which GPUI's `Font` cannot ask for: CoreText, DirectWrite and cosmic-text
+  are all asked for the normal width), and not a family the platform knows by another name than
+  fontdb lists. A reading face's GPUI font (#396 review N1, `fonts::gpui_font_for`) is that
+  family in the face's weight and slant, used only when GPUI resolved that family itself (not a
+  fallback for it: `TextSystem::get_font_for_id`) and it measures as the face does (the same
+  units per em, and the same advance for each of a few Latin, Greek and Hebrew letters the face
+  maps). GPUI does not expose a character's glyph id, so glyph ids are not compared; a font of
+  another family cannot pass the family check. A face GPUI cannot load would paint the wrong
+  glyphs: a bold or italic one is replaced by the family's upright face, and an upright one
+  leaves its script in the bundled font with the notice "cannot be drawn in that style here"
+  (`Unusable::GpuiCannotLoad`; egui has no such case: it paints the face it lays out). That is a
+  face without an `m` (#517; GPUI's CoreText and cosmic-text systems refuse one: Hebrew-only
+  fonts such as Raanana, New Peninim and Corsiva Hebrew, script-only Noto fonts, symbol fonts
+  whose `m` only a symbol cmap maps), and on macOS a variable face whose advances CoreText
+  reports other than its default instance's (New York and SF, which have an optical-size axis).
+  On Linux cosmic-text loads every face at `wght` 400, so a variable face whose default instance
+  is another weight is refused when its advances change with weight, and drawn at 400 when they
+  do not. Of the 789 faces installed on the Mac it was checked on (a one-off run, not
+  committed), 449 are painted, 3 have no outlines, 330 have no `m`, 6 are New York and SF faces
+  and 1 is Hoefler Text Ornaments (a symbol font); every Avenir Next Condensed face and DIN
+  Condensed Bold are painted. Under test (`App::is_test`) GPUI's test platform's text system,
+  which lists no fonts and draws none, cannot be checked: there the resolved font is taken. The
+  interface font is its face, added the same way, as the Look's family
+  (`FontsUi::painted_family`; GPUI falls back per glyph to the system's fonts), one face for
+  every weight, as egui draws it; a face GPUI cannot load leaves the Look with the family's
+  name, as before #515. One not installed or without outlines is not used. Added faces stay in
+  GPUI's text system for the app's life (GPUI cannot remove fonts); egui unloads its faces when
+  the choice changes.
 - **The window:** "Filter installed fonts", then each slot ("<slot> font" drop-down with the
   bundled one first, "<slot> style" when a family is chosen), why a chosen font is not used,
   the coverage note ("This font has no Hebrew letters; Ezra SIL will be used."), and a
@@ -3065,13 +3090,23 @@ Settings' Choose… buttons.
   review) checks that every subtopic row, in view or out, is built in the first frame in the new
   family (egui compares the rows' heights; the TestPlatform lays out every family alike); it
   sets the Look's family the frame `view.font` would, so that first frame is the one it sees.
-  `painted_from_the_listed_face` (#396 review N1, Linux and macOS: the contrast audit's
+  `painted_from_the_listed_face` (#396 review N1, #515, Linux and macOS: the contrast audit's
   headless context with a real text system) checks that Gentium Plus's Bold style chosen is
-  painted from the Bold face (and its italic from Bold Italic), not the family's Regular, and
-  that a face GPUI draws another face for leaves Latin in the bundled font with the notice.
+  painted from the Bold face (and its italic from Bold Italic), not the family's Regular; that
+  a Condensed style and its bold (faces made from the Bold and Regular files with a Condensed
+  width) are painted from those faces, not the normal-width ones GPUI resolves for the family
+  name; that a family GPUI does not know by its listed name ("Test Serif") and an interface
+  font in the Condensed style are painted from their faces; and that a face GPUI cannot load
+  (Ezra SIL without Latin letters) leaves Hebrew in the bundled font with the notice.
+  `a_fallback_that_measures_as_the_face_is_not_taken_for_its_family` checks the family check
+  alone: a fallback that measures as the face is still not taken. `fonts::renamed_face`'s unit
+  tests check the renamed file: only the family, full and PostScript names change, every other
+  table is the face's byte for byte, the checksums hold, and a face of a `.ttc` is the one
+  asked for (not one past its count); 4096 tables give no file (and no overflow); language-tag
+  and unreadable `name` records are left out; identical strings are stored once.
 - **Scenes:** `fonts-light-2x`, `fonts-font-chooser-light-2x` (no installed-fonts source
   headless: the bundled ones only, and `NOT_AVAILABLE`).
-- **Intended difference:** the previews are GPUI text in the chosen family (egui lays them out
+- **Intended difference:** the previews are GPUI text in the chosen face (egui lays them out
   with the reading pipeline).
 
 ### The Theme editor (#224, #396)

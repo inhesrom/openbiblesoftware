@@ -666,10 +666,15 @@ impl Shell {
 
     fn follow_session(&mut self, window: &Window, cx: &mut App) {
         let mut asked = theme::session_look(&self.session, theme::is_dark(window.appearance()));
-        // An interface font not installed here, or without outlines, is not drawn (#138).
+        // An interface font not installed here, or without outlines, is not drawn (#138); one
+        // loaded is drawn from its own face (#515).
         if !self.interface_font_usable() {
             asked.interface_family = theme::DEFAULT_INTERFACE_FAMILY.into();
             asked.interface_weight = theme::DEFAULT_INTERFACE_WEIGHT;
+        } else if let Some(family) =
+            (self.settings_ui.fonts).painted_family(obs_engine::FontSlot::Interface)
+        {
+            asked.interface_family = family.to_string();
         }
         if self.look_asked.as_ref() == Some(&asked) {
             return;
