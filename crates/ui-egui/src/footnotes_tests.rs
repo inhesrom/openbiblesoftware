@@ -1500,35 +1500,7 @@ fn a_native_floating_window_leaves_the_main_windows_footnote_widgets_alone() {
     );
 }
 
-/// Psalm 119:1-30 in long verses, imported from USFM; 119:1 has a cross-reference note to
-/// Psalm 119:1-26, a Passage longer than a reference preview's 20 Verses whose 20 Verses are
-/// also taller than the popup (#308).
-pub(super) fn long_psalm_119() -> obs_model::Resource {
-    let mut usfm = String::from("\\id PSA\n\\c 119\n\\p\n");
-    for k in 1..=30 {
-        usfm.push_str(&format!(
-            "\\v {k} Verse {k}: blessed are the undefiled in the way, who walk in the law of the \
-             LORD and seek him with the whole heart."
-        ));
-        if k == 1 {
-            usfm.push_str("\\x - \\xo 119:1 \\xt Psalm 119:1-26\\x*");
-        }
-        usfm.push('\n');
-    }
-    let mut import = obs_formats::UsfmImport::new(obs_formats::UsfmOptions {
-        resource_id: "psalm-119".into(),
-        title: "Psalm 119 (test)".into(),
-        abbreviation: "PS119".into(),
-        language: "en".into(),
-        source_file: "PSA.usfm".into(),
-        tool_version: "test".into(),
-        ..Default::default()
-    });
-    import.add_book("PSA.usfm", usfm).unwrap();
-    let mut psalm = import.finish().unwrap().0;
-    psalm.manifest.license = "LicenseRef-PublicDomain".into();
-    psalm
-}
+pub(super) use obs_engine::testing::front_page::long_psalm_119;
 
 /// Rest the pointer on the first link of the cross-reference note of `tab` whose text starts
 /// with `text`, until the reference preview `heading` shows.

@@ -2,7 +2,7 @@
 
 <!-- Written by `cargo xtask gallery --gpui --bless` (crates/ui-gpui/tests/rendering/gallery.rs); do not edit. -->
 
-How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for the goldens in `gallery/`: a scene of the rendering test (by its golden's name), the gallery's own steps from the egui gallery's launch, or not yet (and why). docs/dev/screenshot-gallery.md has more.
+How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for the goldens in `gallery/`: a scene of the rendering test (by its golden's name), the gallery's own scenes and steps. docs/dev/screenshot-gallery.md has more.
 
 | Surface | Drawn by | Note |
 |---|---|---|
@@ -78,8 +78,8 @@ How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for t
 | `selection-toolbar` | scene `selection-toolbar` |  |
 | `note-editor` | scene `note-editor` |  |
 | `footnote-popover` | scene `footnote-popover` |  |
-| `reference-preview` | scene `reading-reference-preview` | GPUI's scene hovers a Bible reference in a Commentary; egui's hovers the link in the BSB's cross-reference note; #483 |
-| `reference-preview-shortened` | not yet | needs the egui footnotes_ui long Psalm 119 fixture and a hover on a footnote's reference link; no GPUI scene yet; #483 |
+| `reference-preview` | a scene of the gallery's own |  |
+| `reference-preview-shortened` | a scene of the gallery's own |  |
 | `command-box-a-hebrew-lemma` | the gallery's launch and steps |  |
 | `tab-switcher` | the gallery's launch and steps |  |
 | `find-bar` | the gallery's launch and steps |  |
@@ -99,7 +99,7 @@ How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for t
 | `add-tab-menu` | scene `add-tab-menu` |  |
 | `tab-right-click-menu` | the gallery's launch and steps |  |
 | `link-set-menu` | scene `link-set-menu` |  |
-| `parallel-resources-chooser` | scene `parallel-resources-menu` | GPUI's scene opens the chooser of a test Bible linked to a Hebrew-numbered one; egui's opens the KJV's in the default layout; #483 |
+| `parallel-resources-chooser` | the gallery's launch and steps |  |
 | `filters-menu` | scene `filters-menu` |  |
 | `interlinear-lines-menu` | scene `interlinear-lines-menu` |  |
 | `text-comparison-add-a-bible` | scene `text-comparison-add-a-bible` |  |
@@ -191,20 +191,20 @@ How GPUI draws each surface of the egui gallery (docs/previews/gallery.md) for t
 | `search-in-a-side-panel-larger-interface-size` | a scene of the gallery's own |  |
 | `search-analysis-in-a-side-panel` | scene `search-analysis-in-a-side-panel` |  |
 | `search-analysis-in-a-centre-panel` | scene `search-analysis-in-a-centre-panel` |  |
-| `library-search-in-a-side-panel` | scene `search-library` | GPUI's scene is a Library search alone in the window; egui's is in a side Panel, with a long-titled JFB; #483 |
+| `library-search-in-a-side-panel` | a scene of the gallery's own |  |
 | `notes-in-a-side-panel` | scene `notes-in-a-side-panel` |  |
 | `bible-tab-in-a-side-panel` | the gallery's launch and steps |  |
 | `bible-and-commentary-larger-interface-size` | the gallery's launch and steps |  |
 | `settings-in-a-side-panel-keyboard-shortcuts` | scene `settings-in-a-side-panel-keyboard-shortcuts` |  |
 | `a-new-tab-at-the-end-of-a-full-tab-bar` | a scene of the gallery's own |  |
-| `front-page-bible-commentary-and-word-study` | not yet | the egui front page's library of real excerpts (`front_page::library`) is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one is not written yet; #483 |
-| `front-page-text-comparison` | scene `front-page-text-comparison` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-interlinear` | not yet | the egui front page's library of real excerpts (`front_page::library`) is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one is not written yet; #483 |
-| `front-page-word-info` | scene `front-page-word-info` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-exegetical-guide` | scene `front-page-exegetical-guide` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-search` | not yet | the egui front page's library of real excerpts (`front_page::library`) is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one is not written yet; #483 |
-| `front-page-notes-and-highlights` | scene `front-page-notes-and-highlights` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-atlas` | scene `front-page-atlas` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-timeline` | scene `front-page-timeline` | GPUI's scene draws over the rendering test's fixtures, not the egui front page's library of real excerpts (`front_page::library`); #483 |
-| `front-page-home-and-a-reading-plan` | not yet | the egui front page's library of real excerpts (`front_page::library`) is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one is not written yet; #483 |
-| `front-page-layouts` | not yet | the egui front page's library of real excerpts (`front_page::library`) is in ui-egui's tests; the GPUI front page scenes draw over their own fixtures, and this one is not written yet; #483 |
+| `front-page-bible-commentary-and-word-study` | a scene of the gallery's own |  |
+| `front-page-text-comparison` | scene `front-page-text-comparison` |  |
+| `front-page-interlinear` | a scene of the gallery's own |  |
+| `front-page-word-info` | a scene of the gallery's own |  |
+| `front-page-exegetical-guide` | a scene of the gallery's own |  |
+| `front-page-search` | a scene of the gallery's own |  |
+| `front-page-notes-and-highlights` | a scene of the gallery's own |  |
+| `front-page-atlas` | a scene of the gallery's own |  |
+| `front-page-timeline` | a scene of the gallery's own |  |
+| `front-page-home-and-a-reading-plan` | a scene of the gallery's own |  |
+| `front-page-layouts` | a scene of the gallery's own |  |
