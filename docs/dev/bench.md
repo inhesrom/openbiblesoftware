@@ -120,18 +120,23 @@ ten times the frame.
   Shell in a 1400 × 900 window over the egui bench's fixtures, driven by the same inputs
   (keys, clicks and wheel events dispatched to the window), each checked to have drawn its
   result (the requested text size in every Tab's glyphs, the typed query's hits in the
-  Command box's rows, the filtered catalog rows). The feature Tab's own work a frame, its
+  Command box's rows, each Verse's text laid out and its glyphs painted through the text
+  pipeline, the filtered catalog rows). The feature Tab's own work a frame, its
   element's build, layout, prepaint and paint (`obs_ui_gpui::feature_bench`, feature
   `bench`, as egui's `TimedTab`), is held to the 2 ms budget; an action's settle frames and
   milliseconds as egui's. Held: `get-resources`, `text-size`, `text-size-tools`,
   `resource-text-size` and `search-preview`.
 - Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`,
   with the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
-  `topic-guide` (driven, `--only NAME`, but over budget: synchronous p99 7.03, 8.40, 4.68,
-  3.54 and 55.4 ms a frame on Linux); and the text GPU memory (GPUI's sprite atlas is its
-  own; the headless test platform does not tell its size;
-  [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench
-  measures fails the gate, so the list shrinks as they land.
+  `topic-guide`, driven (`--only NAME`) but over budget on Linux with #499's work in
+  (#500, #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; and the text
+  GPU memory (GPUI's sprite atlas is its own; the headless test platform does not tell its
+  size; [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench
+  measures fails the gate, so the list shrinks as they land. **Decided (#499):** #19's 2 ms
+  a frame stays their goal, and each stays in `not_yet`, with its number, until it meets
+  it. The cutover does not wait on this list: its bar is the windowed bench at the display's
+  refresh rate (#371's checklist, [below](#the-owners-120-hz-check-372-386)), where what
+  counts is frames missed, not a headless budget.
 
 ### Text GPU memory on GPUI (#459)
 
@@ -258,26 +263,36 @@ text drawn. The peak RSS is the kernel's (Linux) or sampled (macOS) over the who
 
 It is held to `[scale]` less `[gpui] scale_not_yet`: the Library's frames (the run times its
 keys and scrolls it but does not record its frames yet), and the peak RSS, which is over the
-cap. Both are reported; one met fails the gate until it leaves the list. On Linux (Ryzen 7
-7840HS, under Xvfb, software rendering, 60 Hz), 2,000 Resources:
+cap. Both are reported; one met fails the gate until it leaves the list.
 
-| | GPUI | Budget |
-|---|---|---|
-| cold start | 1,896 ms (launch 919 ms) | ≤ 3 s |
-| Library filter, slowest key | 21.7 ms (median 17.0 ms) | ≤ 50 ms |
-| Get Resources filter, slowest key | 24.9 ms | reported |
-| Library search `lord` (240 Resources, 192,434 hits) | 596 ms | reported |
-| Passage Guide opened / moved | 3,081 / 169 ms | reported |
-| RSS with 6 Panels (peak) | 602 MiB | ≤ 476.8 MiB, not held yet |
+**Decided (RSS, #459):** #19's cap, 476.8 MiB, stays, and this run's peak stays reported, not
+held. Under Xvfb GPUI renders with lavapipe, a software Vulkan, so its textures and buffers
+count in the app's own resident set, where a hardware GPU keeps them outside it. What holds
+GPUI to the cap is the owner's windowed run on real hardware (#384's owner step,
+[below](#the-owners-120-hz-check-372-386); its `summary.md` has each UI's peak RSS).
 
-RSS after each step, MiB: startup 399, Library 440, Get Resources 456, Library search 545,
-Passage Guide 601, 6 Panels 602. The growth is anonymous memory (file-backed RSS stays flat).
+On Linux (Ryzen 7 7840HS, under Xvfb, software rendering, 60 Hz), 2,000 Resources, at
+`master` 4f0afbbf. The Library search and the Passage Guide read the library and its Search
+indexes from disk: **cold** is a run with them dropped from the page cache first
+(`posix_fadvise(DONTNEED)` over the 20 GiB library), **warm** the run right after it.
+
+| | GPUI cold | GPUI warm | Budget |
+|---|---|---|---|
+| cold start | 1,888 ms (launch 907 ms) | 1,898 ms (launch 911 ms) | ≤ 3 s |
+| Library filter, slowest key | 30.9 ms (median 22.9 ms) | 30.7 ms (median 15.6 ms) | ≤ 50 ms |
+| Get Resources filter, slowest key | 28.6 ms | 22.4 ms | reported |
+| Library search `lord` (240 Resources, 192,434 hits) | 2,015 ms | 579 ms | reported |
+| Passage Guide opened / moved | 3,334 / 186 ms | 1,647 / 193 ms | reported |
+| RSS with 6 Panels (peak) | 626 MiB | 621 MiB | ≤ 476.8 MiB, not held |
+
+RSS after each step (cold), MiB: startup 423, Library 462, Get Resources 474, Library search
+567, Passage Guide 626, 6 Panels 625. The growth is anonymous memory (file-backed RSS stays flat).
 Measured and ruled out as its cause: GPUI's glyph atlas (5 MiB, constant while the Library
 scrolls), its line layout caches and Cosmic's pending glyph images (steady), the Library Tab's
 row geometry and focus handles (under 0.2 MiB). Measured contributions, by diagnostic builds
 not in the app: the Library search opening every Search index before its worker (about
 36 MiB), then grouping its 192,434 hits (about 19 MiB); the Passage Guide keeping every
-Commentary's whole navigation (about 38 MiB). Holding the cap is the owner's decision (#459).
+Commentary's whole navigation (about 38 MiB).
 
 ### Results (egui)
 
@@ -413,6 +428,8 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    - `GPUI UI-thread layout a frame …` is `PASS` or `WARN`, never `FAIL` (the budget is per
      pane, #461); note its p99 in the report to #384.
    - `SKIP … entry-keyed Lexicon` is expected until #433.
+   - Note GPUI's `Peak RSS (MiB)` beside egui's: on real hardware it is what holds GPUI to
+     #19's 476.8 MiB (the scale run's, under Xvfb, is reported only; #459).
 5. Look at the frame interval table, `scroll` and `fling` rows: GPUI's `p50_ms` near 8.33 and
    its `missed_pct` beside egui's in the same run, which #372 compares against.
 6. Optionally again over the real Bibles:
