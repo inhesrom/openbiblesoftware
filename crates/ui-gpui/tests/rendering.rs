@@ -257,7 +257,7 @@ mod rendering {
     ];
 
     /// Highlight, Note, Visual filter and interlinear surfaces (#382, #383).
-    const ANNOTATION_SURFACES: [Surface; 10] = [
+    const ANNOTATION_SURFACES: [Surface; 11] = [
         (
             "selection-toolbar-light-2x",
             &[("kjv-strongs", "Gen 1:1")],
@@ -282,6 +282,11 @@ mod rendering {
             "reading-note-margin-rtl-elision-light-2x",
             &[("bsb", "Gen 1:1")],
             wrapped_rtl_note_margin_card,
+        ),
+        (
+            "reading-note-margin-editing-light-2x",
+            &[("bsb", "Gen 1:1")],
+            note_margin_editing,
         ),
         (
             "workspace-margin-marks-light-2x",
@@ -490,6 +495,37 @@ mod rendering {
             "בראשית ברא אלהים את השמים ואת הארץ. ".repeat(32)
         );
         note_margin_preview(cx, handle, shell, panes, &body, true);
+    }
+
+    /// The Genesis 1:2 Note's margin card expanded, then its text clicked: edited in place with
+    /// the Note editor (#513; the egui gallery's `note-margin-editing` preview).
+    fn note_margin_editing(
+        cx: &mut HeadlessAppContext,
+        handle: AnyWindowHandle,
+        shell: &Entity<Shell>,
+        panes: &[Entity<ReadingPane>],
+    ) {
+        let tab = tab_of(cx, shell, &panes[0]);
+        let mut params = bsb_verse_2(cx, &panes[0]);
+        params["body"] = json!("The Spirit hovering.\nSee Gen 1:3.");
+        run_all(
+            cx,
+            shell,
+            &[
+                ("annotation.note", params),
+                (
+                    "view.note_display",
+                    json!({ "tab": tab.0, "value": "margin" }),
+                ),
+            ],
+        );
+        settle_marked_panes(cx, handle, panes);
+        click_label(cx, handle, "Note: The Spirit hovering.");
+        settle_marked_panes(cx, handle, panes);
+        click_label(cx, handle, "Note: The Spirit hovering.");
+        settle_marked_panes(cx, handle, panes);
+        let editing = cx.update(|cx| panes[0].read(cx).margin_editor().is_some());
+        assert!(editing, "the margin card is edited in place");
     }
 
     fn note_margin_preview(

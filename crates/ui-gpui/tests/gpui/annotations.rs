@@ -1395,7 +1395,7 @@ fn a_margin_note_opens_and_scrolls_from_the_keyboard(cx: &mut TestAppContext) {
     pane::settle(cx, &o);
     assert_eq!(
         pane::focused_label(cx, &o).as_deref(),
-        Some("Note text: Note line 1")
+        Some("Note: Note line 1")
     );
 
     let last_line_visible = |cx: &mut TestAppContext| {
@@ -1447,7 +1447,7 @@ fn margin_link_tab_stops_follow_the_card_viewport(cx: &mut TestAppContext) {
         })
         .unwrap()
     };
-    let body = "Note text: See Gen 30:8.";
+    let body = "Note: See Gen 30:8.";
     assert_eq!(links(cx), ["Gen 30:8"]);
     pane::tab_to(cx, &o, "Gen 30:8");
     pane::dispatch_key(cx, &o, "end");
@@ -1623,7 +1623,7 @@ fn a_wrapped_margin_link_keeps_focus_while_it_scrolls(cx: &mut TestAppContext) {
         focused(cx).is_some_and(|handle| handle != original),
         "the scrolled-out link must relinquish keyboard focus"
     );
-    assert!(pane::focused_label(cx, &o).is_some_and(|label| label.starts_with("Note text: ")));
+    assert!(pane::focused_label(cx, &o).is_some_and(|label| label.starts_with("Note: ")));
     pane::press(cx, &o, "tab");
     assert_eq!(pane::focused_label(cx, &o).as_deref(), Some("Gen 30:9"));
     pane::dispatch_key(cx, &o, "enter");
@@ -1822,7 +1822,7 @@ fn covering_a_bible_tab_suspends_its_note_margin_measurement(cx: &mut TestAppCon
     pane::click(cx, &o, original_tab);
     pane::settle(cx, &o);
     assert!(pane::shows(cx, &o, "Collapse Note"), "Note stays expanded");
-    pane::tab_to(cx, &o, "Note text: Covered row 0001");
+    pane::tab_to(cx, &o, "Note: Covered row 0001");
     pane::dispatch_key(cx, &o, "end");
     assert!(margin_text_visible(cx, &o, "Covered row 2150"));
     pane::close(cx, o);
@@ -2535,8 +2535,8 @@ fn an_expanded_margin_note_keeps_its_scroll_when_it_rewraps(cx: &mut TestAppCont
     };
     assert!(visible(cx, "Firstword"));
     assert!(!visible(cx, "Lastword"));
-    let body = summary.replacen("Note: ", "Note text: ", 1);
-    pane::tab_to(cx, &o, &body);
+    // The same name collapsed or expanded (egui's "Note: …").
+    pane::tab_to(cx, &o, &summary);
     pane::dispatch_key(cx, &o, "end");
     assert!(visible(cx, "Lastword"), "End reached the Note's last wrap");
     assert!(!visible(cx, "Firstword"));
@@ -2586,7 +2586,7 @@ fn a_clipped_margin_card_can_scroll_to_its_last_row(cx: &mut TestAppContext) {
         "fixture must clip the expanded body"
     );
     assert!(visible_bounds(cx, "Trailing row 60").is_none());
-    pane::tab_to(cx, &o, "Note text: Trailing row 1");
+    pane::tab_to(cx, &o, "Note: Trailing row 1");
     pane::dispatch_key(cx, &o, "end");
     assert!(
         visible_bounds(cx, "Trailing row 60").is_some_and(|row| row.bottom() <= margin.bottom()),
@@ -2763,7 +2763,8 @@ fn margin_cards_stay_with_their_markers_in_parallel_bibles(cx: &mut TestAppConte
     pane::close(cx, o);
 }
 
-/// Port the collapsed-card case of egui's `the_wheel_over_a_card_moves_the_text_and_its_link_set`.
+/// Port of egui's `the_wheel_over_a_card_moves_the_text_and_its_link_set`: the wheel over a
+/// card, collapsed or being edited, scrolls the Resource text as the user's own scrolling.
 #[gpui_kit::test]
 fn the_wheel_over_a_margin_card_moves_the_text_and_its_link_set(cx: &mut TestAppContext) {
     use crate::support::Driver as _;
@@ -2851,6 +2852,50 @@ fn the_wheel_over_a_margin_card_moves_the_text_and_its_link_set(cx: &mut TestApp
         "the linked Bible follows the margin wheel"
     );
     assert!(!follower.read_with(cx, |p, _| p.view().is_following()));
+    // Over a card being edited (its text is short: nothing to scroll inside it).
+    pane::run(
+        cx,
+        &o,
+        "tab.go",
+        json!({ "tab": o.tab.0, "text": "Gen 30:1" }),
+    );
+    pane::settle(cx, &o);
+    pane::click_label(cx, &o, "Note: A wheel target");
+    pane::settle(cx, &o);
+    pane::click_label(cx, &o, "Note: A wheel target");
+    pane::settle(cx, &o);
+    assert!(
+        o.shell.read_with(cx, |s, _| s.card_edit().map(|e| e.place))
+            == Some(obs_ui_gpui::notes::EditPlace::Margin(o.tab)),
+        "the card is edited"
+    );
+    let card = o.pane.read_with(cx, |p, _| p.margin_cards()[0].1);
+    let y = o.pane.update(cx, |p, _| p.view_mut().position().0);
+    pane::dispatch_move(cx, &o, card.center());
+    pane::dispatch(
+        cx,
+        &o,
+        ScrollEvent {
+            position: card.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-160.0))),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        }
+        .to_platform_input(),
+    );
+    pane::settle(cx, &o);
+    let after = o.pane.update(cx, |p, _| p.view_mut().position().0);
+    assert!(after > y + 10.0, "the wheel over the editor: {y} → {after}");
+    let moved = source(cx);
+    for _ in 0..400 {
+        if follow(cx) == moved && !follower.read_with(cx, |p, _| p.view().is_following()) {
+            break;
+        }
+        cx.run_until_parked();
+        pane::frames(cx, o.handle, 1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(follow(cx), moved, "the linked Bible follows");
     pane::close(cx, o);
 }
 

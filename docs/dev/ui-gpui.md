@@ -1429,8 +1429,39 @@ its pane's flash:
   links. Expand a card by pointer or keyboard; the expanded body scrolls within the visible
   column. Links keep their keyboard stop across visible wrapped fragments. When a focused
   link scrolls out, focus returns to the card, or to the reading pane if the card is gone.
-  The card's Notebook name is a passive label, as in egui. Editing a Note in its card is
-  #513 (Not yet, below). A press on a card is the card's: it does not reach the reading pane's
+  The card's Notebook name is a passive label, as in egui. The card's text is a button named
+  "Note: …" (its first line), collapsed or expanded, as egui's; resting the pointer on it says
+  "Click to show the whole Note" or, expanded, "Click to edit this Note" (nothing over a Bible
+  reference in it, which previews its Passage), with the Text cursor over an expanded card's
+  text, and the chevrons say "Expand Note" and "Collapse Note".
+  **Editing in place (#513):** a click on an expanded card's text (or Enter on it) edits it with
+  the Note editor (`note_margin.rs`, egui's `margin_editor`), through the Notes Tool's
+  `CardEdit` at `EditPlace::Margin(tab)`: it saves `AUTOSAVE_SECS` after the last keystroke,
+  and when the keyboard leaves it, a press outside it, Esc or Ctrl+Enter; while the editing
+  pass lasts the card has no chevron, grows to the editor (four rows at least, egui's) and
+  scrolls inside past `EXPANDED` of the pane, to the caret as it moves or the text grows
+  (egui's text field asks its scroll area so), the wheel going on to the text as over an
+  expanded card's, and a save that fails says so under the editor and tries again. One Note
+  is edited at a time, here, in another margin or in the Notes Tool: the same Note's card
+  pressed in another place takes the edit with the text typed so far, saved or not (the
+  press moves it before the editor it leaves hears the press leave it), and another Note's
+  card saves it first. The pass ends, saved, as soon as its card is not drawn (scrolled out
+  of the pane, the Tab covered, too narrow for the margin, or no longer in Margin mode). The
+  editor is made in the window drawing the pane (#388), laid out on its own so its card is as
+  tall as it in the same frame, and keeps its keys from the pane (Space, Ctrl+C, Shift+F10).
+  Tests: `tests/gpui/note_margin_editing.rs` (egui's
+  `editing_a_note_in_another_margin_keeps_its_unsaved_text` and
+  `a_note_edited_in_the_narrowest_margin_keeps_every_toolbar_button_in_its_card`, by their
+  names; saving as you type, on losing the keys, on Ctrl+Enter and Esc; one Note at a time
+  with the Notes Tool, between margins with the press and the release in separate frames, and
+  not by a reference in its Notes Tool card or in its margin card, which is followed; a press
+  on a link dragged off it, which clicks nothing; the caret kept in view; the wheel inside a
+  long card being edited; a save that fails; Ctrl+C and Shift+F10 in the editor; the
+  tooltips and the text's name; the editor moving with its Tab to a floating window) and the
+  editing half of `annotations.rs`
+  `the_wheel_over_a_margin_card_moves_the_text_and_its_link_set`; scene
+  `reading-note-margin-editing-light-2x` (the egui preview `note-margin-editing-kittest`).
+  A press on a card is the card's: it does not reach the reading pane's
   selection, its double-click word select or its right-click menu, and does not take the
   keyboard from the card (egui's card body and chevron take the click); the wheel over a card
   and a selection drag let go over one still reach the pane, as in egui.
@@ -1443,7 +1474,18 @@ its pane's flash:
     references, web links and User guide links; one stop per link across its wrapped pieces)
     are keyboard stops; egui's margin links have none. Up/Down, Page Up/Page Down, Home and
     End scroll an expanded card that has the keyboard, and focus falls back to the card, its
-    chevron or the reading pane when what had it scrolls out.
+    chevron or the reading pane when what had it scrolls out;
+  - Esc or Ctrl+Enter in a card's editor leaves the keyboard on that card's text (egui leaves
+    nothing focused), as in the Notes Tool;
+  - the same Note's card in a margin (another one) or in the Notes Tool takes the edit on the
+    press, not on the click as in egui: pressing it and letting go off it still moves the edit
+    (egui leaves it where it was). GPUI's editor hears a press outside it as leaving it, which
+    ends the edit, so the move has to come first for the text typed to go with it unsaved; no
+    text is lost either way. A press on a link in that card is the link's and moves nothing:
+    its release follows the link even when the press's save laid the card out again in
+    between (the card's text, or the reading pane when the card was not drawn for a frame,
+    follows it, `notes::card_click`), and a release past `CLICK_SLOP` from the press is a
+    drag that clicks nothing (egui's `max_click_dist`), as in the Notes Tool.
 - **A Resource Tab's states** (#223, since #380): nothing to read (where the Resource's data
   shows, and a button that goes there) and could not be opened (Retry and Details).
 - **Intended differences:**
@@ -1461,13 +1503,6 @@ its pane's flash:
   - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
     of the Resource (no document cache yet).
 - **Not yet:**
-  - editing a Note in its margin card (#513): a click on an expanded card's text opens no
-    editor, and a Note is written in the popup Note editor or the Notes Tool (egui's
-    `editing_a_note_in_another_margin_keeps_its_unsaved_text` and
-    `a_note_edited_in_the_narrowest_margin_keeps_every_toolbar_button_in_its_card` are not
-    ported). Also #513: the card's hover tooltips ("Click to show the whole Note", "Click to
-    edit this Note"), the Text cursor over an expanded body, and the expanded body's
-    accessible name (egui: Button "Note: …"; GPUI: Group "Note text: …");
   - the Contents' loading state has no placeholder bars (the shared loading component's).
 
 ## The chrome (#387)
@@ -3630,6 +3665,10 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   back, so Tab never stops in a field that is not drawn), before a restore or its undo
   (`Shell::run`; also from a key or the Command box), when the main window closes and when the
   app quits or restarts; a Note that cannot be saved keeps the window open, its card shown.
+  A Note card in a reading pane's Note margin is edited through the same `CardEdit`, at
+  `EditPlace::Margin(tab)` (`EditPlace::NotesTool` here): one Note is edited at a time,
+  wherever it is, and pressing its card in the other place moves the edit there with its text
+  (the Note margin under #383).
 - **The Note editor** (`note_editor.rs`; its text logic `note_format.rs`, a copy of the egui
   editor's): gpui-base's `Textarea` (IME, selection, clipboard, undo) with the Markdown drawn
   as written (text decorations: headings bold in the strong colour, bold, italics, markup
@@ -3666,7 +3705,8 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   a Library search to a Collection to the tests.
 - **Text fields in the window showing the Tab** (#388): the Filter box (`Shell::tab_filter`,
   `workspace::sync_filter_box`), a Notebook's rename and new-name fields, a card's Note editor
-  and the popup Note editor are made in the window that shows their Tab, and made again, with
+  (in the Notes Tool or a Note margin) and the popup Note editor are made in the window that
+  shows their Tab, and made again, with
   their text, when the Tab floats or docks. A field no longer drawn that still has its window's
   keyboard is not left: a rename is not committed, nor a new name dropped, until the keyboard
   goes somewhere else.
@@ -3688,8 +3728,6 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
     it: Tab in the Note editor's field moves the keyboard on (above), so the tab inside the
     text comes in by pasting; what it checks, the text saved as written, is the same.
 - **Not yet:**
-  - editing a Note in its margin card, with its draft kept across margins (#513; see the Note
-    margin under #383);
   - the Copy verses window and the export menus show in the main window only, as egui's.
 - **Tests:** `tests/gpui/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
   part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,

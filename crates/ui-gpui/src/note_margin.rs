@@ -1,4 +1,12 @@
 //! Position Note cards beside the reading pane's inline Note markers (#383).
+//!
+//! - **Editing in place** (#513): clicking an expanded card's text (or Enter on it) edits it
+//!   with the Note editor, as a Notes Tool card does: it saves as you type, and when the
+//!   editor loses the keys (a press elsewhere, Tab away, Esc) or on Ctrl+Enter. One Note is
+//!   edited at a time, here or in the Notes Tool ([`crate::notes::EditPlace`]); the same Note's
+//!   card pressed in another margin or in the Notes Tool takes the edit over with the text
+//!   typed so far. The editor is made in the window that shows the Tab, and the card grows to
+//!   it, scrolling inside past [`EXPANDED`] of the pane as an expanded card's text does.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -13,9 +21,10 @@ use std::sync::{
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, DispatchPhase, Entity, FocusHandle,
-    Hitbox, HitboxBehavior, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString,
-    WeakEntity, Window, div, fill, point, px, size, transparent_black,
+    AnyElement, AnyWindowHandle, App, AvailableSpace, Bounds, ContentMask, Context, DispatchPhase,
+    Entity, FocusHandle, Hitbox, HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, PathBuilder,
+    Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window, div, fill, point, px, size, transparent_black,
 };
 use obs_layout::{ColorRole, LaidBlock, SnippetStyle};
 use obs_model::{NoteLineKind, NoteMarkKind};
@@ -23,6 +32,8 @@ use obs_reading::TonePalette;
 use obs_reading::note_margin::{fit, stack};
 
 use crate::marks::NoteMarker;
+use crate::note_editor::{NoteEditor, NoteEditorEvent};
+use crate::notes::{CardClick, EditPlace};
 use crate::reading::{ReadingPane, SnippetElement, laid_range_rects_in, visible_laid_rows};
 use crate::tokens::{radius, rgba, space, stroke, text};
 use crate::user_guide::{LinkTarget, link_targets};
@@ -1039,19 +1050,29 @@ pub(crate) struct PaintedCard {
     pub(crate) hovered_link_visible: bool,
     element: AnyElement,
     decoration: Option<CardDecoration>,
+    /// The Note editor's body of a card being edited, laid out on its own (its card is as tall
+    /// as it), and the part of it in view.
+    editor: Option<(AnyElement, Bounds<Pixels>)>,
 }
 
 struct CardDecoration {
+    /// The Note the card shows.
+    id: String,
     hitbox: Hitbox,
     marker: Bounds<Pixels>,
     leader: [Point<Pixels>; 3],
 }
 
 impl PaintedCard {
-    /// The card's bounds as clipped for hit-testing; `None` for a focus anchor drawn alone.
-    pub(crate) fn hit_bounds(&self) -> Option<Bounds<Pixels>> {
-        let hitbox = &self.decoration.as_ref()?.hitbox;
-        Some(hitbox.bounds.intersect(&hitbox.content_mask.bounds))
+    /// The Note the card shows and its bounds as clipped for hit-testing; `None` for a focus
+    /// anchor drawn alone.
+    pub(crate) fn drawn(&self) -> Option<(String, Bounds<Pixels>)> {
+        let decoration = self.decoration.as_ref()?;
+        let hitbox = &decoration.hitbox;
+        Some((
+            decoration.id.clone(),
+            hitbox.bounds.intersect(&hitbox.content_mask.bounds),
+        ))
     }
 
     pub fn paint(&mut self, color: Hsla, window: &mut Window, cx: &mut App) {
@@ -1059,6 +1080,11 @@ impl PaintedCard {
             decoration.paint(color, window);
         }
         self.element.paint(window, cx);
+        if let Some((editor, mask)) = &mut self.editor {
+            window.with_content_mask(Some(ContentMask { bounds: *mask }), |window| {
+                editor.paint(window, cx);
+            });
+        }
     }
 }
 
@@ -1095,6 +1121,348 @@ impl CardDecoration {
     }
 }
 
+/// The Note editor of the card this pane's margin edits, made in the window drawing the pane.
+pub(crate) struct MarginEditor {
+    window: AnyWindowHandle,
+    pub(crate) id: String,
+    /// The edit's `CardEdit::arrival` it was made for.
+    arrival: u64,
+    pub(crate) editor: Entity<NoteEditor>,
+    /// How far its card's body is scrolled.
+    scroll: ScrollHandle,
+    /// Where its caret was (and how long its text) when its card was last drawn with the
+    /// keyboard in it: the body scrolls to the caret when either changes.
+    caret: Rc<std::cell::Cell<Option<(usize, usize)>>>,
+    _subscription: Subscription,
+}
+
+/// What laying a [`MarginEditor`]'s card out takes of it.
+struct EditorParts {
+    id: String,
+    editor: Entity<NoteEditor>,
+    scroll: ScrollHandle,
+    caret: Rc<std::cell::Cell<Option<(usize, usize)>>>,
+}
+
+impl MarginEditor {
+    fn parts(&self) -> EditorParts {
+        EditorParts {
+            id: self.id.clone(),
+            editor: self.editor.clone(),
+            scroll: self.scroll.clone(),
+            caret: Rc::clone(&self.caret),
+        }
+    }
+}
+
+/// The rows a margin card's Note editor shows at least (the egui `margin_editor`'s).
+const EDITOR_ROWS: usize = 4;
+
+/// In the pane's render: the Note editor of the card its margin edits (the Shell's
+/// [`crate::notes::CardEdit`] at [`EditPlace::Margin`] of its Tab), made in this window with
+/// the text typed so far, and given the keyboard once when the edit asks for it; none when
+/// nothing is edited here.
+pub(crate) fn sync_editor(
+    pane: &mut ReadingPane,
+    window: &mut Window,
+    cx: &mut Context<ReadingPane>,
+) {
+    let wanted = pane.margin_context().and_then(|context| {
+        let shell = context.shell.upgrade()?;
+        let ed = shell.read(cx).card_edit()?;
+        (ed.place == EditPlace::Margin(context.tab)).then(|| {
+            (
+                context.tab,
+                context.shell.clone(),
+                ed.id.clone(),
+                ed.text.clone(),
+                ed.focus,
+                ed.arrival,
+            )
+        })
+    });
+    let Some((tab, shell, id, text, focus, arrival)) = wanted else {
+        pane.margin_editor = None;
+        return;
+    };
+    let here = window.window_handle();
+    // Kept while the same arrival of the edit is here in this window: an editor left behind by
+    // an edit that moved away and back (or ended and started again) unseen is made again from
+    // the text typed.
+    let current = (pane.margin_editor.as_ref())
+        .is_some_and(|e| e.window == here && e.id == id && e.arrival == arrival);
+    if !current {
+        let editor = cx.new(|cx| NoteEditor::new(&text, EDITOR_ROWS, window, cx));
+        let edited = id.clone();
+        let shell = shell.clone();
+        let subscription =
+            cx.subscribe_in(&editor, window, move |pane, editor, event, window, cx| {
+                let Some(shell) = shell.upgrade() else {
+                    return;
+                };
+                // The edit moved to another place: this editor giving up the keys does not
+                // end it.
+                let here = shell
+                    .read(cx)
+                    .card_edit()
+                    .is_some_and(|e| e.id == edited && e.place == EditPlace::Margin(tab));
+                match event {
+                    NoteEditorEvent::Changed => {
+                        let text = editor.read(cx).text(cx);
+                        if here {
+                            shell.update(cx, |s, cx| s.card_typed(text, cx));
+                        }
+                    }
+                    NoteEditorEvent::Finished | NoteEditorEvent::Left => {
+                        if here {
+                            shell.update(cx, |s, cx| s.finish_card_edit(cx));
+                        }
+                        // Esc or Ctrl+Enter leave the keyboard on the card's text, as in the
+                        // Notes Tool.
+                        if *event == NoteEditorEvent::Finished {
+                            let body = (pane.margin_card_focus.borrow().get(&edited))
+                                .and_then(|card| card.body.clone())
+                                .unwrap_or_else(|| pane.focus_handle().clone());
+                            window.focus(&body, cx);
+                        }
+                        cx.notify();
+                    }
+                }
+            });
+        pane.margin_editor = Some(MarginEditor {
+            window: here,
+            id,
+            arrival,
+            editor,
+            scroll: ScrollHandle::new(),
+            caret: Rc::default(),
+            _subscription: subscription,
+        });
+    }
+    if !focus {
+        return;
+    }
+    let Some(margin) = &pane.margin_editor else {
+        return;
+    };
+    if margin.editor.read(cx).has_keyboard(window, cx) {
+        let id = margin.id.clone();
+        cx.defer(move |cx| {
+            if let Some(shell) = shell.upgrade() {
+                shell.update(cx, |s, _| s.card_edit_focused(&id, EditPlace::Margin(tab)));
+            }
+        });
+    } else {
+        margin.editor.update(cx, |e, cx| e.focus(window, cx));
+        window.request_animation_frame();
+    }
+}
+
+impl crate::Shell {
+    /// Each frame of a window: a margin's Note editor made in it that no longer edits there (the
+    /// edit ended or moved), or whose Tab is not drawn, gives the keyboard back to the window,
+    /// as egui drops the focus of a field it does not draw; one whose edit is over goes.
+    pub(crate) fn release_hidden_margin_editors(&mut self, window: &mut Window, cx: &mut App) {
+        let here = window.window_handle();
+        let shown = self.dock_shown_tabs(cx);
+        let edit = self.card_edit().map(|e| (e.id.clone(), e.place));
+        let panes: Vec<_> = (self.panes.iter())
+            .filter_map(|(tab, pane)| match pane {
+                crate::workspace::ResourcePane::Reading(pane) => Some((*tab, pane.clone())),
+                _ => None,
+            })
+            .collect();
+        for (tab, pane) in panes {
+            let Some((id, editor)) = (pane.read(cx).margin_editor.as_ref())
+                .filter(|e| e.window == here)
+                .map(|e| (e.id.clone(), e.editor.clone()))
+            else {
+                continue;
+            };
+            let current = edit.as_ref() == Some(&(id, EditPlace::Margin(tab)));
+            let drawn = shown.as_ref().is_none_or(|s| s.contains(&tab));
+            if (!current || !drawn) && editor.read(cx).has_keyboard(window, cx) {
+                window.blur(cx);
+            }
+            if !current {
+                pane.update(cx, |p, _| p.margin_editor = None);
+            }
+        }
+    }
+}
+
+/// The wheel over an open card's body: it scrolls the body while it can; the rest of the same
+/// step goes to the pane (its Resource text and Link set), as egui's margin passes on what an
+/// open card did not take.
+fn card_wheel(
+    pane: Entity<ReadingPane>,
+    scroll: ScrollHandle,
+    scrolled: Option<Rc<std::cell::Cell<bool>>>,
+) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        let Some(distance) = pane.read(cx).wheel_distance(event) else {
+            return;
+        };
+        let old = scroll.offset();
+        let requested = old.y - px(distance);
+        let y = requested.clamp(-scroll.max_offset().y, px(0.0));
+        if y == old.y {
+            return;
+        }
+        scroll.set_offset(point(old.x, y));
+        if let Some(scrolled) = &scrolled {
+            scrolled.set(true);
+        }
+        if y != requested {
+            let remaining = f32::from(y - requested);
+            pane.update(cx, |p, cx| {
+                if p.scroll_wheel_distance(remaining) {
+                    cx.notify();
+                }
+            });
+        }
+        cx.stop_propagation();
+        window.refresh();
+    }
+}
+
+/// A card body's tooltip ("Click to edit this Note"), which says nothing while a Bible
+/// reference in the card has the pointer (egui shows none over a link; a web or User guide
+/// link's own tooltip is drawn over it).
+struct BodyTip {
+    text: SharedString,
+    tab: obs_engine::TabId,
+    shell: WeakEntity<crate::Shell>,
+}
+
+impl Render for BodyTip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let on_link = self
+            .shell
+            .upgrade()
+            .is_some_and(|s| s.read(cx).hovered_margin_link(self.tab).is_some());
+        if on_link {
+            return div().into_any_element();
+        }
+        let look = crate::theme::look(cx);
+        crate::components::tooltip(self.text.clone(), &look)
+            .test_support()
+            .into_any_element()
+    }
+}
+
+/// A card's header row: its Note icon, its Notebook's name cut short, and its chevron (none
+/// while the card is edited, as egui's).
+fn card_header(
+    notebook: &str,
+    toggle: Option<Button>,
+    row: Pixels,
+    look: &crate::theme::Look,
+    palette: TonePalette,
+) -> gpui_kit::Div {
+    let muted = rgba(palette.verse_number);
+    let notebook = SharedString::from(notebook.to_string());
+    div()
+        .flex()
+        .items_center()
+        .flex_none()
+        .gap(px(look.pt(space::XS)))
+        .h(row)
+        .child(crate::icons::Icon::Note.element(look.pt(text::SMALL), muted))
+        .child(
+            div()
+                .id("note-margin-notebook")
+                .role(gpui_kit::Role::Label)
+                .aria_value(notebook.clone())
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .text_size(px(look.pt(text::SMALL)))
+                .text_color(muted)
+                .child(notebook)
+                .test_support(),
+        )
+        .children(toggle)
+}
+
+/// The card being edited, laid out before the cards are placed so its card is as tall as its
+/// editor (at most `limit`, scrolling inside past it).
+struct EditedCard {
+    id: String,
+    body: AnyElement,
+    height: Pixels,
+    editor: Entity<NoteEditor>,
+    scroll: ScrollHandle,
+    caret: Rc<std::cell::Cell<Option<(usize, usize)>>>,
+}
+
+/// The Note editor's body for the card `margin` edits: the editor and, while a save fails,
+/// why (the egui `margin_editor`'s "Not saved: … Trying again…").
+fn edited_card(
+    pane: &Entity<ReadingPane>,
+    margin: EditorParts,
+    error: Option<String>,
+    width: f32,
+    limit: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> EditedCard {
+    let EditorParts {
+        id,
+        editor,
+        scroll,
+        caret,
+    } = margin;
+    let look = crate::theme::look(cx);
+    let error = error.map(|e| {
+        let shown = format!("Not saved: {e}. Trying again…");
+        div()
+            .id(SharedString::from(format!("note-margin-error-{id}")))
+            .role(gpui_kit::Role::Alert)
+            .aria_label(SharedString::from(shown.clone()))
+            .text_size(px(look.pt(text::SMALL)))
+            .text_color(rgba(look.chrome.warn))
+            .child(shown)
+            .test_support()
+    });
+    let mut body = div()
+        .id(SharedString::from(format!("note-margin-editor-{id}")))
+        .w(px(width))
+        .max_h(limit)
+        .overflow_hidden()
+        .track_scroll(&scroll)
+        .on_scroll(card_wheel(pane.clone(), scroll.clone(), None))
+        .child(
+            div()
+                .flex_none()
+                .w(px(width))
+                .flex()
+                .flex_col()
+                .gap(px(look.pt(space::XS)))
+                .child(editor.clone())
+                .children(error),
+        )
+        .into_any_element();
+    let height = body
+        .layout_as_root(
+            size(
+                AvailableSpace::Definite(px(width)),
+                AvailableSpace::MinContent,
+            ),
+            window,
+            cx,
+        )
+        .height;
+    EditedCard {
+        id,
+        body,
+        height,
+        editor,
+        scroll,
+        caret,
+    }
+}
+
 /// Lay out collapsed previews and bounded, scrollable expanded cards.
 pub(crate) fn card_elements(
     pane: &Entity<ReadingPane>,
@@ -1112,19 +1480,50 @@ pub(crate) fn card_elements(
     let gap = px(look.pt(space::XS));
     let body_inset = border + pad + row + gap;
     let expanded_limit = (column.size.height * EXPANDED).max(row * PREVIEW_ROWS as f32);
-    let (measured, context, palette, width, settings, waiting_for_parse) = {
+    let width = f32::from((column.size.width - (pad + border) * 2.0).max(px(1.0)));
+    // The card this margin edits: its editor is laid out first, so its card is as tall.
+    let mut edited = {
+        let p = pane.read(cx);
+        let error = (p.margin_context())
+            .and_then(|c| c.shell.upgrade())
+            .and_then(|s| s.read(cx).card_edit().and_then(|e| e.error.clone()));
+        p.margin_editor
+            .as_ref()
+            .filter(|m| m.window == window.window_handle() && cards.contains_key(&m.id))
+            .filter(|m| {
+                markers
+                    .iter()
+                    .any(|marker| marker.id == m.id && marker.bounds.top() < column.bottom())
+            })
+            .map(|m| (m.parts(), error))
+    }
+    .map(|(margin, error)| edited_card(pane, margin, error, width, expanded_limit, window, cx));
+    let (measured, context, palette, settings, waiting_for_parse) = {
         let pane = pane.read(cx);
         let mut cache = pane.margin_layouts.borrow_mut();
         let mut settings = *pane.view().settings();
         settings.size = look.pt(text::SMALL);
         settings.line_spacing = 1.4;
         settings.layout.justified = false;
-        let width = f32::from((column.size.width - (pad + border) * 2.0).max(px(1.0)));
         cache.begin(width, &settings);
         let context = pane.margin_context().cloned();
         let mut measured = HashMap::new();
         let mut waiting_for_parse = false;
         for marker in markers.iter().filter(|m| m.bounds.top() < column.bottom()) {
+            if let Some(edited) = edited.as_ref().filter(|e| e.id == marker.id) {
+                measured
+                    .entry(marker.id.as_str())
+                    .or_insert_with(|| CardMeasurement {
+                        lines: Rc::new(Vec::new()),
+                        height: edited.height,
+                        total: edited.height,
+                        separate_cue: false,
+                        before_elision: None,
+                        pending: false,
+                        preview_pending: false,
+                    });
+                continue;
+            }
             let Some(card) = cards.get(&marker.id) else {
                 continue;
             };
@@ -1174,7 +1573,6 @@ pub(crate) fn card_elements(
             measured,
             context,
             pane.palette(),
-            width,
             settings,
             waiting_for_parse,
         )
@@ -1238,9 +1636,6 @@ pub(crate) fn card_elements(
     let viewport_scrolled = pane.read(cx).take_margin_viewport_scroll();
     let (card_fill, card_border) = card_colors(palette);
     let lift = px(look.pt(LIFT));
-    // On the text side of the gutter, independent of how far a line's marker is inset.
-    let gutter = px(obs_reading::note_margin::GUTTER);
-    let step = px(space::XS);
     let bible_focus = pane.read(cx).focus_handle().clone();
     let mut old_cards = std::mem::take(&mut *pane.read(cx).margin_card_focus.borrow_mut());
     let previous = pane.read(cx).margin_placement.borrow_mut().take();
@@ -1338,6 +1733,29 @@ pub(crate) fn card_elements(
             let id = pos.marker.id.clone();
             let text = cards.get(&id)?;
             let measured = measured.get(id.as_str())?;
+            if let Some(edited) = edited.take_if(|e| e.id == id) {
+                let mut card_focus = old_cards.remove(&id).unwrap_or_default();
+                // Its text's controls are not drawn while its editor is; the body's handle
+                // stays, for the keyboard to come back to after Esc or Ctrl+Enter.
+                card_focus.toggle = None;
+                card_focus.links.clear();
+                card_focus.parked_link = None;
+                card_focus.link_view = None;
+                let painted = edited_card_element(
+                    edited,
+                    &pos,
+                    &text.notebook,
+                    (card_fill, card_border),
+                    (column, clip),
+                    rtl,
+                    &look,
+                    palette,
+                    window,
+                    cx,
+                );
+                new_cards.insert(id, card_focus);
+                return Some(painted);
+            }
             let CardMeasurement {
                 lines,
                 total,
@@ -1408,30 +1826,9 @@ pub(crate) fn card_elements(
             let card_id = id.clone();
             let (_, visible_heading) = clipped_body(pos.bounds.top() + border + pad, row, clip);
             let header = if visible_heading > px(0.0) {
-                let muted = rgba(palette.verse_number);
-                let notebook = SharedString::from(text.notebook.clone());
                 let toggle_focus = card_focus.toggle.get_or_insert_with(|| cx.focus_handle());
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_none()
-                    .gap(gap)
-                    .h(row)
-                    .child(crate::icons::Icon::Note.element(look.pt(text::SMALL), muted))
-                    .child(
-                        div()
-                            .id("note-margin-notebook")
-                            .role(gpui_kit::Role::Label)
-                            .aria_value(notebook.clone())
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(look.pt(text::SMALL)))
-                            .text_color(muted)
-                            .child(notebook)
-                            .test_support(),
-                    )
-                    .child(toggle.track_focus(toggle_focus))
+                let toggle = toggle.track_focus(toggle_focus);
+                card_header(&text.notebook, Some(toggle), row, &look, palette)
             } else {
                 card_focus.toggle = None;
                 div().h(row).flex_none()
@@ -1458,35 +1855,11 @@ pub(crate) fn card_elements(
             if let Some(scroll) = live_scroll.cloned() {
                 // Take only what the card can scroll. Give the pane the remainder of
                 // the same scaled input (and suppress the parent's original wheel step).
-                let wheel_pane = pane.clone();
-                let scrolled = scrolled.clone();
-                body = body
-                    .track_scroll(&scroll)
-                    .on_scroll(move |event, window, cx| {
-                        let Some(distance) = wheel_pane.read(cx).wheel_distance(event) else {
-                            return;
-                        };
-                        let old = scroll.offset();
-                        let requested = old.y - px(distance);
-                        let y = requested.clamp(-scroll.max_offset().y, px(0.0));
-                        if y == old.y {
-                            return;
-                        }
-                        scroll.set_offset(point(old.x, y));
-                        if let Some(scrolled) = &scrolled {
-                            scrolled.set(true);
-                        }
-                        if y != requested {
-                            let remaining = f32::from(y - requested);
-                            wheel_pane.update(cx, |p, cx| {
-                                if p.scroll_wheel_distance(remaining) {
-                                    cx.notify();
-                                }
-                            });
-                        }
-                        cx.stop_propagation();
-                        window.refresh();
-                    });
+                body = body.track_scroll(&scroll).on_scroll(card_wheel(
+                    pane.clone(),
+                    scroll,
+                    scrolled.clone(),
+                ));
             }
             let offset = live_scroll.map_or(px(0.0), |s| {
                 let bottom = (body_height - *total).min(px(0.0));
@@ -1532,6 +1905,9 @@ pub(crate) fn card_elements(
                 body = body.child(div().h(head).w_full());
             }
             let mut hovered_link_visible = false;
+            // Where the card's links are, in window points, and where each goes: a press there
+            // is the link's.
+            let mut link_rects = Vec::new();
             for (i, line) in (first..end).zip(&lines[first..end]) {
                 let top = origin + line.top;
                 let source = &parsed.lines[line.source];
@@ -1671,6 +2047,13 @@ pub(crate) fn card_elements(
                                     continue;
                                 };
                                 let left = pos.bounds.left() + pad + border;
+                                link_rects.push((
+                                    Bounds::from_corners(
+                                        point(left + px(x0), top + start),
+                                        point(left + px(x1), top + end),
+                                    ),
+                                    target.clone(),
+                                ));
                                 hovered_link_visible |=
                                     ctx.hovered_link.as_ref().is_some_and(|hover| {
                                         let clip = window.content_mask().bounds;
@@ -1790,38 +2173,102 @@ pub(crate) fn card_elements(
                     .children(header_only_anchor)
                     .into_any_element()
             } else {
-                let summary = match (expanded, parsed.summary.as_deref()) {
-                    (false, Some(first)) => format!("Note: {first}"),
-                    (true, Some(first)) => format!("Note text: {first}"),
-                    (false, None) => "Show Note".into(),
-                    (true, None) => "Note text".into(),
-                };
+                // egui's name for the card's text, collapsed or expanded.
+                let summary = format!("Note: {}", parsed.summary.as_deref().unwrap_or(""));
                 let ring = card_focus_ring(palette, &look);
                 let body_focus = card_focus
                     .body
                     .get_or_insert_with(|| cx.focus_handle().tab_stop(true));
                 let preview_id = SharedString::from(format!("note-margin-preview-{card_id}"));
-                let preview = if expanded {
-                    div()
-                        .id(preview_id)
-                        .role(gpui_kit::Role::Group)
-                        .aria_label(summary)
-                        .w_full()
-                        .rounded(px(radius::XS))
-                        .focus_visible(move |s| s.shadow(vec![ring.clone()]))
+                let tip = if expanded {
+                    "Click to edit this Note"
+                } else {
+                    "Click to show the whole Note"
+                };
+                let mut preview = Button::new(preview_id)
+                    .accessibility_label(summary)
+                    .track_focus(body_focus)
+                    .w_full()
+                    .rounded(px(radius::XS))
+                    .focus_visible(move |s| s.shadow(vec![ring.clone()]));
+                if let Some(ctx) = &context {
+                    let (tab, shell) = (ctx.tab, ctx.shell.clone());
+                    preview = preview.tooltip(move |_, cx| {
+                        let shell = shell.clone();
+                        cx.new(|_| BodyTip {
+                            text: tip.into(),
+                            tab,
+                            shell,
+                        })
+                        .into()
+                    });
+                }
+                let preview = if let Some(ctx) = context.as_ref().filter(|_| expanded) {
+                    let (tab, shell) = (ctx.tab, ctx.shell.clone());
+                    let move_shell = shell.clone();
+                    let move_id = card_id.clone();
+                    let body_text = text.body.source.clone();
+                    let (press_pane, click_pane) = (pane.clone(), pane.clone());
+                    preview
+                        .cursor_text()
+                        // The same Note edited elsewhere moves here with its text on the
+                        // press, before the editor it leaves hears the press leave it; a
+                        // press on a link is the link's (egui: `!link_hit`) and moves nothing.
+                        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                            let link = (link_rects.iter())
+                                .find(|(r, _)| r.contains(&event.position))
+                                .map(|(_, target)| {
+                                    (move_id.clone(), event.position, target.clone())
+                                });
+                            let on_link = link.is_some();
+                            press_pane.update(cx, |p, _| p.margin_link_press = link);
+                            if on_link {
+                                return;
+                            }
+                            if let Some(shell) = move_shell.upgrade() {
+                                shell.update(cx, |s, cx| {
+                                    s.move_card_edit(&move_id, EditPlace::Margin(tab), cx);
+                                });
+                            }
+                        })
+                        .on_click(move |e, _, cx| {
+                            // A click begun on a link is the link's, never an edit: followed
+                            // here when its button was gone by the release (the text laid out
+                            // again after the press saved it from another editor), or by the
+                            // pane when the card was gone too (`ReadingPane::render`).
+                            let press = click_pane.update(cx, |p, _| p.margin_link_click.take());
+                            match crate::notes::card_click(press, &card_id, e) {
+                                CardClick::Text => {}
+                                CardClick::Link(target) => {
+                                    crate::notes::NotesView::follow_note_link(
+                                        &shell,
+                                        &target,
+                                        &e.modifiers(),
+                                        cx,
+                                    );
+                                    return;
+                                }
+                                CardClick::Dragged => return,
+                            }
+                            if let Some(shell) = shell.upgrade() {
+                                shell.update(cx, |s, cx| {
+                                    s.start_card_edit(
+                                        &card_id,
+                                        &body_text,
+                                        EditPlace::Margin(tab),
+                                        cx,
+                                    );
+                                });
+                            }
+                        })
                         .child(preview_contents)
-                        .test_support()
-                        .track_focus(body_focus)
                         .into_any_element()
+                } else if expanded {
+                    preview.child(preview_contents).into_any_element()
                 } else {
                     let expand_pane = pane.clone();
-                    Button::new(preview_id)
-                        .accessibility_label(summary)
-                        .track_focus(body_focus)
+                    preview
                         .aria_expanded(false)
-                        .w_full()
-                        .rounded(px(radius::XS))
-                        .focus_visible(move |s| s.shadow(vec![ring.clone()]))
                         .on_click(move |_, _, cx| {
                             expand_pane.update(cx, |p, cx| {
                                 if p.margin_note_scroll(&card_id).is_none() {
@@ -1898,7 +2345,7 @@ pub(crate) fn card_elements(
                     return_focus(old.clone(), next, window, cx);
                     parked_link_anchor(old)
                 });
-            let mut el = div()
+            let el = div()
                 .id(SharedString::from(format!(
                     "note-margin-card-{}",
                     pos.marker.id
@@ -1907,19 +2354,7 @@ pub(crate) fn card_elements(
                 .child(card.child(div().flex_none().pt(body_top - desired_top).child(body)))
                 .children(handoff)
                 .into_any_element();
-            let hitbox = window.with_content_mask(Some(ContentMask { bounds: column }), |window| {
-                let hitbox = window.insert_hitbox(pos.bounds, HitboxBehavior::Normal);
-                el.prepaint_as_root(
-                    pos.bounds.origin,
-                    size(
-                        AvailableSpace::Definite(pos.bounds.size.width),
-                        AvailableSpace::Definite(pos.bounds.size.height),
-                    ),
-                    window,
-                    cx,
-                );
-                hitbox
-            });
+            let (element, decoration) = place_card(el, &pos, column, rtl, lift, window, cx);
             // A tracked scroll handle can clamp during prepaint, without input.
             // Compare against that final state on the next scroll frame.
             card_focus.link_view = (!*pending).then(|| {
@@ -1929,28 +2364,11 @@ pub(crate) fn card_elements(
                 )
             });
             new_cards.insert(pos.marker.id.clone(), card_focus);
-            let edge = if rtl {
-                pos.bounds.right()
-            } else {
-                pos.bounds.left()
-            };
-            let x = if rtl {
-                edge + gutter - step
-            } else {
-                edge - gutter + step
-            };
-            let y = pos.marker.bounds.center().y;
-            let first_row = pos.bounds.top() + lift + pos.marker.bounds.size.height / 2.0;
-            let last_row = (pos.bounds.bottom() - lift).max(first_row);
-            let end = y.max(first_row).min(last_row);
             Some(PaintedCard {
                 hovered_link_visible,
-                element: el,
-                decoration: Some(CardDecoration {
-                    hitbox,
-                    marker: pos.marker.bounds,
-                    leader: [point(x, y), point((x + edge) / 2.0, y), point(edge, end)],
-                }),
+                element,
+                decoration: Some(decoration),
+                editor: None,
             })
         })
         .collect();
@@ -1982,8 +2400,20 @@ pub(crate) fn card_elements(
             hovered_link_visible: false,
             element,
             decoration: None,
+            editor: None,
         });
-        if placement_pending
+        if placement_pending && still_requested && prior.body.as_ref() == Some(&focused) {
+            // The card's text has the keyboard while its new text is read (an edit just
+            // ended, Esc or Ctrl+Enter leaving the keys on it): it keeps them.
+            new_cards.insert(
+                id.clone(),
+                CardFocus {
+                    body: Some(focused),
+                    link_body: prior.link_body,
+                    ..Default::default()
+                },
+            );
+        } else if placement_pending
             && still_requested
             && same_body
             && let Some((&key, _)) = prior.links.iter().find(|(_, h)| **h == focused)
@@ -2037,6 +2467,155 @@ pub(crate) fn card_elements(
         window.request_animation_frame();
     }
     painted
+}
+
+/// The card being edited, at its place: its header (no chevron, as egui's), and under it the
+/// Note editor's body laid out by [`edited_card`], clipped to the margin, scrolled to keep the
+/// caret in view.
+#[allow(clippy::too_many_arguments)]
+fn edited_card_element(
+    edited: EditedCard,
+    pos: &CardPosition,
+    notebook: &str,
+    (card_fill, card_border): (obs_engine::Rgb, obs_engine::Rgb),
+    (column, clip): (Bounds<Pixels>, Bounds<Pixels>),
+    rtl: bool,
+    look: &crate::theme::Look,
+    palette: TonePalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> PaintedCard {
+    let row = px(look.pt(text::SMALL * 1.4));
+    let pad = px(look.pt(space::S));
+    let border = px(stroke::HAIR);
+    let gap = px(look.pt(space::XS));
+    let (_, visible_heading) = clipped_body(pos.bounds.top() + border + pad, row, clip);
+    let header = if visible_heading > px(0.0) {
+        card_header(notebook, None, row, look, palette)
+    } else {
+        div().h(row).flex_none()
+    };
+    let card = crate::components::card(look)
+        .bg(rgba(card_fill))
+        .border_color(rgba(card_border))
+        .size_full()
+        .overflow_hidden()
+        .px(pad)
+        .py(pad)
+        .gap(gap)
+        .child(header);
+    let el = div()
+        .id(SharedString::from(format!(
+            "note-margin-card-{}",
+            edited.id
+        )))
+        .size_full()
+        .child(card)
+        .into_any_element();
+    let (element, decoration) = place_card(el, pos, column, rtl, px(look.pt(LIFT)), window, cx);
+    let EditedCard {
+        mut body,
+        height,
+        editor,
+        scroll,
+        caret,
+        ..
+    } = edited;
+    let origin = point(
+        pos.bounds.left() + border + pad,
+        pos.bounds.top() + border + pad + row + gap,
+    );
+    let shown = Bounds::new(origin, size(pos.bounds.size.width, height));
+    let mask = shown.intersect(&clip);
+    window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+        body.prepaint_at(origin, window, cx);
+    });
+    // The caret moved or the text changed with the keyboard in the field: the body scrolls
+    // to keep the caret in view, as egui's text field asks its scroll area.
+    if editor.read(cx).field_has_keyboard(window, cx) {
+        let state = editor.read(cx).state().clone();
+        let state = state.read(cx);
+        let cursor = state.cursor();
+        let now = Some((cursor, state.value().len()));
+        // Not laid out yet (the field's first frame): looked at again next frame.
+        if caret.get() != now
+            && let Some(at) = state.range_to_bounds(&(cursor..cursor))
+        {
+            caret.set(now);
+            let old = scroll.offset();
+            // Within the part of the body in the pane.
+            let view = if mask.size.height > px(0.0) {
+                mask
+            } else {
+                shown
+            };
+            let below = (at.bottom() - view.bottom()).max(px(0.0));
+            let above = (view.top() - at.top()).max(px(0.0));
+            let y = (old.y - below + above).clamp(-scroll.max_offset().y, px(0.0));
+            if y != old.y {
+                scroll.set_offset(point(old.x, y));
+                window.request_animation_frame();
+            }
+        }
+    } else {
+        caret.set(None);
+    }
+    PaintedCard {
+        hovered_link_visible: false,
+        element,
+        decoration: Some(decoration),
+        editor: Some((body, mask)),
+    }
+}
+
+/// Card `el` laid out at its place, under its hitbox, with its leader line from the text's
+/// edge on its marker's line across the gutter to the card.
+fn place_card(
+    mut el: AnyElement,
+    pos: &CardPosition,
+    column: Bounds<Pixels>,
+    rtl: bool,
+    lift: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> (AnyElement, CardDecoration) {
+    let hitbox = window.with_content_mask(Some(ContentMask { bounds: column }), |window| {
+        let hitbox = window.insert_hitbox(pos.bounds, HitboxBehavior::Normal);
+        el.prepaint_as_root(
+            pos.bounds.origin,
+            size(
+                AvailableSpace::Definite(pos.bounds.size.width),
+                AvailableSpace::Definite(pos.bounds.size.height),
+            ),
+            window,
+            cx,
+        );
+        hitbox
+    });
+    // On the text side of the gutter, independent of how far a line's marker is inset.
+    let gutter = px(obs_reading::note_margin::GUTTER);
+    let step = px(space::XS);
+    let edge = if rtl {
+        pos.bounds.right()
+    } else {
+        pos.bounds.left()
+    };
+    let x = if rtl {
+        edge + gutter - step
+    } else {
+        edge - gutter + step
+    };
+    let y = pos.marker.bounds.center().y;
+    let first_row = pos.bounds.top() + lift + pos.marker.bounds.size.height / 2.0;
+    let last_row = (pos.bounds.bottom() - lift).max(first_row);
+    let end = y.max(first_row).min(last_row);
+    let decoration = CardDecoration {
+        id: pos.marker.id.clone(),
+        hitbox,
+        marker: pos.marker.bounds,
+        leader: [point(x, y), point((x + edge) / 2.0, y), point(edge, end)],
+    };
+    (el, decoration)
 }
 
 fn clamp_card_scroll(offset: Pixels, height: Pixels, extent: Pixels) -> Pixels {

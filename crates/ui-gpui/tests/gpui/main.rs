@@ -48,6 +48,7 @@ mod library_page;
 mod link_sets;
 mod menu_look;
 mod missing;
+mod note_margin_editing;
 mod notes;
 mod notes_keyboard;
 mod overlays;
