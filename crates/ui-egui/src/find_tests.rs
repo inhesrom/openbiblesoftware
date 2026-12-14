@@ -264,6 +264,21 @@ fn bar(h: &Harness, tab: TabId) -> Option<&crate::find::FindBar> {
     h.shell.st.tabs.get(&tab).and_then(|t| t.find.as_ref())
 }
 
+/// Paced frames until the Text Comparison has laid out every row it shows and drawn the
+/// current hit in its viewport: a row reached by a step is laid out on a worker, so on a busy
+/// machine its hit is drawn (and scrolled to) only frames later. Gives up after 10 s and
+/// leaves the caller's asserts to say what is missing.
+fn until_comparison_drawn(h: &mut Harness, tab: TabId) {
+    for _ in 0..600 {
+        let view = h.shell.st.tabs[&tab].comparison.as_ref().unwrap();
+        let hit = filled(h, h.shell.st.palette.search_hit);
+        if !view.has_pending() && hit.len() == 1 && view.viewport().contains_rect(hit[0]) {
+            return;
+        }
+        h.paced_frame();
+    }
+}
+
 /// Frames until the Find bar's worker has answered.
 fn settle(h: &mut Harness, tab: TabId) {
     for _ in 0..500 {
@@ -592,6 +607,7 @@ fn text_comparison_rows_are_found_and_stepped_through() {
     for k in 1..=expected {
         key(&mut h, Key::Enter, Modifiers::NONE);
         assert_eq!(current(&h, cmp), Some(k % expected));
+        until_comparison_drawn(&mut h, cmp);
         let hit = filled(&h, h.shell.st.palette.search_hit);
         let viewport = h.shell.st.tabs[&cmp]
             .comparison

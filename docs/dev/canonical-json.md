@@ -1,7 +1,8 @@
 # JSON bytes that do not depend on the UI (#424)
 
-GPUI turns on `serde_json`'s `preserve_order` feature (and `raw_value`, `unbounded_depth`), and
-cargo unifies features across a build. So:
+GPUI turns on `serde_json`'s `preserve_order` feature (and `raw_value`; a whole-workspace build
+also gets `unbounded_depth`, from xtask's `cargo_metadata`), and cargo unifies features across a
+build. So:
 
 - **GPUI build** (`--features gpui`), and **every whole-workspace build** (`cargo test
   --workspace`, `cargo xtask ci`): a `serde_json::Value` object keeps its keys in insertion
@@ -28,19 +29,22 @@ Typed structs are not affected: they are written in field order either way, so
 ## The check
 
 `obs-engine`'s `json_bytes_tests.rs` makes a Session use every setting and record the app keeps
-(the trial restore's `write_everything`), saves a Layout, backs up and exports everything, and
-compares the Layout's stored JSON, every text record the Backup holds, each JSON file of the
-Export everything zip and the Custom theme and Highlight palette exports with the fixtures in
-`crates/engine/tests/json-bytes/`. The fixtures were written by the egui build before #424 and
-did not change. It passes both ways:
+(the trial restore's `write_everything`), saves a Layout and the Last session, backs up and
+exports everything, and compares the Layout's stored JSON, every text record the Backup holds,
+each JSON file of the Export everything zip and the Custom theme and Highlight palette exports
+with the fixtures in `crates/engine/tests/json-bytes/`. The fixtures were written by the egui
+build before #424 and did not change (the Last session's were added after it). It passes both
+ways:
 
 ```sh
 cargo test -p obs-engine json_bytes                                        # egui: keys sorted
 cargo test -p obs-engine --features serde_json/preserve_order json_bytes   # GPUI: insertion order
 ```
 
-`cargo xtask ci` runs it the second way, as part of the whole-workspace test run. Rewrite the
-fixtures with `UPDATE_GOLDEN=1` and review the diff. `obs-cli`'s
+`cargo xtask ci` runs it both ways: the second as part of the whole-workspace test run, then the
+first on its own (gate `test`). Rewrite the fixtures with `UPDATE_GOLDEN=1` the first way only
+(with `preserve_order` on the test refuses, as it would write keys in insertion order) and review
+the diff. `obs-cli`'s
 `run_writes_its_output_with_sorted_keys` checks `obs-cli run`'s output the same way.
 
 ## The audit (#424)
@@ -62,7 +66,7 @@ becomes stored text.
 | Resources' own Text sizes | `engine/src/resource_text_size.rs:150` | `ResourceTextSizes::to_json` (a `Map`) |
 | First-run tour (`tour`) | `engine/src/tour.rs:163` | `{"shown": true}`: one key, canonical for the rule's sake |
 | Export everything | `engine/src/backups.rs:327` | `manifest`, `annotations`, `layouts`, `last-session`, `favorites`, `history`, `reading-plans`, `preferred-order` and `settings.json`: typed rows and stored JSON put in `json!` objects |
-| Trial restore: view | `engine/src/backup_check.rs:248` | what the app would write back, the same text as the writer (`written_value`, line 70); only parsed back and compared as JSON, so canonical for consistency, not because the bytes matter |
+| Trial restore: view | `engine/src/backup_check.rs:248` | what the app would write back, the same text as the writer (`written_value`, line 69); only parsed back and compared as JSON, so canonical for consistency, not because the bytes matter |
 | Trial restore: toolbar | `engine/src/backup_check.rs:258` | as above |
 | Trial restore: keyboard shortcuts | `engine/src/backup_check.rs:309` | as above |
 | Trial restore: Update settings | `engine/src/backup_check.rs:319` | as above |

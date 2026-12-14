@@ -461,8 +461,8 @@ mod tests {
         assert!(!checked.contains(&"xtask".to_string()));
     }
 
-    /// ADR 0025 rule 5 and 7, #376: the shared reading core sits below the UI, so neither UI's
-    /// crates may reach it, and it is wasm-checked.
+    /// ADR 0025 rule 5 and 7, #376: the shared reading core sits below the UI, so it may not
+    /// depend on either UI's crates, and it is wasm-checked.
     #[test]
     fn the_reading_core_takes_no_ui_crate_and_is_wasm_checked() {
         let reading = LAYERS.iter().find(|(n, _)| *n == "obs-reading");

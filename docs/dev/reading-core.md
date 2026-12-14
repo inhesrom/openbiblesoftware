@@ -2,9 +2,10 @@
 
 `crates/reading` holds what a reading pane knows without egui (ADR 0021, plan
 `docs/plans/mobile-ios.md` S01), so the desktop and the Mobile app read Resources the same way.
-It depends on the engine and the text pipeline (`obs-layout`, `obs-fonts`) and never on egui,
-eframe, winit or rfd: `cargo tree -p obs-reading --edges normal | grep -c egui` is `0`, and
-`cargo xtask layers` and `cargo xtask wasm` check it like every library crate.
+It depends on the engine, the text pipeline (`obs-layout`, `obs-fonts`), `obs-render`,
+`obs-search` and `serde`, and never on egui, eframe, winit, rfd or GPUI:
+`cargo tree -p obs-reading --edges normal | grep -c egui` is `0`, and `cargo xtask layers` and
+`cargo xtask wasm` check it like every library crate.
 
 ## What lives there
 

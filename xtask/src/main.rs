@@ -26,7 +26,8 @@ tasks:
   fmt      cargo fmt --check
   clippy   cargo clippy -D warnings on all targets, and on the app with the GPUI UI
   a11y     the accessibility audit (#182): names, keyboard and contrast of every surface
-  test     cargo nextest (falls back to cargo test locally) plus doctests
+  test     cargo nextest (falls back to cargo test locally), doctests, and obs-engine's
+           JSON bytes without preserve_order (#424)
   layers   enforce the crate layering rules (ADR 0005, #12)
   wasm     cargo check every non-app crate for wasm32-unknown-unknown (not obs-ui-gpui)
   assets   every file under an assets/ directory has an ATTRIBUTION.toml entry
@@ -260,7 +261,20 @@ fn test(root: &Path) -> Result<()> {
             ],
         )?;
     }
-    cargo(root, &["test", "--workspace", "--locked", "--doc"])
+    cargo(root, &["test", "--workspace", "--locked", "--doc"])?;
+    // The workspace run has `serde_json/preserve_order` on (GPUI unifies it in): check the
+    // stored JSON's bytes with it off too, as the egui build writes them (#424).
+    cargo(
+        root,
+        &[
+            "test",
+            "--locked",
+            "-p",
+            "obs-engine",
+            "--lib",
+            "json_bytes",
+        ],
+    )
 }
 
 fn wasm(root: &Path) -> Result<()> {

@@ -1,60 +1,20 @@
 //! Design tokens (ADR 0015) for the GPUI UI: spacing, type sizes, corner radii, strokes,
 //! elevations, insets, control sizes and the chrome's colour roles.
 //!
-//! The values are the egui app's (`obs_ui_egui::tokens` and `obs_ui_egui::Palette`). They are
-//! copied, not shared, because those modules are written in egui's types and a GPUI-only build
-//! compiles no egui; the one place they could both read from would be below the UI layer,
-//! which is outside this crate. `tests/gpui/tokens.rs` checks every value here against the egui
-//! one, so the two cannot drift: change a value in both places, or the test fails.
+//! The values are the egui app's. Where `obs_reading::tokens` (the plain-points tokens egui's
+//! `obs_ui_egui::tokens` re-exports) has them in the same names and types, they are
+//! re-exported from it; the rest (sizes, marks, charts and insets as tuples, elevations, the
+//! map colours and the page colours) are copied here in GPUI's shapes. `tests/gpui/tokens.rs`
+//! checks every value here against the egui one, so the copies cannot drift: change a value in
+//! both places, or the test fails.
 
 use gpui_kit::{BoxShadow, Hsla, Rgba, hsla, point, px};
 use obs_engine::Rgb;
 
-/// The spacing scale, in points.
-pub mod space {
-    pub const PX: f32 = 1.0;
-    pub const XXS: f32 = 2.0;
-    pub const XS: f32 = 4.0;
-    pub const S: f32 = 6.0;
-    pub const M: f32 = 8.0;
-    pub const L: f32 = 12.0;
-    pub const XL: f32 = 16.0;
-    pub const XXL: f32 = 24.0;
-    pub const XXXL: f32 = 32.0;
-}
-
-/// The type scale, in points (the chrome; Resource text has its own size setting).
-pub mod text {
-    pub const CAPTION: f32 = 11.0;
-    pub const SMALL: f32 = 12.0;
-    pub const LABEL: f32 = 13.0;
-    pub const BODY: f32 = 14.0;
-    pub const SUBTITLE: f32 = 16.0;
-    pub const TITLE: f32 = 20.0;
-    pub const DISPLAY: f32 = 24.0;
-    pub const MONO: f32 = 12.0;
-    pub const LABEL_LINE: f32 = 18.0;
-    pub const CAPTION_LINE: f32 = 15.0;
-}
-
-/// Corner radii, in points.
-pub mod radius {
-    pub const XS: f32 = 2.0;
-    pub const S: f32 = 4.0;
-    pub const M: f32 = 6.0;
-    pub const L: f32 = 8.0;
-    pub const XL: f32 = 10.0;
-    pub const PILL: f32 = super::size::CHIP / 2.0;
-}
-
-/// Stroke widths, in points.
-pub mod stroke {
-    pub const HAIR: f32 = 1.0;
-    pub const MEDIUM: f32 = 1.5;
-    pub const THICK: f32 = 2.0;
-    /// The keyboard focus ring in a High contrast theme (#224).
-    pub const HEAVY: f32 = 3.0;
-}
+pub use obs_reading::tokens::{
+    Chrome, DARK, FILTER_DEFAULT, FILTER_PRESETS, HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT,
+    HIGHLIGHT_PRESETS, LIGHT, alpha, motion, radius, scale, share, space, stroke, text,
+};
 
 /// The marks drawn over Resource text (the egui app's `tokens::mark`, the parts #381 uses).
 pub mod mark {
@@ -97,17 +57,6 @@ pub mod mark {
     /// ems and in half-widths.
     pub const CARET_EMS: f32 = 0.3;
     pub const CARET_RISE: f32 = 1.4;
-}
-
-/// Opacity factors for washes and tints.
-pub mod alpha {
-    pub const WASH: f32 = 0.12;
-    pub const TINT: f32 = 0.2;
-    pub const HALF: f32 = 0.5;
-    pub const SOFT: f32 = 0.6;
-    pub const STRONG: f32 = 0.75;
-    /// The halo behind a map label, out of 255 (#150).
-    pub const HALO: u8 = 210;
 }
 
 /// Control and row sizes, in points: the ones the shared components use.
@@ -192,48 +141,6 @@ pub mod size {
     pub const SIDE_LIST: f32 = 220.0;
     /// The narrowest text column Resource text is laid out in.
     pub use obs_reading::reading_tokens::size::TEXT_MIN;
-}
-
-/// Multiples of the Resource text size, for chrome drawn beside Resource text.
-pub mod scale {
-    /// A row of Resource text in a list (Search results, Analysis): its line spacing opened a
-    /// little.
-    pub const ROW_LINE: f32 = 1.2;
-    /// A label drawn with Resource text, a little smaller than it (a Library hit's title).
-    pub const LABEL: f32 = 0.85;
-    /// A Lemma shown large (Word Info's headword).
-    pub const HEADWORD: f32 = 1.9;
-    /// A secondary line under a headword (a transliteration, a gloss).
-    pub const SUBHEAD: f32 = 1.3;
-    /// A Lemma in a list, a little larger than the text around it.
-    pub const LEMMA: f32 = 1.15;
-    /// A placeholder bar's length in ems, when the line's length is not known.
-    pub const PLACEHOLDER_EMS: f32 = 8.0;
-    /// A line's placeholder bar where its x-height will be (the egui `text_placeholder`): its
-    /// top and its height, in lines.
-    pub const PLACEHOLDER_TOP: f32 = 0.3;
-    pub const PLACEHOLDER_HEIGHT: f32 = 0.35;
-    /// The gap between paragraphs of Resource text in a preview (Copy verses, #154).
-    pub const PARAGRAPH_GAP: f32 = 0.6;
-    /// A blank line in a Note or a User guide page (the gap plain-text Notes have always had).
-    pub const BLANK_LINE: f32 = 0.8;
-    /// A Note's headings (levels 1 to 3; deeper ones are body size), and the room above one,
-    /// in ems.
-    pub const HEADINGS: [f32; 3] = [1.35, 1.2, 1.08];
-    pub const HEADING_SPACE: f32 = 0.25;
-}
-
-/// Fractions of the room available.
-pub mod share {
-    /// A label column: at most this much of its row.
-    pub const LABEL: f32 = 0.4;
-    /// A side pane beside text (Contents): about a third.
-    pub const SIDE_PANE: f32 = 0.36;
-    /// The Fonts window's list: at most this much of the window's height (egui's
-    /// `share::DIALOG`).
-    pub const DIALOG: f32 = 0.75;
-    /// A scrolling list or text inside a dialog: at most this much of the window's height.
-    pub const LIST: f32 = 0.4;
 }
 
 /// The Search Tool's results views (#146).
@@ -352,17 +259,6 @@ pub fn shadow(token: (f32, f32, u8, u8), dark: bool) -> Vec<BoxShadow> {
     }]
 }
 
-/// Motion (#225): how long each kind of movement takes, in seconds.
-pub mod motion {
-    pub const POPOVER: f64 = 0.12;
-    pub const POPOVER_SCALE: f32 = 0.96;
-    pub const PANEL: f64 = 0.18;
-    pub const JUMP: f64 = 0.28;
-    pub const SCROLL: f64 = 0.14;
-    pub const FLASH: f64 = 1.2;
-    pub const SHIMMER: f64 = 1.4;
-}
-
 /// A colour of a token, as GPUI draws it.
 pub fn rgba(c: Rgb) -> Rgba {
     let [r, g, b] = c.0;
@@ -381,115 +277,9 @@ pub fn with_alpha(c: Rgb, a: f32) -> Hsla {
     h
 }
 
-/// The chrome's colour roles in one theme (the egui app's `tokens::Chrome`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Chrome {
-    pub dark: bool,
-    pub high_contrast: bool,
-    pub shell: Rgb,
-    pub surface: Rgb,
-    pub field: Rgb,
-    pub rule: Rgb,
-    pub ink: Rgb,
-    pub muted: Rgb,
-    pub lapis: Rgb,
-    pub verdigris: Rgb,
-    pub violet: Rgb,
-    pub gilt: Rgb,
-    pub selection: Rgb,
-    pub hover: Rgb,
-    pub hover_rule: Rgb,
-    pub warn: Rgb,
-    pub unlinked: Rgb,
-}
-
 const fn c(r: u8, g: u8, b: u8) -> Rgb {
     Rgb::new(r, g, b)
 }
-
-/// Cool linen surfaces, iron ink, lapis and verdigris (the Study desk, #13).
-pub const LIGHT: Chrome = Chrome {
-    dark: false,
-    high_contrast: false,
-    shell: c(232, 236, 235),
-    surface: c(244, 246, 244),
-    field: c(255, 255, 253),
-    rule: c(205, 213, 211),
-    ink: c(32, 38, 41),
-    muted: c(80, 91, 96),
-    lapis: c(45, 78, 134),
-    verdigris: c(36, 104, 94),
-    violet: c(112, 79, 145),
-    gilt: c(150, 112, 30),
-    selection: c(211, 224, 244),
-    hover: c(226, 235, 247),
-    hover_rule: c(166, 184, 211),
-    warn: c(150, 60, 30),
-    unlinked: c(154, 162, 164),
-};
-
-/// The same desk at night.
-pub const DARK: Chrome = Chrome {
-    dark: true,
-    high_contrast: false,
-    shell: c(24, 27, 30),
-    surface: c(33, 37, 41),
-    field: c(40, 45, 50),
-    rule: c(58, 64, 70),
-    ink: c(222, 226, 228),
-    muted: c(160, 170, 176),
-    lapis: c(132, 168, 226),
-    verdigris: c(96, 184, 168),
-    violet: c(160, 128, 200),
-    gilt: c(206, 168, 88),
-    selection: c(28, 44, 74),
-    hover: c(48, 56, 66),
-    hover_rule: c(84, 104, 136),
-    warn: c(232, 140, 100),
-    unlinked: c(104, 112, 118),
-};
-
-/// High contrast on white (#224).
-pub const HIGH_CONTRAST_LIGHT: Chrome = Chrome {
-    dark: false,
-    high_contrast: true,
-    shell: c(242, 242, 242),
-    surface: c(255, 255, 255),
-    field: c(255, 255, 255),
-    rule: c(64, 64, 64),
-    ink: c(0, 0, 0),
-    muted: c(51, 51, 51),
-    lapis: c(0, 51, 153),
-    verdigris: c(0, 70, 60),
-    violet: c(80, 0, 130),
-    gilt: c(110, 80, 0),
-    selection: c(210, 228, 255),
-    hover: c(230, 240, 255),
-    hover_rule: c(0, 0, 0),
-    warn: c(130, 20, 0),
-    unlinked: c(70, 70, 70),
-};
-
-/// High contrast on black (#224).
-pub const HIGH_CONTRAST_DARK: Chrome = Chrome {
-    dark: true,
-    high_contrast: true,
-    shell: c(0, 0, 0),
-    surface: c(18, 18, 18),
-    field: c(28, 28, 28),
-    rule: c(180, 180, 180),
-    ink: c(255, 255, 255),
-    muted: c(220, 220, 220),
-    lapis: c(160, 200, 255),
-    verdigris: c(110, 220, 190),
-    violet: c(200, 170, 255),
-    gilt: c(240, 200, 80),
-    selection: c(20, 40, 100),
-    hover: c(40, 48, 64),
-    hover_rule: c(255, 255, 255),
-    warn: c(255, 170, 140),
-    unlinked: c(150, 150, 150),
-};
 
 /// The page's colours in one Page tone (the egui app's `Palette`: page and ink, which the
 /// chrome's reading surfaces use; the Highlight tones stay with the reading pane, #380).
@@ -563,36 +353,3 @@ pub const WINDOW_HEIGHT: f32 = 800.0;
 
 /// The title bar's height (points): `size::CONTROL` plus the menu bar's vertical inset.
 pub const TITLE_BAR_HEIGHT: f32 = size::CONTROL + 2.0 * inset::MENU_BAR.1;
-
-/// Colours offered beside a Highlight style's hex field (#181), the egui
-/// `tokens::HIGHLIGHT_PRESETS`: the built-ins' and a few strong ones for lines, boxes and text.
-pub const HIGHLIGHT_PRESETS: [(&str, obs_engine::Rgb); 12] = [
-    ("Yellow", obs_engine::Rgb::new(255, 236, 140)),
-    ("Green", obs_engine::Rgb::new(200, 238, 190)),
-    ("Blue", obs_engine::Rgb::new(196, 222, 250)),
-    ("Pink", obs_engine::Rgb::new(250, 206, 224)),
-    ("Orange", obs_engine::Rgb::new(255, 214, 170)),
-    ("Lavender", obs_engine::Rgb::new(222, 210, 250)),
-    ("Gold", obs_engine::Rgb::new(201, 162, 39)),
-    ("Red", obs_engine::Rgb::new(200, 40, 40)),
-    ("Teal", obs_engine::Rgb::new(20, 130, 120)),
-    ("Navy", obs_engine::Rgb::new(40, 70, 150)),
-    ("Purple", obs_engine::Rgb::new(120, 60, 160)),
-    ("Brown", obs_engine::Rgb::new(130, 80, 40)),
-];
-
-/// Colours offered beside a Visual filter's hex field (#211), the egui
-/// `tokens::FILTER_PRESETS`: strong ones for text, lines and boxes, then Highlight backgrounds.
-pub const FILTER_PRESETS: [(&str, obs_engine::Rgb); 8] = [
-    ("Red", obs_engine::Rgb::new(200, 40, 40)),
-    ("Gold", obs_engine::Rgb::new(201, 162, 39)),
-    ("Teal", obs_engine::Rgb::new(20, 130, 120)),
-    ("Navy", obs_engine::Rgb::new(40, 70, 150)),
-    ("Purple", obs_engine::Rgb::new(120, 60, 160)),
-    ("Yellow", FILTER_DEFAULT),
-    ("Green", obs_engine::Rgb::new(200, 238, 190)),
-    ("Blue", obs_engine::Rgb::new(196, 222, 250)),
-];
-
-/// A new Visual filter's colour: the yellow Highlight background.
-pub const FILTER_DEFAULT: obs_engine::Rgb = obs_engine::Rgb::new(255, 236, 140);

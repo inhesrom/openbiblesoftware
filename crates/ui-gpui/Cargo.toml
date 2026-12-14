@@ -56,7 +56,8 @@ test-support = ["automation"]
 # test support (what the tests find elements by) and GPUI's `render_to_image` (macOS,
 # Windows), or the X server (Linux). GPUI builds its AccessKit tree only while an assistive
 # technology is connected, so the snapshots are what a step can find a button in. `openbible`'s
-# `gpui` feature turns it on. No crate is added: the tests build the same ones.
+# `gpui` feature turns it on. No crate is added to `Cargo.lock` (the tests build the same ones),
+# but the GPUI build's graph gains about 20 (docs/dev/ui-gpui.md); #469 replaces it before #401.
 automation = [
     "dep:gpui-base",
     "gpui-base/test-support",
