@@ -116,27 +116,33 @@ ten times the frame.
   as it is in both UIs; neither app changes how it lays out, the headless gate keeps its one
   shared budget (so both UIs' benches compare alike), and the windowed bench reports every
   pane's layout together, not held.
-- The Shell-driven feature scenarios (#459, `benches/headless/feature.rs`): the real GPUI
-  Shell in a 1400 × 900 window over the egui bench's fixtures, driven by the same inputs
-  (keys, clicks and wheel events dispatched to the window), each checked to have drawn its
-  result (the requested text size in every Tab's glyphs, the typed query's hits in the
-  Command box's rows, each Verse's text laid out and its glyphs painted through the text
-  pipeline, the filtered catalog rows). The feature Tab's own work a frame, its
-  element's build, layout, prepaint and paint (`obs_ui_gpui::feature_bench`, feature
-  `bench`, as egui's `TimedTab`), is held to the 2 ms budget; an action's settle frames and
-  milliseconds as egui's. Held: `get-resources`, `text-size`, `text-size-tools`,
+- The Shell-driven feature scenarios (#459, `benches/headless/feature.rs`): the real GPUI Shell
+  in a 1400 × 900 window over the egui bench's fixtures, driven by the same inputs (keys, clicks
+  and wheel events dispatched to the window), each checked to have drawn its result (the
+  requested text size in every Tab's glyphs, the typed query's hits in the Command box's rows,
+  each Verse's text laid out and its glyphs painted through the text pipeline, the filtered
+  catalog rows). The feature Tab's own work a frame, its element's build, `request_layout`,
+  prepaint and paint (`obs_ui_gpui::feature_bench`, feature `bench`, as egui's `TimedTab`), is
+  held to the 2 ms budget; an action's settle frames and milliseconds as egui's. GPUI's layout
+  solve (taffy, for the whole window, between those calls) is not in it, where egui's `TimedTab`
+  includes egui's layout: it counts only in the frame's CPU time and missed frames. These
+  scenarios' reading panes each lay out within their own 2 ms, as in the app (and as egui's
+  Shell scenarios do): the reading scenarios' shared budget ends with each of their frames
+  (`reading::bench_budget::shared`). Held: `get-resources`, `text-size`, `text-size-tools`,
   `resource-text-size` and `search-preview`.
-- Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`,
-  with the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
-  `topic-guide`, driven (`--only NAME`) but over budget on Linux with #499's work in
-  (#500, #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; and the text
-  GPU memory (GPUI's sprite atlas is its own; the headless test platform does not tell its
-  size; [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench
-  measures fails the gate, so the list shrinks as they land. **Decided (#499):** #19's 2 ms
-  a frame stays their goal, and each stays in `not_yet`, with its number, until it meets
-  it. The cutover does not wait on this list: its bar is the windowed bench at the display's
-  refresh rate (#371's checklist, [below](#the-owners-120-hz-check-372-386)), where what
-  counts is frames missed, not a headless budget.
+- Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`, with
+  the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
+  `topic-guide`, driven (`--only NAME`) but over budget on Linux with #499's work in (#500,
+  #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; and the text GPU memory
+  (GPUI's sprite atlas is its own; the headless test platform does not tell its size;
+  [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench measures
+  fails the gate, so the list shrinks as they land. CI drives each of them alone
+  (`--quick --only NAME`) after the gate, so a driver that no longer reaches its result fails;
+  their numbers are not held. **Decided (#499):** #19's 2 ms a frame stays their goal, and each
+  stays in `not_yet`, with its number, until it meets it. The cutover does not wait on this
+  list: its bar is the windowed bench at the display's refresh rate (#371's checklist,
+  [below](#the-owners-120-hz-check-372-386)), where what counts is frames missed, not a
+  headless budget.
 
 ### Text GPU memory on GPUI (#459)
 
@@ -263,13 +269,19 @@ text drawn. The peak RSS is the kernel's (Linux) or sampled (macOS) over the who
 
 It is held to `[scale]` less `[gpui] scale_not_yet`: the Library's frames (the run times its
 keys and scrolls it but does not record its frames yet), and the peak RSS, which is over the
-cap. Both are reported; one met fails the gate until it leaves the list.
+cap. Both are reported. The Library's frames measured fail the gate until they leave the
+list. The peak RSS within the cap only warns (`WARN … report it to #459`): a run on real
+hardware (Metal, or a hardware Vulkan driver) may meet the cap that every Xvfb run breaks, so
+the budget stays in the list until the owner decides.
 
 **Decided (RSS, #459):** #19's cap, 476.8 MiB, stays, and this run's peak stays reported, not
 held. Under Xvfb GPUI renders with lavapipe, a software Vulkan, so its textures and buffers
-count in the app's own resident set, where a hardware GPU keeps them outside it. What holds
-GPUI to the cap is the owner's windowed run on real hardware (#384's owner step,
-[below](#the-owners-120-hz-check-372-386); its `summary.md` has each UI's peak RSS).
+count in the app's own resident set, where a hardware GPU keeps them outside it. **Nothing
+holds GPUI's RSS to #19's cap yet.** The owner's windowed run on real hardware (#384's owner
+step, [below](#the-owners-120-hz-check-372-386)) reports each UI's peak RSS in its
+`summary.md` and checks none; the owner compares GPUI's with egui's and with the cap. That run
+is 4 synthetic Bibles in 4 Panels, not #19's 2,000 Resources with 6 Panels: for #19's own
+measure the owner runs `cargo xtask bench --scale --ui gpui` on real hardware.
 
 On Linux (Ryzen 7 7840HS, under Xvfb, software rendering, 60 Hz), 2,000 Resources, at
 `master` 4f0afbbf. The Library search and the Passage Guide read the library and its Search
@@ -428,8 +440,10 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    - `GPUI UI-thread layout a frame …` is `PASS` or `WARN`, never `FAIL` (the budget is per
      pane, #461); note its p99 in the report to #384.
    - `SKIP … entry-keyed Lexicon` is expected until #433.
-   - Note GPUI's `Peak RSS (MiB)` beside egui's: on real hardware it is what holds GPUI to
-     #19's 476.8 MiB (the scale run's, under Xvfb, is reported only; #459).
+   - Note GPUI's `Peak RSS (MiB)` beside egui's and compare them: the run reports it and
+     checks nothing, and it is over 4 Bibles in 4 Panels, not #19's 2,000 Resources with 6
+     Panels (476.8 MiB). Nothing holds GPUI's RSS yet (#459): the scale run's, under Xvfb, is
+     reported only.
 5. Look at the frame interval table, `scroll` and `fling` rows: GPUI's `p50_ms` near 8.33 and
    its `missed_pct` beside egui's in the same run, which #372 compares against.
 6. Optionally again over the real Bibles:

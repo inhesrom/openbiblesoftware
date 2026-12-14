@@ -2708,8 +2708,9 @@ fn sync_budget() -> std::time::Duration {
 
 /// The headless bench's frame budget (#384): one [`SYNC_BUDGET`] a frame shared by every pane,
 /// as the egui bench shares it between its panes, so the two benches measure alike. The app
-/// gives each pane its own. Only built with the `bench` feature, and only in effect while the
-/// bench has [`share`]d a budget.
+/// gives each pane its own. Only built with the `bench` feature, and only in effect within
+/// [`shared`]: what is left of it never reaches a later frame drawn outside, such as the
+/// Shell-driven scenarios', which lay out as the app does.
 #[cfg(feature = "bench")]
 pub mod bench_budget {
     use std::cell::Cell;
@@ -2719,10 +2720,18 @@ pub mod bench_budget {
         static LEFT: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
-    /// Before a frame: what every pane drawn in it may lay out together (`None`: each its own
-    /// [`super::SYNC_BUDGET`], as in the app).
-    pub fn share(budget: Option<Duration>) {
-        LEFT.set(budget);
+    /// Run `frame` (one frame's input and draw) with `budget` shared by every pane drawn in
+    /// it; after it, each pane has its own [`super::SYNC_BUDGET`] again, as in the app.
+    pub fn shared<R>(budget: Duration, frame: impl FnOnce() -> R) -> R {
+        struct Unshare;
+        impl Drop for Unshare {
+            fn drop(&mut self) {
+                LEFT.set(None);
+            }
+        }
+        LEFT.set(Some(budget));
+        let _unshare = Unshare;
+        frame()
     }
 
     pub(super) fn left() -> Option<Duration> {
@@ -3425,5 +3434,21 @@ mod tests {
             assert!(node.supports_action(accesskit::Action::Click));
             assert!(node.supports_action(accesskit::Action::Focus));
         });
+    }
+
+    /// The headless bench's shared budget ends with its frame (#384 review, B-498-1): a pane
+    /// drawn after it, as the Shell-driven scenarios' panes are, lays out within its own
+    /// [`SYNC_BUDGET`], not what the last reading frame left.
+    #[cfg(feature = "bench")]
+    #[test]
+    fn the_bench_shared_budget_does_not_outlast_its_frame() {
+        assert_eq!(sync_budget(), SYNC_BUDGET);
+        bench_budget::shared(SYNC_BUDGET, || {
+            bench_budget::spend(SYNC_BUDGET - std::time::Duration::from_micros(500));
+            assert_eq!(sync_budget(), std::time::Duration::from_micros(500));
+            bench_budget::spend(SYNC_BUDGET);
+            assert_eq!(sync_budget(), std::time::Duration::ZERO);
+        });
+        assert_eq!(sync_budget(), SYNC_BUDGET);
     }
 }

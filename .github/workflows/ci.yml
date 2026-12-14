@@ -246,6 +246,14 @@ jobs:
       # Both UIs until the cutover (#384, ADR 0025), each held to xtask/bench.toml.
       - name: cargo xtask bench
         run: cargo xtask bench
+      # GPUI's Shell-driven scenarios not held yet ([gpui] not_yet, #459) are not in the gate's
+      # run: drive each alone, shortened, so one whose driver no longer reaches its result
+      # fails here. Their numbers are not held.
+      - name: GPUI's scenarios not held yet still run
+        run: |
+          for scenario in atlas exegetical-guide search-grid search-chart topic-guide; do
+            cargo bench --locked --quiet -p obs-ui-gpui --bench headless -- --quick --only "$scenario" > /dev/null
+          done
       # Each seeded run must fail on a threshold: `shell: bash` sets pipefail, so the `if` sees
       # xtask's exit through `tee`, and the log must say why it failed (a panic or the OOM
       # killer is not a caught slowdown).

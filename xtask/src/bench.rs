@@ -40,8 +40,8 @@ pub struct GpuiLimits {
     /// shrinks as they land.
     pub not_yet: Vec<String>,
     /// `[scale]` budgets GPUI's scale run is not held to yet (`max_peak_rss_mib`, `library`):
-    /// reported, not held. One the GPUI run meets (a peak under its cap, the Library's frames
-    /// measured) fails the gate, so the list shrinks too.
+    /// reported, not held. The Library's frames measured fail the gate, so the list shrinks
+    /// too; a peak within its cap only warns ([`scale_warnings`]).
     #[serde(default)]
     pub scale_not_yet: Vec<String>,
 }
@@ -344,7 +344,8 @@ fn feature_violations(name: &str, s: &Scenario, limits: &FeatureLimits) -> Vec<S
 }
 
 /// Every `[scale]` budget the scale report breaks, as messages. A budget named in `not_yet`
-/// (GPUI's `[gpui] scale_not_yet`) is not held, but one met fails, to be taken out of the list.
+/// (GPUI's `[gpui] scale_not_yet`) is not held, but one met fails, to be taken out of the list;
+/// except the peak RSS, met only as a warning ([`scale_warnings`]).
 pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) -> Vec<String> {
     let held = |budget: &str| !not_yet.iter().any(|n| n == budget);
     let mut out: Vec<String> = r
@@ -391,16 +392,6 @@ pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) ->
                 r.peak_rss_mib, t.max_peak_rss_mib
             ),
         );
-    } else {
-        // Met over a smaller library proves nothing.
-        check(
-            r.peak_rss_mib > t.max_peak_rss_mib || r.resources < t.resources,
-            format!(
-                "scale: peak RSS {:.0} MiB is within {:.1} MiB; take max_peak_rss_mib out of \
-                 [gpui] scale_not_yet",
-                r.peak_rss_mib, t.max_peak_rss_mib
-            ),
-        );
     }
     check(
         r.panels >= t.min_panels,
@@ -418,6 +409,28 @@ pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) ->
         (None, false) => {}
     }
     out
+}
+
+/// What the scale report meets that is not held, as messages the gate prints but does not fail
+/// on: GPUI's peak RSS within the cap while `max_peak_rss_mib` is in `[gpui] scale_not_yet`.
+/// Under Xvfb the software renderer's memory counts in the app's resident set and a hardware
+/// GPU's does not (#459), so a run on real hardware may meet the cap that every Xvfb run
+/// breaks: taking the budget out of the list is the owner's decision, not the gate's.
+pub fn scale_warnings(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) -> Vec<String> {
+    let rss_not_yet = not_yet.iter().any(|n| n == "max_peak_rss_mib");
+    // Met over a smaller library proves nothing.
+    if rss_not_yet
+        && r.peak_rss_mib > 0.0
+        && r.peak_rss_mib <= t.max_peak_rss_mib
+        && r.resources >= t.resources
+    {
+        return vec![format!(
+            "scale: peak RSS {:.0} MiB is within {:.1} MiB, not held on GPUI \
+             ([gpui] scale_not_yet): report it to #459",
+            r.peak_rss_mib, t.max_peak_rss_mib
+        )];
+    }
+    Vec::new()
 }
 
 fn thresholds(root: &Path) -> Result<Thresholds> {
@@ -466,6 +479,9 @@ pub fn run_scale(root: &Path, args: &[String]) -> Result<()> {
             Ui::Gpui => &thresholds.gpui.scale_not_yet,
         };
         let v = scale_violations(&report, &thresholds.scale, not_yet);
+        for m in scale_warnings(&report, &thresholds.scale, not_yet) {
+            eprintln!("bench --scale ({}): WARN {m}", ui.name());
+        }
         if v.is_empty() {
             eprintln!("bench --scale ({}): all thresholds met", ui.name());
         }
@@ -967,7 +983,9 @@ mod tests {
     }
 
     /// GPUI's scale run (#459) is held to `[scale]` less `[gpui] scale_not_yet`: its peak RSS
-    /// and the Library's frames are reported, not held; one met fails until taken out.
+    /// and the Library's frames are reported, not held. The Library's frames met fail until
+    /// taken out; the peak RSS met only warns, as a run on real hardware may meet the cap
+    /// that every Xvfb run breaks.
     #[test]
     fn the_gpui_scale_run_is_held_to_the_scale_budgets_less_those_not_yet_on_gpui() {
         let t = thresholds();
@@ -991,16 +1009,22 @@ mod tests {
             scale_violations(&r, &t.scale, &not_yet),
             ["scale: cold start 3200 ms (max 3000)"]
         );
-        // Met, a budget must leave the list.
+        assert_eq!(scale_warnings(&r, &t.scale, &not_yet), Vec::<String>::new());
+        // Met, the Library's frames must leave the list; the peak RSS only warns.
         let r = scale_report();
         assert_eq!(
             scale_violations(&r, &t.scale, &not_yet),
+            ["scale library: measured; take library out of [gpui] scale_not_yet"]
+        );
+        assert_eq!(
+            scale_warnings(&r, &t.scale, &not_yet),
             [
-                "scale: peak RSS 400 MiB is within 476.8 MiB; take max_peak_rss_mib out of \
-                 [gpui] scale_not_yet",
-                "scale library: measured; take library out of [gpui] scale_not_yet",
+                "scale: peak RSS 400 MiB is within 476.8 MiB, not held on GPUI \
+              ([gpui] scale_not_yet): report it to #459"
             ]
         );
+        // Held, the peak RSS met is neither.
+        assert_eq!(scale_warnings(&r, &t.scale, &[]), Vec::<String>::new());
         // Under the cap over a smaller library proves nothing.
         let mut r = scale_report();
         r.resources = 48;
@@ -1009,6 +1033,7 @@ mod tests {
             scale_violations(&r, &t.scale, &not_yet),
             ["scale: the library has 48 Resources (needs 2000)"]
         );
+        assert_eq!(scale_warnings(&r, &t.scale, &not_yet), Vec::<String>::new());
     }
 
     /// GPUI's report (#384) is held to the same budgets, less the feature scenarios not yet

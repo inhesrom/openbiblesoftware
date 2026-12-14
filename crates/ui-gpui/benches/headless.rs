@@ -225,12 +225,14 @@ impl Bench {
     ) -> Vec<usize> {
         let panes = self.panes.clone();
         let start = Instant::now();
-        // One UI budget per frame, shared by every pane (#19: ≤ 2 ms a frame), as egui's.
-        obs_ui_gpui::reading::bench_budget::share(Some(obs_reading::SYNC_BUDGET));
-        self.cx.update(|cx| extra(&panes, cx));
-        let drawn = self.cx.update_window(self.window, |_, window, cx| {
-            window.refresh();
-            window.draw(cx).clear(cx);
+        // One UI budget per frame, shared by every pane (#19: ≤ 2 ms a frame), as egui's; the
+        // Shell-driven scenarios after these give each pane its own, as the app does.
+        let drawn = obs_ui_gpui::reading::bench_budget::shared(obs_reading::SYNC_BUDGET, || {
+            self.cx.update(|cx| extra(&panes, cx));
+            self.cx.update_window(self.window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
         });
         let elapsed = start.elapsed();
         if let Err(e) = drawn {

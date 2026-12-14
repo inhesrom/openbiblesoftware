@@ -153,9 +153,11 @@ not_yet = [
 ]
 # `[scale]` budgets GPUI's scale run (`cargo xtask bench --scale`, #459) reports but is not held
 # to yet: the peak RSS (626 MiB under Xvfb, where lavapipe keeps the renderer's memory in the
-# app's resident set; the cap stays, held by the owner's windowed run on real hardware, #384)
-# and the Library's frames (the GPUI run times its Filter keys and scrolls it, but does not
-# record its frames). One the run meets fails the gate: take it out then.
+# app's resident set; the cap stays, and nothing holds GPUI to it yet: the owner's windowed run
+# on real hardware reports its peak RSS and the owner compares it, #384) and the Library's
+# frames (the GPUI run times its Filter keys and scrolls it, but does not record its frames).
+# The Library's frames measured fail the gate: take them out then. The peak RSS within the cap
+# only warns: a run on real hardware may meet it where every Xvfb run does not (docs/dev/bench.md).
 scale_not_yet = ["max_peak_rss_mib", "library"]
 
 # The scale scenario (#227): `cargo xtask bench --scale`, a manual gate (its library needs
