@@ -1667,6 +1667,73 @@ fn check(name: &str, new: Image) -> Option<String> {
     ))
 }
 
+/// The Tabs drawn: the active one of each Panel, in the main window and floating windows. A
+/// Tab behind another lays nothing out until it is drawn.
+fn drawn_tabs(h: &Harness) -> Vec<TabId> {
+    let trees = std::iter::once(&h.shell.tree).chain(h.shell.floating.iter().map(|d| &d.tree));
+    trees
+        .flat_map(|tree| {
+            (tree.active_tiles().into_iter()).filter_map(|id| match tree.tiles.get(id) {
+                Some(Tile::Pane(tab)) => Some(*tab),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// Whether text the window draws is still being read or laid out off the UI thread: a drawn
+/// reading view's paragraphs (or a jump waiting for its paragraph) and filter matches, a drawn
+/// Text Comparison's or Search Tab's rows, the Cross-references, Bible previews, places and
+/// Timeline being read, and the snippets of the Guides, Word Info, Notes, Bible previews,
+/// footnote popovers, the Copy and Fonts windows and the command box's dropdown.
+fn text_in_flight(h: &Harness) -> bool {
+    let st = &h.shell.st;
+    let drawn = drawn_tabs(h);
+    let in_tabs = (drawn.iter().filter_map(|id| st.tabs.get(id))).any(|t| {
+        t.view
+            .as_ref()
+            .is_some_and(|v| v.has_pending() || v.is_following())
+            || t.filters.is_pending()
+            || t.comparison.as_ref().is_some_and(|c| c.has_pending())
+            || t.search.as_ref().is_some_and(|s| s.has_pending())
+    });
+    in_tabs
+        || st.snippets.has_pending()
+        || st.notes_ui.has_pending()
+        || st.references.queries_running()
+        || st.references.snippets.has_pending()
+        || st.copy_ui.has_pending()
+        || st.footnotes.has_pending()
+        || st.command_box.has_pending()
+}
+
+/// Paced frames until `surface` is open and no text is in flight, then the frames a settled
+/// surface gets before its image (a popover sizes itself, a list takes its height): on a busy
+/// machine the workers that read and lay out text fall behind the frames, and an image taken
+/// then shows placeholders where its golden has text (the Find bar's test waits the same way,
+/// #518). Once the surface is open the clock stands still, so what moves with time (a jump's
+/// flash, a fade) stays where it was. Draws no frame when the surface has settled, so an
+/// unloaded run draws what it always did. Gives up after 10 s and leaves the asserts and the
+/// comparison with the golden to say what is missing.
+fn until_drawn(h: &mut Harness, surface: &Surface) {
+    let settled = |h: &Harness| is_open(h, surface) && !text_in_flight(h);
+    for _ in 0..600 {
+        if settled(h) {
+            return;
+        }
+        if is_open(h, surface) {
+            h.still_frame();
+        } else {
+            h.paced_frame();
+        }
+        if settled(h) {
+            for _ in 0..4 {
+                h.still_frame();
+            }
+        }
+    }
+}
+
 /// Draw every surface of `section` in each Look and scale and check it against its golden.
 fn gallery(section: Section) {
     let mut failures = Vec::new();
@@ -1682,6 +1749,7 @@ fn gallery(section: Section) {
             for (scale, scale_slug) in SCALES {
                 h.root_info.native_pixels_per_point = Some(scale);
                 h.frames(4);
+                until_drawn(&mut h, surface);
                 assert!(
                     is_open(&h, surface),
                     "{} is not on screen in {} at {scale_slug}: {:?}",

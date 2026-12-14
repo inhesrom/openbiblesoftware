@@ -307,6 +307,12 @@ impl Footnotes {
             .map(|(t, f)| (*t, f))
     }
 
+    /// Whether a popover's text is still being laid out off the UI thread.
+    #[cfg(test)]
+    pub(crate) fn has_pending(&self) -> bool {
+        self.snippets.has_pending()
+    }
+
     /// The marker whose popover shows or waits for its dwell, in any Tab.
     #[cfg(test)]
     pub(crate) fn pending(&self) -> Option<(TabId, &FootnoteHit)> {

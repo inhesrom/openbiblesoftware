@@ -194,6 +194,12 @@ pub(crate) struct CommandBoxUi {
 }
 
 impl CommandBoxUi {
+    /// Whether the dropdown's Resource text is still being laid out off the UI thread.
+    #[cfg(test)]
+    pub(crate) fn has_pending(&self) -> bool {
+        self.snippets.has_pending()
+    }
+
     /// Help → All commands (Ctrl+Shift+P, #226): the keyboard in the box, which lists every
     /// command it can run; typing filters them.
     pub(crate) fn list_commands(&mut self) {
