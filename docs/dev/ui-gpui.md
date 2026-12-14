@@ -1100,7 +1100,10 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
     stays in the bundled font (see Fonts). That is some variable faces: on macOS New York, SF
     and the other SF script faces (an optical-size axis), on Linux one whose default instance
     is not `wght` 400 (cosmic-text loads it at 400; when its advances do not change with
-    weight it is drawn at 400 instead);
+    weight it is drawn at 400 instead); and on macOS a symbol font that maps its characters,
+    `m` among them, only at U+F020–U+F0FF in a symbol `cmap` (Hoefler Text Ornaments):
+    CoreText loads it now that `m` is mapped at U+006D too, but does not look for a character
+    at U+F0xx, so GPUI measures none of the face's characters and `gpui_font_for` refuses it;
   - the Interface size does not scale the reading text: only the Text size and the
     Resource's own text size do.
 
@@ -3077,23 +3080,24 @@ Settings' Choose… buttons.
   `head.checkSumAdjustment` and the table checksums; every other table is the face's byte for
   byte, so glyph ids, outlines and metrics are the face's, but `cmap` in a face without an `m`,
   below). A `name` record that cannot be read, or has a language tag (format 1), is left out
-  rather than refusing the face, and identical strings are stored once. GPUI then resolves no other face for it: not another width of its
-  family (Condensed, which GPUI's `Font` cannot ask for: CoreText, DirectWrite and cosmic-text
-  are all asked for the normal width), and not a family the platform knows by another name than
-  fontdb lists. A reading face's GPUI font (#396 review N1, `fonts::gpui_font_for`) is that
-  family in the face's weight and slant, used only when GPUI resolved that family itself (not a
-  fallback for it: `TextSystem::get_font_for_id`) and it measures as the face does (the same
-  units per em, and the same advance for each of a few Latin, Greek and Hebrew letters the face
-  maps; a face that maps none of them, such as a font for another script, is measured by the
-  first 8 characters after the space it maps, #517). GPUI does not expose a character's glyph
-  id, so glyph ids are not compared; a font of another family cannot pass the family check.
-  Under test (`App::is_test`) GPUI's test platform's text system, which lists no fonts and draws
-  none, cannot be checked: there the resolved font is taken. The interface font is its face,
-  added the same way, as the Look's family (`FontsUi::painted_family`; GPUI falls back per glyph
-  to the system's fonts), one face for every weight, as egui draws it; a face GPUI cannot load,
-  or without an `m`, leaves the Look with the family's name, as before #515. One not installed
-  or without outlines is not used. Added faces stay in GPUI's text system for the app's life
-  (GPUI cannot remove fonts); egui unloads its faces when the choice changes.
+  rather than refusing the face, and identical strings are stored once. GPUI then resolves no
+  other face for it: not another width of its family (Condensed, which GPUI's `Font` cannot ask
+  for: CoreText, DirectWrite and cosmic-text are all asked for the normal width), and not a
+  family the platform knows by another name than fontdb lists. A reading face's GPUI font (#396
+  review N1, `fonts::gpui_font_for`) is that family in the face's weight and slant, used only
+  when GPUI resolved that family itself (not a fallback for it: `TextSystem::get_font_for_id`)
+  and it measures as the face does (the same units per em, and the same advance for each of a
+  few Latin, Greek and Hebrew letters the face maps; a face that maps none of them, such as a
+  font for another script, is measured by the first 8 characters after the space it maps, #517).
+  GPUI does not expose a character's glyph id, so glyph ids are not compared; a font of another
+  family cannot pass the family check. Under test (`App::is_test`) GPUI's test platform's text
+  system, which lists no fonts and draws none, cannot be checked: there the resolved font is
+  taken. The interface font is its face, added the same way, as the Look's family
+  (`FontsUi::painted_family`; GPUI falls back per glyph to the system's fonts), one face for
+  every weight, as egui draws it; a face GPUI cannot load, or without an `m`, leaves the Look
+  with the family's name, as before #515. One not installed or without outlines is not used.
+  Added faces stay in GPUI's text system for the app's life (GPUI cannot remove fonts); egui
+  unloads its faces when the choice changes.
   - **A face without an `m`** (#517): GPUI's CoreText and cosmic-text systems refuse a font
     that does not map `m` (they measure an `em` by it; DirectWrite does not check): every
     Hebrew-only font (Raanana, New Peninim, Corsiva Hebrew), script-only Noto fonts, symbol
@@ -3101,30 +3105,40 @@ Settings' Choose… buttons.
     Unicode or symbol `cmap` subtable of format 4 or 12 that lacks it gets an entry (format 4:
     a segment of its own, cut out of a segment that mapped `m` to nothing, with the other
     segments' `idRangeOffset`s moved and the search fields worked out again; format 12: a group
-    of its own), mapped to the glyph of the face's mem, else mu, else its first character after
-    the space. Every other mapping is unchanged; the patched subtables are added after the
-    table's own bytes and their records pointed at them (records that shared one still share
-    one). A subtable that cannot be read or would pass 64 KiB is left as it is, and the face
-    refused as before. That `m` is never drawn: a reading face is painted by glyph id, and
-    `obs-fonts` lays it out from the original file, which has no `m`. The Fonts window's
-    preview, which GPUI lays out in the face's family, has no `m`. An interface face without
-    an `m` is not painted from its own: GPUI lays the interface's text out and would draw the
-    stand-in for every `m`, so the Look keeps the family's name, as for a face GPUI cannot load
-    (egui draws its letters and the rest from the bundled interface font).
+    of its own), mapped to the glyph `m` has in another of the face's Unicode or symbol
+    subtables (at U+006D, else in a symbol one at U+F06D, where skrifa, harfrust and swash look
+    for it but CoreText does not: a symbol subtable that maps `m` only there gets U+006D too,
+    and a Unicode subtable beside it the same glyph, not a stand-in), else of the face's mem,
+    else mu, else its first character after the space. Every other mapping is unchanged; the
+    patched subtables are added after the table's own bytes and their records pointed at them
+    (records that shared one still share one). A subtable that cannot be read or would pass
+    64 KiB is left as it is, and the face refused as before. That `m` is never drawn: a reading
+    face is painted by glyph id, and `obs-fonts` lays it out from the original file, which has
+    no `m`. The Fonts window's preview, which GPUI lays out in the face's family, has no `m` (a
+    unit test keeps it so). An interface face without an `m` is not painted from its own: GPUI
+    lays the interface's text out and would draw the stand-in for every `m`, so the Look keeps
+    the family's name, as for a face GPUI cannot load (egui draws its letters and the rest from
+    the bundled interface font).
   - **A face GPUI cannot load** would paint the wrong glyphs: a bold or italic one is replaced by
     the family's upright face, and an upright one leaves its script in the bundled font with the
-    notice "cannot be drawn by this app's text system" (`Unusable::GpuiCannotLoad`; no style of
-    it works; egui has no such case: it paints the face it lays out). That is a face that cannot
-    be made a font file of its own (a table past the end of the file), and on macOS a variable
-    face whose advances CoreText reports other than its default instance's (New York, SF and the
-    SF script faces, CJK Symbols Fallback, ADT Numeric: an optical-size or other axis). On Linux
+    notice "cannot be drawn by this app's text system" (`Unusable::GpuiCannotLoad`, from the
+    upright face only; egui has no such case: it paints the face it lays out). That is a face
+    that cannot be made a font file of its own (a table past the end of the file); on macOS a
+    variable face whose advances CoreText reports other than its default instance's (New York,
+    SF and the SF script faces, CJK Symbols Fallback, ADT Numeric: an optical-size or other
+    axis); and on macOS a symbol font whose characters, `m` among them, are mapped only at
+    U+F020–U+F0FF in a symbol subtable (Hoefler Text Ornaments). CoreText loads that one now
+    that its `m` is mapped at U+006D too (above), but it does not look for a character at
+    U+F0xx, so GPUI measures none of the letters the face covers and `gpui_font_for` refuses
+    it (the face's glyphs would be painted by id; only the check fails). On Linux
     cosmic-text loads every face at `wght` 400, so a variable face whose default instance is
     another weight is refused when its advances change with weight, and drawn at 400 when they
     do not.
   - Of the 787 faces installed on the Mac it was checked on (a one-off run, not committed), 752
     are painted (303 of them without an `m`; before #517, 449), 1 has no outlines, and 34 are
     refused: 33 variable faces (New York, SF and the SF Arabic, Armenian, Georgian, Hebrew and
-    India faces, CJK Symbols Fallback, ADT Numeric) and Hoefler Text Ornaments (a symbol font);
+    India faces, CJK Symbols Fallback, ADT Numeric) and Hoefler Text Ornaments (a symbol font,
+    above);
     every Avenir Next Condensed face and DIN Condensed Bold are painted.
 - **The window:** "Filter installed fonts", then each slot ("<slot> font" drop-down with the
   bundled one first, "<slot> style" when a family is chosen), why a chosen font is not used,
@@ -3154,7 +3168,11 @@ Settings' Choose… buttons.
   letters and with a table past the file's end) leaves Hebrew in the bundled font with the
   notice. `fonts::cmap_with_m`'s unit tests check the patched subtables against a decoder that
   follows the OpenType specification (every other character's glyph unchanged, the structure
-  valid) and the cases left as they are.
+  valid), the cases left as they are, `m` given the glyph it has in another subtable (a symbol
+  one's at U+F06D), a closing 0xFFFF segment with an `idRangeOffset` written as the
+  specification has it, and no panic on every prefix of the bundled fonts' cmaps (with and
+  without Latin letters) or on every copy with a byte flipped; `fonts`' unit test that no
+  preview has an `m`.
   `a_fallback_that_measures_as_the_face_is_not_taken_for_its_family` checks the family check
   alone: a fallback that measures as the face is still not taken. `fonts::renamed_face`'s unit
   tests check the renamed file: only the family, full and PostScript names change, every other
