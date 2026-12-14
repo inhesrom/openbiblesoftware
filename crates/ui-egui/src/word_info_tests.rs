@@ -142,6 +142,23 @@ pub(super) fn hebrew_harness() -> (Harness, TabId) {
     (h, heb)
 }
 
+/// Paced frames until Word Info is drawn with its text laid out, so a click lands on what was
+/// painted. Until a worker lays them out, the headword and the Lemma are placeholder bars of
+/// another height, and when they come in, the buttons and Open in … under them move down: on
+/// a busy machine a click aimed at where a button was painted then lands beside it. Panics
+/// after 10 s.
+pub(super) fn until_word_info_laid_out(h: &mut Harness) {
+    for _ in 0..600 {
+        let laid = !h.shell.st.snippets.has_pending();
+        h.paced_frame();
+        // A frame begun with every layout in and that queued none drew them all.
+        if laid && !h.shell.st.snippets.has_pending() {
+            return;
+        }
+    }
+    panic!("Word Info's text was never laid out: {:?}", h.texts());
+}
+
 /// The dwell: moving onto a Tagged word underlines it at once, but Word Info follows only
 /// after the pointer has rested ~150 ms; moving off keeps what it last showed (sticky).
 #[test]
@@ -366,6 +383,7 @@ fn word_info_on_abram_offers_abrahams_factbook_from_a_cold_start() {
         }
         h.frame();
     }
+    until_word_info_laid_out(&mut h);
     let link = h
         .find("Factbook: Abraham")
         .unwrap_or_else(|| panic!("no Factbook link: {:?}", h.texts()));
@@ -705,6 +723,7 @@ fn an_entry_without_a_gloss_names_its_lexicon_and_opens_it() {
     );
     assert!(h.find("XRL: no short gloss").is_some(), "{:?}", h.texts());
     assert!(h.find("Open in XRL").is_some(), "{:?}", h.texts());
+    until_word_info_laid_out(&mut h);
     h.click_text("Open in XRL");
     h.frames(3);
     let lexicon_tab = h.tab_id("XRL");
@@ -749,6 +768,7 @@ fn open_in_opens_the_named_lexicon_after_the_preferred_order_changes() {
         Some("heb-lexicon")
     );
     assert_eq!(card(&h), ("XRL".into(), None));
+    until_word_info_laid_out(&mut h);
     h.click_text("Open in XRL");
     h.frames(3);
     let tab = h.shell.st.session.workspace.tab(h.tab_id("XRL")).unwrap();
