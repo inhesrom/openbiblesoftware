@@ -25,7 +25,9 @@
 //!   ends, saved, as soon as the Notes Tab is not shown (another Tab covers it, or it
 //!   closed), before a restore replaces the User database, when the main window closes and
 //!   when the app quits or restarts: a Note that cannot be saved keeps the window open,
-//!   showing its card.
+//!   showing its card. A Note card in a reading pane's Note margin (#210, #513,
+//!   `note_margin.rs`) is edited through the same [`CardEdit`], at [`EditPlace::Margin`]: one
+//!   Note is edited at a time, wherever it is, and its text typed so far moves with it.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -117,10 +119,19 @@ pub fn eye_label(shown: bool) -> &'static str {
     }
 }
 
+/// Where a Note card is edited in place: the Notes Tool, or a reading pane's Note margin
+/// (#210, #513). One Note is edited at a time, wherever it is (the egui `EditPlace`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditPlace {
+    NotesTool,
+    Margin(TabId),
+}
+
 /// A Note card being edited in place.
 #[derive(Debug, Clone)]
 pub struct CardEdit {
     pub id: String,
+    pub place: EditPlace,
     /// The text as typed.
     pub text: String,
     /// The text as last saved.
@@ -130,7 +141,7 @@ pub struct CardEdit {
     /// The last keystroke (or the last failed save), on the executor's clock.
     changed_at: Instant,
     /// The editor takes the keyboard when it is next made.
-    focus: bool,
+    pub(crate) focus: bool,
     /// Why the last save failed: the editor keeps the text and shows this; the save is tried
     /// again a moment later.
     pub error: Option<String>,
@@ -568,7 +579,9 @@ impl NotesView {
         let card = &self.cards[i].annotation;
         if edit && card.is_note() {
             let (id, body) = (card.id.clone(), card.body().to_string());
-            shell.update(cx, |s, cx| s.start_card_edit(&id, &body, cx));
+            shell.update(cx, |s, cx| {
+                s.start_card_edit(&id, &body, EditPlace::NotesTool, cx);
+            });
         }
     }
 }
@@ -602,17 +615,52 @@ impl Shell {
         self.notes.editing.as_ref()
     }
 
+    /// Whether a card is being edited at `place`.
+    pub(crate) fn editing_at(&self, place: EditPlace) -> bool {
+        self.notes
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.place == place)
+    }
+
+    /// A press on Note `id`'s card at `place` while the same Note is edited elsewhere: the
+    /// edit moves here with its text, before the editor it leaves hears the press (its
+    /// giving up the keys then no longer ends the edit, as in egui, where each place's editor
+    /// is its own widget).
+    pub(crate) fn move_card_edit(&mut self, id: &str, place: EditPlace, cx: &mut Context<Self>) {
+        if self
+            .notes
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.id == id && e.place != place)
+        {
+            self.start_card_edit(id, "", place, cx);
+        }
+    }
+
     fn notes_now(&mut self, cx: &App) -> Instant {
         let now = cx.background_executor().now();
         self.notes.now = Some(now);
         now
     }
 
-    /// Start editing Note `id` in place; a Note edited elsewhere saves first. `body` is the
-    /// caller's copy of its text, which may be a frame old: the text edited is the Note's as
-    /// saved.
-    pub(crate) fn start_card_edit(&mut self, id: &str, body: &str, cx: &mut Context<Self>) {
-        if self.notes.editing.as_ref().is_some_and(|e| e.id == id) {
+    /// Start editing Note `id` in place at `place`; a Note edited elsewhere saves first.
+    /// `body` is the caller's copy of its text, which may be a frame old: the text edited is
+    /// the Note's as saved, and the same Note being edited elsewhere moves here with the text
+    /// typed so far, saved or not.
+    pub fn start_card_edit(
+        &mut self,
+        id: &str,
+        body: &str,
+        place: EditPlace,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ed) = self.notes.editing.as_mut().filter(|e| e.id == id) {
+            if ed.place != place {
+                ed.place = place;
+                ed.focus = true;
+                self.notify_notes(cx);
+            }
             return;
         }
         self.save_card_edit(true);
@@ -626,6 +674,7 @@ impl Shell {
         let now = self.notes_now(cx);
         self.notes.editing = Some(CardEdit {
             id: id.to_string(),
+            place,
             text: body.to_string(),
             saved: body.to_string(),
             saved_once: false,
@@ -634,6 +683,14 @@ impl Shell {
             error: None,
         });
         self.notify_notes(cx);
+    }
+
+    /// The editor of Note `id`'s card at `place` has the keyboard it asked for (the edit may
+    /// have moved on since).
+    pub(crate) fn card_edit_focused(&mut self, id: &str, place: EditPlace) {
+        if let Some(ed) = (self.notes.editing.as_mut()).filter(|e| e.id == id && e.place == place) {
+            ed.focus = false;
+        }
     }
 
     /// The text of the card being edited changed (a keystroke, a toolbar button, undo).
@@ -757,17 +814,39 @@ impl Shell {
             || ws.panel_of(tab).and_then(|p| ws.active_in(p)) == Some(tab)
     }
 
+    /// Whether Note `id`'s card in Tab `tab`'s Note margin is shown: the Tab is drawn (as
+    /// [`Self::notes_tab_shown`] has it) in Margin mode and its pane drew the card in its
+    /// last frame (the egui `margin_shown`: a card scrolled out of the pane, or a Tab too
+    /// narrow for the margin, has none).
+    fn margin_card_shown(&self, tab: TabId, id: &str, cx: &App) -> bool {
+        let ws = &self.session.workspace;
+        let margin = ws
+            .tab(tab)
+            .is_some_and(|t| t.note_display == obs_engine::NoteDisplay::Margin);
+        let drawn = self.dock_shown_tabs(cx).is_none_or(|s| s.contains(&tab))
+            || self.floating_insert_pending(tab)
+            || ws.panel_of(tab).and_then(|p| ws.active_in(p)) == Some(tab);
+        margin
+            && drawn
+            && self
+                .pane(tab)
+                .is_some_and(|p| p.read(cx).margin_cards().iter().any(|(c, _)| c == id))
+    }
+
     /// After each frame and each autosave tick (the egui `notes_after_frame`): save the card
     /// being edited a moment after the last keystroke, or at once, ending the editing pass,
-    /// when the Notes Tab is not shown. A failed save is retried on the autosave's clock even
-    /// while the Tab is hidden.
+    /// when the Notes Tab (or the margin card) editing it is not shown. A failed save is
+    /// retried on the autosave's clock even while the Tab is hidden.
     pub(crate) fn notes_after_frame(&mut self, cx: &mut Context<Self>) {
         let now = self.notes_now(cx);
         if self.notes.editing.is_none() {
             self.flush_note_toasts(cx);
             return;
         }
-        let shown = self.notes_tab_shown(cx);
+        let shown = match self.notes.editing.as_ref().map(|e| (e.place, e.id.clone())) {
+            Some((EditPlace::Margin(tab), id)) => self.margin_card_shown(tab, &id, cx),
+            _ => self.notes_tab_shown(cx),
+        };
         let failed = self
             .notes
             .editing
@@ -2332,8 +2411,11 @@ impl NotesView {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
-        let editing = shell.read(cx).notes.editing.clone().filter(|e| e.id == id);
-        if let Some(ed) = editing {
+        let editing = shell.read(cx).notes.editing.clone();
+        if let Some(ed) = editing
+            .clone()
+            .filter(|e| e.id == id && e.place == EditPlace::NotesTool)
+        {
             let editor = self.editor_for(&ed, window, cx);
             let mut out = div()
                 .flex()
@@ -2380,6 +2462,10 @@ impl NotesView {
         let ring = rgba(ch.lapis);
         let edit_id = id.clone();
         let body_text = a.body().to_string();
+        // The same Note edited in a margin moves here with its text on the press, before its
+        // editor there hears the press leave it (`move_card_edit`).
+        let elsewhere = editing.is_some_and(|e| e.id == id);
+        let move_id = id.clone();
         let mut b = Button::new(ElementId::Name(format!("card-body-{id}").into()))
             .accessibility_label(format!("Edit the Note on {}", card.reference))
             .track_focus(&focus)
@@ -2392,12 +2478,26 @@ impl NotesView {
             .border(px(look.focus_width()))
             .border_color(gpui_kit::transparent_black())
             .focus_visible(move |s| s.border_color(ring))
+            .when(elsewhere, |b| {
+                b.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |v, _, _, cx| {
+                        if let Some(shell) = v.shell.upgrade() {
+                            shell.update(cx, |s, cx| {
+                                s.move_card_edit(&move_id, EditPlace::NotesTool, cx);
+                            });
+                        }
+                    }),
+                )
+            })
             .on_click(cx.listener(move |v, _, _, cx| {
                 let shell = v.shell.clone();
                 let (id, body) = (edit_id.clone(), body_text.clone());
                 cx.defer(move |cx| {
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |s, cx| s.start_card_edit(&id, &body, cx));
+                        shell.update(cx, |s, cx| {
+                            s.start_card_edit(&id, &body, EditPlace::NotesTool, cx);
+                        });
                     }
                 });
             }));
@@ -2443,14 +2543,24 @@ impl NotesView {
                 NoteEditorEvent::Changed => {
                     let text = e.read(cx).text(cx);
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |s, cx| s.card_typed(text, cx));
+                        shell.update(cx, |s, cx| {
+                            if s.editing_at(EditPlace::NotesTool) {
+                                s.card_typed(text, cx);
+                            }
+                        });
                     }
                 }
                 NoteEditorEvent::Finished | NoteEditorEvent::Left => {
                     let finished = *event == NoteEditorEvent::Finished;
                     let id = v.editor.as_ref().map(|(_, id, _, _)| id.clone());
+                    // The edit moved to a margin: this editor giving up the keys does not
+                    // end it there.
                     if let Some(shell) = shell.upgrade() {
-                        shell.update(cx, |s, cx| s.finish_card_edit(cx));
+                        shell.update(cx, |s, cx| {
+                            if s.editing_at(EditPlace::NotesTool) {
+                                s.finish_card_edit(cx);
+                            }
+                        });
                     }
                     // Esc or Ctrl+Enter leave the keyboard on the card's text.
                     if finished && let Some(id) = id {
@@ -3234,8 +3344,10 @@ impl Render for NotesView {
                 .test_text(t)
                 .into_any_element();
         }
-        // The card being edited ended: its editor goes.
-        let editing = shell.read(cx).notes.editing.as_ref().map(|e| e.id.clone());
+        // The card being edited ended, or moved to a margin: its editor goes.
+        let editing = (shell.read(cx).notes.editing.as_ref())
+            .filter(|e| e.place == EditPlace::NotesTool)
+            .map(|e| e.id.clone());
         if self
             .editor
             .as_ref()
@@ -3447,6 +3559,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.release_hidden_margin_editors(window, cx);
         if self.notes.editing.is_none() {
             return;
         }

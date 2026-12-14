@@ -353,9 +353,12 @@ pub struct ReadingPane {
     pub(crate) margin_measurement_pending: std::cell::Cell<bool>,
     pub(crate) margin_card_focus: crate::note_margin::MarginFocus,
     pub(crate) margin_placement: std::cell::RefCell<Option<crate::note_margin::MarginPlacement>>,
-    /// The margin cards as last drawn, clipped, in window points: a press on one is the
-    /// card's, not the text's (egui's card body and chevron take the click).
-    margin_card_bounds: Vec<Bounds<Pixels>>,
+    /// The margin cards as last drawn, each Note's id and its card clipped, in window points:
+    /// a press on one is the card's, not the text's (egui's card body and chevron take the
+    /// click).
+    margin_cards: Vec<(String, Bounds<Pixels>)>,
+    /// The Note editor of the card the margin edits (#513).
+    pub(crate) margin_editor: Option<crate::note_margin::MarginEditor>,
     expanded_margin_notes: HashMap<String, crate::note_margin::ExpandedCard>,
     /// The Tab's Visual filters' matches (#211).
     filters: FilterPainter,
@@ -438,7 +441,8 @@ impl ReadingPane {
             margin_measurement_pending: Default::default(),
             margin_card_focus: Default::default(),
             margin_placement: Default::default(),
-            margin_card_bounds: Vec::new(),
+            margin_cards: Vec::new(),
+            margin_editor: None,
             expanded_margin_notes: Default::default(),
             filters: FilterPainter::default(),
             mark_layer: MarkLayer::default(),
@@ -486,7 +490,17 @@ impl ReadingPane {
 
     /// Whether window point `p` is on a margin card as last drawn.
     fn on_margin_card(&self, p: Point<Pixels>) -> bool {
-        self.margin_card_bounds.iter().any(|b| b.contains(&p))
+        self.margin_cards.iter().any(|(_, b)| b.contains(&p))
+    }
+
+    /// The margin cards as last drawn: each Note's id and its card, clipped, in window points.
+    pub fn margin_cards(&self) -> &[(String, Bounds<Pixels>)] {
+        &self.margin_cards
+    }
+
+    /// The Note editor of the card the margin edits, if it is made.
+    pub fn margin_editor(&self) -> Option<&gpui_kit::Entity<crate::note_editor::NoteEditor>> {
+        self.margin_editor.as_ref().map(|m| &m.editor)
     }
 
     /// The Footnote marker at window point `p`, with [`mark::HIT_SLOP`] round it.
@@ -1801,7 +1815,8 @@ pub fn verse_selection(doc: &ReadingDoc, verse: Verse) -> Option<Selection> {
 }
 
 impl Render for ReadingPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::note_margin::sync_editor(self, window, cx);
         let page = hsla(self.palette.page);
         let pane = cx.entity();
         // The pane is one document named by its Resource's title, as the egui pane publishes
@@ -1817,6 +1832,12 @@ impl Render for ReadingPane {
             .overflow_hidden()
             .bg(page)
             .on_key_down(cx.listener(|pane, ev: &KeyDownEvent, window, cx| {
+                // A margin card's Note editor keeps its keys (Space, Copy, Shift+F10…).
+                if (pane.margin_editor.as_ref())
+                    .is_some_and(|m| m.editor.read(cx).has_keyboard(window, cx))
+                {
+                    return;
+                }
                 let ks = &ev.keystroke;
                 let command = crate::workspace::command_held(&ks.modifiers);
                 if command && ks.key == "c" {
@@ -2256,13 +2277,12 @@ impl Element for PaneElement {
             self.pane.read(cx).suspend_margin_layout();
             crate::note_margin::clear_focus(&self.pane, window, cx);
         }
-        let card_bounds = out
+        let cards = out
             .note_cards
             .iter()
-            .filter_map(crate::note_margin::PaintedCard::hit_bounds)
+            .filter_map(crate::note_margin::PaintedCard::drawn)
             .collect();
-        self.pane
-            .update(cx, |pane, _| pane.margin_card_bounds = card_bounds);
+        self.pane.update(cx, |pane, _| pane.margin_cards = cards);
         if !out.note_cards.iter().any(|card| card.hovered_link_visible)
             && let Some(context) = self.pane.read(cx).margin_context()
             && let Some(hover) = context.hovered_link.clone()
