@@ -44,6 +44,10 @@ pub struct GpuiLimits {
     /// too; a peak within its cap only warns ([`scale_warnings`]).
     #[serde(default)]
     pub scale_not_yet: Vec<String>,
+    /// Whether the GPUI headless bench's missed frames (`max_missed_pct`, every scenario) are
+    /// held. Off, they are reported ([`Breaches::reported`]), not held: they depend on the
+    /// runner's cores, and the owner's windowed run on real hardware holds them (#384).
+    pub hold_missed_frames: bool,
 }
 
 /// The UI a headless bench report is of.
@@ -197,14 +201,48 @@ pub struct Report {
     pub feature_errors: Vec<String>,
 }
 
-/// Every threshold `ui`'s report breaks, as messages.
-pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut check = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
+/// The thresholds a report breaks, as messages: `held` fail the gate; `reported` break a
+/// budget the gate does not hold on that UI (GPUI's missed frames while `[gpui]
+/// hold_missed_frames` is off), printed only.
+#[derive(Debug, Default)]
+pub struct Breaches {
+    pub held: Vec<String>,
+    pub reported: Vec<String>,
+}
+
+/// Collects [`Breaches`]: a missed-frame budget broken is held or only reported, as asked.
+struct Checks {
+    breaches: Breaches,
+    hold_missed_frames: bool,
+}
+
+impl Checks {
+    fn new(hold_missed_frames: bool) -> Self {
+        Checks {
+            breaches: Breaches::default(),
+            hold_missed_frames,
         }
-    };
+    }
+
+    fn check(&mut self, ok: bool, what: String) {
+        if !ok {
+            self.breaches.held.push(what);
+        }
+    }
+
+    fn check_missed(&mut self, ok: bool, what: String) {
+        match (ok, self.hold_missed_frames) {
+            (true, _) => {}
+            (false, true) => self.breaches.held.push(what),
+            (false, false) => self.breaches.reported.push(what),
+        }
+    }
+}
+
+/// Every threshold `ui`'s report breaks: held, or reported only (GPUI's missed frames while
+/// `[gpui] hold_missed_frames` is off; egui's are always held).
+pub fn breaches(report: &Report, t: &Thresholds, ui: Ui) -> Breaches {
+    let mut checks = Checks::new(ui == Ui::Egui || t.gpui.hold_missed_frames);
     for s in &report.scenarios {
         let (missed, placeholders) = match s.name.as_str() {
             "steady" => (
@@ -215,7 +253,7 @@ pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
             "jumps" => (t.jumps.max_missed_pct, None),
             _ => continue,
         };
-        check(
+        checks.check_missed(
             s.missed_pct <= missed,
             format!(
                 "{}: {:.2}% missed frames (max {missed}%)",
@@ -223,7 +261,7 @@ pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
             ),
         );
         if let Some(max) = placeholders {
-            check(
+            checks.check(
                 s.placeholder_frames <= max,
                 format!(
                     "{}: {} placeholder frames (max {max})",
@@ -232,21 +270,21 @@ pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
             );
         }
     }
-    check(
+    checks.check(
         report.jump_origin_settle_frames_max <= t.jumps.max_origin_settle_frames,
         format!(
             "jumps: origin settled in {} frames (max {})",
             report.jump_origin_settle_frames_max, t.jumps.max_origin_settle_frames
         ),
     );
-    check(
+    checks.check(
         report.jump_all_settle_frames_max <= t.jumps.max_all_settle_frames,
         format!(
             "jumps: all panes settled in {} frames (max {})",
             report.jump_all_settle_frames_max, t.jumps.max_all_settle_frames
         ),
     );
-    check(
+    checks.check(
         report.sync_layout_p99_ms <= t.budget.max_sync_layout_p99_ms,
         format!(
             "UI-thread layout p99 {:.2} ms (max {})",
@@ -254,49 +292,41 @@ pub fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
         ),
     );
     match (ui, report.text_gpu_mib) {
-        (_, Some(mib)) => check(
+        (_, Some(mib)) => checks.check(
             mib <= t.budget.max_text_gpu_mib,
             format!(
                 "text GPU memory {mib:.1} MiB (max {})",
                 t.budget.max_text_gpu_mib
             ),
         ),
-        (Ui::Egui, None) => check(false, "text GPU memory not measured".into()),
+        (Ui::Egui, None) => checks.check(false, "text GPU memory not measured".into()),
         // GPUI's sprite atlas is not measured headless.
         (Ui::Gpui, None) => {}
     }
     for e in &report.feature_errors {
-        check(false, format!("feature scenario failed: {e}"));
+        checks.check(false, format!("feature scenario failed: {e}"));
     }
     for (name, limits) in &t.features {
         let measured = report.scenarios.iter().find(|s| s.name == *name);
         if ui == Ui::Gpui && t.gpui.not_yet.contains(name) {
-            check(
+            checks.check(
                 measured.is_none(),
                 format!("{name}: measured on GPUI; take it out of [gpui] not_yet"),
             );
             continue;
         }
         let Some(s) = measured else {
-            check(false, format!("{name}: not measured"));
+            checks.check(false, format!("{name}: not measured"));
             continue;
         };
-        for m in feature_violations(name, s, limits) {
-            check(false, m);
-        }
+        check_feature(&mut checks, name, s, limits);
     }
-    out
+    checks.breaches
 }
 
 /// The feature budgets `limits` holds `name`'s scenario `s` to.
-fn feature_violations(name: &str, s: &Scenario, limits: &FeatureLimits) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut check = |ok: bool, what: String| {
-        if !ok {
-            out.push(what);
-        }
-    };
-    check(
+fn check_feature(checks: &mut Checks, name: &str, s: &Scenario, limits: &FeatureLimits) {
+    checks.check_missed(
         s.missed_pct <= limits.max_missed_pct,
         format!(
             "{name}: {:.2}% missed frames (max {}%)",
@@ -304,35 +334,35 @@ fn feature_violations(name: &str, s: &Scenario, limits: &FeatureLimits) -> Vec<S
         ),
     );
     match s.sync_layout_p99_ms {
-        Some(ms) => check(
+        Some(ms) => checks.check(
             ms <= limits.max_sync_p99_ms,
             format!(
                 "{name}: synchronous work p99 {ms:.2} ms a frame (max {})",
                 limits.max_sync_p99_ms
             ),
         ),
-        None => check(false, format!("{name}: no synchronous work measured")),
+        None => checks.check(false, format!("{name}: no synchronous work measured")),
     }
     if let Some(max) = limits.max_settle_frames {
         match s.settle_frames_max {
-            Some(n) => check(
+            Some(n) => checks.check(
                 n <= max,
                 format!("{name}: an action took {n} frames to show (max {max})"),
             ),
-            None => check(false, format!("{name}: no settle frames measured")),
+            None => checks.check(false, format!("{name}: no settle frames measured")),
         }
     }
     if let Some(max) = limits.max_action_ms {
         match s.action_ms_max {
-            Some(ms) => check(
+            Some(ms) => checks.check(
                 ms <= max,
                 format!("{name}: an action took {ms:.1} ms to show (max {max})"),
             ),
-            None => check(false, format!("{name}: no action time measured")),
+            None => checks.check(false, format!("{name}: no action time measured")),
         }
     }
     if let Some(max) = limits.max_placeholder_frames {
-        check(
+        checks.check(
             s.placeholder_frames <= max,
             format!(
                 "{name}: {} placeholder frames (max {max})",
@@ -340,7 +370,6 @@ fn feature_violations(name: &str, s: &Scenario, limits: &FeatureLimits) -> Vec<S
             ),
         );
     }
-    out
 }
 
 /// Every `[scale]` budget the scale report breaks, as messages. A budget named in `not_yet`
@@ -401,7 +430,11 @@ pub fn scale_violations(r: &ScaleReport, t: &ScaleLimits, not_yet: &[String]) ->
         ),
     );
     match (&r.library, held("library")) {
-        (Some(s), true) => out.extend(feature_violations("scale library", s, &t.library)),
+        (Some(s), true) => {
+            let mut checks = Checks::new(true);
+            check_feature(&mut checks, "scale library", s, &t.library);
+            out.extend(checks.breaches.held);
+        }
         (None, true) => out.push("scale library: not measured".into()),
         (Some(_), false) => {
             out.push("scale library: measured; take library out of [gpui] scale_not_yet".into())
@@ -622,14 +655,22 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
     for ui in uis {
         let report = run_ui(root, ui, thresholds.refresh_hz, quick)?;
         print_report(ui, &report, &thresholds);
-        let v = violations(&report, &thresholds, ui);
-        if v.is_empty() {
-            eprintln!("bench ({}): all thresholds met", ui.name());
+        let Breaches { held, reported } = breaches(&report, &thresholds, ui);
+        for m in &reported {
+            eprintln!(
+                "bench ({}): WARN {m}: reported, not held ([gpui] hold_missed_frames)",
+                ui.name()
+            );
         }
-        for m in &v {
+        match (held.is_empty(), reported.is_empty()) {
+            (true, true) => eprintln!("bench ({}): all thresholds met", ui.name()),
+            (true, false) => eprintln!("bench ({}): all held thresholds met", ui.name()),
+            (false, _) => {}
+        }
+        for m in &held {
             eprintln!("bench ({}): REGRESSION {m}", ui.name());
         }
-        failed.extend(v.into_iter().map(|m| format!("{}: {m}", ui.name())));
+        failed.extend(held.into_iter().map(|m| format!("{}: {m}", ui.name())));
     }
     if failed.is_empty() {
         return Ok(());
@@ -725,6 +766,9 @@ fn print_report(ui: Ui, report: &Report, t: &Thresholds) {
             t.gpui.not_yet.join(", ")
         );
     }
+    if ui == Ui::Gpui && !t.gpui.hold_missed_frames {
+        eprintln!("  missed frames reported, not held on GPUI ([gpui] hold_missed_frames)");
+    }
 }
 
 #[cfg(test)]
@@ -733,6 +777,11 @@ mod tests {
 
     fn thresholds() -> Thresholds {
         toml::from_str(include_str!("../bench.toml")).unwrap()
+    }
+
+    /// Every threshold `ui`'s report breaks that the gate holds.
+    fn violations(report: &Report, t: &Thresholds, ui: Ui) -> Vec<String> {
+        breaches(report, t, ui).held
     }
 
     fn scenario(
@@ -1056,10 +1105,10 @@ mod tests {
             "{egui:?}"
         );
         assert!(egui.iter().any(|m| m == "atlas: not measured"), "{egui:?}");
-        // The reading panes' scenarios are held on GPUI as on egui.
+        // The reading panes' scenarios are held on GPUI as on egui, but for missed frames.
         for s in &mut r.scenarios {
             match s.name.as_str() {
-                "steady" => s.missed_pct = 2.0,
+                "steady" => s.placeholder_frames = 2,
                 "resize" => s.sync_layout_p99_ms = Some(4.0),
                 _ => {}
             }
@@ -1068,10 +1117,85 @@ mod tests {
         assert_eq!(
             violations(&r, &t, Ui::Gpui),
             [
-                "steady: 2.00% missed frames (max 1%)",
+                "steady: 2 placeholder frames (max 0)",
                 "atlas: measured on GPUI; take it out of [gpui] not_yet",
                 "resize: synchronous work p99 4.00 ms a frame (max 2)",
             ]
+        );
+    }
+
+    /// GPUI's headless missed frames are reported, not held (`[gpui] hold_missed_frames`): on
+    /// CI's 4 vCPUs the Shell scenarios missed 4-6% of their frames, the 16-thread Ryzen none
+    /// over 1%; the owner's windowed run holds them (#384). Every other budget is still held on
+    /// GPUI, and egui's missed frames are held whatever the setting.
+    #[test]
+    fn gpui_missed_frames_are_reported_not_held_and_egui_holds_them() {
+        let mut t = thresholds();
+        assert!(!t.gpui.hold_missed_frames);
+        let mut r = report(0.0, 0, 1.2);
+        r.scenarios.retain(|s| !t.gpui.not_yet.contains(&s.name));
+        r.text_gpu_mib = None;
+        for s in &mut r.scenarios {
+            match s.name.as_str() {
+                "steady" => s.missed_pct = 2.0,
+                "jumps" => s.missed_pct = 7.5,
+                "text-size" => s.missed_pct = 6.04,
+                "resource-text-size" => {
+                    s.missed_pct = 5.47;
+                    s.sync_layout_p99_ms = Some(2.16);
+                }
+                "search-preview" => s.action_ms_max = Some(400.0),
+                _ => {}
+            }
+        }
+        let gpui = breaches(&r, &t, Ui::Gpui);
+        assert_eq!(
+            gpui.held,
+            [
+                "resource-text-size: synchronous work p99 2.16 ms a frame (max 2)",
+                "search-preview: an action took 400.0 ms to show (max 150)",
+            ]
+        );
+        assert_eq!(
+            gpui.reported,
+            [
+                "steady: 2.00% missed frames (max 1%)",
+                "jumps: 7.50% missed frames (max 5%)",
+                "resource-text-size: 5.47% missed frames (max 1%)",
+                "text-size: 6.04% missed frames (max 1%)",
+            ]
+        );
+        r.text_gpu_mib = Some(4.0);
+        let egui = breaches(&r, &t, Ui::Egui);
+        assert_eq!(egui.reported, Vec::<String>::new());
+        for m in &gpui.reported {
+            assert!(egui.held.contains(m), "{m}: {:?}", egui.held);
+        }
+        // Held again, GPUI's missed frames fail the gate as egui's do.
+        t.gpui.hold_missed_frames = true;
+        let gpui = breaches(&r, &t, Ui::Gpui);
+        assert_eq!(gpui.reported, Vec::<String>::new());
+        assert!(
+            gpui.held
+                .iter()
+                .any(|m| m == "text-size: 6.04% missed frames (max 1%)"),
+            "{:?}",
+            gpui.held
+        );
+    }
+
+    /// get-resources is not held on GPUI: its synchronous p99 was 2.16 ms on CI's 4-vCPU
+    /// runner (1.55-1.70 ms on the Ryzen), so the gate does not drive it and measured, it
+    /// fails until taken out of `[gpui] not_yet`.
+    #[test]
+    fn get_resources_is_not_held_on_gpui_yet() {
+        let t = thresholds();
+        assert!(t.gpui.not_yet.iter().any(|n| n == "get-resources"));
+        let r = report(0.0, 0, 1.2);
+        assert!(
+            violations(&r, &t, Ui::Gpui)
+                .iter()
+                .any(|m| m == "get-resources: measured on GPUI; take it out of [gpui] not_yet")
         );
     }
 

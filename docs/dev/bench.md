@@ -128,12 +128,14 @@ ten times the frame.
   includes egui's layout: it counts only in the frame's CPU time and missed frames. These
   scenarios' reading panes each lay out within their own 2 ms, as in the app (and as egui's
   Shell scenarios do): the reading scenarios' shared budget ends with each of their frames
-  (`reading::bench_budget::shared`). Held: `get-resources`, `text-size`, `text-size-tools`,
+  (`reading::bench_budget::shared`). Held: `text-size`, `text-size-tools`,
   `resource-text-size` and `search-preview`.
 - Not held on GPUI yet, so reported and not held (`[gpui] not_yet` in `xtask/bench.toml`, with
   the numbers there): `atlas`, `exegetical-guide`, `search-grid`, `search-chart` and
   `topic-guide`, driven (`--only NAME`) but over budget on Linux with #499's work in (#500,
-  #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; and the text GPU memory
+  #501): synchronous p99 5.79, 3.39, 4.09, 3.67 and 3.03 ms a frame; `get-resources`, within
+  2 ms on the 16-thread Ryzen (1.55–1.70 ms) but 2.16 ms on CI's 4-vCPU runner, so not
+  reliably within it on CI's hardware; and the text GPU memory
   (GPUI's sprite atlas is its own; the headless test platform does not tell its size;
   [below](#text-gpu-memory-on-gpui-459)). A scenario in `not_yet` that the GPUI bench measures
   fails the gate, so the list shrinks as they land. CI drives each of them alone
@@ -143,6 +145,16 @@ ten times the frame.
   list: its bar is the windowed bench at the display's refresh rate (#371's checklist,
   [below](#the-owners-120-hz-check-372-386)), where what counts is frames missed, not a
   headless budget.
+- **Missed frames are reported on GPUI, not held** (`[gpui] hold_missed_frames = false`): the
+  gate prints each GPUI missed-frame budget broken as `WARN …: reported, not held` and fails
+  on none, in every scenario, the reading panes' too. It holds GPUI to the rest: synchronous
+  work, settle frames, placeholders, the UI-thread layout and each action's milliseconds.
+  **Decided (#459):** the headless bench's missed frames depend on the runner's cores. On CI's
+  runner (GitHub's `ubuntu-latest`, 4 vCPUs) `text-size`, `text-size-tools` and
+  `resource-text-size` missed 6.04%, 4.15% and 5.47% of their frames, where the 16-thread Ryzen
+  misses within 1%; their synchronous work was within 2 ms on both. GPUI's missed frames are
+  held by the owner's windowed run on real hardware (#384's owner step, the cutover's bar,
+  [below](#the-owners-120-hz-check-372-386)). egui's missed frames stay held in the gate.
 
 ### Text GPU memory on GPUI (#459)
 
@@ -167,23 +179,28 @@ threshold: the step passes only when the run exits non-zero and its output says
   the layout both UIs share), once with `--ui egui` and once with `--ui gpui`.
 - `OBS_BENCH_FEATURE_SLOWDOWN_MS=3` adds 3 ms to every frame of each feature Tab, which still
   fits in a 60 Hz frame, once with `--ui egui` and once with `--ui gpui`; GPUI's step also
-  requires each held Shell scenario to fail on its own synchronous budget.
+  requires each held Shell scenario (`text-size`, `text-size-tools`, `resource-text-size`,
+  `search-preview`) to fail on its own synchronous budget.
 - `OBS_BENCH_ACTION_SLOWDOWN_MS=3` adds 3 ms to each feature Tab only in an action's own
   frame: in Get Resources, each frame its catalog query or type filter changes; in the
   Search preview, the frame its query's last key is typed. Once with `--ui egui`, once with
-  `--ui gpui` (where `get-resources` and `search-preview` must each fail).
+  `--ui gpui` (where `search-preview` must fail on its synchronous budget; GPUI's
+  `get-resources` is not held yet).
 
-The GPUI one, by hand (a Mac mini, Apple M-series, while other builds ran):
+The GPUI one, by hand (Linux, Ryzen 7 7840HS, pinned to 4 cores with `taskset -c 0-3`):
 
 ```
 $ OBS_BENCH_SLOWDOWN_MS=3 cargo xtask bench --ui gpui
-bench (gpui): REGRESSION jumps: 63.79% missed frames (max 5%)
-bench (gpui): REGRESSION jumps: origin settled in 3 frames (max 1)
-bench (gpui): REGRESSION jumps: all panes settled in 13 frames (max 3)
-bench (gpui): REGRESSION UI-thread layout p99 26.81 ms (max 2)
-bench (gpui): REGRESSION find: 80.65% missed frames (max 1%)
 …
-xtask: 9 performance threshold(s) exceeded
+bench (gpui): WARN resize: 99.17% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN resource-text-size: 6.25% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN text-size: 6.04% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): WARN text-size-tools: 3.72% missed frames (max 1%): reported, not held ([gpui] hold_missed_frames)
+bench (gpui): REGRESSION jumps: all panes settled in 6 frames (max 3)
+bench (gpui): REGRESSION UI-thread layout p99 4.01 ms (max 2)
+bench (gpui): REGRESSION find: synchronous work p99 4.58 ms a frame (max 2)
+bench (gpui): REGRESSION resize: synchronous work p99 4.69 ms a frame (max 2)
+xtask: 4 performance threshold(s) exceeded
 ```
 
 ## Running it
@@ -195,8 +212,8 @@ xtask: 9 performance threshold(s) exceeded
   `--no-shell-scenarios` leaves out the feature scenarios, `--json OUT` writes the report.
 - `cargo bench -p obs-ui-gpui --bench headless -- --quick [--json OUT] [--reduce-motion]`:
   GPUI's, the same way; `--only NAME` runs one Shell-driven scenario alone (one not held
-  too: `atlas`, `exegetical-guide`, `search-grid`, `search-chart`, `topic-guide`) and prints
-  its report.
+  too: `atlas`, `exegetical-guide`, `search-grid`, `search-chart`, `topic-guide`,
+  `get-resources`) and prints its report.
 - `cargo test -p obs-ui-egui -- every_shell_scenario`: every feature scenario sets up and
   shows its feature (unpaced, a few frames each).
 - `cargo test -p obs-ui-egui -- get_resources_holds`: catalog filtering frames count toward

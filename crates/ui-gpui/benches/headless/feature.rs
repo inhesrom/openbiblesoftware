@@ -47,7 +47,7 @@ const SHELL_SCENARIOS: [(&[&str], bool, Measure); 9] = [
     (&["topic-guide"], false, |cfg| {
         topic_guide(cfg).map(|s| vec![s])
     }),
-    (&["get-resources"], true, |cfg| {
+    (&["get-resources"], false, |cfg| {
         get_resources(cfg).map(|s| vec![s])
     }),
     (&["text-size"], true, |cfg| {

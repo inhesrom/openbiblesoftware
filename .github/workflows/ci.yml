@@ -251,7 +251,7 @@ jobs:
       # fails here. Their numbers are not held.
       - name: GPUI's scenarios not held yet still run
         run: |
-          for scenario in atlas exegetical-guide search-grid search-chart topic-guide; do
+          for scenario in atlas exegetical-guide search-grid search-chart topic-guide get-resources; do
             cargo bench --locked --quiet -p obs-ui-gpui --bench headless -- --quick --only "$scenario" > /dev/null
           done
       # Each seeded run must fail on a threshold: `shell: bash` sets pipefail, so the `if` sees
@@ -302,7 +302,9 @@ jobs:
             exit 1
           }
       # GPUI's Shell-driven scenarios (#459): each one held must fail on its own synchronous
-      # budget, so one scenario's failure cannot stand in for another's.
+      # budget, so one scenario's failure cannot stand in for another's (GPUI's missed frames are
+      # reported, not held: [gpui] hold_missed_frames). get-resources is not held yet
+      # ([gpui] not_yet), so it is not among them.
       - name: Seeded feature work within a frame must fail each GPUI scenario
         shell: bash
         run: |
@@ -311,7 +313,7 @@ jobs:
             exit 1
           fi
           grep -qF "performance threshold(s) exceeded" seeded.log
-          for scenario in get-resources text-size text-size-tools resource-text-size search-preview; do
+          for scenario in text-size text-size-tools resource-text-size search-preview; do
             grep -qF "bench (gpui): REGRESSION $scenario: synchronous work p99" seeded.log || {
               echo "the GPUI bench gate did not catch the seeded feature work in $scenario" >&2
               exit 1
@@ -325,7 +327,7 @@ jobs:
             exit 1
           fi
           grep -qF "performance threshold(s) exceeded" seeded.log
-          for scenario in get-resources search-preview; do
+          for scenario in search-preview; do
             grep -qF "bench (gpui): REGRESSION $scenario: synchronous work p99" seeded.log || {
               echo "the GPUI bench gate did not catch the seeded action work in $scenario" >&2
               exit 1
