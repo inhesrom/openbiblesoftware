@@ -16,9 +16,11 @@
 //! GPUI resolves no other face for it (another width such as Condensed, which GPUI's `Font`
 //! cannot ask for, or a family GPUI knows by another name). A reading face is drawn from the
 //! GPUI font that family resolves to (`reading::ReadingFonts::insert`) only when that font
-//! measures as the face does (#396 review N1: [`gpui_font_for`]); a face GPUI cannot load (one
-//! without an `m`, which GPUI refuses) leaves its script in the bundled font, as for a font
-//! without outlines.
+//! measures as the face does (#396 review N1: [`gpui_font_for`]); a face GPUI cannot load
+//! leaves its script in the bundled font, as for a font without outlines. A face without an `m`,
+//! which GPUI's text systems refuse, is added with one (#517, `cmap_with_m`): a reading face is
+//! painted by glyph id, so that `m` is never drawn. An interface face without an `m` is not
+//! used: GPUI lays the interface's text out, and would draw that glyph for every `m`.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -45,6 +47,7 @@ use crate::popups::{self, HasPopups, Popups};
 use crate::theme::{DISPLAY_FAMILY, Look};
 use crate::tokens::{rgba, size, space, text};
 
+mod cmap_with_m;
 pub mod renamed_face;
 
 /// The window's title.
@@ -136,8 +139,10 @@ pub enum Unusable {
     /// Installed, but without outline glyphs (a bitmap-only font) or not readable: glyphs are
     /// painted from outlines only.
     Undrawable,
-    /// Installed and readable, but GPUI's text system cannot load it (a face without an `m`,
-    /// which GPUI refuses), or draws another face for it: its glyphs would be the wrong ones.
+    /// Installed and readable, but GPUI's text system cannot load it (it cannot be made a font
+    /// file of its own, or GPUI refuses it), or draws another face for it, or one that measures
+    /// otherwise (a variable face drawn at another instance): its glyphs would be the wrong
+    /// ones. No style of it works.
     GpuiCannotLoad,
 }
 
@@ -294,7 +299,7 @@ fn missing_notice(slot: FontSlot, family: &str, style: &str, why: Unusable) -> S
     let problem = match why {
         Unusable::NotInstalled => "is not installed on this computer",
         Unusable::Undrawable => "cannot be drawn (no outline glyphs, or not a readable font)",
-        Unusable::GpuiCannotLoad => "cannot be drawn in that style here",
+        Unusable::GpuiCannotLoad => "cannot be drawn by this app's text system",
     };
     format!(
         "The font “{family} {style}” {problem}; {} is used {what}.",
@@ -466,17 +471,21 @@ impl Shell {
 
     /// The GPUI family the chosen interface face (`file`) is painted in, as egui paints it:
     /// its own ([`FontsUi::registered_family`]) when GPUI draws the face from there, else
-    /// `None` (the Look keeps the family's name, which GPUI finds on the computer).
+    /// `None` (the Look keeps the family's name, which GPUI finds on the computer). A face
+    /// without an `m` is not painted from its own: GPUI lays the interface's text out, and the
+    /// `m` it is added with (#517) would be drawn for every `m`.
     fn painted_interface_family(
         &mut self,
         file: &FontFile,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let family = self.settings_ui.fonts.registered_family(file, cx)?;
         let id = load_user_face(Arc::clone(&file.data), file.index).ok()?;
-        let drawn = face(id).ok().and_then(|f| gpui_font_for(cx, &family, &f));
+        let drawn = face(id).ok().filter(|f| f.covers('m')).and_then(|f| {
+            let family = self.settings_ui.fonts.registered_family(file, cx)?;
+            gpui_font_for(cx, &family, &f).map(|_| family)
+        });
         unload_user_face(id);
-        drawn.map(|_| family)
+        drawn
     }
 
     /// Whether the chosen interface font can be used (installed, with outlines, or unknown
@@ -490,14 +499,18 @@ impl Shell {
 /// them the face maps (Latin, Greek and Hebrew, so a font for any reading script has some).
 const CHECKED_LETTERS: &str = "aegmnoAGMW0αβγδεωΩאבגדהשת";
 
+/// How many of its first characters after the space a face that maps no [`CHECKED_LETTERS`]
+/// letter (an Arabic or Armenian font, a symbol font) is checked by instead.
+const CHECKED_OTHERWISE: usize = 8;
+
 /// The GPUI font that paints `face`'s glyph ids, if any (#396 review N1): `family` (the face's
 /// own, [`gpui_family`]) asked for in the face's weight and slant, used only when GPUI resolved
 /// that family itself, not a fallback for it, and the font measures as the face does: the same
-/// units per em and, for every [`CHECKED_LETTERS`] letter the face maps (one at least), the
-/// same advance to a unit. GPUI does not tell a character's glyph id, so glyph ids are not
-/// compared; no font of another family can pass. GPUI's test platform's text system, which
-/// lists no fonts and draws none, cannot be checked: under test (`App::is_test`) there the
-/// font it resolves is taken.
+/// units per em and, for every [`CHECKED_LETTERS`] letter the face maps (one at least; else its
+/// first [`CHECKED_OTHERWISE`] characters, #517), the same advance to a unit. GPUI does not
+/// tell a character's glyph id, so glyph ids are not compared; no font of another family can
+/// pass. GPUI's test platform's text system, which lists no fonts and draws none, cannot be
+/// checked: under test (`App::is_test`) there the font it resolves is taken.
 pub fn gpui_font_for(cx: &App, family: &str, face: &Face) -> Option<FontId> {
     let text_system = cx.text_system();
     let attributes = face.attributes();
@@ -515,19 +528,26 @@ pub fn gpui_font_for(cx: &App, family: &str, face: &Face) -> Option<FontId> {
     let resolved = text_system
         .get_font_for_id(id)
         .is_some_and(|f| f.family.as_ref() == family);
+    let mut checked: Vec<char> = CHECKED_LETTERS
+        .chars()
+        .filter(|c| face.covers(*c))
+        .collect();
+    if checked.is_empty() {
+        checked = ('!'..=char::MAX)
+            .filter(|c| face.covers(*c))
+            .take(CHECKED_OTHERWISE)
+            .collect();
+    }
     let units = face.metrics.units_per_em;
     let em = px(f32::from(units));
-    let mut checked = 0;
     let same = text_system.units_per_em(id) == u32::from(units)
-        && CHECKED_LETTERS.chars().all(|c| {
-            let Some(advance) = face.advance_of(c) else {
-                return true;
-            };
-            checked += 1;
-            (text_system.advance(id, em, c))
-                .is_ok_and(|a| (f32::from(a.width) - advance).abs() <= 1.0)
+        && checked.iter().all(|c| {
+            let advance = face.advance_of(*c);
+            (text_system.advance(id, em, *c)).is_ok_and(|a| {
+                advance.is_some_and(|advance| (f32::from(a.width) - advance).abs() <= 1.0)
+            })
         });
-    (resolved && same && checked > 0).then_some(id)
+    (resolved && same && !checked.is_empty()).then_some(id)
 }
 
 /// What the window says about a reading font's coverage of its script, if anything.
@@ -773,7 +793,7 @@ impl FontsWindow {
             let problem = match why {
                 Unusable::NotInstalled => "Not installed on this computer",
                 Unusable::Undrawable => "Cannot be drawn (no outline glyphs)",
-                Unusable::GpuiCannotLoad => "Cannot be drawn in that style here",
+                Unusable::GpuiCannotLoad => "Cannot be drawn by this app's text system",
             };
             out = out.child(warn(format!(
                 "{problem}; {} is used.",
