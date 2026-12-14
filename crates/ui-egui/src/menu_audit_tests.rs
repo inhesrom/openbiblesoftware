@@ -724,6 +724,7 @@ fn copy_from_the_command_box_writes_the_clipboard() {
     let cards = (h.shell.st.session.word_info.shown.as_ref())
         .unwrap()
         .copy_text();
+    super::word_info::until_word_info_laid_out(&mut h);
     h.click_text("Copy");
     assert_eq!(h.copied.last(), Some(&cards), "the button");
     h.copied.clear();
