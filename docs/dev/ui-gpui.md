@@ -1093,10 +1093,10 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
 - **Not yet:**
   - the Note margin (#210, below);
   - a face loaded from the computer (#138) that GPUI cannot load is not drawn: its script
-    stays in the bundled font (see Fonts). That is one without an `m`, such as a Hebrew-only
-    font (#517), and some variable faces: on macOS New York and SF (an optical-size axis), on
-    Linux one whose default instance is not `wght` 400 (cosmic-text loads it at 400; when its
-    advances do not change with weight it is drawn at 400 instead);
+    stays in the bundled font (see Fonts). That is some variable faces: on macOS New York, SF
+    and the other SF script faces (an optical-size axis), on Linux one whose default instance
+    is not `wght` 400 (cosmic-text loads it at 400; when its advances do not change with
+    weight it is drawn at 400 instead);
   - the Interface size does not scale the reading text: only the Text size and the
     Resource's own text size do.
 
@@ -3046,37 +3046,57 @@ Settings' Choose… buttons.
   Face" and a number made from the face's file and index; `fonts/renamed_face.rs` rewrites the
   `name` table, leaves out `DSIG`, whose signature would no longer hold, and rewrites
   `head.checkSumAdjustment` and the table checksums; every other table is the face's byte for
-  byte, so glyph ids, outlines and metrics are the face's). A `name` record that cannot be read,
-  or has a language tag (format 1), is left out rather than refusing the face, and identical
-  strings are stored once. GPUI then resolves no other face for it: not another width of its
+  byte, so glyph ids, outlines and metrics are the face's, but `cmap` in a face without an `m`,
+  below). A `name` record that cannot be read, or has a language tag (format 1), is left out
+  rather than refusing the face, and identical strings are stored once. GPUI then resolves no other face for it: not another width of its
   family (Condensed, which GPUI's `Font` cannot ask for: CoreText, DirectWrite and cosmic-text
   are all asked for the normal width), and not a family the platform knows by another name than
   fontdb lists. A reading face's GPUI font (#396 review N1, `fonts::gpui_font_for`) is that
   family in the face's weight and slant, used only when GPUI resolved that family itself (not a
   fallback for it: `TextSystem::get_font_for_id`) and it measures as the face does (the same
   units per em, and the same advance for each of a few Latin, Greek and Hebrew letters the face
-  maps). GPUI does not expose a character's glyph id, so glyph ids are not compared; a font of
-  another family cannot pass the family check. A face GPUI cannot load would paint the wrong
-  glyphs: a bold or italic one is replaced by the family's upright face, and an upright one
-  leaves its script in the bundled font with the notice "cannot be drawn in that style here"
-  (`Unusable::GpuiCannotLoad`; egui has no such case: it paints the face it lays out). That is a
-  face without an `m` (#517; GPUI's CoreText and cosmic-text systems refuse one: Hebrew-only
-  fonts such as Raanana, New Peninim and Corsiva Hebrew, script-only Noto fonts, symbol fonts
-  whose `m` only a symbol cmap maps), and on macOS a variable face whose advances CoreText
-  reports other than its default instance's (New York and SF, which have an optical-size axis).
-  On Linux cosmic-text loads every face at `wght` 400, so a variable face whose default instance
-  is another weight is refused when its advances change with weight, and drawn at 400 when they
-  do not. Of the 789 faces installed on the Mac it was checked on (a one-off run, not
-  committed), 449 are painted, 3 have no outlines, 330 have no `m`, 6 are New York and SF faces
-  and 1 is Hoefler Text Ornaments (a symbol font); every Avenir Next Condensed face and DIN
-  Condensed Bold are painted. Under test (`App::is_test`) GPUI's test platform's text system,
-  which lists no fonts and draws none, cannot be checked: there the resolved font is taken. The
-  interface font is its face, added the same way, as the Look's family
-  (`FontsUi::painted_family`; GPUI falls back per glyph to the system's fonts), one face for
-  every weight, as egui draws it; a face GPUI cannot load leaves the Look with the family's
-  name, as before #515. One not installed or without outlines is not used. Added faces stay in
-  GPUI's text system for the app's life (GPUI cannot remove fonts); egui unloads its faces when
-  the choice changes.
+  maps; a face that maps none of them, such as a font for another script, is measured by the
+  first 8 characters after the space it maps, #517). GPUI does not expose a character's glyph
+  id, so glyph ids are not compared; a font of another family cannot pass the family check.
+  Under test (`App::is_test`) GPUI's test platform's text system, which lists no fonts and draws
+  none, cannot be checked: there the resolved font is taken. The interface font is its face,
+  added the same way, as the Look's family (`FontsUi::painted_family`; GPUI falls back per glyph
+  to the system's fonts), one face for every weight, as egui draws it; a face GPUI cannot load,
+  or without an `m`, leaves the Look with the family's name, as before #515. One not installed
+  or without outlines is not used. Added faces stay in GPUI's text system for the app's life
+  (GPUI cannot remove fonts); egui unloads its faces when the choice changes.
+  - **A face without an `m`** (#517): GPUI's CoreText and cosmic-text systems refuse a font
+    that does not map `m` (they measure an `em` by it; DirectWrite does not check): every
+    Hebrew-only font (Raanana, New Peninim, Corsiva Hebrew), script-only Noto fonts, symbol
+    fonts. egui draws them. So `fonts/cmap_with_m.rs` maps `m` in the face added to GPUI: each
+    Unicode or symbol `cmap` subtable of format 4 or 12 that lacks it gets an entry (format 4:
+    a segment of its own, cut out of a segment that mapped `m` to nothing, with the other
+    segments' `idRangeOffset`s moved and the search fields worked out again; format 12: a group
+    of its own), mapped to the glyph of the face's mem, else mu, else its first character after
+    the space. Every other mapping is unchanged; the patched subtables are added after the
+    table's own bytes and their records pointed at them (records that shared one still share
+    one). A subtable that cannot be read or would pass 64 KiB is left as it is, and the face
+    refused as before. That `m` is never drawn: a reading face is painted by glyph id, and
+    `obs-fonts` lays it out from the original file, which has no `m`. The Fonts window's
+    preview, which GPUI lays out in the face's family, has no `m`. An interface face without
+    an `m` is not painted from its own: GPUI lays the interface's text out and would draw the
+    stand-in for every `m`, so the Look keeps the family's name, as for a face GPUI cannot load
+    (egui draws its letters and the rest from the bundled interface font).
+  - **A face GPUI cannot load** would paint the wrong glyphs: a bold or italic one is replaced by
+    the family's upright face, and an upright one leaves its script in the bundled font with the
+    notice "cannot be drawn by this app's text system" (`Unusable::GpuiCannotLoad`; no style of
+    it works; egui has no such case: it paints the face it lays out). That is a face that cannot
+    be made a font file of its own (a table past the end of the file), and on macOS a variable
+    face whose advances CoreText reports other than its default instance's (New York, SF and the
+    SF script faces, CJK Symbols Fallback, ADT Numeric: an optical-size or other axis). On Linux
+    cosmic-text loads every face at `wght` 400, so a variable face whose default instance is
+    another weight is refused when its advances change with weight, and drawn at 400 when they
+    do not.
+  - Of the 787 faces installed on the Mac it was checked on (a one-off run, not committed), 752
+    are painted (303 of them without an `m`; before #517, 449), 1 has no outlines, and 34 are
+    refused: 33 variable faces (New York, SF and the SF Arabic, Armenian, Georgian, Hebrew and
+    India faces, CJK Symbols Fallback, ADT Numeric) and Hoefler Text Ornaments (a symbol font);
+    every Avenir Next Condensed face and DIN Condensed Bold are painted.
 - **The window:** "Filter installed fonts", then each slot ("<slot> font" drop-down with the
   bundled one first, "<slot> style" when a family is chosen), why a chosen font is not used,
   the coverage note ("This font has no Hebrew letters; Ezra SIL will be used."), and a
@@ -3096,8 +3116,16 @@ Settings' Choose… buttons.
   a Condensed style and its bold (faces made from the Bold and Regular files with a Condensed
   width) are painted from those faces, not the normal-width ones GPUI resolves for the family
   name; that a family GPUI does not know by its listed name ("Test Serif") and an interface
-  font in the Condensed style are painted from their faces; and that a face GPUI cannot load
-  (Ezra SIL without Latin letters) leaves Hebrew in the bundled font with the notice.
+  font in the Condensed style are painted from their faces; (#517) that a Hebrew-only face
+  (Ezra SIL without Latin letters) and a face without Latin in a format 12 cmap too (Gentium
+  Plus without them, for Greek) are painted from themselves, GPUI laying their letters out in
+  that face with the glyph ids `obs-fonts` lays out, that a face of Hebrew points and
+  punctuation only (no letter `gpui_font_for` measures by) is painted, and that a face without
+  an `m` is not the interface font; and that a face GPUI cannot load (Ezra SIL without Latin
+  letters and with a table past the file's end) leaves Hebrew in the bundled font with the
+  notice. `fonts::cmap_with_m`'s unit tests check the patched subtables against a decoder that
+  follows the OpenType specification (every other character's glyph unchanged, the structure
+  valid) and the cases left as they are.
   `a_fallback_that_measures_as_the_face_is_not_taken_for_its_family` checks the family check
   alone: a fallback that measures as the face is still not taken. `fonts::renamed_face`'s unit
   tests check the renamed file: only the family, full and PostScript names change, every other

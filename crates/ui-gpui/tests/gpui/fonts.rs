@@ -787,7 +787,8 @@ fn an_interface_font_change_remeasures_topic_rows_out_of_view(cx: &mut TestAppCo
 
 /// What a computer font is painted with (#396 review N1, #515), on a real text system (the
 /// contrast audit's headless context, `support::paint`): each face is painted from the face it
-/// was listed from, as egui paints it, never from another face of its family; only a face
+/// was listed from, as egui paints it, never from another face of its family; a face without
+/// an `m` (#517), which GPUI's text systems refuse, is painted from itself too; only a face
 /// GPUI cannot load leaves its script in the bundled font.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod painted_from_the_listed_face {
@@ -831,9 +832,10 @@ mod painted_from_the_listed_face {
         out
     }
 
-    /// Ezra SIL without Latin letters, as a Hebrew-only font: its cmaps no longer map `A`–`~`
-    /// (the Unicode subtable's segment for them ends at `@`). GPUI's text systems refuse a
-    /// font without an `m`; egui draws it.
+    /// A bundled font without Latin letters, as a Hebrew-only (Ezra SIL) or Greek-only
+    /// (Gentium Plus) font: its cmaps no longer map `A`–`~` (the Unicode subtables' segment or
+    /// group for them ends at `@`). GPUI's text systems refuse a font without an `m`; egui
+    /// draws it.
     fn without_latin(bytes: &[u8]) -> Vec<u8> {
         let mut out = bytes.to_vec();
         let (cmap, _) = table(bytes, b"cmap");
@@ -853,16 +855,76 @@ mod painted_from_the_listed_face {
                         }
                     }
                 }
+                12 => {
+                    let word = |o: usize| u32::from_be_bytes(bytes[o..o + 4].try_into().unwrap());
+                    for k in 0..word(sub + 12) as usize {
+                        let group = sub + 16 + 12 * k;
+                        if word(group) <= 0x6D && 0x6D <= word(group + 4) {
+                            out[group + 4..group + 8].copy_from_slice(&0x40u32.to_be_bytes());
+                        }
+                    }
+                }
                 other => panic!("cmap format {other}"),
             }
         }
         out
     }
 
+    /// Ezra SIL with none of its letters or digits, Latin or Hebrew (a font of Hebrew points,
+    /// accents and punctuation only, as a font for another script maps none of them): its
+    /// Unicode subtable's run from the space ends at `/`, and its alef–tav segment is moved to
+    /// U+05C8, which no character is assigned; its byte-encoding subtable maps none of `0`–`~`.
+    fn without_letters(bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let (cmap, _) = table(bytes, b"cmap");
+        let at = |o: usize| u16::from_be_bytes([bytes[o], bytes[o + 1]]) as usize;
+        for i in 0..at(cmap + 2) {
+            let sub = cmap
+                + u32::from_be_bytes(bytes[cmap + 8 + 8 * i..][..4].try_into().unwrap()) as usize;
+            match at(sub) {
+                0 => out[sub + 6 + 0x30..=sub + 6 + 0x7E].fill(0),
+                4 => {
+                    let segments = at(sub + 6) / 2;
+                    for k in 0..segments {
+                        let (end, start) = (sub + 14 + 2 * k, sub + 16 + 2 * (segments + k));
+                        let range_offset = sub + 16 + 2 * (3 * segments + k);
+                        if at(start) == 0x20 {
+                            out[end..end + 2].copy_from_slice(&0x2Fu16.to_be_bytes());
+                        }
+                        if at(start) == 0x5D0 {
+                            assert_eq!(at(range_offset), 0, "alef–tav by idDelta");
+                            for word in [start, end] {
+                                out[word..word + 2].copy_from_slice(&0x5C8u16.to_be_bytes());
+                            }
+                        }
+                    }
+                }
+                other => panic!("cmap format {other}"),
+            }
+        }
+        out
+    }
+
+    /// `bytes` with its `LTSH` table (which neither `obs-fonts` nor GPUI reads) listed as
+    /// running past the end of the file: `obs-fonts` lays the face out, but it cannot be made a
+    /// font file of its own to add to GPUI's text system.
+    fn with_a_table_past_the_end(bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let n = usize::from(u16::from_be_bytes([bytes[4], bytes[5]]));
+        let record = (0..n)
+            .map(|i| 12 + 16 * i)
+            .find(|r| &bytes[*r..*r + 4] == b"LTSH")
+            .unwrap();
+        out[record + 12..record + 16].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out
+    }
+
     /// Gentium Plus installed with its four styles (the bundled files, as fontdb lists them),
     /// plus a Condensed style and its bold (`condensed`, made from the Bold and Regular
-    /// files so each measures unlike the face GPUI resolves for "Gentium Plus"); and "Hebrew
-    /// Only" (`without_latin`).
+    /// files so each measures unlike the face GPUI resolves for "Gentium Plus"); "Hebrew Only"
+    /// and "Greek Only" (`without_latin`, from Ezra SIL and Gentium Plus Regular); "Hebrew Marks
+    /// Only" (`without_letters`); and "Hebrew Only Damaged" (Hebrew Only
+    /// `with_a_table_past_the_end`).
     struct InstalledGentium;
 
     impl SystemFonts for InstalledGentium {
@@ -878,6 +940,18 @@ mod painted_from_the_listed_face {
                     name: "Hebrew Only".into(),
                     styles: vec!["Regular".into()],
                 },
+                InstalledFamily {
+                    name: "Greek Only".into(),
+                    styles: vec!["Regular".into()],
+                },
+                InstalledFamily {
+                    name: "Hebrew Only Damaged".into(),
+                    styles: vec!["Regular".into()],
+                },
+                InstalledFamily {
+                    name: "Hebrew Marks Only".into(),
+                    styles: vec!["Regular".into()],
+                },
             ]
         }
 
@@ -887,9 +961,25 @@ mod painted_from_the_listed_face {
                 index: 0,
                 key: format!("installed/{key}"),
             };
-            if family == "Hebrew Only" {
-                let bytes = without_latin(FaceId::Hebrew.bundled_bytes()?);
-                return Some(file(bytes, "HebrewOnly.ttf"));
+            match family {
+                "Hebrew Only" => {
+                    let bytes = without_latin(FaceId::Hebrew.bundled_bytes()?);
+                    return Some(file(bytes, "HebrewOnly.ttf"));
+                }
+                "Greek Only" => {
+                    let bytes = without_latin(FaceId::Regular.bundled_bytes()?);
+                    return Some(file(bytes, "GreekOnly.ttf"));
+                }
+                "Hebrew Marks Only" => {
+                    let bytes = without_letters(FaceId::Hebrew.bundled_bytes()?);
+                    return Some(file(bytes, "HebrewMarksOnly.ttf"));
+                }
+                "Hebrew Only Damaged" => {
+                    let hebrew_only = without_latin(FaceId::Hebrew.bundled_bytes()?);
+                    let bytes = with_a_table_past_the_end(&hebrew_only);
+                    return Some(file(bytes, "HebrewOnlyDamaged.ttf"));
+                }
+                _ => {}
             }
             if family != "Gentium Plus" {
                 return TestFonts.load(family, style, bold, italic);
@@ -937,12 +1027,102 @@ mod painted_from_the_listed_face {
 
     /// The advance of `m` in the GPUI font that paints `face`, at its file's units per em.
     fn painted_advance(cx: &mut HeadlessAppContext, face: FaceId) -> Option<f32> {
+        painted_advance_of(cx, face, 'm')
+    }
+
+    /// The advance of `c` in the GPUI font that paints `face`, at its file's units per em.
+    fn painted_advance_of(cx: &mut HeadlessAppContext, face: FaceId, c: char) -> Option<f32> {
         cx.update(|cx| {
             let font = cx.global::<ReadingFonts>().get(face)?;
             let em = gpui_kit::px(cx.text_system().units_per_em(font) as f32);
-            let advance = cx.text_system().advance(font, em, 'm').ok()?;
+            let advance = cx.text_system().advance(font, em, c).ok()?;
             Some(f32::from(advance.width))
         })
+    }
+
+    /// `text` laid out by GPUI's own text system in `family` (as the Fonts window's preview
+    /// is): each glyph's font and glyph id, sorted.
+    fn gpui_glyphs(
+        cx: &mut HeadlessAppContext,
+        o: &Open,
+        family: &str,
+        text: &str,
+    ) -> Vec<(gpui_kit::FontId, u32)> {
+        let run = gpui_kit::TextRun {
+            len: text.len(),
+            font: gpui_kit::font(family.to_string()),
+            ..Default::default()
+        };
+        let layout = cx
+            .update_window(o.handle, |_, window, _| {
+                window
+                    .text_system()
+                    .layout_line(text, gpui_kit::px(32.), &[run], None)
+            })
+            .unwrap();
+        let mut glyphs: Vec<_> = (layout.runs.iter())
+            .flat_map(|r| r.glyphs.iter().map(|g| (r.font_id, g.id.0)))
+            .collect();
+        glyphs.sort_by_key(|(font, id)| (font.0, *id));
+        glyphs
+    }
+
+    /// `text`'s glyph ids as `obs-fonts` shapes it in `face` (the ids the reading pane paints),
+    /// sorted.
+    fn laid_out_glyphs(face: FaceId, text: &str, rtl: bool) -> Vec<u32> {
+        let style = obs_fonts::ShapeStyle::new(face, 32.0, false, rtl);
+        let run = obs_fonts::shape_uncached(text, style).unwrap();
+        assert_eq!(run.missing_glyphs(), 0, "{text}");
+        let mut ids: Vec<u32> = run.glyphs.iter().map(|g| g.id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// The face a script's chosen font is painted from, in GPUI and by `obs-fonts`, checked
+    /// against each other: its GPUI font measures `letters` as the face does, and GPUI's own
+    /// text system lays `letters` out in the face's GPUI family (the Fonts window's preview)
+    /// with that font and the glyph ids the reading pane paints. Before #517 a face without an
+    /// `m` was refused and its script kept the bundled font.
+    fn assert_painted_from_itself(
+        cx: &mut HeadlessAppContext,
+        o: &Open,
+        slot: FontSlot,
+        letters: &str,
+        rtl: bool,
+    ) {
+        let script = slot.script().unwrap();
+        let set = cx.update(|cx| *o.shell.read(cx).session().text.fonts.get(script));
+        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(slot));
+        assert_eq!((missing, toast(cx, o)), (None, None));
+        assert!(!set.regular.is_bundled(), "{set:?}");
+        let face = obs_fonts::face(set.regular).unwrap();
+        assert!(!face.covers('m'), "the face itself still has no m");
+        for c in letters.chars() {
+            assert_eq!(
+                painted_advance_of(cx, set.regular, c),
+                face.advance_of(c),
+                "{c}"
+            );
+        }
+        let font = cx
+            .update(|cx| cx.global::<ReadingFonts>().get(set.regular))
+            .unwrap();
+        let family = cx.update(|cx| {
+            o.shell
+                .read(cx)
+                .fonts_ui()
+                .painted_family(slot)
+                .unwrap()
+                .to_string()
+        });
+        let gpui = gpui_glyphs(cx, o, &family, letters);
+        let ours: Vec<_> = (laid_out_glyphs(set.regular, letters, rtl).into_iter())
+            .map(|id| (font, id))
+            .collect();
+        assert_eq!(
+            gpui, ours,
+            "GPUI lays {letters} out in the face, as obs-fonts does"
+        );
     }
 
     fn advance(face: FaceId) -> f32 {
@@ -1071,14 +1251,82 @@ mod painted_from_the_listed_face {
         assert_eq!(fallback, None, "a fallback is not the family's font");
     }
 
-    /// A face GPUI cannot load (a Hebrew-only font: GPUI refuses a font without an `m`) would
+    /// #517: a Hebrew-only face (Ezra SIL without Latin letters, so without an `m`, which
+    /// GPUI's text systems refuse) is painted from itself, as egui paints it; no notice.
+    #[test]
+    fn a_hebrew_only_face_is_painted_from_itself() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-hebrew-only");
+        choose(&mut cx, &o, "hebrew", "Hebrew Only", "Regular");
+        assert_painted_from_itself(&mut cx, &o, FontSlot::Hebrew, "בראשית", true);
+        close(&mut cx, o);
+    }
+
+    /// #517: a face without Latin letters in a format 12 cmap too (Gentium Plus without them,
+    /// a Greek-only font) is painted from itself.
+    #[test]
+    fn a_face_without_latin_is_painted_from_itself() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-greek-only");
+        choose(&mut cx, &o, "greek", "Greek Only", "Regular");
+        assert_painted_from_itself(&mut cx, &o, FontSlot::Greek, "λόγος", false);
+        close(&mut cx, o);
+    }
+
+    /// #517: a face that maps none of the letters `gpui_font_for` measures by (a font for
+    /// another script, here one of Hebrew points, accents and punctuation) is measured by the
+    /// first characters it maps instead, and painted from itself: egui draws its characters.
+    #[test]
+    fn a_face_without_any_letter_measured_is_measured_by_its_own_characters() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-marks-only");
+        choose(&mut cx, &o, "hebrew", "Hebrew Marks Only", "Regular");
+        let hebrew = cx.update(|cx| o.shell.read(cx).session().text.fonts.hebrew);
+        let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Hebrew));
+        assert_eq!((missing, toast(&mut cx, &o)), (None, None));
+        assert!(!hebrew.regular.is_bundled(), "{hebrew:?}");
+        let face = obs_fonts::face(hebrew.regular).unwrap();
+        assert!(!face.covers('א') && !face.covers('0') && face.covers('\u{05BE}'));
+        for c in ['!', '\u{05BE}', '\u{05C3}'] {
+            let painted = painted_advance_of(&mut cx, hebrew.regular, c);
+            assert_eq!(painted, face.advance_of(c), "{c:?}");
+        }
+        close(&mut cx, o);
+    }
+
+    /// #517: a face without an `m` is not the interface font: GPUI lays the interface's text
+    /// out, and the glyph its `m` was mapped to would be drawn for every `m`. The Look keeps
+    /// the family's name, as for a face GPUI cannot load.
+    #[test]
+    fn a_face_without_an_m_is_not_the_interface_font() {
+        let mut cx = support::paint::context();
+        let o = open(&mut cx, "fonts-painted-interface-without-m");
+        // Painted from itself for Hebrew first: the face is in GPUI's text system with an `m`.
+        choose(&mut cx, &o, "hebrew", "Hebrew Only", "Regular");
+        choose(&mut cx, &o, "interface", "Hebrew Only", "Regular");
+        let painted = cx.update(|cx| {
+            let fonts = o.shell.read(cx).fonts_ui();
+            (
+                fonts.painted_family(FontSlot::Hebrew).is_some(),
+                fonts
+                    .painted_family(FontSlot::Interface)
+                    .map(str::to_string),
+            )
+        });
+        assert_eq!(painted, (true, None));
+        let family = cx.update(|cx| obs_ui_gpui::theme::look(cx).interface_family);
+        assert_eq!(family, "Hebrew Only");
+        close(&mut cx, o);
+    }
+
+    /// A face GPUI cannot load (here one that cannot be made a font file of its own) would
     /// paint the wrong glyphs: the script keeps the bundled font, with a notice, as for a font
     /// without outlines.
     #[test]
     fn a_face_gpui_cannot_load_falls_back_to_the_bundled_font() {
         let mut cx = support::paint::context();
         let o = open(&mut cx, "fonts-painted-unloadable");
-        choose(&mut cx, &o, "hebrew", "Hebrew Only", "Regular");
+        choose(&mut cx, &o, "hebrew", "Hebrew Only Damaged", "Regular");
         let fonts = cx.update(|cx| o.shell.read(cx).session().text.fonts);
         assert_eq!(fonts, ReadingFaces::default());
         let missing = cx.update(|cx| o.shell.read(cx).fonts_ui().missing(FontSlot::Hebrew));
@@ -1086,8 +1334,8 @@ mod painted_from_the_listed_face {
         assert_eq!(
             toast(&mut cx, &o).as_deref(),
             Some(
-                "The font “Hebrew Only Regular” cannot be drawn in that style here; Ezra SIL is \
-                 used for Hebrew text."
+                "The font “Hebrew Only Damaged Regular” cannot be drawn by this app's text \
+                 system; Ezra SIL is used for Hebrew text."
             )
         );
         close(&mut cx, o);

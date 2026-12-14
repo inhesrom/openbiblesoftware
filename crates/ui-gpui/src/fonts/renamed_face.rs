@@ -1,11 +1,14 @@
 //! A face of a font file as a font file of its own under a family name no other font has
 //! (#515), so GPUI's text system resolves that name to that face and no other: it cannot ask
 //! for a width (Condensed…), and a family can be listed under other names than the ones
-//! CoreText, DirectWrite or fontdb find it by. Every table but `name` is the face's own (`DSIG`,
-//! signing the old bytes, is left out), so its glyph ids, outlines and metrics are the ones
-//! `obs-fonts` lays out with.
+//! CoreText, DirectWrite or fontdb find it by. Every table but `name` and `cmap` is the face's
+//! own (`DSIG`, signing the old bytes, is left out), so its glyph ids, outlines and metrics are
+//! the ones `obs-fonts` lays out with. `cmap` is too, but in a face without an `m`, which GPUI
+//! would refuse: there it maps `m` to one of the face's glyphs (#517, [`cmap_with_m`]).
 
 use std::collections::HashMap;
+
+use super::cmap_with_m::cmap_with_m;
 
 /// Name IDs given the new name (family, full name, PostScript name) or left out (typographic
 /// and WWS family and subfamily, which would put the face back in its family).
@@ -15,7 +18,8 @@ const RENAMED: [u16; 7] = [1, 4, 6, 16, 17, 21, 22];
 const WINDOWS_ENGLISH: (u16, u16, u16) = (3, 1, 0x0409);
 
 /// Face `index` of font file `data` (a `.ttf`, `.otf` or `.ttc`) as one font file whose family
-/// and full name are `family` and PostScript name `postscript` (ASCII both). `None` when
+/// and full name are `family` and PostScript name `postscript` (ASCII both), mapping `m` when
+/// the face does not ([`cmap_with_m`]). `None` when
 /// `data` is not a font file with that face, or the face does not fit one (4096 tables or more,
 /// a `name` table whose strings pass 64 KiB).
 pub fn renamed_face(data: &[u8], index: u32, family: &str, postscript: &str) -> Option<Vec<u8>> {
@@ -44,6 +48,10 @@ pub fn renamed_face(data: &[u8], index: u32, family: &str, postscript: &str) -> 
         match &tag {
             b"name" => names = Some(bytes),
             b"DSIG" => {}
+            b"cmap" => {
+                let cmap = cmap_with_m(bytes).unwrap_or_else(|| bytes.to_vec());
+                tables.push((tag, cmap));
+            }
             _ => tables.push((tag, bytes.to_vec())),
         }
     }
@@ -301,6 +309,52 @@ mod tests {
             assert_eq!(renamed.advance_of(c), original.advance_of(c), "{c}");
         }
         obs_fonts::unload_user_face(id);
+    }
+
+    /// #517: a face without an `m` (Ezra SIL without Latin letters, a Hebrew-only font) is
+    /// given one, mapped to its mem's glyph, so GPUI's text systems take it; every other table
+    /// stays the face's, the checksums hold, and `obs-fonts` reads every other character, and
+    /// its glyph, as in the face.
+    #[test]
+    fn a_face_without_an_m_is_given_one() {
+        use crate::fonts::cmap_with_m::tests::{
+            cmap_of, decoded, records as cmap_records, subtable, without_latin,
+        };
+        let hebrew_only = without_latin(FaceId::Hebrew.bundled_bytes().unwrap());
+        let out = renamed_face(&hebrew_only, 0, "OBS Face 13", "OBSFace-13").unwrap();
+        for (tag, at, len) in records(&hebrew_only, 0) {
+            if !matches!(&tag, b"name" | b"head" | b"cmap") {
+                assert_eq!(table(&out, &tag), &hebrew_only[at..at + len], "{tag:?}");
+            }
+        }
+        assert_eq!(checksum(&out), 0xB1B0_AFBA);
+        let (before, after) = (cmap_of(&hebrew_only), cmap_of(&out));
+        let unicode = |cmap| {
+            let (_, _, offset) = (cmap_records(cmap).into_iter())
+                .find(|r| (r.0, r.1) == (3, 1))
+                .unwrap();
+            decoded(subtable(cmap, offset))
+        };
+        let (old, new) = (unicode(before), unicode(after));
+        assert!(!old.contains_key(&0x6D));
+        assert_eq!(new.get(&0x6D), old.get(&0x05DE), "m is mem's glyph");
+        assert_eq!(new.len(), old.len() + 1);
+        assert!(old.iter().all(|(c, g)| new.get(c) == Some(g)));
+
+        let id = obs_fonts::load_user_face(std::sync::Arc::new(out), 0).unwrap();
+        let original = obs_fonts::load_user_face(std::sync::Arc::new(hebrew_only), 0).unwrap();
+        let (renamed, original_face) = (obs_fonts::face(id).unwrap(), obs_fonts::face(original));
+        let original_face = original_face.unwrap();
+        assert!(renamed.covers('m') && !original_face.covers('m'));
+        for c in (0..0x1_0000)
+            .filter_map(char::from_u32)
+            .filter(|c| *c != 'm')
+        {
+            assert_eq!(renamed.covers(c), original_face.covers(c), "{c:?}");
+            assert_eq!(renamed.advance_of(c), original_face.advance_of(c), "{c:?}");
+        }
+        obs_fonts::unload_user_face(id);
+        obs_fonts::unload_user_face(original);
     }
 
     /// A face of a collection is taken out of it: its own tables, not the first face's.
