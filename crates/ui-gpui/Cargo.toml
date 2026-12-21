@@ -71,7 +71,7 @@ windows-capture = { version = "1.5", optional = true }
 # change. Only the crate's own tests turn it on (the dev-dependency on itself below).
 test-support = ["automation"]
 # `OBS_SHOT` and the screenshots of `OBS_STEPS` (#400, `src/automation.rs`): the window read
-# back from the X server (Linux), the window server (macOS) or its own drawing (Windows).
+# back from the X server (Linux), the window server (macOS) or Windows Graphics Capture (Windows).
 # `openbible`'s `gpui` feature turns it on. The steps find text and buttons without it, in the
 # frame record of the vendored gpui-pre (`Window::frame_record`, #469): neither GPUI's nor
 # gpui-base's test support is in the shipped build.

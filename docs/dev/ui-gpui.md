@@ -450,7 +450,7 @@ archive is gzipped with the Starter library, which is most of its size. Until #4
 `automation` feature carried GPUI's and `gpui-base`'s test support: 20 crates in the GPUI
 build's graph (`proptest`, `postage`, `futures-concurrency`, `rand`, …) and about 1 MB, the
 difference between the two GPUI rows. Since #469 it carries only the screenshots' platform
-crates, so the shipped GPUI build is about the second row's size: on macOS arm64 at the
+crates, so the shipped GPUI build is about the size of the 'GPUI without `automation`' row: on macOS arm64 at the
 commit before #469, 59.50 MB (48.88 stripped, 23.15 gzipped) with the test support and
 58.75 MB (48.30, 22.86) with #469.
 

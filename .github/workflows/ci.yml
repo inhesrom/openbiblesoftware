@@ -214,8 +214,9 @@ jobs:
       - name: No test support in the GPUI build
         shell: bash
         run: |
-          if cargo tree --locked -p openbible --no-default-features --features gpui -e features \
-              | grep -F test-support; then
+          # Captured first, so a failing cargo tree fails the step instead of passing it.
+          tree=$(cargo tree --locked -p openbible --no-default-features --features gpui -e features)
+          if grep -F test-support <<<"$tree"; then
             echo "the GPUI build turns on a test-support feature (#469)"
             exit 1
           fi

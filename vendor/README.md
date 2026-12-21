@@ -43,3 +43,5 @@ delete this folder, the `[patch.crates-io]` entry and the `exclude` line in the 
 `crates/ui-gpui/src/automation.rs` at the upstream ones. Bumping `gpui-kit` to a release that
 pins another gpui-pre means re-vendoring that version with the same changes, or dropping the
 patch.
+
+The frame record does not see a cached view's (`AnyView::cached`) replayed paint or deferred draws on the frames they are reused; the app uses neither (no `.cached(` in `crates/ui-gpui/src`).

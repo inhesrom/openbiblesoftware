@@ -832,6 +832,9 @@ fn capture(window: &Window) -> Result<(u32, u32, Vec<u8>), String> {
     let (w, ih) = (image.width(), image.height());
     let scale = w as f32 / viewport.width.as_f32();
     let h = ((viewport.height.as_f32() * scale).round() as usize).min(ih);
+    if w == 0 || h == 0 {
+        return Err("the window has no size to capture".into());
+    }
     let mut context = CGContext::create_bitmap_context(
         None,
         w,
