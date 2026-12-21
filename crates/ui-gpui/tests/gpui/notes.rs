@@ -2778,3 +2778,24 @@ fn move_to_selected_text_asks_then_moves_the_note(cx: &mut TestAppContext) {
     );
     pane::close(cx, o);
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, the Notes Tool's
+/// cards and their text with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger a card's Note text and quote are laid out at the Text size times
+/// the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_a_notes_card_text(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let o = open_tb(cx, "notes-interface-size");
+    note(cx, &o, "Gen 30:1", "Rachel envied her sister");
+    open_notes(cx, &o);
+    let line = |cx: &mut TestAppContext| {
+        settle_notes(cx, &o);
+        support::shortest_snippet()
+    };
+    let before = line(cx);
+    assert!(before < 100.0, "a line of a card's text: {before}");
+    run(cx, &o, "view.interface_size", json!({ "value": "larger" }));
+    support::near_scaled(line(cx), before * zoom, "a line of the card's text");
+    pane::close(cx, o);
+}

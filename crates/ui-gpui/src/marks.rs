@@ -67,8 +67,8 @@ impl MarkLayer {
     }
 }
 
-/// The Marks a pane shows with `display` (#210): every one, but Hidden draws no Notes. The
-/// Note margin (Margin) comes with #383; until then it shows Notes as Icons.
+/// The Marks a pane shows with `display` (#210): every one, but Hidden draws no Notes. Margin
+/// marks Notes in the text as Icons does; their cards are the Note margin's (#383).
 pub fn shown(marks: &[Mark], display: NoteDisplay) -> Vec<Mark> {
     match display {
         NoteDisplay::Hidden => marks

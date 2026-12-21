@@ -843,8 +843,8 @@ fn a_floating_window_whose_screen_is_gone_is_moved_on_screen_at_restore(cx: &mut
     close(cx, handle, shell, lab);
 }
 
-/// The app writes the Last session as the Workspace changes (off in tests unless asked for,
-/// as in the app unless `OBS_GPUI_SAVE_SESSION=1`).
+/// The app writes the Last session as the Workspace changes (from the launch's restore on;
+/// these tests open no launch Workspace, so they ask for it).
 fn save_session(cx: &mut TestAppContext, shell: &Entity<Shell>) {
     cx.update(|cx| shell.update(cx, |s, _| s.set_save_session(true)));
 }

@@ -300,8 +300,8 @@ fn a_file_manager_that_exits_with_an_error_is_reported() {
 }
 
 /// Ports `report_problem_tests.rs::the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`:
-/// the GPUI Shell writes the Last session as the Workspace changes (when it writes it at all,
-/// `Shell::set_save_session`), so a run that stops without quitting (a crash) keeps it.
+/// the GPUI Shell writes the Last session as the Workspace changes (from the launch's restore
+/// on, `Shell::set_save_session`), so a run that stops without quitting (a crash) keeps it.
 #[gpui_kit::test]
 fn the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it(
     cx: &mut TestAppContext,
@@ -318,7 +318,6 @@ fn the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it(
         )],
     );
     let t = launch_logs(cx, &root);
-    cx.update(|cx| t.shell.update(cx, |s, _| s.set_save_session(true)));
     run_ok(cx, &t, "resource.open", json!({ "id": "heb-test" }));
     frames(cx, &t, 2);
     // The app stops without quitting (a crash): no closing save.

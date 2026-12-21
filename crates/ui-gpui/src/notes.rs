@@ -2117,7 +2117,7 @@ impl NotesView {
         };
         let (palette, settings) = {
             let s = shell.read(cx);
-            (palette_for(s.session(), &look), s.session().text)
+            (palette_for(s.session(), &look), look.text(s.session().text))
         };
         let a = &card.annotation;
         let id = a.id.clone();

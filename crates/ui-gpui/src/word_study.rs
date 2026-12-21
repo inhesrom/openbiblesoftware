@@ -143,7 +143,7 @@ impl Shell {
         };
         let width = self.page_width(tab);
         let lemma = h.lemma.as_ref().map(|lemma| {
-            let settings = self.session.text;
+            let settings = look.text(self.session.text);
             let big = TextSettings {
                 size: settings.size * scale::HEADWORD,
                 ..settings
@@ -312,7 +312,7 @@ impl Shell {
             "Strong's numbers translated “{}” in the {bible}. Choose one to study:",
             c.words
         );
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let scroll = self.tab_page(tab).chooser.clone();
         let mut list = self
             .page_scroll(("word-chooser", tab.0), &scroll, cx)
@@ -337,7 +337,7 @@ impl Shell {
                         SnippetAsk {
                             settings: big,
                             on_page: false,
-                            ..SnippetAsk::page(id, lemma, rtl, LEMMA_WIDTH)
+                            ..SnippetAsk::page(id, lemma, rtl, look.pt(LEMMA_WIDTH))
                         },
                         look,
                         window,
@@ -367,7 +367,7 @@ impl Shell {
                         .flex_none()
                         .child(label(n.to_string(), ch.lapis, look.pt(text::BODY))),
                 )
-                .child(div().w(px(LEMMA_WIDTH)).flex_none().child(lemma))
+                .child(div().w(px(look.pt(LEMMA_WIDTH))).flex_none().child(lemma))
                 .child(label(
                     format!("×{}", choice.count),
                     ch.ink,
@@ -484,7 +484,7 @@ impl Shell {
                     let sid = SharedString::from(format!("entry-text-{}-{id}-{p}", tab.0));
                     let snippet = self.snippet(
                         SnippetAsk {
-                            settings: self.session.text,
+                            settings: look.text(self.session.text),
                             lines: Some(ENTRY_LINES),
                             ..SnippetAsk::page(sid, para, rtl, width)
                         },
@@ -759,7 +759,7 @@ impl Shell {
                     let sid = SharedString::from(format!("occurrence-text-{}-{i}", tab.0));
                     Some(self.snippet(
                         SnippetAsk {
-                            settings: self.session.text,
+                            settings: look.text(self.session.text),
                             lines: Some(PREVIEW_LINES),
                             highlights: &p.highlights,
                             ..SnippetAsk::page(sid, &p.text, rtl, inner)
@@ -800,7 +800,7 @@ impl Shell {
                     window.request_animation_frame();
                     Some(placeholder_line(
                         inner.max(size::TEXT_MIN),
-                        &self.session.text,
+                        &look.text(self.session.text),
                         look,
                     ))
                 }

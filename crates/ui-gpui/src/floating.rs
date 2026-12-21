@@ -47,9 +47,6 @@ pub const DEFAULT_SIZE: (f32, f32) = (640.0, 720.0);
 pub const CASCADE: f32 = 48.0;
 /// How often the connected displays are read again while floating windows are open.
 const SCREENS_EVERY: Duration = Duration::from_secs(2);
-/// A floating window moved or resized is saved at most this often (as the egui app saves the
-/// Last session).
-const PLACES_SAVED_EVERY: Duration = Duration::from_secs(1);
 /// A floating window's frame has the engine's job events applied when they have not been for
 /// this long: the main window, which applies them in each of its frames, draws none while it
 /// is hidden. Long enough that a main window that draws, even slowly, is always the one that
@@ -426,10 +423,6 @@ pub struct Windows {
     main_raised_keeping: Option<TabId>,
     /// [`Shell::settle_soon`] has asked for its turn.
     settle_queued: bool,
-    /// When a window's new place was last saved, on the executor's clock.
-    places_saved_at: Option<Instant>,
-    /// A save of the windows' places waits for its second to be up.
-    places_save_queued: bool,
     /// [`Shell::poll_soon`] has asked for its turn (a main window frame cancels it).
     pub(crate) poll_queued: bool,
 }
@@ -1314,37 +1307,10 @@ impl Shell {
             self.record_layout(cx);
             cx.notify();
         } else if before != Some(placement) {
-            // Moved or resized: saved too (#388 review B3).
-            self.save_places_soon(cx);
+            // Moved or resized: saved too (#388 review B3), at most once a second as the egui
+            // app saves the Last session.
+            self.save_last_session_soon(cx);
         }
-    }
-
-    /// A floating window moved or resized: the Last session is written now, or, when a place
-    /// was saved less than a second ago, when the second is up (the egui Shell saves at most
-    /// once a second).
-    fn save_places_soon(&mut self, cx: &mut Context<Self>) {
-        if !self.save_session || self.windows.places_save_queued {
-            return;
-        }
-        let now = cx.background_executor().now();
-        let wait = self.windows.places_saved_at.map_or(Duration::ZERO, |at| {
-            PLACES_SAVED_EVERY.saturating_sub(now.saturating_duration_since(at))
-        });
-        if wait.is_zero() {
-            self.windows.places_saved_at = Some(now);
-            self.save_last_session(cx);
-            return;
-        }
-        self.windows.places_save_queued = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            let _ = this.update(cx, |s, cx| {
-                s.windows.places_save_queued = false;
-                s.windows.places_saved_at = Some(cx.background_executor().now());
-                s.save_last_session(cx);
-            });
-        })
-        .detach();
     }
 
     /// Build floating window `i`'s dock from the engine's arrangement of it, with a view for

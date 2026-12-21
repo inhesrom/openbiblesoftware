@@ -145,10 +145,32 @@ transport and the OS language.
   `layout.*` commands; a Layout saved by the egui app restores in GPUI, in its proportions.
   Each split preserves its raw saved weights. Resizing changes their proportions without
   changing their total.
-- **The Last session:** the GPUI app restores it at launch, but writes it only with
-  `OBS_GPUI_SAVE_SESSION=1` (`Shell::set_save_session`). While egui ships, trying the GPUI app
-  must not overwrite the egui app's Last session with a Workspace whose Tools are
-  placeholders.
+- **The Last session:** the GPUI app restores it at launch and writes it as egui does: as
+  the Workspace changes (a Panel or Tab change at once), at the end of each frame at most once
+  a second (the egui Shell's `save_session`; a save skipped inside the second waits on a timer,
+  not a frame), at quit, before Restart now (#276) and when a floating window is moved or
+  resized. So where each Tab is scrolled and History's Visits survive a crash, and History's
+  day headings and Reading plans' today move on after midnight (`Session::save_last_session`
+  refreshes both). Writing starts with `Shell::restore_at_launch` (`Shell::set_save_session`):
+  GPUI draws the window's first frame before the Workspace is restored, and a save then would
+  write an empty Workspace over the Last session. The component catalogue
+  (`OBS_GPUI_CATALOGUE`) restores nothing and writes nothing. A Last session and a Layout
+  GPUI writes restore in the egui Shell with the same Panels, Tabs, rows and shares, and
+  egui's restore in GPUI
+  (`workspace::a_last_session_and_a_layout_written_by_gpui_restore_in_the_egui_shell`,
+  `workspace::a_last_session_written_by_the_egui_shell_restores_in_gpui`, both new; the
+  per-frame save: `workspace::a_tab_moved_with_nothing_else_done_is_saved_within_a_second`,
+  new, and `report_problem::the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`).
+- **At launch** (`Shell::show_launch`, the egui `App::with_file` and its first frame): over
+  the restored Workspace a Crash report is offered (#219), the Resource of a file given on the
+  command line shows on top (its most recent Tab focused, else it opens:
+  `Shell::show_startup_resource`, as egui's), the first problem the launch met (a file or
+  the User database that could not be read) is shown as a message, and with no Starter library
+  bundle Library → Starter library opens to offer its download (#131). Tests:
+  `launch::a_file_given_at_startup_shows_over_home_even_when_it_is_the_star_bible`,
+  `launch::without_a_bundle_the_starter_library_offer_opens_beside_home_not_over_it` (ports of
+  the egui `home_tests`) and `launch::the_first_problem_the_launch_met_is_shown_as_a_message`
+  (new: egui has no test of it).
 - **A Tab opened beside another** (Ctrl/Cmd-click in the + menu or the Library pane, a
   Command box or Guide `split`, the Library drag's right quarter, a Parallel passage's Text
   Comparison, Reopen closed Tab beside its neighbour; every `Placement::NewPanel`) goes in as
@@ -907,13 +929,11 @@ so Link sets, focus, commands, History and saving work across windows with no ex
   and Ctrl/Cmd held there opens a row in a new Panel
   (`ctrl_held_in_a_floating_library_opens_in_a_new_panel`).
 - **Not yet:**
-  - the Keyboard shortcuts Tab's recording comes with its surface (the egui
-    `recording_stops_when_another_os_window_is_used` is not ported);
   - the hand test with two monitors on one OS (#388's acceptance) is the owner's, including:
     minimize the main window (or cover it, or move it to another Space) and use a floating
     window (Ctrl/Cmd+W, a reference typed into its header box, its +, a Link set it leads);
     move a floating window and quit with nothing else done, then relaunch (it comes back
-    there, with `OBS_GPUI_SAVE_SESSION=1`); move a floating window onto monitor 2, save a
+    there); move a floating window onto monitor 2, save a
     Layout and relaunch; on Windows, drag a tab into the system title bar (whether the
     pointer leaving the window's inside floats it early).
 
@@ -1091,8 +1111,18 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
   - Tab reaches the pane, as it reaches the Tab's header controls.
   - Unlike egui, the wheel is not smoothed over frames.
 - **Settings:** each frame the Shell hands the pane the Resource's Text settings (the Text size,
-  or the Resource's own text size, and the Reading layout), the Page tone and the Scroll speed. A
-  change lays the text out again and keeps the Current location.
+  or the Resource's own text size), its Tab's own Reading layout over the defaults in Settings
+  (`Session::reading_layout(tab)`, as the egui Shell's pane; About's attribution, a pane of no
+  Tab, takes the defaults), the Interface size, the Page tone and the Scroll speed. A change
+  lays the text out again and keeps the Current location. View → Reading layout acts on the
+  focused Tab only (#209): `tests/gpui/reading_layout.rs` ports the egui `reading_layout_tests`
+  under their names (`reading.rs` has `hebrew_stays_right_to_left_and_is_never_hyphenated`).
+- **The Interface size (#137)** scales the pane as egui's `zoom_factor` scales its points: the
+  text is laid out at the Text size times the zoom (so its Reading column, in ems, is that much
+  wider), and the pane's margins, its scroll bar, the Note margin's split, a wheel line and an
+  arrow key's step are points times the zoom. A change lays the text out again and keeps the
+  Current location (`reading::the_interface_size_scales_the_reading_text_and_keeps_the_current_location`,
+  new: egui's `text_size_tests` check its zoom factor, which GPUI has no counterpart of).
 - **Accessibility:** the pane is one element with `Role::Document`, named by its Resource's
   title, as the egui pane publishes it. Each laid block in view is one element with
   `Role::Paragraph`, its text and its direction. Its Tagged words and references are synthetic
@@ -1109,9 +1139,7 @@ reading core the egui app and the mobile app use. ADR 0004's #372 amendment deci
     weight it is drawn at 400 instead); and on macOS a symbol font that maps its characters,
     `m` among them, only at U+F020–U+F0FF in a symbol `cmap` (Hoefler Text Ornaments):
     CoreText loads it now that `m` is mapped at U+006D too, but does not look for a character
-    at U+F0xx, so GPUI measures none of the face's characters and `gpui_font_for` refuses it;
-  - the Interface size does not scale the reading text: only the Text size and the
-    Resource's own text size do.
+    at U+F0xx, so GPUI measures none of the face's characters and `gpui_font_for` refuses it.
 
 ### Moves into the text, and where the pane is (#436)
 
@@ -1425,8 +1453,9 @@ its pane's flash:
   the unit left.
 - **The Note margin** (#210): `obs_reading::note_margin::{split, stack, fit}` sets the
   column on the side where lines end, keeps cards in reading order, and falls back to Icons
-  in narrow panes. Cards use the Page tone and show formatted text with live reference
-  links. Expand a card by pointer or keyboard; the expanded body scrolls within the visible
+  in narrow panes; at the Interface size the split is worked out in points and drawn at the
+  zoom, as egui's, and the cards' text is the Small size at the zoom. Cards use the Page tone
+  and show formatted text with live reference links. Expand a card by pointer or keyboard; the expanded body scrolls within the visible
   column. Links keep their keyboard stop across visible wrapped fragments. When a focused
   link scrolls out, focus returns to the card, or to the reading pane if the card is gone.
   The card's Notebook name is a passive label, as in egui. The card's text is a button named
@@ -1500,8 +1529,8 @@ its pane's flash:
     narrower than 360 points egui caps it at half the Tab, GPUI at 180 points;
   - the Contents' disclosure triangles are buttons named "Expand Genesis" or "Collapse
     Genesis" (egui's have no accessible name);
-  - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
-    of the Resource (no document cache yet).
+  - a Contents is shared by the Resource's Tabs by content hash, kept while a pane of that
+    content is open.
 - **Not yet:**
   - the Contents' loading state has no placeholder bars (the shared loading component's).
 
@@ -1835,7 +1864,7 @@ data.
     or the Tab switcher. The card does not block the window; it is a `Dialog` named by its
     title, and its buttons are in the window's Tab order.
   - `tests/gpui/tour.rs` ports the six egui `tour_tests.rs` tests under their names; the Esc test
-    uses Customize toolbar… where egui's uses the Fonts window (not on GPUI yet). Scenes:
+    uses Customize toolbar… where egui's uses the Fonts window. Scenes:
     `first-run-tour-light-2x` (the first launch, beside the gallery's `first-run-tour`) and
     `tour-link-sets-light-2x`. Also tested: the card inside small windows, and at its target
     from the tour's first frame.
@@ -1953,7 +1982,7 @@ goes through the engine (`search.*`), as in egui.
   `search::the_interface_size_scales_the_search_results_list`,
   `search::a_library_group_header_is_as_wide_as_the_rows_at_the_interface_size` and
   `search_results`'s unit test `the_least_text_width_is_scaled_by_the_interface_size` (new;
-  egui has no test of it). The reading pane is still not scaled (under Reading).
+  egui has no test of it). The reading pane is scaled too (under The reading pane).
 - **Not yet:**
   - the egui `library_search_previews` (an `UPDATE_PREVIEWS` screenshot) is replaced by
     the rendering scenes, and `real_library_search_timing` (ignored, the real Starter library)
@@ -2025,7 +2054,14 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   only its tooltip); the transliteration is drawn upright (the bundled Interface face has no
   italic); a row's hover is its outline (egui paints the outline around it); Esc in the box
   with the chooser open also takes the keyboard out of the box, as egui's box lets go of it.
-- **Not yet:** none here. The Factbook's sections came with #392, the Passage, Exegetical and
+- **The Interface size (#137):** the Word Study's Resource text (its Lexicon entries, the
+  headword, the chooser's Lemmas and the occurrences' previews) is laid out at the Text size
+  times the zoom, as egui's `zoom_factor` draws it, and the chooser's Lemma column is points
+  times the zoom (`word_study::the_interface_size_scales_the_word_study_text`, new).
+- **Not yet:** the Interface size does not scale the Resource text of Word Info and the
+  Passage, Exegetical and Topic Guides, the Factbook, the Cross-references Tool, Footnote
+  popovers and reference previews: they lay it out at the Text size, where egui's zoom draws it
+  larger (their chrome is scaled). The Factbook's sections came with #392, the Passage, Exegetical and
   Topic Guides with #391 (below).
 
 ### egui's scroll bar on the scrolled pages (#504)
@@ -3406,7 +3442,9 @@ another frame), the one shown selected,
 and Take the tour. A page's lines are drawn as a Note's (Note formatting: headings at the
 heading scales, bold, italic, links, list markers, quotes) through our pipeline: laid out by the
 layout workers (`SnippetCache::get_formatted`, a faint bar until a worker has laid it out) and
-painted with `paint_glyph`, at the Text size, in the Page tone's colours. Its screenshots are
+painted with `paint_glyph`, at the Text size times the Interface size's zoom (as egui's
+`zoom_factor` draws it; `user_guide::the_interface_size_scales_the_user_guides_lines`, new), in
+the Page tone's colours. Its screenshots are
 compiled in (`GUIDE_IMAGES`), as wide as the page and never wider than taken (their size read
 from the PNG header), decoded by GPUI off the UI thread, their description under them. Each
 link and Bible reference is a button over its text (a `Link` named by its text, one keyboard stop
@@ -3474,7 +3512,8 @@ start, or exits with an error, says where the folder or file is.
   screen readers read its text, and it is selected and copied but not changed. It is made in
   the window that shows it.
 - **Intended differences:** the window sits in the middle of the main window and is not moved
-  (egui's can be); it has no title-bar ✕ (Esc or its buttons close it); the report is in the
+  (egui's can be); its ✕ is in its title band, as egui's Close is (Esc and its buttons close
+  it too); the report is in the
   bundled Hack face (egui's own monospace); the save dialog is GPUI's, starting in Downloads, the Desktop or the home folder, without
   a `.zip` filter; a file manager still running is looked at every 100 ms on the executor's clock
   (egui: each frame).
@@ -3571,6 +3610,11 @@ the main window and in a floating one.
   (egui's checkbox, as every egui toggle on GPUI); the error state is GPUI's (`could_not_open`'s
   look) rather than egui's framed box; "— not in this Bible —" and "31:55 is shown at 32:1"
   wrap in the text column when it is narrower than they are (egui paints them on one line).
+- **The Interface size (#137):** the rows' text is laid out at the Text size (or the Bible's
+  own) times the zoom, and the view's points (the margins, the Bible label column, the gaps
+  between rows and blocks, the labels' offsets and the scroll bar) are points times the zoom,
+  as egui's `zoom_factor` draws them; a change lays the rows out again on the same Verse block
+  (`text_comparison::the_interface_size_scales_the_comparison_rows`, new).
 - **Shown Tabs only:** the Shell compares each frame only the Text Comparisons shown, as egui
   compares as it draws: those their dock shows (`Shell::dock_shown_tabs`, as the reading panes'
   extras; a tab dropped onto a group shows there before the engine's Panel takes it) and those
@@ -3728,8 +3772,10 @@ commands (`notes.*`, `notebook.*`, `annotation.*`, `copy_verses.*`, `notes.expor
   - the port of `the_note_editor_saves_white_space_as_typed` pastes its text rather than typing
     it: Tab in the Note editor's field moves the keyboard on (above), so the tab inside the
     text comes in by pasting; what it checks, the text saved as written, is the same.
-- **Not yet:**
-  - the Copy verses window and the export menus show in the main window only, as egui's.
+- **As egui's:** the Copy verses window and the export menus show in the main window only.
+- **The Interface size (#137):** a card's Note text and quote are laid out at the Text size
+  times the zoom, as egui's `zoom_factor` draws them
+  (`notes::the_interface_size_scales_a_notes_card_text`, new).
 - **Tests:** `tests/gpui/notes.rs` (all 32 egui `notes_tests`, by the same names; the Notes Tool's
   part of `panel_fit_tests::notes_header_and_cards_fit_a_side_panel` at a 690-point window,
   as `tests/gpui/library.rs`; the Notes cards' part of
