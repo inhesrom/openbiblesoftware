@@ -23,9 +23,6 @@ obs-store.workspace = true
 # Find in Resource (#381): the Search normalizer's Finder, as the egui Find bar uses.
 obs-search.workspace = true
 gpui-kit.workspace = true
-# The `automation` feature's: gpui-base and GPUI's platform crate at the versions gpui-kit pins.
-gpui-base = { version = "=0.10.0", optional = true }
-gpui-pre-platform = { version = "=0.3.12", optional = true }
 log.workspace = true
 # `OBS_STEPS` (#400) reads its steps as the egui app does.
 serde.workspace = true
@@ -37,34 +34,53 @@ epaint_default_fonts = "0.37"
 # (`RenderImage`, whose frames are `image`'s). Already in the build through GPUI.
 image = { version = "0.25", default-features = false }
 
+# The automation's screenshots (#400, #469) are read back from the platform, with the window's
+# platform handle. In the build through GPUI already.
+raw-window-handle = { version = "0.6", optional = true }
+
 # A display's place on the desktop on macOS, where GPUI's display and window places are per
 # display (#388): `CGDisplayBounds`, through the core-graphics GPUI's macOS platform builds.
+# The automation's screenshots (#469): the window server's image of the window
+# (`CGWindowListCreateImage`), its number found among the app's NSWindows (objc2's safe
+# AppKit API, in the build through GPUI and gpui-base; the workspace forbids `unsafe`).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.24"
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+    "objc2-core-foundation",
+] }
 
 # The automation's screenshots (#400) on Linux: GPUI's Linux windows cannot render offscreen,
-# so the window is read back from the X server. Both are in the build through GPUI already.
+# so the window is read back from the X server. In the build through GPUI already.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", optional = true }
-raw-window-handle = { version = "0.6", optional = true }
+
+# The automation's screenshots (#469) on Windows: the window's first frame from Windows'
+# Graphics Capture, through windows-capture's safe API (the workspace forbids `unsafe`). In
+# Cargo.lock already, through GPUI's screen capture.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-capture = { version = "1.5", optional = true }
 
 [features]
 # The test driver's hook (#379): `Shell::override_chrome`, the rendering test's seeded colour
 # change. Only the crate's own tests turn it on (the dev-dependency on itself below).
 test-support = ["automation"]
-# `OBS_STEPS` and `OBS_SHOT` (#400, `src/automation.rs`): the element snapshots of gpui-base's
-# test support (what the tests find elements by) and GPUI's `render_to_image` (macOS,
-# Windows), or the X server (Linux). GPUI builds its AccessKit tree only while an assistive
-# technology is connected, so the snapshots are what a step can find a button in. `openbible`'s
-# `gpui` feature turns it on. No crate is added to `Cargo.lock` (the tests build the same ones),
-# but the GPUI build's graph gains about 20 (docs/dev/ui-gpui.md); #469 replaces it before #401.
+# `OBS_SHOT` and the screenshots of `OBS_STEPS` (#400, `src/automation.rs`): the window read
+# back from the X server (Linux), the window server (macOS) or its own drawing (Windows).
+# `openbible`'s `gpui` feature turns it on. The steps find text and buttons without it, in the
+# frame record of the vendored gpui-pre (`Window::frame_record`, #469): neither GPUI's nor
+# gpui-base's test support is in the shipped build.
 automation = [
-    "dep:gpui-base",
-    "gpui-base/test-support",
-    "dep:gpui-pre-platform",
-    "gpui-pre-platform/test-support",
-    "dep:x11rb",
     "dep:raw-window-handle",
+    "dep:x11rb",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:windows-capture",
 ]
 # The benches' hooks (#384): the windowed bench's (`windowed_bench`: `openbible
 # --bench-windowed` drives the Shell frame by frame and times each frame's paint) and the

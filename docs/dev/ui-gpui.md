@@ -317,39 +317,61 @@ screenshots (`src/automation.rs`, the egui `App::with_automation_from_env` and `
   pages as 20 lines). Coordinates are the window's logical points. egui's other events (`Copy`,
   `Zoom`, …) are left out with a warning.
 - **`OBS_STEPS`** is a JSON array of steps (`when`, `click`, `after_file`, `after_secs`,
-  `skip_if`, `shot`), as egui's, with the same settling (3 frames, 0.4 s). A step reads the frame
-  from `gpui-base`'s element snapshots, the ones the tests find elements by: each observed
-  element's role, name, value and bounds, and the text the frame drew. `when` matches part of a
-  name, a value or drawn text; `click` an enabled Button, MenuItem, Link or ColorWell (egui exposes its
-  menu items and links as buttons; a colour button is a ColorWell in both) named exactly that, clicked at its centre with pointer events on
-  the `OBS_INPUT` queue. Of several matches it takes the first on screen: top to bottom, then
-  left to right (the menu bar's Tools before the toolbar's). The reading pane's text is
-  painted glyphs, not drawn text: wait for a Tab by its close button (`"Close KJV"`).
+  `skip_if`, `shot`), as egui's, with the same settling (3 frames, 0.4 s). A step reads the main
+  window's last drawn frame from its **frame record** (#469, below): each shown element's
+  accessible role, name, value and bounds, and each line of text the frame painted. `when`
+  matches part of a name, a value or painted text; `click` an enabled Button, MenuItem, Link or
+  ColorWell (egui exposes its menu items and links as buttons; a colour button is a ColorWell in
+  both) named exactly that, clicked at its centre with pointer events on the `OBS_INPUT` queue.
+  Of several matches it takes the first on screen: top to bottom, then left to right (the menu
+  bar's Tools before the toolbar's). The reading pane's text is painted glyph by glyph, not as
+  lines: wait for a Tab by its close button (`"Close KJV"`).
 - **`OBS_SHOT=out.ppm`** saves the main window at `OBS_SHOT_FRAME` (default 60) as a binary PPM
   (`P6 W H 255`, written beside it and renamed) and closes the window; it closes 240 frames
   later without one. Floating windows are not photographed (egui's are not either).
 - A scripted run skips the First-run tour unless `OBS_TOUR=1`, and `OBS_RELAUNCH_<NAME>` is
   handed to the restarted app as egui's (`notices::relaunch_env`).
-- **The `automation` feature** of `obs-ui-gpui`, which `openbible`'s `gpui` feature turns on:
-  GPUI builds its AccessKit tree only while an assistive technology is connected, and its
-  debug dump has no bounds, so the steps read `gpui-base`'s element snapshots
-  (`gpui-base/test-support`). It also turns on GPUI's `render_to_image` for `OBS_SHOT` on macOS
-  and Windows (GPUI renders the frame's scene again offscreen). GPUI's Linux windows cannot do
-  that, so on Linux the window is read back from the X server (`x11rb` `GetImage`): X11 and
-  Xvfb, not a Wayland window (run it under Xvfb or XWayland). The feature adds no crate to
-  `Cargo.lock` (the tests build the same ones) and about 0.9 MB to the macOS release binary
-  (below). `OBS_SCRIPT` and `OBS_INPUT` work without it; without it a step finds nothing and a
-  screenshot says it cannot. Shipping GPUI's and `gpui-base`'s test support in the GPUI build
-  is the trade-off #400 chose (its D1) to find elements without an assistive technology, and it
-  has two risks: with `gpui-base/test-support`, `.test_support()` asserts that its element has
-  an id (`Observed::new`, and `prepaint`'s `id.expect`), so on a path no test and no smoke
-  surface reaches, a missing id is a real panic rather than a no-op; and `gpui-base`'s
-  per-window `TEXTS` snapshots are never cleared for a Floating window that closed (a small
-  leak). #469 replaces it with a production snapshot API before the cutover (#401).
+- **The frame record** (#469): egui's steps turn its AccessKit tree on (`enable_accesskit`) and
+  read each node's name, value and bounds. GPUI builds its tree only while an assistive
+  technology is connected, and its debug dump has no bounds, so the vendored `gpui-pre` has a
+  small patch (`vendor/README.md`): `Window::set_frame_record(true)` makes each frame the window
+  draws record every element with an id that has an accessible role, name or value (the
+  AccessKit node GPUI would build for it, written by the element's own `write_a11y_info`) with
+  its bounds and whether it showed (inside the window and its clip, not transparent), and every
+  line of text painted through GPUI's `ShapedLine` and `WrappedLine` with its bounds.
+  `Window::frame_record` reads the last drawn frame's. The automation turns it on for the main
+  window while it has steps to run and off after; a run without `OBS_STEPS` never turns it on,
+  and while it is off painting only checks that it is off. It records what was painted, so a
+  masked field shows its mask (`•••`), never its text, and a field's value is found as the text
+  it shows (GPUI writes a field's value into its node only while an assistive technology is
+  connected). It finds more than #400's test-support snapshots did, which held only the
+  elements marked `.test_support()` and the text marked `.test_text(…)` or drawn by
+  `gpui-base`'s text: every named element and every line GPUI paints, as egui's tree has every
+  widget.
+- **Screenshots** (`OBS_SHOT` and a step's `shot`): the main window read back from the
+  platform, in device pixels, its title bar left out. On Linux from the X server (`x11rb`
+  `GetImage`): X11 and Xvfb, not a Wayland window (run it under Xvfb or XWayland). On macOS
+  from the window server (`CGWindowListCreateImage` of the app's own window, which needs no
+  Screen Recording permission; it photographs what the window shows, so a window on a locked
+  screen, which GPUI does not draw, is not photographed either). On Windows the window's first
+  frame from Windows' Graphics Capture (`windows-capture`, which GPUI's screen capture uses).
+  GPUI's own `render_to_image` exists only with its test support. They need the **`automation`
+  feature** of `obs-ui-gpui`, which `openbible`'s `gpui` feature turns on: it adds these
+  platform crates and nothing of GPUI's or `gpui-base`'s test support (#469; until then it
+  turned on `gpui-base/test-support` and `gpui-pre-platform/test-support`, #400's D1). On Linux
+  and macOS they are in the build through GPUI already; on Windows `windows-capture` brings
+  `windows` 0.61 and its eight helper crates beside GPUI's `windows` 0.62 (all in `Cargo.lock`
+  already, through GPUI's screen capture; the workspace forbids `unsafe`, and `windows-capture`
+  is the safe way to Graphics Capture). `OBS_SCRIPT`, `OBS_INPUT` and the steps work
+  without it; without it a screenshot says it cannot. CI's `gpui-smoke` job checks that no
+  `test-support` feature is in the GPUI build's graph (`cargo tree -e features`).
 - **Tests:** `src/automation.rs` (the egui `automation_injects_input_before_its_scheduled_ui_frame`,
   the egui-to-GPUI event translation, the script and step parsing) and `tests/gpui/automation.rs`
   (the egui `automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label`, on a
-  GPUI window: the same frames, shots and click; and frame 1's input reaching the main window
+  GPUI window: the same frames, shots and click;
+  `automation_steps_find_painted_text_and_named_buttons_without_test_support`: plain text, a
+  plain named button and a masked field none of the test support observes, found in the frame
+  record, the field by its name and mask and never its text; and frame 1's input reaching the main window
   before frame 1 is drawn).
 
 ### Every surface, photographed (`cargo xtask gpui-smoke`)
@@ -390,8 +412,8 @@ then the main window must show Word Info in its place and no longer show the Lib
 (`skip_if`).
 
 What it shows today: the Starter library says its list could not be loaded (no release
-source in the run). macOS and Windows run `--smoke` only in CI: the GPUI app's `OBS_SHOT` there uses
-`render_to_image`, which this run has not been checked on.
+source in the run). macOS and Windows run `--smoke` only in CI; their screenshots (the window
+server, Graphics Capture) are checked there by `update-e2e --gpui`, not by this run.
 
 ### The update end to end on GPUI
 
@@ -424,10 +446,13 @@ sizes in MB (10⁶ bytes):
 Measured on 2026-12-03 at this branch (Mac mini, mini-ryzen). The GPUI build is about a fifth
 larger on macOS (+22 %) and half again on Linux (+47 %, +41 % gzipped): GPUI, its platform
 crates and, on Linux, wgpu with its shader compiler, against eframe, egui and glow. A Release
-archive is gzipped with the Starter library, which is most of its size. The `automation`
-feature adds 20 crates to the GPUI build's graph (GPUI's and `gpui-base`'s test support:
-`proptest`, `postage`, `futures-concurrency`, `rand`, …, all already in `Cargo.lock` and under
-accepted licences) and about 1 MB.
+archive is gzipped with the Starter library, which is most of its size. Until #469 the
+`automation` feature carried GPUI's and `gpui-base`'s test support: 20 crates in the GPUI
+build's graph (`proptest`, `postage`, `futures-concurrency`, `rand`, …) and about 1 MB, the
+difference between the two GPUI rows. Since #469 it carries only the screenshots' platform
+crates, so the shipped GPUI build is about the second row's size: on macOS arm64 at the
+commit before #469, 59.50 MB (48.88 stripped, 23.15 gzipped) with the test support and
+58.75 MB (48.30, 22.86) with #469.
 
 ### Releases
 

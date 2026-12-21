@@ -142,6 +142,10 @@ impl ShapedLine {
             &mut Window,
         ),
     ) -> Result<()> {
+        if window.frame_record.is_some() {
+            let width = align_width.unwrap_or(self.layout.width);
+            window.record_text(&self.text, Bounds::new(origin, size(width, line_height)));
+        }
         paint_line(
             origin,
             &self.layout,
@@ -470,6 +474,11 @@ impl WrappedLine {
             Some(bounds) => Some(bounds.size.width),
             None => self.layout.wrap_width,
         };
+        if window.frame_record.is_some() {
+            let shown = self.layout.size(line_height);
+            let width = align_width.unwrap_or(shown.width);
+            window.record_text(&self.text, Bounds::new(origin, size(width, shown.height)));
+        }
 
         paint_line(
             origin,
