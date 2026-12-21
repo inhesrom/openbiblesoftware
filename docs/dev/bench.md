@@ -467,3 +467,10 @@ On the owner's 120 Hz desktop (Linux), before the cutover:
    `cargo xtask bench --windowed --runs 3 --library ~/.local/share/OpenBible/library --bibles kjv-strongs,web,tahot,tagnt`.
 7. Attach the folder's `summary.md` and `system.txt` to #384 (and the JSON files if a check
    failed).
+8. #19's own memory measure, on the same machine and desktop session (real hardware, not
+   Xvfb): `cargo xtask bench --scale --ui gpui` ([The scale scenario](#the-scale-scenario-227);
+   its 2,000-Resource library takes about 4 GB of disk where files are cloned, 22 GB
+   elsewhere). Note its `scale: peak RSS … MiB` line against
+   #19's cap of 476.8 MiB and beside egui's (`--ui both` runs egui too), and attach its report
+   to #384: it is reported, not held (`[gpui] scale_not_yet`), so the owner decides whether it
+   meets the cap or waives it.
