@@ -23,8 +23,9 @@
 //!    taken, and the User database and the Library as they were.
 //!
 //! With `--egui-to-gpui`, vN is the egui app and vN+1 the GPUI app: the update every user
-//! takes at the cutover (#401), from the last egui release to the first GPUI one, with the
-//! Last session and User database egui wrote read by GPUI.
+//! takes at the cutover (#401), from the last egui release to the first GPUI one: the GPUI app
+//! starts on the User database and Library egui wrote, and they are kept (the restored
+//! Workspace itself is not compared).
 //!
 //! With `--real-release X.Y.Z`: one build, as 0.0.9, updates itself from this repository's
 //! real published release X.Y.Z on GitHub (`OBS_UPDATE_URL` unset; no release key is
@@ -103,7 +104,9 @@ impl Ui {
     /// `cargo build`'s feature arguments for this UI.
     pub(crate) fn features(self) -> &'static [&'static str] {
         match self {
-            Ui::Egui => &[],
+            // Named explicitly, not left to the default features, so the run still builds the
+            // egui app after the cutover makes GPUI the default (#401).
+            Ui::Egui => &["--no-default-features", "--features", "egui"],
             Ui::Gpui => &["--no-default-features", "--features", "gpui"],
         }
     }

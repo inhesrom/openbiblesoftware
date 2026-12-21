@@ -173,7 +173,8 @@ GPUI release candidate is a dry run asked for by hand:
       zip… saves a zip with the log; Help → Save diagnostics as zip… works.
    8. **Update check:** Help → Check for updates… answers without an error and finds no
       update: a candidate is offered only a newer candidate, and none is published, so it
-      never offers the published egui release (nor one tagged during the trial). Update now on
+      never offers the published egui release (nor one tagged during the trial). Nor is it
+      offered the cutover release: install that by hand at the end of the trial. Update now on
       GPUI (download, swap, restart, data kept) is checked by CI's `update e2e (<os>, gpui)`
       jobs on the three systems, from vN to vN+1 served by a mock release source: record
       their run on the candidate's sha.

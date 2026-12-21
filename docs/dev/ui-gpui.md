@@ -971,6 +971,12 @@ and the owner's screen-reader checklist for each system are in `accessibility.md
   reads `cx.reduce_motion()`, not the Look. The Shell makes the Session's Look current when the Session's appearance
   changes (a command such as `view.theme`, or Follow system when the window's appearance
   changes); the catalogue keeps the Look its buttons choose.
+  - **Intended difference — Follow system on Linux:** GPUI reads the desktop's preference through
+    the XDG desktop portal (dark when it says PreferDark, otherwise light). egui's winit never
+    reports a system theme on Linux, so egui's Follow system falls back to egui's default, Dark,
+    whatever the desktop says. GPUI is the one that follows the system; a Linux user on the
+    default theme with a light desktop (or no preference) sees the app turn light at the cutover,
+    which the cutover release notes say. macOS and Windows match.
 - `icons.rs`: the Lucide set from `crates/ui-egui/assets/icons`, compiled in with the egui
   app's names and drawn as SVG masks in a theme role's colour. `icons::Assets` is the app's
   asset source.

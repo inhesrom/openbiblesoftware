@@ -84,7 +84,10 @@ jobs:
         run: |
           app=$(cargo metadata --no-deps --format-version 1 --locked \
             | jq -r '.packages[] | select(.name == "openbible") | .version')
-          if [[ "$UI" == gpui ]]; then app="$app-gpui.$GITHUB_RUN_NUMBER"; fi
+          # Only a dispatched candidate: a tag build is a release, whatever its UI (#401).
+          if [[ "$UI" == gpui && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            app="$app-gpui.$GITHUB_RUN_NUMBER"
+          fi
           echo "The app reports version $app"
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
