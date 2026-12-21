@@ -1,6 +1,6 @@
 //! The automation's step runner on a window (#400): the egui `tests.rs`'
 //! `automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label`, with the
-//! element snapshots the GPUI app's `OBS_STEPS` reads and the pointer events it sends.
+//! frame record the GPUI app's `OBS_STEPS` reads (#469) and the pointer events it sends.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -8,12 +8,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::TestTextExt as _;
+use gpui_kit::base::input::InputState;
 use gpui_kit::{
-    AppContext, Bounds, Context, InputEvent as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Point, Render, Styled, TestAppContext, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    AppContext, Bounds, Context, Entity, InputEvent as _, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Point, Render, Role,
+    StatefulInteractiveElement as _, Styled, TestAppContext, Window, WindowBounds, WindowOptions,
+    div, px, size,
 };
-use obs_ui_gpui::automation::{InputEvent, Steps, WindowScreen};
+use obs_ui_gpui::automation::{InputEvent, Screen as _, Steps, WindowScreen, record_frames};
 use obs_ui_gpui::components as c;
 use obs_ui_gpui::theme;
 
@@ -87,6 +89,8 @@ fn automation_steps_wait_for_what_they_need_then_click_a_button_by_its_label(
         .unwrap();
         (window.0, window.1)
     });
+    cx.update_window(handle, |_, window, _| record_frames(window, true))
+        .unwrap();
     let start = Instant::now();
     let mut queue: Vec<(u32, InputEvent)> = Vec::new();
     let mut shots = Vec::new();
@@ -203,4 +207,91 @@ fn automation_sends_frame_one_input_before_the_first_frame(cx: &mut TestAppConte
     cx.update_window(handle, |_, window, _| window.remove_window())
         .unwrap();
     cx.run_until_parked();
+}
+
+/// Plain text, a plain GPUI button and a masked field, none of them observed by gpui-base's
+/// test support (`.test_support()`, `.test_text(…)`).
+struct Plain {
+    secret: Entity<InputState>,
+}
+
+impl Render for Plain {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let look = theme::look(cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().child("Painted, not observed"))
+            .child(
+                div()
+                    .id("plain-button")
+                    .role(Role::Button)
+                    .aria_label("Plain button")
+                    .w(px(120.0))
+                    .h(px(24.0))
+                    .on_click(|_, _, _| {}),
+            )
+            .child(c::text_field(
+                "secret",
+                &self.secret,
+                "Passphrase",
+                &look,
+                window,
+                cx,
+            ))
+    }
+}
+
+/// The shipped build has no test support (#469): a step finds what the frame painted and the
+/// accessible names GPUI writes, in the window's frame record, and a masked field shows its
+/// mask, never its text. Nothing is recorded until the automation asks for it.
+#[gpui_kit::test]
+fn automation_steps_find_painted_text_and_named_buttons_without_test_support(
+    cx: &mut TestAppContext,
+) {
+    let (handle, _) = cx.update(|cx| {
+        obs_ui_gpui::install(cx);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(400.), px(300.)),
+        };
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let secret = cx.new(|cx| InputState::new(window, cx).masked(true));
+                secret.update(cx, |s, cx| s.set_value("hunter2", window, cx));
+                cx.new(|_| Plain { secret })
+            },
+        )
+        .unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        assert!(window.frame_record().is_none());
+        assert_eq!(WindowScreen(window).text_shown("Painted"), None);
+
+        record_frames(window, true);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let screen = WindowScreen(window);
+        assert!(screen.text_shown("Painted, not observed").is_some());
+        let button = screen.button("Plain button").expect("the plain button");
+        assert_eq!(button.size, size(px(120.0), px(24.0)));
+        assert!(
+            screen.text_shown("Passphrase").is_some(),
+            "the field's name"
+        );
+        assert!(screen.text_shown("•••••••").is_some(), "the field's mask");
+        assert_eq!(screen.text_shown("hunter2"), None, "a masked field's text");
+
+        record_frames(window, false);
+        assert!(window.frame_record().is_none());
+    })
+    .unwrap();
 }
