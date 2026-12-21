@@ -70,7 +70,8 @@ fn paced_frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     frame(cx, handle);
 }
 
-/// Frames until every pane's workers are done.
+/// Frames until every shown pane's workers are done. A pane not shown (its Tab behind another
+/// in its Panel) is not waited for: it draws nothing, so its layouts wait until it shows.
 fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
     for _ in 0..400 {
         frame(cx, handle);
@@ -78,9 +79,11 @@ fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell
             let s = shell.read(cx);
             let ws = &s.session().workspace;
             ws.tabs().any(|t| {
-                s.pane(t.id).is_some_and(|p| {
-                    p.read(cx).view().has_pending() || p.read(cx).view().is_following()
-                })
+                let shown = ws.panel_of(t.id).and_then(|p| ws.active_in(p)) == Some(t.id);
+                shown
+                    && s.pane(t.id).is_some_and(|p| {
+                        p.read(cx).view().has_pending() || p.read(cx).view().is_following()
+                    })
             })
         });
         if !busy {

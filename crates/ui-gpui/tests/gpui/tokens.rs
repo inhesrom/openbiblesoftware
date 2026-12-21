@@ -172,6 +172,11 @@ fn measurements_equal_the_egui_ones() {
         ("size::FIELD", g::size::FIELD, e::size::FIELD),
         ("size::FIELD_WIDE", g::size::FIELD_WIDE, e::size::FIELD_WIDE),
         ("size::PROSE", g::size::PROSE, e::size::PROSE),
+        (
+            "size::TWO_COLUMNS",
+            g::size::TWO_COLUMNS,
+            e::size::TWO_COLUMNS,
+        ),
         ("size::POPOVER", g::size::POPOVER, e::size::POPOVER),
         (
             "size::POPOVER_TEXT",

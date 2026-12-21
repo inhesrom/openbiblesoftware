@@ -45,6 +45,15 @@ pub const CLOSE: &str = "Close Contents";
 pub const NO_MATCH: &str = "No entry matches the filter.";
 pub const CLEAR: &str = "Clear the filter";
 
+/// The pane while its Contents is built (the egui `loading_state`): what is loading, in a
+/// hint line, over the skeleton's bars.
+fn loading(look: &Look) -> impl IntoElement {
+    components::loading_state(LOADING, None, look)
+        .text_size(px(look.pt(tokens::text::SMALL)))
+        .test_support()
+        .child(components::loading_skeleton(look))
+}
+
 /// Each Resource's Contents, by resource id, with the content it was built from: a new
 /// revision (another content hash) is built again. Every reading pane reads its own copy of
 /// the Resource (the GPUI build has no document cache yet), so a Contents is kept, and shared,
@@ -483,14 +492,10 @@ fn contents_pane(
         .border_r_1()
         .border_color(rgba(ch.rule));
     let Some(state) = s.read(cx).contents.tabs.get(&tab) else {
-        return frame
-            .child(components::loading_state(LOADING, None, look).test_support())
-            .into_any_element();
+        return frame.child(loading(look)).into_any_element();
     };
     let Some(contents) = state.contents.clone() else {
-        return frame
-            .child(components::loading_state(LOADING, None, look).test_support())
-            .into_any_element();
+        return frame.child(loading(look)).into_any_element();
     };
     let filter = state.filter.clone();
     let expanded = state.expanded.clone();

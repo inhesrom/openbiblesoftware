@@ -8,8 +8,12 @@
 //! - **Expanded (#291):** at the Left and Right, the pop-out control at the column's end flips
 //!   it between Collapsed (icons only) and Expanded (each Launcher's icon, label and detail
 //!   line: its shortcut and the Library's updates), `view.toolbar_expanded`.
-//! - **The grip** ("Move the toolbar") opens the toolbar's menu: Position ▸, Expanded and
-//!   Collapsed (Left and Right), Auto-hide, Customize….
+//! - **The grip** ("Move the toolbar"): dragging it marks the window edge nearest the pointer,
+//!   and letting go moves the toolbar there (`view.toolbar_position`). From the keyboard,
+//!   Enter or Space on it opens the toolbar's menu under it.
+//! - **Right-click** on the toolbar (a Launcher, the grip, the pop-out control or between
+//!   them): the toolbar's menu at the pointer: Position ▸, Expanded and Collapsed (Left and
+//!   Right), Auto-hide, Customize….
 //! - **Overflow:** Launchers the window has no room for go into a » button's menu.
 //! - **Customize toolbar…** (`view.toolbar_customize`): shows or hides each Launcher, orders
 //!   them, and picks icons and labels, icons only or labels only.
@@ -28,8 +32,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, Context, ElementId, FocusHandle, MouseMoveEvent, Pixels,
-    Point, SharedString, WeakEntity, Window, canvas, div, px,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, ElementId, FocusHandle, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, WeakEntity, Window,
+    anchored, canvas, div, px,
 };
 use obs_engine::{Launcher, LauncherLabels, ToolbarPosition, ToolbarSettings};
 use serde_json::json;
@@ -65,6 +70,28 @@ pub const REVEAL: f32 = 6.0;
 /// How far past a shown Auto-hide toolbar the pointer may go before it hides again (the egui
 /// toolbar's `KEEP`).
 const KEEP: f32 = 12.0;
+/// How far the pointer moves, pressed on the grip, before it drags the toolbar, in points
+/// (egui's `max_click_dist`, past which its grip's press is a drag).
+const GRIP_DRAG: f32 = 6.0;
+
+/// Where the toolbar's menu is open from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MenuAt {
+    /// Under the grip (Enter or Space on it).
+    Grip,
+    /// At the pointer, in window points (a right-click on the toolbar).
+    Pointer(Point<Pixels>),
+}
+
+/// A press on the grip, maybe dragging the toolbar to an edge.
+#[derive(Debug, Clone, Copy)]
+pub struct GripDrag {
+    /// Where the press went down, in window points.
+    from: Point<Pixels>,
+    /// The edge the toolbar goes to when it is let go: the one nearest the pointer, once it
+    /// has moved [`GRIP_DRAG`] (the egui `grip_target`).
+    pub target: Option<ToolbarPosition>,
+}
 
 /// The pop-out control's accessible name: what it does, and the state the toolbar is in.
 pub fn pop_out_name(expanded: bool) -> &'static str {
@@ -103,8 +130,12 @@ pub struct Toolbar {
     pub customizing: Option<FocusHandle>,
     /// What the Launchers' panes keep between frames (#478).
     pub panes: crate::launcher_panes::Panes,
-    /// The toolbar's own menu (the grip's) or the » menu is open.
+    /// The » menu is open.
     menu_open: bool,
+    /// The toolbar's own menu is open, and from where.
+    pub menu_at: Option<MenuAt>,
+    /// The grip is pressed (and maybe dragged).
+    pub grip: Option<GripDrag>,
     /// An Auto-hide toolbar is shown because the pointer is at its edge or on it.
     pointed_at: bool,
     /// Where the Auto-hide toolbar was last drawn, for keeping it while the pointer is on it.
@@ -115,7 +146,11 @@ impl Toolbar {
     /// Whether an Auto-hide toolbar is shown this frame: Alt held, a pane or menu of it open,
     /// or the pointer at its edge or still on it.
     pub fn revealed(&self) -> bool {
-        self.open.is_some() || self.menu_open || self.pointed_at
+        self.open.is_some()
+            || self.menu_open
+            || self.menu_at.is_some()
+            || self.grip.is_some()
+            || self.pointed_at
     }
 
     /// A Launcher's command: its pane opens, or closes when it is the one open (the egui
@@ -165,12 +200,64 @@ fn pointed_at(
     zone.contains(&at) || shown.is_some_and(|b| b.dilate(px(KEEP)).contains(&at))
 }
 
+/// A Launcher's count badge (the Library's updates, egui's `launcher_button`): the count on a
+/// Gilt pill `size::BADGE` tall, its text `space::XS` in from each end.
+fn badge(count: usize, look: &Look) -> gpui_kit::Div {
+    let fill = look.chrome.gilt;
+    let count: SharedString = count.to_string().into();
+    div()
+        .flex_none()
+        .h(px(look.pt(size::BADGE)))
+        .px(px(look.pt(space::XS)))
+        .flex()
+        .items_center()
+        .rounded(px(look.pt(size::BADGE / 2.0)))
+        .bg(rgba(fill))
+        .text_size(px(look.pt(text::SMALL)))
+        .text_color(rgba(crate::theme::text_on(fill, look)))
+        .child(div().child(count.clone()).test_text(count))
+}
+
+/// The edge of `work` (the window under the menu bar) nearest `p` (the egui `nearest_edge`).
+pub fn nearest_edge(work: Bounds<Pixels>, p: Point<Pixels>) -> ToolbarPosition {
+    let distances = [
+        (ToolbarPosition::Top, p.y - work.top()),
+        (ToolbarPosition::Bottom, work.bottom() - p.y),
+        (ToolbarPosition::Left, p.x - work.left()),
+        (ToolbarPosition::Right, work.right() - p.x),
+    ];
+    distances
+        .into_iter()
+        .min_by(|a, b| a.1.as_f32().total_cmp(&b.1.as_f32()))
+        .map_or(ToolbarPosition::Top, |d| d.0)
+}
+
+/// Where a toolbar `t` thick at `edge` of `work` sits, for the drop preview (the egui
+/// `edge_rect`).
+fn edge_bounds(work: Bounds<Pixels>, edge: ToolbarPosition, t: Pixels) -> Bounds<Pixels> {
+    let (origin, size) = match edge {
+        ToolbarPosition::Top => (work.origin, gpui_kit::size(work.size.width, t)),
+        ToolbarPosition::Bottom => (
+            gpui_kit::point(work.left(), work.bottom() - t),
+            gpui_kit::size(work.size.width, t),
+        ),
+        ToolbarPosition::Left => (work.origin, gpui_kit::size(t, work.size.height)),
+        ToolbarPosition::Right => (
+            gpui_kit::point(work.right() - t, work.top()),
+            gpui_kit::size(t, work.size.height),
+        ),
+    };
+    Bounds { origin, size }
+}
+
 /// How long a Launcher button is along the toolbar, in points before the Interface size: its
-/// padding, focus ring, icon and label as the Interface font lays the label out.
+/// padding, focus ring, icon and label as the Interface font lays the label out, and the
+/// Library's count of updates after its label (`badge`: the count, 0 for none).
 fn launcher_length(
     which: Launcher,
     settings: &ToolbarSettings,
     vertical: bool,
+    badge: usize,
     window: &Window,
     look: &Look,
 ) -> f32 {
@@ -180,6 +267,12 @@ fn launcher_length(
     // Its label as laid out (egui's `launcher_size` measures the button, #480).
     let label = if settings.shows_labels() {
         crate::library::text_width(window, look, which.title(), text::BODY)
+            + if badge > 0 {
+                let count = badge.to_string();
+                crate::library::text_width(window, look, &count, text::SMALL) + 3.0 * space::XS
+            } else {
+                0.0
+            }
     } else {
         0.0
     };
@@ -217,6 +310,16 @@ pub fn fit(lengths: &[f32], fixed: f32, overflow: f32, room: f32) -> usize {
     n
 }
 
+/// The count a Launcher's button carries: the Library's, the Resources with an update
+/// (egui's `badge`); none on the others.
+fn launcher_badge(which: Launcher, updates: usize) -> usize {
+    if which == Launcher::Library {
+        updates
+    } else {
+        0
+    }
+}
+
 /// A Launcher's Expanded detail line (#291): its shortcut and the Library's updates.
 pub fn launcher_detail(session: &obs_engine::Session, which: Launcher) -> String {
     let mut parts = Vec::new();
@@ -233,8 +336,8 @@ pub fn launcher_detail(session: &obs_engine::Session, which: Launcher) -> String
     parts.join(" · ")
 }
 
-/// The toolbar's menu (the grip's): Position ▸, Expanded and Collapsed at the Left and Right,
-/// Auto-hide, Customize….
+/// The toolbar's menu (a right-click's on it): Position ▸, Expanded and Collapsed at the Left
+/// and Right, Auto-hide, Customize….
 pub fn toolbar_menu(settings: &ToolbarSettings) -> Vec<Entry> {
     let item = |key: &str, label: &str, checked: Option<bool>, command, params| {
         Entry::Item(Item {
@@ -291,6 +394,14 @@ pub fn toolbar_menu(settings: &ToolbarSettings) -> Vec<Entry> {
         json!({}),
     ));
     out
+}
+
+/// What the toolbar's menu drops from: a button that takes no keyboard and that a screen
+/// reader is not shown, the grip's size or no size at the pointer.
+fn menu_anchor() -> Button {
+    Button::new("toolbar-menu-anchor")
+        .role(gpui_kit::base::RoleOverride::Presentational)
+        .focusable(false)
 }
 
 impl Shell {
@@ -408,8 +519,7 @@ impl Shell {
         )
     }
 
-    /// Note whether the toolbar's own menu or the » menu is open: an Auto-hide toolbar stays
-    /// shown while it is.
+    /// Note whether the » menu is open: an Auto-hide toolbar stays shown while it is.
     fn note_menu_open(shell: &WeakEntity<Shell>, open: bool, cx: &mut App) {
         if let Some(shell) = shell.upgrade() {
             shell.update(cx, |s, cx| {
@@ -432,9 +542,15 @@ impl Shell {
         let position = settings.position;
         let vertical = position.is_vertical();
         let shown = settings.shown();
+        let updates = self.session.resource_updates().updates.len();
         let lengths: Vec<f32> = shown
             .iter()
-            .map(|w| look.pt(launcher_length(*w, &settings, vertical, window, look)))
+            .map(|w| {
+                let badge = launcher_badge(*w, updates);
+                look.pt(launcher_length(
+                    *w, &settings, vertical, badge, window, look,
+                ))
+            })
             .collect();
         let pop_out = if vertical {
             look.pt(space::XS + size::LAUNCHER)
@@ -475,23 +591,27 @@ impl Shell {
             .when(vertical, |d| d.flex_col().items_stretch().flex_1())
             .when(!vertical, |d| d.flex_row().items_center())
             .gap(px(look.pt(space::XS)));
-        let grip = menus::trigger("toolbar-grip", GRIP_LABEL, look)
-            .w(px(look.pt(size::CONTROL)))
-            .px(px(0.0))
-            .child(Icon::Grip.element(look.pt(size::ICON), rgba(look.chrome.muted)));
-        let menu_shell = cx.weak_entity();
-        strip = strip.child(
-            menus::popover(
-                "toolbar-menu",
-                "Toolbar",
-                grip,
-                toolbar_menu(&settings),
-                anchor,
-                host.clone(),
-                look,
-            )
-            .on_open_change(move |open, _, cx| Self::note_menu_open(&menu_shell, *open, cx)),
+        // A right-click anywhere on it opens its menu at the pointer (egui's `context_menu` on
+        // the toolbar's background, grip, Launchers and pop-out control).
+        strip = strip.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                s.toolbar.menu_at = Some(MenuAt::Pointer(e.position));
+                cx.stop_propagation();
+                cx.notify();
+            }),
         );
+        strip = strip.child(self.grip(&settings, anchor, &host, look, window, cx));
+        if let Some(MenuAt::Pointer(at)) = self.toolbar.menu_at {
+            // Under the pointer, or over it on a bottom toolbar.
+            let anchor = if position == ToolbarPosition::Bottom {
+                Anchor::BottomLeft
+            } else {
+                Anchor::TopLeft
+            };
+            let menu = self.toolbar_menu_popover(menu_anchor(), anchor, &settings, &host, look, cx);
+            strip = strip.child(anchored().position(at).child(menu));
+        }
         for (i, which) in shown[..fitting].iter().enumerate() {
             let f6 = (i == 0).then_some(&f6);
             strip = strip.child(self.launcher(*which, anchor, &settings, f6, look, window, cx));
@@ -506,6 +626,8 @@ impl Shell {
                 .collect();
             let more = menus::trigger("toolbar-more", MORE_LABEL, look)
                 .when(stop_on_more, |b| b.track_focus(&f6))
+                // egui's » has no right-click menu.
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .relative()
                 .child(Icon::Overflow.element(look.pt(size::ICON), rgba(look.chrome.ink)))
                 // The pane of one open drops from the edge laid over it (below).
@@ -567,6 +689,200 @@ impl Shell {
             );
         }
         strip.test_support().into_any_element()
+    }
+
+    /// The grip at the toolbar's start: pressed and dragged, it marks the edge nearest the
+    /// pointer and moves the toolbar there when let go (the egui grip's `dragged` and
+    /// `drag_stopped`); Enter or Space opens the toolbar's menu under it.
+    fn grip(
+        &mut self,
+        settings: &ToolbarSettings,
+        anchor: Anchor,
+        host: &Host,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let dragging = self.toolbar.grip.and_then(|g| g.target);
+        // egui's dots: the accent while dragged, else muted.
+        let dots = if dragging.is_some() {
+            look.chrome.lapis
+        } else {
+            look.chrome.muted
+        };
+        let grip = menus::trigger("toolbar-grip", GRIP_LABEL, look)
+            .w(px(look.pt(size::CONTROL)))
+            .px(px(0.0))
+            .aria_expanded(self.toolbar.menu_at == Some(MenuAt::Grip))
+            .with_tip(
+                "Drag to another edge of the window to move the toolbar; right-click for more",
+            )
+            .child(Icon::Grip.element(look.pt(size::ICON), rgba(dots)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, _, cx| {
+                    s.toolbar.grip = Some(GripDrag {
+                        from: e.position,
+                        target: None,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(|s, e: &ClickEvent, _, cx| {
+                if matches!(e, ClickEvent::Keyboard(_)) {
+                    s.toolbar.menu_at = Some(MenuAt::Grip);
+                    cx.notify();
+                }
+            }));
+        let menu = (self.toolbar.menu_at == Some(MenuAt::Grip)).then(|| {
+            self.toolbar_menu_popover(menu_anchor().size_full(), anchor, settings, host, look, cx)
+                .absolute()
+                .inset_0()
+        });
+        div()
+            .relative()
+            .flex()
+            .child(grip)
+            .children(menu)
+            .children(self.grip_drag(look, window, cx))
+            .into_any_element()
+    }
+
+    /// While the grip is pressed: the pointer's listeners that mark the edge nearest it once it
+    /// has moved, and move the toolbar there when the button comes up; and the marked edge, as
+    /// thick as the toolbar will be there (egui's `drop_edge`).
+    fn grip_drag(
+        &mut self,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let grip = self.toolbar.grip?;
+        let size = window.viewport_size();
+        let below = px(crate::menu_bar::menu_bar_height(look));
+        let work = Bounds {
+            origin: gpui_kit::point(px(0.0), below),
+            size: gpui_kit::size(size.width, size.height - below),
+        };
+        let threshold = look.pt(GRIP_DRAG);
+        let shell = cx.weak_entity();
+        let watch = canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let moved = shell.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, _, _, cx| {
+                    let Some(shell) = moved.upgrade() else {
+                        return;
+                    };
+                    shell.update(cx, |s, cx| {
+                        let Some(g) = &mut s.toolbar.grip else {
+                            return;
+                        };
+                        if e.pressed_button != Some(MouseButton::Left) {
+                            // The button came up where this window did not see it.
+                            s.toolbar.grip = None;
+                            cx.notify();
+                            return;
+                        }
+                        let far = (e.position.x - g.from.x)
+                            .as_f32()
+                            .hypot((e.position.y - g.from.y).as_f32())
+                            > threshold;
+                        if g.target.is_none() && !far {
+                            return;
+                        }
+                        let target = Some(nearest_edge(work, e.position));
+                        if g.target != target {
+                            g.target = target;
+                            cx.notify();
+                        }
+                    });
+                });
+                let up = shell.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, _, _, cx| {
+                    if e.button != MouseButton::Left {
+                        return;
+                    }
+                    let Some(shell) = up.upgrade() else {
+                        return;
+                    };
+                    shell.update(cx, |s, cx| {
+                        if let Some(edge) = s.toolbar.grip.take().and_then(|g| g.target) {
+                            s.run_in(cx, "view.toolbar_position", &json!({ "value": edge.id() }));
+                        }
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size(px(0.0));
+        let preview = grip.target.map(|edge| {
+            // At the Left or Right, as wide as the toolbar will be there.
+            let settings = &self.session.toolbar;
+            let thickness = if settings.expanded && edge.is_vertical() {
+                look.pt(size::FIELD)
+            } else {
+                look.pt(size::LAUNCHER + 2.0 * space::XS) + stroke::HAIR
+            };
+            let b = edge_bounds(work, edge, px(thickness));
+            gpui_kit::deferred(
+                anchored().position(b.origin).child(
+                    div()
+                        .id("toolbar-drop-edge")
+                        .w(b.size.width)
+                        .h(b.size.height)
+                        .rounded(px(look.pt(radius::S)))
+                        .bg(crate::tokens::with_alpha(
+                            look.chrome.lapis,
+                            crate::tokens::alpha::TINT,
+                        ))
+                        .border(px(look.pt(stroke::THICK)))
+                        .border_color(rgba(look.chrome.lapis))
+                        .test_support(),
+                ),
+            )
+        });
+        Some(
+            div()
+                .absolute()
+                .size(px(0.0))
+                .child(watch)
+                .children(preview)
+                .into_any_element(),
+        )
+    }
+
+    /// The toolbar's menu, open, dropped from `trigger`; closed (an item run, Escape, a press
+    /// outside), it is forgotten.
+    fn toolbar_menu_popover(
+        &self,
+        trigger: Button,
+        anchor: Anchor,
+        settings: &ToolbarSettings,
+        host: &Host,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        let shell = cx.weak_entity();
+        menus::popover(
+            "toolbar-menu",
+            "Toolbar",
+            trigger,
+            toolbar_menu(settings),
+            anchor,
+            host.clone(),
+            look,
+        )
+        .open(true)
+        .on_open_change(move |open, _, cx| {
+            if !*open && let Some(shell) = shell.upgrade() {
+                shell.update(cx, |s, cx| {
+                    s.toolbar.menu_at = None;
+                    cx.notify();
+                });
+            }
+        })
     }
 
     /// The pane of Launcher `which`, overflowed into » or hidden, dropped from the edge of what
@@ -677,12 +993,24 @@ impl Shell {
                         }),
                 );
         } else {
+            let count = launcher_badge(which, self.session.resource_updates().updates.len());
             if shows_icon {
                 b = b.child(icon(which).element(look.pt(size::ICON_LARGE), rgba(ch.ink)));
             }
             if shows_label {
                 let title: SharedString = which.title().into();
-                b = b.child(div().child(title.clone()).test_text(title));
+                // The count after the label, `space::XS` from it.
+                b = b.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(look.pt(space::XS)))
+                        .child(div().child(title.clone()).test_text(title))
+                        .when(count > 0, |d| d.child(badge(count, look))),
+                );
+            } else if count > 0 {
+                // Icons only, the count sits on the button's top right corner.
+                b = b.child(badge(count, look).absolute().top_0().right_0());
             }
         }
         // The tour's Library and Passage Guide Coach marks ring their Launchers (#218).

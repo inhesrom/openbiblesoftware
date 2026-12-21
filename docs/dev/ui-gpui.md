@@ -650,7 +650,10 @@ keeps its keys in insertion order. JSON the app stores or exports goes through
   Link set. Also: a jump into a hidden pane's text waiting until it is shown, and the jump
   flash on a Library hit's paragraph and a revealed anchor's Verse (#383). Their `settle` waits
   only for the panes shown (each Panel's active Tab): a pane behind another draws nothing, so
-  layouts it asked for before it was hidden stay pending until it shows.
+  layouts it asked for before it was hidden stay pending until it shows. The `settle` helpers
+  of `link_sets.rs`, `contents_pane.rs`, `drag_drop.rs` (`settle_all`) and
+  `floating_windows.rs` wait the same way (a floating window's Tab is its Panel's active one
+  too), as #509 made `text_jumps.rs`'s.
 - **Keyboard navigation tests** (`tests/gpui/keyboard_navigation.rs`), ported from the egui
   `keyboard_navigation_tests`: the Tab switcher, the macOS Control key, Ctrl+1…9, Ctrl+Page
   keys and Alt+arrows, F6 and Shift+F6 round the menu bar, the Toolbar (or its » button when
@@ -1502,8 +1505,12 @@ its pane's flash:
     Genesis" (egui's have no accessible name);
   - a Contents is shared by the Resource's Tabs by content hash, as every pane reads its own copy
     of the Resource (no document cache yet).
-- **Not yet:**
-  - the Contents' loading state has no placeholder bars (the shared loading component's).
+- **Loading:** while its Contents is built the pane shows egui's `loading_state`: "Loading
+  contents…" in a hint line over the skeleton (`components::loading_skeleton`: a faint bar per
+  `share::SKELETON` share of the pane's room, at most `size::PROSE`, across a label line's
+  x-height). **Intended difference:** the bars do not shimmer (GPUI draws no shimmer yet, as the
+  Search preview's bar). Tested by
+  `pane_states::the_contents_pane_loading_state_draws_the_skeleton_bars` (new).
 
 ## The chrome (#387)
 
@@ -1587,9 +1594,24 @@ data.
   `UNIFIED_TITLE_BAR` says. Dragging and double-clicking are the system's and are checked by
   hand on a Mac. A floating window's top tab bars are its title bar the same way (Floating
   windows, above).
-- **The toolbar** (`toolbar.rs`): the grip (the toolbar's menu: Position, Expanded and
-  Collapsed, Auto-hide, Customize…), the Launchers (Library, Guides, Tools, Layouts) and, at a
-  side, the pop-out control.
+- **The toolbar** (`toolbar.rs`): the grip, the Launchers (Library, Guides, Tools, Layouts)
+  and, at a side, the pop-out control.
+  - **The toolbar's menu** (Position, Expanded and Collapsed, Auto-hide, Customize…, egui's
+    `toolbar_menu`): a right-click on the toolbar (a Launcher, the grip, the pop-out control or
+    between them) opens it at the pointer (over it on a Bottom toolbar), as egui's
+    `context_menu`s; the » button takes no right-click, as egui's.
+  - **The grip:** pressed and moved past 6 points (egui's `max_click_dist`) it drags the
+    toolbar: the window edge under the menu bar nearest the pointer is marked (a lapis-tinted
+    band as thick as the toolbar will be there, Expanded's width at a side), and letting go
+    moves the toolbar there (`view.toolbar_position`, egui's `grip_target`); a click does
+    nothing. Its tooltip is egui's. Tested by `chrome.rs`
+    `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge` (egui's, by its name).
+  - **The Library Launcher's badge:** with updates to install, the Library Launcher carries
+    their count (egui's `launcher_button`): a Gilt pill `size::BADGE` tall after its label
+    (`space::XS` from it, and in the Launcher's length, so the » fits it), on the button's top
+    right corner when it shows icons only; an Expanded row says it in its detail line instead.
+    Tested by `resources.rs`
+    `an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_open_tabs`.
   - **Positions:** Top (in the menu bar, after the menus), Bottom (a band under the
     Workspace), Left and Right (a column beside it, icons only, the names in tooltips).
   - **Auto-hide:** the toolbar leaves its edge (and the menu bar) and the Workspace takes its
@@ -1796,7 +1818,19 @@ data.
   columns. Each card's header moves it up or down or hides it; the line under the title turns
   Open Home at launch on or off, resets the cards and shows hidden ones again. The menu bar's
   Home button opens it. A row opens its place with one click, a Ctrl/Cmd-click in a new split
-  (as its tooltip says); "Behind by N days" is in the warning colour. With no Reading plan,
+  (as its tooltip says); "Behind by N days" is in the warning colour. Narrower than
+  `size::TWO_COLUMNS` (760 points) the cards stack in one column in their order, as egui's
+  `home_body`. The Verse of the day's reference is followed by its text in the ★ Bible (egui's
+  `preview(…, false)`, `Shell::passage_preview`): the ★ Bible's name by a star on a row of its
+  own, then the Verse as Resource text, read on a worker and laid out by the layout workers as
+  wide as the card, in whole lines up to a popover's height on the Page tone, with "Preview
+  shortened" under it when text is left out. Tested by `chrome.rs`
+  `the_verse_of_the_day_opens_in_the_star_bible_not_in_another_open_bible` (egui's `starred`
+  check, ported) and `home_stacks_its_cards_in_one_column_in_a_narrow_panel` (new). **Intended
+  differences:** the page's and the card's widths are the last frame's (GPUI lays a frame out
+  after building it): a Home made narrower or wider changes columns, and lays its Verse out
+  again, a frame later, and a Home's first frame is two columns; until the Verse is read and laid
+  out a faint bar stands for it, where egui's leaves the line blank. With no Reading plan,
   Today's reading is egui's empty state (`home_tab.rs` calls `components::empty_state`):
   "No Reading plan yet." with a Start a Reading plan… Button under it (#486; before it, a muted
   line over a link; `chrome.rs` `todays_reading_without_a_plan_is_an_empty_state`).
@@ -1856,18 +1890,26 @@ data.
   and the Hebrew label tests (`a_long_hebrew_title_is_cut_with_an_ellipsis_and_shown_whole_on_hover`,
   `a_hebrew_lemma_suggestion_is_drawn_by_the_text_pipeline_in_reading_order`: a suggestion's
   label through the pipeline, not a preview Verse; outside #504).
+- **The Command box's overflow (#295):** when its rows do not all fit, the list shows a solid
+  scroll bar (`scroll_bar::ScrollBar::solid`, egui's `ScrollStyle::solid()` with its handle
+  always opaque: `size::SCROLLBAR` wide on a field-coloured track beside the rows, which keep
+  it and egui's 4-point margin clear, its handle muted at half strength, muted under the
+  pointer, the ink while pressed), and while pickable rows have their middle below its bottom
+  edge, egui's `paint_more` over the bottom row: a band fading into the dropdown's fill and a
+  "N more" pill with a chevron down at its right (`CommandBox::more`). A label cut with "…"
+  where it comes within `space::XXL` of its detail (the detail is never cut) shows whole in its
+  tooltip (egui's `paint_line` `on_hover_text`). Tested by `chrome.rs`
+  `rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow` and
+  `long_labels_are_cut_and_shown_whole_on_hover` (egui's, by their names; the fitting KJV
+  title is checked by its having no tooltip, as a cut label's text is whole to the tests).
+  **Intended differences:** the overflow is the last frame's layout scrolled to now (new rows
+  that change it are drawn again in the next frame); the fade is into the dropdown's surface
+  colour, its fill (egui's popover is the field colour).
+- **Intended differences (the toolbar):** the grip is a Tab stop, and Enter or Space on it
+  opens the toolbar's menu under it (egui's grip is not a Tab stop: View → Toolbar position
+  moves the toolbar from the keyboard); a right press gives the control pressed the keyboard,
+  as any press does in GPUI, so the menu gives it back there.
 - **Not yet:**
-  - the Command box's list has no scroll bar and no "N more" cue when its rows overflow (egui:
-    `rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow`);
-  - a long label cut with "…" has no hover tooltip showing it whole (egui:
-    `long_labels_are_cut_and_shown_whole_on_hover`);
-  - the toolbar has no right-click menu and its grip cannot be dragged to an edge; the grip
-    only opens the toolbar's menu (egui:
-    `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge`);
-  - Home's Verse of the day shows its reference only, not the Verse's text (Resource text in
-    the chrome comes with #381);
-  - Home keeps two columns in a narrow Panel (egui stacks the cards in one column below
-    `size::TWO_COLUMNS`);
   - the macOS title bar has no screenshot from a Mac (#297's criterion).
 
 ## The Search Tool (#394)
@@ -2829,8 +2871,6 @@ commands (`library.*`, `collection.*`, `resource.open`, `resource.about`).
 - **Scenes:** `tab-starter-library-light-2x`, `tab-get-resources-light-2x` (no network: the
   Open catalogue's rows while the SWORD catalog is checked),
   `get-resources-lexicons-section-gaps-light-2x`, `get-resources-nothing-matches-light-2x`.
-- **Not ported:** `shell_tests::get_bibles`' Library Launcher badge (the count on its
-  button): GPUI's toolbar does not draw Launcher badges yet; the rest of that test is ported.
 - **Intended differences:** a language is named with its own name too ("Bangla — বাংলা")
   wherever GPUI's font fallback can draw it (egui checks its own fonts first).
 

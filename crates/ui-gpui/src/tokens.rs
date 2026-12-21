@@ -137,6 +137,8 @@ pub mod size {
     pub const LIST_TALL: f32 = 400.0;
     /// A Search Tab at least this wide shows its sidebar by itself.
     pub const SIDEBAR_TAB: f32 = 640.0;
+    /// A page at least this wide shows its cards in two columns (Home).
+    pub const TWO_COLUMNS: f32 = 760.0;
     /// A side list beside a map, chart or editor (the Search sidebar).
     pub const SIDE_LIST: f32 = 220.0;
     /// The narrowest text column Resource text is laid out in.

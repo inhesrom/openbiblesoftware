@@ -172,6 +172,61 @@ fn the_contents_pane_says_it_is_loading_while_it_is_built(cx: &mut TestAppContex
     close(cx, handle, shell, lab);
 }
 
+/// The Contents pane's loading state draws the shared loading component's skeleton under its
+/// line, as egui's `loading_state` does: three faint bars, `share::SKELETON` of the pane's room
+/// (the text pipeline's placeholder bar's height), gone once the Contents is built.
+#[gpui_kit::test]
+fn the_contents_pane_loading_state_draws_the_skeleton_bars(cx: &mut TestAppContext) {
+    let (handle, shell, lab) = open(cx, "states-contents-skeleton");
+    settle(cx, handle);
+    cx.update(|cx| shell.update(cx, |s, _| s.hold_contents(true)));
+    open_contents(cx, handle, &shell, "kjv-strongs");
+    let bars = skeleton_bars(cx, handle);
+    assert_eq!(bars.len(), 3, "the skeleton's bars: {bars:?}");
+    let room = f32::from(bars[0].size.width);
+    let line = obs_ui_gpui::tokens::text::LABEL_LINE;
+    for (bar, share) in bars.iter().zip(obs_ui_gpui::tokens::share::SKELETON) {
+        assert!(
+            (f32::from(bar.size.width) - room * share).abs() < 0.5,
+            "{bar:?} is not {share} of {room}"
+        );
+        let height = line * obs_ui_gpui::tokens::scale::PLACEHOLDER_HEIGHT;
+        assert!((f32::from(bar.size.height) - height).abs() < 0.5, "{bar:?}");
+    }
+    assert!(
+        bars.windows(2).all(|w| w[0].origin.y < w[1].origin.y),
+        "the bars are one under another: {bars:?}"
+    );
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.hold_contents(false);
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    assert!(skeleton_bars(cx, handle).is_empty());
+    close(cx, handle, shell, lab);
+}
+
+/// The loading skeleton's bars drawn in the window, top first.
+fn skeleton_bars(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+) -> Vec<Bounds<gpui_kit::Pixels>> {
+    cx.update_window(handle, |_, window, cx| {
+        window.frame(cx);
+        let mut bars: Vec<_> = window
+            .elements()
+            .iter()
+            .filter(|e| e.visible() && format!("{:?}", e.path()).contains("loading-skeleton"))
+            .map(|e| e.bounds())
+            .collect();
+        bars.sort_by(|a, b| a.origin.y.partial_cmp(&b.origin.y).unwrap());
+        bars
+    })
+    .unwrap()
+}
+
 // ---------------------------------------------------------------------------------------
 // The Factbook's, the Atlas's and the Timeline's states (#392).
 

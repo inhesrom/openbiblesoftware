@@ -803,6 +803,135 @@ fn toolbar_bounds(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Bounds<Pi
     })
 }
 
+/// A right click at `at`.
+fn right_click_at(cx: &mut TestAppContext, handle: AnyWindowHandle, at: Point<Pixels>) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+    with_window(cx, handle, |window, cx| {
+        window.pointer_move(at, cx);
+        window.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+        window.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.frame(cx);
+    });
+    settle(cx, handle);
+}
+
+/// Click the toolbar menu's Position ▸, then its `label` item.
+fn toolbar_menu_position(cx: &mut TestAppContext, handle: AnyWindowHandle, label: &str) {
+    click_label_in(cx, handle, "Position", "Toolbar-sub-0");
+    click_label_in(cx, handle, label, "toolbar-menu");
+}
+
+/// Port of toolbar_position_tests
+/// `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge` (#141): a right-click on a
+/// Launcher opens the toolbar's menu, whose Position ▸ moves it; dragging the grip marks the
+/// window edge nearest the pointer and letting go moves the toolbar there; the docked
+/// toolbar's menu opens on its background too.
+#[gpui_kit::test]
+fn right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, Modifiers, MouseButton, MouseMoveEvent};
+    let (handle, shell, lab) = open(cx, "chrome-toolbar-right-click");
+    let (w, h) = (
+        obs_ui_gpui::tokens::WINDOW_WIDTH,
+        obs_ui_gpui::tokens::WINDOW_HEIGHT,
+    );
+    let position =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).session().toolbar.position);
+    let library = with_window(cx, handle, |w, _| {
+        labelled_in(w, "Library", "launcher-library")
+            .bounds()
+            .center()
+    });
+    right_click_at(cx, handle, library);
+    toolbar_menu_position(cx, handle, "Bottom");
+    assert_eq!(position(cx), ToolbarPosition::Bottom);
+    let bar = toolbar_bounds(cx, handle);
+    assert!(bar.bottom().as_f32() > h - 60.0, "{bar:?}");
+
+    // Drag the grip (the toolbar's start) towards the right edge: the edge is marked while
+    // dragging, and letting go moves the toolbar there.
+    let grip = with_window(cx, handle, |w, _| {
+        labelled_in(w, obs_ui_gpui::toolbar::GRIP_LABEL, "toolbar-grip")
+            .bounds()
+            .center()
+    });
+    let to = point(px(w - 20.0), px(450.0));
+    with_window(cx, handle, |window, cx| {
+        window.pointer_move(grip, cx);
+        window.pointer_down(grip, cx);
+    });
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        let at = point(grip.x + (to.x - grip.x) * t, grip.y + (to.y - grip.y) * t);
+        with_window(cx, handle, |window, cx| {
+            window.dispatch_event(
+                MouseMoveEvent {
+                    position: at,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.frame(cx);
+        });
+    }
+    let target = cx.update(|cx| shell.read(cx).toolbar().grip.and_then(|g| g.target));
+    assert_eq!(target, Some(ToolbarPosition::Right));
+    let marked = with_window(cx, handle, |w, _| {
+        (w.elements().into_iter())
+            .find(|e| format!("{:?}", e.path()).contains("toolbar-drop-edge"))
+            .map(|e| e.bounds())
+    })
+    .expect("the right edge is marked");
+    assert!(
+        marked.right().as_f32() >= w - 1.0
+            && marked.size.height.as_f32() > 600.0
+            && marked.size.width.as_f32() < 60.0,
+        "{marked:?}"
+    );
+    assert_eq!(
+        position(cx),
+        ToolbarPosition::Bottom,
+        "not moved before letting go"
+    );
+    with_window(cx, handle, |window, cx| window.pointer_up(to, cx));
+    settle(cx, handle);
+    assert_eq!(position(cx), ToolbarPosition::Right);
+    assert!(cx.update(|cx| shell.read(cx).toolbar().grip.is_none()));
+    let bar = toolbar_bounds(cx, handle);
+    assert!(
+        bar.right().as_f32() > w - 20.0 && bar.size.height > bar.size.width,
+        "{bar:?}"
+    );
+
+    // The right-click menu on the docked toolbar's background too.
+    let empty = point(bar.center().x, bar.center().y);
+    right_click_at(cx, handle, empty);
+    toolbar_menu_position(cx, handle, "Top");
+    assert_eq!(position(cx), ToolbarPosition::Top);
+    close(cx, handle, shell, lab);
+}
+
 /// Port of toolbar_position_tests `every_position_works_and_survives_a_restart`: the toolbar
 /// sits at the Top in the menu bar, and at the Bottom, Left and Right edges when moved there.
 #[gpui_kit::test]
@@ -1363,6 +1492,51 @@ fn the_home_button_opens_home(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// Home's cards in a narrow Panel stack in one column, in their order; with room, two columns
+/// take them in turn (egui's `home_body`: one column below `size::TWO_COLUMNS`).
+#[gpui_kit::test]
+fn home_stacks_its_cards_in_one_column_in_a_narrow_panel(cx: &mut TestAppContext) {
+    for (width, two) in [(700.0, false), (2400.0, true)] {
+        let (handle, shell, lab) = open_sized(cx, &format!("chrome-home-columns-{two}"), width);
+        run(cx, &shell, "home.open", json!({}));
+        settle(cx, handle);
+        let visible: Vec<HomeCard> =
+            cx.update(|cx| shell.read(cx).session().home_settings().visible().collect());
+        // Each card by its title, at the card's top left.
+        let cards: Vec<Bounds<Pixels>> = with_window(cx, handle, |w, _| {
+            let titles = texts(w);
+            visible
+                .iter()
+                .map(|c| {
+                    let id = format!("home-card-{}", c.id());
+                    (titles.iter())
+                        .find(|t| t.text() == c.title() && format!("{:?}", t.path()).contains(&id))
+                        .unwrap_or_else(|| panic!("no {id}"))
+                        .bounds()
+                })
+                .collect()
+        });
+        let lefts: Vec<f32> = cards.iter().map(|b| f32::from(b.left())).collect();
+        if two {
+            for (i, b) in cards.iter().enumerate() {
+                let column = &cards[i % 2];
+                assert!((b.left() - column.left()).abs() < px(0.5), "{lefts:?}");
+            }
+            assert!(cards[1].left() > cards[0].right(), "{cards:?}");
+        } else {
+            assert!(
+                lefts.iter().all(|l| (l - lefts[0]).abs() < 0.5),
+                "one column: {lefts:?}"
+            );
+            assert!(
+                cards.windows(2).all(|w| w[0].bottom() <= w[1].top()),
+                "in their order: {cards:?}"
+            );
+        }
+        close(cx, handle, shell, lab);
+    }
+}
+
 /// A toast (an engine Message) shows, and goes after its time.
 #[gpui_kit::test]
 fn a_toast_shows_then_goes(cx: &mut TestAppContext) {
@@ -1641,6 +1815,135 @@ fn hidden_launchers_stay_reachable_by_shortcut_and_the_command_box(cx: &mut Test
 /// The Command box's options, top to bottom: their accessible names and where they are.
 fn options(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<ElementSnapshot> {
     with_window(cx, handle, |w, _| w.find_all_by_role(Role::ListBoxOption))
+}
+
+/// The Command box list's scroll bar as the last frame drew it, if it showed.
+fn command_box_bar(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+) -> Option<obs_ui_gpui::scroll_bar::observed::Bar> {
+    with_window(cx, handle, |_, _| ());
+    obs_ui_gpui::scroll_bar::observed::bar("command-box-scroll-bar").filter(|b| b.visible())
+}
+
+/// Port of command_box_tests `rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow`
+/// (#295): rows that do not fit show a scroll bar and, at the bottom edge, how many more
+/// follow; with every row shown there is neither.
+#[gpui_kit::test]
+fn rows_that_overflow_show_a_scroll_bar_and_how_many_more_follow(cx: &mut TestAppContext) {
+    obs_ui_gpui::scroll_bar::observed::clear();
+    let (handle, shell, lab) = open(cx, "chrome-command-box-more");
+    let more = |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).command_box().more());
+    let more_shown = |cx: &mut TestAppContext| {
+        shown_texts(cx, handle)
+            .into_iter()
+            .any(|t| t.ends_with(" more"))
+    };
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, ">");
+    settle(cx, handle);
+    let n = more(cx).expect("the commands overflow");
+    assert!(n > 10, "{n}");
+    assert!(
+        shows(cx, handle, &format!("{n} more")),
+        "{:?}",
+        shown_texts(cx, handle)
+    );
+    let bar = command_box_bar(cx, handle).expect("an always-visible scroll bar");
+    // Beside the rows, not over them.
+    let list = dropdown_bounds(cx, handle);
+    let track = bar.track.expect("its track");
+    assert!(contains(list, track), "{track:?} in {list:?}");
+    for row in options(cx, handle).iter().filter(|r| r.visible()) {
+        assert!(
+            row.bounds().right() <= track.left(),
+            "{row:?} clear of {track:?}"
+        );
+    }
+    // At the end nothing more follows: the bar stays, the cue goes.
+    press(cx, handle, "end");
+    settle(cx, handle);
+    assert_eq!(more(cx), Some(0));
+    assert!(!more_shown(cx), "{:?}", shown_texts(cx, handle));
+    assert!(command_box_bar(cx, handle).is_some());
+
+    press(cx, handle, "escape");
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "zzz");
+    settle(cx, handle);
+    assert!(shows(cx, handle, "Search for “zzz”"));
+    assert_eq!(more(cx), None);
+    assert!(!more_shown(cx));
+    assert!(
+        command_box_bar(cx, handle).is_none(),
+        "no scroll bar when everything shows"
+    );
+    close(cx, handle, shell, lab);
+}
+
+/// Port of command_box_tests `long_labels_are_cut_and_shown_whole_on_hover` (#295): long
+/// labels are cut with "…" before their detail and shown whole on hover; a Resource title
+/// fits whole at a normal window width.
+#[gpui_kit::test]
+fn long_labels_are_cut_and_shown_whole_on_hover(cx: &mut TestAppContext) {
+    let title = "The Psalms of Ascent with the Hebrew text beside it, two commentaries, a lexicon and notes on every verse";
+    let mut psalms = obs_engine::testing::bibles::psalms(12);
+    psalms.manifest.title = title.to_string();
+    let (handle, shell, lab) = open_library(
+        cx,
+        "chrome-command-box-long",
+        &[psalms, obs_engine::testing::kjv_love()],
+        WINDOW,
+    );
+    let tips_after_hover = |cx: &mut TestAppContext, at: Point<Pixels>| -> Vec<String> {
+        with_window(cx, handle, |w, cx| w.pointer_move(at, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        settle(cx, handle);
+        with_window(cx, handle, |w, _| {
+            (w.find_all_by_role(Role::Tooltip).into_iter())
+                .filter_map(|t| t.label().map(str::to_string))
+                .collect()
+        })
+    };
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "king james");
+    let whole = "KJV — King James Version with Strong's (test)";
+    let row = option(cx, handle, whole).bounds();
+    let label = text_at(cx, handle, whole).expect("its label");
+    assert!(
+        !tips_after_hover(cx, label.center()).contains(&whole.to_string()),
+        "it fits whole: no tooltip"
+    );
+    assert!(contains(row, label));
+    press(cx, handle, "escape");
+
+    run(cx, &shell, "command_box.focus", json!({}));
+    settle(cx, handle);
+    type_text(cx, handle, "psa");
+    let long = format!("PSA — {title}");
+    let label = text_at(cx, handle, &long).expect("the Bible's row");
+    let row = option(cx, handle, &long).bounds();
+    let detail = with_window(cx, handle, |w, _| {
+        (texts(w).into_iter())
+            .find(|t| t.visible() && t.text() == "Open Bible" && contains(row, t.bounds()))
+            .expect("its detail")
+            .bounds()
+    });
+    let d = dropdown_bounds(cx, handle);
+    assert!(
+        label.right() < detail.left(),
+        "cut before the detail: {label:?} {detail:?}"
+    );
+    assert!(contains(d, label));
+    assert!(
+        tips_after_hover(cx, label.center()).contains(&long),
+        "the row's tooltip shows it whole"
+    );
+    close(cx, handle, shell, lab);
 }
 
 /// The dropdown's list.
@@ -2750,6 +3053,30 @@ fn the_verse_of_the_day_opens_in_the_star_bible_not_in_another_open_bible(cx: &m
         votd.label
     });
     click_label_in(cx, handle, "Home", "home-button");
+    // Home previews it in the ★ Bible: its name by a star, then its text (egui's `preview`).
+    let text = "God is our refuge and strength, a very present help.";
+    for _ in 0..50 {
+        if shows(cx, handle, text) {
+            break;
+        }
+        settle(cx, handle);
+    }
+    assert!(shows(cx, handle, text), "{:?}", shown_texts(cx, handle));
+    let (bible, preview) = with_window(cx, handle, |w, _| {
+        let bible = texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == "STAR")
+            .expect("the ★ Bible's name");
+        assert!(
+            format!("{:?}", bible.path()).contains("home-votd-preview-bible"),
+            "{bible:?}"
+        );
+        (bible.bounds(), w.find_by_label(text).bounds())
+    });
+    assert!(
+        bible.bottom() <= preview.top(),
+        "{bible:?} over {preview:?}"
+    );
     click_label_in(cx, handle, &label, "home-votd");
     let star = tab_of(cx, &shell, &TabKind::Resource("star".into())).expect("the ★ Bible opened");
     let at = |cx: &mut TestAppContext, t| {
@@ -2971,7 +3298,10 @@ fn a_menus_trigger_says_whether_its_menu_is_open(cx: &mut TestAppContext) {
     press(cx, handle, "escape");
     assert_eq!(expanded(cx, "File", "menu-File"), Some(false));
 
-    click_label_in(cx, handle, GRIP_LABEL, "toolbar-grip");
+    let grip = with_window(cx, handle, |w, _| {
+        labelled_in(w, GRIP_LABEL, "toolbar-grip").bounds().center()
+    });
+    right_click_at(cx, handle, grip);
     assert_eq!(expanded(cx, "Position", "Toolbar-sub-0"), Some(false));
     click_label_in(cx, handle, "Position", "Toolbar-sub-0");
     assert_eq!(expanded(cx, "Position", "Toolbar-sub-0"), Some(true));

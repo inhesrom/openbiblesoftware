@@ -309,7 +309,7 @@ pub fn surfaces() -> Vec<Surface> {
         surface(
             "toolbar-menu-position",
             Draw::Steps(&[
-                Step::Click(obs_ui_gpui::toolbar::GRIP_LABEL),
+                Step::RightClickIn("Library", "launcher-library"),
                 Step::Click("Position"),
             ]),
         ),
@@ -318,7 +318,7 @@ pub fn surfaces() -> Vec<Surface> {
             Draw::Steps(&[
                 Step::Run("view.toolbar_position", r#"{"value": "left"}"#),
                 Step::Run("view.toolbar_expanded", r#"{"on": true}"#),
-                Step::Click(obs_ui_gpui::toolbar::GRIP_LABEL),
+                Step::RightClickIn("Library", "launcher-library"),
             ]),
         ),
         sized(
@@ -1054,6 +1054,9 @@ pub enum Step {
     Menu(&'static str),
     /// A click on the element of this accessible name (the lowest drawn, if several).
     Click(&'static str),
+    /// A right click on the element of this accessible name whose GPUI path names this id (a
+    /// Launcher: the egui gallery's `right_click` on its button).
+    RightClickIn(&'static str, &'static str),
     /// A right click on the tab of this title.
     RightClickTab(&'static str),
     /// [`Step::Run`] with the Panel of the Tab of this title as its `panel`.
@@ -1222,6 +1225,10 @@ fn step(
         Step::Click(label) => {
             let at = spot(cx, handle, label, None);
             click_with(cx, handle, at, MouseButton::Left);
+        }
+        Step::RightClickIn(label, path) => {
+            let at = spot(cx, handle, label, Some(path));
+            click_with(cx, handle, at, MouseButton::Right);
         }
         Step::RightClickTab(title) => {
             let at = cx

@@ -70,7 +70,7 @@ const FOCUS_ROOM: f32 = space::M;
 /// Where each visible section of a Guide's page was laid out in the last frame.
 pub(crate) type SectionPlaces = Rc<RefCell<Vec<(GuideSection, Bounds<Pixels>)>>>;
 
-/// What a Word Info or Guide Tab's page keeps between frames (the egui Shell's per-Tab
+/// What a Word Info, Guide or Home Tab's page keeps between frames (the egui Shell's per-Tab
 /// `lexicon_open`, `occurrence_form`, `renderings_all` and `guide_drag`).
 #[derive(Default)]
 pub struct TabPage {
@@ -129,6 +129,9 @@ pub struct TabPage {
     /// Where each one-line Passage preview was drawn in the last frame (window coordinates),
     /// by its id: only those near the viewport are read (the egui `preview_body`'s).
     pub(crate) preview_tops: Rc<RefCell<HashMap<SharedString, f32>>>,
+    /// Home's Verse of the day card's content width, measured in the last frame's prepaint:
+    /// the width its preview is laid out at.
+    pub(crate) verse_of_the_day_width: Rc<Cell<f32>>,
     /// The Factbook's Map (#150, #392): what it drew, the marker the pointer is on.
     pub(crate) map: crate::map::SharedMap,
 }
@@ -971,6 +974,7 @@ impl Shell {
             TabKind::Tool(Tool::CrossReferences) => {
                 Some(self.cross_references_content(tab, look, window, cx))
             }
+            TabKind::Home => Some(self.home_content(tab, look, window, cx)),
             _ => None,
         }
     }
