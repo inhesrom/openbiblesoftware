@@ -382,6 +382,24 @@ fn run_gpui(started: std::time::Instant, args: &[String]) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Outcome::WindowNotOpened(reason) => {
+            use obs_engine::diagnostics;
+            eprintln!(
+                "openbible: {}",
+                diagnostics::window_failure_message(&reason)
+            );
+            match diagnostics::default_log_dir()
+                .map(|dir| diagnostics::report_window_failure(&dir, &reason))
+            {
+                Some(Ok(path)) => {
+                    eprintln!("openbible: crash report written to {}", path.display());
+                }
+                Some(Err(e)) => eprintln!("openbible: could not write a crash report: {e}"),
+                None => {}
+            }
+            ExitCode::FAILURE
+        }
+        // Only a smoke run draws a frame on a deadline.
         Outcome::SmokeFailed(e) => {
             eprintln!("openbible --smoke: {e}");
             ExitCode::FAILURE

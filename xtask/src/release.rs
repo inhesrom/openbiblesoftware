@@ -40,14 +40,16 @@ Starter library's manifest lists only .obr files that are present with the right
   --format FMT    tar.gz or zip (default: zip when FILE ends in .exe, else tar.gz)
   --out DIR       where to write the archive (default dist/release)";
 
-const SMOKE_USAGE: &str = "usage: cargo xtask release-smoke ARCHIVE [--shot FILE]
+const SMOKE_USAGE: &str = "usage: cargo xtask release-smoke ARCHIVE [--shot FILE] [--version V]
 
 Unpacks a Release archive into target/release-smoke/, launches its app on an empty data
 folder (its own Library, User database and caches; no Starter download source), lets it draw
 and close, and fails unless every Starter Resource in the archive's manifest was added to the
 Library byte for byte, with its prebuilt Search index caches. Needs a display (CI: xvfb-run).
 
-  --shot FILE   keep the app's screenshot (a .ppm) here";
+  --shot FILE   keep the app's screenshot (a .ppm) here
+  --version V   fail unless the app reports version V (`openbible --version`): a GPUI
+                release candidate's own version, `0.2.0-gpui.17` (release.yml)";
 
 /// Archive formats: `.tar.gz` keeps the binary's executable bit; `.zip` is what Windows opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +368,7 @@ pub fn app_in(folder: &Path) -> Result<PathBuf> {
 pub fn run_smoke(root: &Path, args: &[String]) -> Result<()> {
     let mut archive = None;
     let mut shot = None;
+    let mut version = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -373,6 +376,12 @@ pub fn run_smoke(root: &Path, args: &[String]) -> Result<()> {
                 shot = Some(PathBuf::from(it.next().ok_or_else(|| {
                     anyhow!("`--shot` needs a value\n\n{SMOKE_USAGE}")
                 })?));
+            }
+            "--version" => {
+                version = Some(
+                    it.next()
+                        .ok_or_else(|| anyhow!("`--version` needs a value\n\n{SMOKE_USAGE}"))?,
+                );
             }
             "-h" | "--help" => {
                 println!("{SMOKE_USAGE}");
@@ -388,6 +397,13 @@ pub fn run_smoke(root: &Path, args: &[String]) -> Result<()> {
     let work = root.join("target/release-smoke");
     let folder = unpack(&archive, &work.join("unpacked"))?;
     let app = app_in(&folder)?;
+    if let Some(version) = version {
+        let out = Command::new(&app)
+            .arg("--version")
+            .output()
+            .with_context(|| format!("could not run {} --version", app.display()))?;
+        check_version_line(&String::from_utf8_lossy(&out.stdout), version)?;
+    }
     let data = work.join("data");
     let shot_file = data.join("shot.ppm");
     launch(&app, &data, &shot_file)?;
@@ -399,6 +415,16 @@ pub fn run_smoke(root: &Path, args: &[String]) -> Result<()> {
     eprintln!(
         "release-smoke: {} launched, drew a {w}×{h} frame and closed; {report}",
         app.display()
+    );
+    Ok(())
+}
+
+/// `openbible --version`'s output names `version`: the version the build was given.
+fn check_version_line(printed: &str, version: &str) -> Result<()> {
+    let printed = printed.trim();
+    ensure!(
+        printed == format!("openbible {version}"),
+        "the app reports {printed:?}, not version {version}"
     );
     Ok(())
 }
@@ -690,6 +716,15 @@ mod tests {
         let err = check_library(&bundle, &lib).unwrap_err().to_string();
         assert!(err.contains("bdb.obr") && err.contains("sha256"), "{err}");
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn smoke_check_needs_the_version_the_build_was_given() {
+        check_version_line("openbible 0.2.0-gpui.17\n", "0.2.0-gpui.17").unwrap();
+        // A GPUI release candidate built without its own version reports the release's.
+        let err = check_version_line("openbible 0.2.0\n", "0.2.0-gpui.17").unwrap_err();
+        assert!(err.to_string().contains("\"openbible 0.2.0\""), "{err}");
+        assert!(check_version_line("", "0.2.0").is_err());
     }
 
     #[test]

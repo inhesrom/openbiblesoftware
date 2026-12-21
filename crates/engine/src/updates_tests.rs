@@ -191,6 +191,46 @@ fn the_newest_release_skips_drafts_older_versions_and_prereleases_unless_asked()
 }
 
 #[test]
+fn a_gpui_release_candidate_is_never_offered_an_egui_release() {
+    let releases = parse_releases(
+        &serde_json::json!([
+            { "tag_name": "v0.2.0" },
+            { "tag_name": "v0.2.1" },
+            { "tag_name": "v0.3.0-rc.1", "prerelease": true },
+            { "tag_name": "v0.2.0-gpui.18", "prerelease": true },
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let candidate = v("0.2.0-gpui.17");
+    assert!(candidate.is_gpui_candidate() && !v("0.2.0").is_gpui_candidate());
+    assert!(!v("0.3.0-rc.1").is_gpui_candidate());
+    // `0.2.0-gpui.17` sorts before `0.2.0`, yet neither it nor a later egui release is offered.
+    assert!(candidate < v("0.2.0"));
+    assert_eq!(newest_release(&releases, &candidate, false), None);
+    assert_eq!(
+        newest_release(&releases, &candidate, true).map(|r| r.tag.as_str()),
+        Some("v0.2.0-gpui.18")
+    );
+    // A release still gets them.
+    assert_eq!(
+        newest_release(&releases, &v("0.2.0"), false).map(|r| r.tag.as_str()),
+        Some("v0.2.1")
+    );
+
+    // Through the Session: a candidate's Update check finds nothing to offer.
+    let lab = Lab::new("gpui-candidate");
+    installed_archive(&lab.app(), b"old app");
+    let published = published(&[release("v0.2.0"), release("v0.2.1")]);
+    let mut s = lab.launch(&published, JobMode::Inline);
+    s.set_current_version(candidate);
+    s.check_for_updates(true);
+    settle(&mut s);
+    assert_eq!(s.updates().status(), &UpdateStatus::UpToDate);
+    assert!(s.run("update.install", &json!({})).is_err());
+}
+
+#[test]
 fn release_notes_become_blocks_to_draw() {
     let blocks = release_notes_blocks(
         "# Open Bible 1.3\n\nFixes **two** bugs and [a crash](https://x).\n\n- Notes are kept\n- Search is faster\n\n```\ncode\n```\n",

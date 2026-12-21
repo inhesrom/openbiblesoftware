@@ -401,11 +401,32 @@ and the relaunched vN+1's Help → About, found by the same texts. CI's `update-
 for both UIs on Linux (Xvfb), macOS and Windows until the cutover. `--real-release X.Y.Z
 --gpui` updates a GPUI build from a published (egui) release.
 
+`cargo xtask update-e2e --egui-to-gpui` runs the update every user takes at the cutover: vN
+is the egui app, vN+1 the GPUI app, and the GPUI app must start from the same folder with the
+User database and the Library the egui app left. CI does not run it; it is run on each system
+before the cutover tag (#401; Linux under `xvfb-run`). After the tag, and before the release
+is announced, `cargo xtask update-e2e --real-release <cutover version>` (an egui build, the
+default) updates from egui to the published GPUI release itself.
+
 ### Crash reports and logs (#219, #249)
 
 Both builds start the logger and the panic hook in `apps/openbible`'s `main` before the UI
 (`start_diagnostics`); GPUI installs no panic hook of its own, so a panic anywhere in the GPUI
-app writes the Crash report, and GPUI's own log lines go to the same Log folder.
+app writes the Crash report. GPUI's log records go to the same Log folder under the egui
+path's privacy rule (ADR 0016): the warnings and errors of `gpui` and of its renderers
+(`gpui_wgpu`, and `gpui_windows`' DirectX and platform modules) are written as they are,
+vetted like egui's graphics crates (`VETTED_WARNING_TARGETS` in
+`crates/engine/src/diagnostics.rs`, for gpui-pre 0.3.12); their info and debug records, and
+every record of GPUI's other platform modules (which can quote a typed key, a dropped file's
+path or a web address), are written as the source file and line only.
+
+When the window cannot open (no Vulkan driver on Linux, a DirectX 11 failure on Windows),
+`run` ends with `Outcome::WindowNotOpened`, and `apps/openbible` logs the reason, writes a
+Crash report with it (`diagnostics::report_window_failure`) and prints what the user can do
+(`diagnostics::window_failure_message`). **Difference:** the egui app only prints eframe's
+error (`openbible: <error>`) and writes neither. GPUI draws with Vulkan (Linux) or DirectX 11
+(Windows) where the egui app draws with OpenGL, so a computer the egui app ran on may not open
+the GPUI window, and the report says why.
 `apps/openbible/tests/crash_report.rs` passes on the GPUI build too (CI's `gpui-smoke` job runs
 it); the offer at the next launch, Report a problem and Save diagnostics as zip are GPUI's
 `report_problem.rs` (#397, `tests/gpui/report_problem.rs`).
@@ -432,8 +453,10 @@ accepted licences) and about 1 MB.
 ### Releases
 
 The **Release** workflow builds the GPUI app when it is run by hand with `ui: gpui`: a release
-candidate, never published (a tag push builds egui until the cutover); `macos_sign: true`
-signs and notarizes the macOS executable. [Releasing](releasing.md#a-gpui-release-candidate-400)
+candidate, never published (a tag push builds egui until the cutover), that reports its own
+version (`0.2.0-gpui.17`: About, `--version`, Crash reports) and is never offered an egui
+release by its Update check; `macos_sign: true` signs and notarizes the macOS executable.
+[Releasing](releasing.md#a-gpui-release-candidate-400)
 has the workflow and the owner's release-candidate checklist.
 
 ## Dependency
@@ -455,12 +478,14 @@ keeps its keys in insertion order. JSON the app stores or exports goes through
 - **Networking:** unchanged. GPUI's HTTP client is a trait with no transport, so no crate on
   the networking list is in the tree. The GPUI app must never install an HTTP client.
 - **wasm32:** `cargo xtask wasm` checks every library crate except `obs-ui-gpui` (rule 7).
-- **Licences:** `about.toml` accepts MPL-2.0 for unmodified dependencies (rule 8). The committed
-  listing (Help → Credits) is the default build's; `cargo xtask licenses --check` also runs
-  cargo-about over the GPUI-only build (with its `automation` feature, #400), so an unaccepted
-  licence there fails the gate. Until the cutover the GPUI build's Credits list the egui
-  build's crates; at the cutover (#401) the GPUI build becomes the default, and so the
-  listing's: #401 regenerates it (`cargo xtask licenses`) in the same pull request.
+- **Licences:** `about.toml` accepts MPL-2.0 for unmodified dependencies (rule 8). Both builds
+  embed one listing (Help → Credits), made over the app built with both UIs (`--features
+  gpui`, with the GPUI build's `automation` feature, #400): Cargo features only add, so it
+  holds every crate of the egui build and every crate of the GPUI build. Each build's Credits
+  name every crate it is built with, and the other UI's crates too; an unaccepted licence in
+  either build fails `cargo xtask licenses --check`. At the cutover (#401) the listing is
+  regenerated (`cargo xtask licenses`) for the new default; once egui is removed it is the
+  GPUI build's alone.
 - **Clippy:** `cargo xtask clippy` lints the workspace, then `openbible` with `--features gpui`,
   with `--features gpui,bench-windowed` (the windowed bench, #384) and with
   `--no-default-features --features gpui`.

@@ -2,9 +2,11 @@
 # panes headlessly at `refresh_hz`; each frame does the UI thread's work (apply worker
 # layouts, lay out within the 2 ms budget, build glyph-atlas quads) and is timed.
 #
-# Both UIs are held to the same thresholds until the cutover (#384, ADR 0025): the egui app's
+# Both UIs run against these thresholds until the cutover (#384, ADR 0025): the egui app's
 # bench and GPUI's (`crates/ui-gpui/benches/headless.rs`, a frame being GPUI's whole
-# `Window::draw` of the 4 panes, our glyphs through `paint_glyph`).
+# `Window::draw` of the 4 panes, our glyphs through `paint_glyph`). GPUI is not yet held to
+# all of them: `[gpui]` below lists what is only reported for it (`not_yet`,
+# `hold_missed_frames = false`, `scale_not_yet`), each with its reason.
 #
 # CI runs at 60 Hz, the floor machine's refresh. The developer machine meets the same
 # numbers at 120 Hz (see PR #33's description). Raise a threshold only with a reason.

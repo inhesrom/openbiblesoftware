@@ -45,6 +45,12 @@ pub const APP_VERSION: &str = match option_env!("OBS_BUILD_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// The first pre-release identifier of a GPUI release candidate's version (`0.2.0-gpui.17`):
+/// `release.yml`'s `ui: gpui` dispatch builds the app as `<workspace version>-gpui.<run>`
+/// (ADR 0025, #400), so About, `--version` and Crash reports tell it from the egui release
+/// of the same number. A candidate is only ever offered a newer candidate ([`newest_release`]).
+pub const GPUI_CANDIDATE: &str = "gpui";
+
 /// The GitHub releases API of this repository.
 pub const RELEASES_API: &str = "https://api.github.com/repos/inhesrom/openbiblesoftware/releases";
 /// Where this repository's release assets are downloaded from; no other URL is fetched.
@@ -148,6 +154,11 @@ impl Version {
 
     pub fn is_prerelease(&self) -> bool {
         !self.pre.is_empty()
+    }
+
+    /// A GPUI release candidate's version (`0.2.0-gpui.17`, [`GPUI_CANDIDATE`]).
+    pub fn is_gpui_candidate(&self) -> bool {
+        self.pre.first().is_some_and(|id| id == GPUI_CANDIDATE)
     }
 }
 
@@ -294,6 +305,9 @@ fn parse_release(v: &Value) -> Option<Release> {
 
 /// The newest release newer than `current`: never a draft, and a pre-release (by GitHub's
 /// flag or by its version) only with `prereleases`. Never an older or the same version.
+/// A GPUI release candidate ([`Version::is_gpui_candidate`]) is on trial beside the egui
+/// releases: it is offered only a newer candidate, never a release, which would replace the
+/// build on trial with the egui app (`0.2.0-gpui.17` sorts before `0.2.0`).
 pub fn newest_release<'a>(
     releases: &'a [Release],
     current: &Version,
@@ -303,6 +317,7 @@ pub fn newest_release<'a>(
         .iter()
         .filter(|r| !r.draft)
         .filter(|r| prereleases || !(r.prerelease || r.version.is_prerelease()))
+        .filter(|r| !current.is_gpui_candidate() || r.version.is_gpui_candidate())
         .filter(|r| r.version > *current)
         .max_by(|a, b| a.version.cmp(&b.version))
 }

@@ -528,6 +528,7 @@ pub fn scale_startup(
     );
     if let Some(report) = report.take() {
         let error = match outcome {
+            crate::Outcome::WindowNotOpened(error) => format!("the window did not open: {error}"),
             crate::Outcome::SmokeFailed(error) => error,
             _ => "the scale window closed before startup was measured".into(),
         };
