@@ -727,7 +727,9 @@ impl Shell {
 
     /// What a frame of the main window does for the Workspace, in the main window but outside
     /// its frames: the panes' moves (a Link set led from a floating window) and the engine's
-    /// Effects applied, and each floating window's queued changes made in that window.
+    /// Effects applied, each floating window's queued changes made in that window, and the
+    /// Last session written within a second (as eframe's root update, run while its window is
+    /// hidden, saves it).
     fn settle_outside_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.catalogue.is_some() || self.dock.is_none() {
             return;
@@ -739,6 +741,7 @@ impl Shell {
         self.sync_comparisons(&look, cx);
         self.note_last_focused();
         self.wake_floating_windows(cx);
+        self.save_last_session_soon(cx);
     }
 
     /// Read the connected displays from GPUI, the main window's (`window`'s) first, and list

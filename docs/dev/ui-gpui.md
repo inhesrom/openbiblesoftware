@@ -148,13 +148,19 @@ transport and the OS language.
 - **The Last session:** the GPUI app restores it at launch and writes it as egui does: as
   the Workspace changes (a Panel or Tab change at once), at the end of each frame at most once
   a second (the egui Shell's `save_session`; a save skipped inside the second waits on a timer,
-  not a frame), at quit, before Restart now (#276) and when a floating window is moved or
+  not a frame, and wakes nothing more:
+  `workspace::once_the_last_session_is_saved_the_idle_app_draws_no_frames_and_arms_no_timers`),
+  in the main window's turn outside its frames while floating windows are open and it draws
+  none (as eframe's root update runs while hidden;
+  `floating_windows::a_tab_moved_in_a_floating_window_is_saved_within_a_second_while_no_window_draws`),
+  at quit, before Restart now (#276) and when a floating window is moved or
   resized. So where each Tab is scrolled and History's Visits survive a crash, and History's
   day headings and Reading plans' today move on after midnight (`Session::save_last_session`
   refreshes both). Writing starts with `Shell::restore_at_launch` (`Shell::set_save_session`):
   GPUI draws the window's first frame before the Workspace is restored, and a save then would
   write an empty Workspace over the Last session. The component catalogue
-  (`OBS_GPUI_CATALOGUE`) restores nothing and writes nothing. A Last session and a Layout
+  (`OBS_GPUI_CATALOGUE`) restores nothing and writes nothing; a run with `OBS_GPUI_READ`
+  restores it but writes nothing (`Shell::read_at_launch`). A Last session and a Layout
   GPUI writes restore in the egui Shell with the same Panels, Tabs, rows and shares, and
   egui's restore in GPUI
   (`workspace::a_last_session_and_a_layout_written_by_gpui_restore_in_the_egui_shell`,
@@ -1290,7 +1296,8 @@ OBS_GPUI_READ='tahot@Gen 1:1' cargo run -p openbible --features gpui          # 
 ```
 
 The reference is typed as into the header box (`tab.go`), in the Resource's own numbering.
-The pane opens with the keyboard.
+The pane opens with the keyboard. A run with the hook does not save the Last session
+(`Shell::read_at_launch`): the Resource it opens is not written over the user's own.
 
 ### Highlights, the selection toolbar, Visual filters and interlinear lines (#382)
 
@@ -1372,6 +1379,10 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
   fallback when the pane is too narrow for the margin.
 
 ## Footnotes, the Note margin, the Contents pane, the jump flash and a Resource Tab's states (#383)
+
+**Not yet:** the Interface size does not scale the Resource text of Footnote popovers and
+reference previews; the surfaces it does not scale yet are listed under [Word Info and the Word
+Study Guide](#word-info-and-the-word-study-guide-390), "Not yet".
 
 The reading pane's in-text extras, as the egui Shell's `footnotes.rs`, `contents_pane.rs` and
 its pane's flash:
@@ -2123,6 +2134,10 @@ the other GPUI pages still have none (#504 asked for these).
 
 ## The Passage, Exegetical and Topic Guides (#391)
 
+**Not yet:** the Interface size does not scale the Guides' Resource text; the surfaces it does
+not scale yet are listed under [Word Info and the Word Study
+Guide](#word-info-and-the-word-study-guide-390), "Not yet".
+
 The egui app's `shell/guide_tab.rs` (`passage_keyed_guide_body`, the Commentary rows, the
 Collection chooser), `guide_words.rs`, `guide_parallels.rs`, `exegetical_guide.rs`,
 `topic_guide_tab.rs` and `references.rs` (`reference_groups`, `preview`), drawn from the same
@@ -2338,6 +2353,10 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
     (the ⋯ menu's Guide items, then Add to Favorites folder, in egui's order, and the ☆).
 
 ## The Factbook, the Atlas and the Timeline (#392)
+
+**Not yet:** the Interface size does not scale the Factbook's Resource text; the surfaces it
+does not scale yet are listed under [Word Info and the Word Study
+Guide](#word-info-and-the-word-study-guide-390), "Not yet".
 
 The egui app's `shell/factbook_tab.rs`, `shell/atlas_tab.rs` and `shell/timeline_tab.rs`,
 drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `timeline`):
@@ -2588,6 +2607,10 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
   names) and `timeline-empty` (the whole Timeline with no Passage), which the gallery lacks.
 
 ## The Cross-references Tool (#468)
+
+**Not yet:** the Interface size does not scale the Cross-references Tool's Resource text; the
+surfaces it does not scale yet are listed under [Word Info and the Word Study
+Guide](#word-info-and-the-word-study-guide-390), "Not yet".
 
 The egui app's `references.rs` (`cross_references_body`, sharing `reference_groups` and
 `preview` with the Passage Guide), drawn from the same engine data

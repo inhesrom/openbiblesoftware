@@ -1037,7 +1037,8 @@ fn catalogue_look() -> Option<theme::Look> {
 }
 
 /// `OBS_GPUI_READ=<resource id>[@<reference>]`: open that Resource in a Resource Tab at launch
-/// (#380), at the reference when given (`kjv@Gen 1:1`).
+/// (#380), at the reference when given (`kjv@Gen 1:1`); that run does not save the Last
+/// session ([`Shell::read_at_launch`]).
 fn reading_asked() -> Option<(String, Option<String>)> {
     let asked = std::env::var("OBS_GPUI_READ").ok()?;
     let (resource, reference) = match asked.split_once('@') {
@@ -1133,8 +1134,7 @@ fn run_observing(
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {
                     shell.update(cx, |s, cx| {
-                        s.open_reading(&resource, reference.as_deref(), window, cx)
-                            .map(|_| ())
+                        s.read_at_launch(&resource, reference.as_deref(), window, cx)
                     })
                 });
                 if let Ok(Err(e)) | Err(e) = opened.map_err(|e| e.to_string()) {

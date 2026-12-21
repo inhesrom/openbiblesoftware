@@ -302,23 +302,32 @@ fn a_file_manager_that_exits_with_an_error_is_reported() {
 /// Ports `report_problem_tests.rs::the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`:
 /// the GPUI Shell writes the Last session as the Workspace changes (from the launch's restore
 /// on, `Shell::set_save_session`), so a run that stops without quitting (a crash) keeps it.
+/// The Bible opened (TWO) is not in the default layout, which a launch with no Last session
+/// shows (HEB, the ★ Bible, is), so only a save brings it back.
 #[gpui_kit::test]
 fn the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it(
     cx: &mut TestAppContext,
 ) {
     let root = scratch("report-session");
+    let gen1 = [(v(Book::Genesis, 1, 1), "In the beginning.")];
     write_library(
         &root.join("library"),
-        &[bible(
-            "heb-test",
-            "HEB",
-            &[(v(Book::Genesis, 1, 1), "In the beginning.")],
-            None,
-            &[],
-        )],
+        &[
+            bible("heb-test", "HEB", &gen1, None, &[]),
+            bible("two-test", "TWO", &gen1, None, &[]),
+        ],
     );
+    let titles = |cx: &mut TestAppContext, t: &T| -> Vec<String> {
+        cx.update(|cx| {
+            (t.shell.read(cx).session().workspace.tabs())
+                .map(|t| t.title.clone())
+                .collect()
+        })
+    };
     let t = launch_logs(cx, &root);
-    run_ok(cx, &t, "resource.open", json!({ "id": "heb-test" }));
+    let shown = titles(cx, &t);
+    assert!(!shown.iter().any(|t| t == "TWO"), "{shown:?}");
+    run_ok(cx, &t, "resource.open", json!({ "id": "two-test" }));
     frames(cx, &t, 2);
     // The app stops without quitting (a crash): no closing save.
     cx.update(|cx| t.shell.update(cx, |s, _| s.set_save_session(false)));
@@ -327,12 +336,8 @@ fn the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it(
     cx.run_until_parked();
 
     let t = launch_logs(cx, &root);
-    let titles: Vec<String> = cx.update(|cx| {
-        (t.shell.read(cx).session().workspace.tabs())
-            .map(|t| t.title.clone())
-            .collect()
-    });
-    assert!(titles.iter().any(|t| t == "HEB"), "{titles:?}");
+    let shown = titles(cx, &t);
+    assert!(shown.iter().any(|t| t == "TWO"), "{shown:?}");
     close(cx, t);
 }
 

@@ -1177,6 +1177,56 @@ fn a_floating_windows_queued_changes_are_made_while_no_window_draws(cx: &mut Tes
     close(cx, handle, shell, lab);
 }
 
+/// #527 review P1: a Tab moved in a floating window while no window draws (the main window
+/// hidden) is in the Last session within a second, so a crash keeps where it was: the main
+/// window's turn outside its frames saves as its frames do, as eframe's root update, run
+/// while its window is hidden, saves. New; the GPUI counterpart of `workspace.rs`'s
+/// `a_tab_moved_with_nothing_else_done_is_saved_within_a_second`.
+#[gpui_kit::test]
+fn a_tab_moved_in_a_floating_window_is_saved_within_a_second_while_no_window_draws(
+    cx: &mut TestAppContext,
+) {
+    let (session, lab) = session("float-no-frames-saved");
+    let (handle, shell) = open_session(cx, session, point(px(0.), px(0.)), true);
+    run(cx, &shell, "tour.skip", json!({}));
+    frame(cx, handle, &shell);
+    let heb = open_tab(cx, &shell, json!({ "id": "heb-test" }));
+    run(cx, &shell, "tab.float", json!({ "tab": heb.0 }));
+    settle(cx, handle, &shell);
+    // A second on, so the floating and its moves are saved and nothing waits to be.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    let to = Verse::new(Book::Genesis, 31, 10);
+    assert_ne!(location(cx, &shell, heb), Some(to));
+    cx.skip_drawing();
+    cx.update(|cx| {
+        let pane = shell.read(cx).pane(heb).expect("HEB's pane").clone();
+        pane.update(cx, |p, cx| {
+            assert!(p.jump_to_now(to));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let here = cx.update(|cx| {
+        (shell.read(cx).session().workspace.tab(heb)).and_then(|t| t.history.current())
+    });
+    assert_eq!(here, Some(to), "the Tab is where its pane moved");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    // The app stops without quitting (a crash): what is saved is what was written as it ran.
+    let mut saved = support::reopen(&lab);
+    assert!(saved.restore_last_session());
+    let at = (saved.workspace.tabs())
+        .find(|t| t.title == "HEB")
+        .and_then(|t| t.history.current());
+    assert_eq!(at, Some(to));
+    drop(saved);
+    cx.update(|cx| shell.update(cx, |s, _| s.set_save_session(false)));
+    close(cx, handle, shell, lab);
+}
+
 #[gpui_kit::test]
 fn a_tab_dragged_out_as_the_pointer_leaves_the_window_floats_where_it_left(
     cx: &mut TestAppContext,

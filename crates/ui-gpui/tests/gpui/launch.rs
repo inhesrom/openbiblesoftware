@@ -253,3 +253,52 @@ fn the_first_problem_the_launch_met_is_shown_as_a_message(cx: &mut TestAppContex
     assert_eq!(toast.as_deref(), Some(problems[0].as_str()));
     close(cx, handle, shell);
 }
+
+/// New (`OBS_GPUI_READ`, a developer's hook egui has not; #527 review): a Resource the hook
+/// opens at launch (`Shell::read_at_launch`) is not saved over the user's Last session, as the
+/// Workspace changes or at quit.
+#[gpui_kit::test]
+fn a_resource_read_at_launch_is_not_saved_over_the_last_session(cx: &mut TestAppContext) {
+    let lab = lab("read-hook");
+    write_bibles(&lab);
+    let last_session = || {
+        let (store, _) = obs_store::UserStore::open(&lab.root.join("user.db")).unwrap();
+        store.last_session().unwrap()
+    };
+    let (handle, shell) = launch(cx, session_over(&lab), &[], false, None);
+    quit(cx, handle, shell);
+    let before = last_session().expect("the first run's Last session");
+    let (handle, shell) = launch(cx, session_over(&lab), &[], false, None);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |s, cx| {
+            s.read_at_launch("bsb", Some("John 3:16"), window, cx)
+        })
+    })
+    .unwrap()
+    .unwrap();
+    settle(cx, handle);
+    let read = shell.read_with(cx, |s, _| {
+        let ws = &s.session().workspace;
+        (ws.focused().and_then(|t| ws.tab(t))).and_then(|t| t.history.current())
+    });
+    assert_eq!(
+        read,
+        Some(v(Book::John, 3, 16)),
+        "the hook's Tab reads there"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    settle(cx, handle);
+    quit(cx, handle, shell);
+    // (The Panels' shares may be written again as the second launch lays them out, before
+    // the hook's Resource opens.)
+    let at_john = "\"chapter\":3,\"verse\":16";
+    assert!(!before.contains(at_john), "{before}");
+    let after = last_session().expect("the Last session");
+    assert!(
+        !after.contains(at_john),
+        "the hook's Tab is not saved: {after}"
+    );
+    drop(lab);
+}

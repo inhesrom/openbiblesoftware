@@ -4034,6 +4034,22 @@ impl Shell {
         }
     }
 
+    /// `OBS_GPUI_READ`'s launch (a developer's hook, which egui has not): Resource `resource`
+    /// opened over the restored Workspace as [`Self::open_reading`] opens it, and the Last
+    /// session no longer written as the Workspace changes or at quit, so the hook's Tab is not
+    /// saved over the user's own Last session.
+    pub fn read_at_launch(
+        &mut self,
+        resource: &str,
+        reference: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.save_session = false;
+        self.open_reading(resource, reference, window, cx)
+            .map(|_| ())
+    }
+
     /// Open Resource `resource` in a Resource Tab, at `reference` (a Bible reference in its own
     /// numbering, typed as into the header box) when given, with the keyboard in its pane.
     /// Returns its pane.
