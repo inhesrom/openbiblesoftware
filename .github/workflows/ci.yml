@@ -209,6 +209,17 @@ jobs:
             libvulkan1 mesa-vulkan-drivers xvfb
       - name: cargo build -p openbible --features gpui
         run: cargo build --locked -p openbible --features gpui
+      # The shipped GPUI build carries neither GPUI's nor gpui-base's test support: its
+      # automation reads the vendored gpui-pre's frame record instead (#469).
+      - name: No test support in the GPUI build
+        shell: bash
+        run: |
+          # Captured first, so a failing cargo tree fails the step instead of passing it.
+          tree=$(cargo tree --locked -p openbible --no-default-features --features gpui -e features)
+          if grep -F test-support <<<"$tree"; then
+            echo "the GPUI build turns on a test-support feature (#469)"
+            exit 1
+          fi
       - name: openbible --smoke
         shell: bash
         run: |

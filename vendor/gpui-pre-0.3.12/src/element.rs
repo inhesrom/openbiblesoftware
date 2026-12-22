@@ -537,6 +537,9 @@ impl<E: Element> Drawable<E> {
                 }
 
                 window.next_frame.dispatch_tree.set_active_node(node_id);
+                if global_id.is_some() && window.frame_record.is_some() {
+                    window.record_element(&self.element, bounds);
+                }
                 self.element.paint(
                     global_id.as_ref(),
                     inspector_id.as_ref(),

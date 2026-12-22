@@ -20,8 +20,12 @@ name: Release
 # A GPUI release candidate (ADR 0025, #400): run the workflow from the Actions tab with `ui:
 # gpui`. It builds the app with `--no-default-features --features gpui` and is a dry run like
 # any dispatch (nothing is published); a pushed tag always builds the egui app until the
-# cutover (#401). `macos_sign` signs the macOS app with the Developer ID in the APPLE_* secrets
-# and notarizes it. docs/dev/releasing.md has the owner's release-candidate checklist.
+# cutover (#401). The candidate reports its own version, `<workspace version>-gpui.<run
+# number>` (`OBS_BUILD_VERSION`, the `version` job): About, `--version` and Crash reports tell
+# it from the egui release of the same number, and its Update check never offers it an egui
+# release (`obs_engine::updates::GPUI_CANDIDATE`). `macos_sign` signs the macOS app with the
+# Developer ID in the APPLE_* secrets and notarizes it. docs/dev/releasing.md has the owner's
+# release-candidate checklist.
 
 on:
   push:
@@ -65,8 +69,31 @@ jobs:
     name: Starter library
     uses: ./.github/workflows/starter.yml
 
+  # The version the app reports: the workspace version, or a GPUI release candidate's own
+  # (`0.2.0-gpui.17`), which every build of the run is given as `OBS_BUILD_VERSION`.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.version.outputs.app }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - id: version
+        run: |
+          app=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "openbible") | .version')
+          # Only a dispatched candidate: a tag build is a release, whatever its UI (#401).
+          if [[ "$UI" == gpui && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            app="$app-gpui.$GITHUB_RUN_NUMBER"
+          fi
+          echo "The app reports version $app"
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   build:
     name: build (${{ matrix.target }})
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -97,7 +124,11 @@ jobs:
             libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev
       - name: cargo build --release -p openbible
         shell: bash
+        env:
+          APP_VERSION: ${{ needs.version.outputs.app }}
         run: |
+          # Only a release candidate's version differs from the workspace's.
+          if [[ "$APP_VERSION" == *-gpui.* ]]; then export OBS_BUILD_VERSION="$APP_VERSION"; fi
           if [[ "$UI" == gpui ]]; then
             cargo build --release --locked -p openbible --no-default-features --features gpui
           else
@@ -167,7 +198,7 @@ jobs:
 
   package:
     name: Release archives
-    needs: [starter, build]
+    needs: [starter, version, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -210,6 +241,8 @@ jobs:
               --name "openbible-$VERSION-$target" --out dist/release-assets
           done
       - name: Launch the Linux archive with its Starter library
+        env:
+          APP_VERSION: ${{ needs.version.outputs.app }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0
@@ -219,7 +252,7 @@ jobs:
           fi
           xvfb-run -a -s "-screen 0 1280x800x24" cargo xtask release-smoke \
             "dist/release-assets/openbible-$VERSION-x86_64-unknown-linux-gnu.tar.gz" \
-            --shot target/release-smoke.ppm
+            --shot target/release-smoke.ppm --version "$APP_VERSION"
       - name: Starter assets and checksums
         run: |
           cp dist/starter/*.obr dist/starter/starter-manifest.json dist/starter/CHANGES-*.md \

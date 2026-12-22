@@ -140,7 +140,11 @@ pub enum Outcome {
         /// From [`run`] being called to the end of the first frame's paint.
         first_frame: Duration,
     },
-    /// A smoke run failed: the window did not open, or no frame was drawn in time.
+    /// The window did not open (no Vulkan driver on Linux, a DirectX 11 failure on Windows):
+    /// the windowing or graphics library's error. The app logs it, writes a Crash report and
+    /// says why (`apps/openbible`).
+    WindowNotOpened(String),
+    /// A smoke run opened its window but drew no frame in time.
     SmokeFailed(String),
 }
 
@@ -1109,9 +1113,7 @@ fn run_observing(
             let (handle, shell) = match open_shell(session, window_options, catalogue, cx) {
                 Ok(opened) => opened,
                 Err(e) => {
-                    result.set(Some(Outcome::SmokeFailed(format!(
-                        "the window did not open: {e}"
-                    ))));
+                    result.set(Some(Outcome::WindowNotOpened(format!("{e:#}"))));
                     cx.quit();
                     return;
                 }
