@@ -29,7 +29,9 @@ the real Tab.
 
 `cargo xtask licenses` runs [cargo-about](https://github.com/EmbarkStudios/cargo-about)
 0.9.3. It reads `about.toml` and covers the desktop app's dependency graph
-(`apps/openbible`, for every shipped desktop target). It rewrites
+(`apps/openbible`, for every shipped desktop target). While the GPUI UI is built beside egui
+(ADR 0025) the graph is the app built with both UIs (`--features gpui`), so the egui build
+and the GPUI build each credit every crate they ship ([ui-gpui.md](ui-gpui.md#gates)). It rewrites
 `crates/engine/data/third-party-licenses.json`, which holds each crate's name, version,
 declared licence and repository, plus each distinct licence text and the crates it covers.
 Commit the result whenever `Cargo.lock` changes.

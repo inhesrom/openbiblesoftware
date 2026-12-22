@@ -60,6 +60,22 @@ pub(crate) const LOG_LEVEL_PREF: &str = "log_level";
 /// Vetted against the locked versions (#219); any other library's message is withheld.
 const VETTED_TARGETS: &[&str] = &["wgpu", "naga", "egui_wgpu"];
 
+/// Libraries whose warnings and errors (only) are written as they are: GPUI itself and its
+/// renderers (`gpui_wgpu` on Linux, with its text system; DirectX on Windows), whose warnings
+/// and errors name GPU objects, fonts, sizes and error codes, never the user's text. Vetted
+/// against the locked versions (gpui-pre 0.3.12). Their info and debug messages (written at
+/// the Detailed level) are withheld, as is every message of GPUI's other platform modules,
+/// which can quote a typed key, a dropped file's path or a web address. A module path names
+/// itself and its submodules (`gpui` is `gpui::window`, not `gpui_linux`).
+const VETTED_WARNING_TARGETS: &[&str] = &[
+    "gpui",
+    "gpui_wgpu",
+    "gpui_windows::directx_atlas",
+    "gpui_windows::directx_devices",
+    "gpui_windows::directx_renderer",
+    "gpui_windows::platform",
+];
+
 const CRASH_PREFIX: &str = "crash-";
 const SEEN_SUFFIX: &str = ".seen.txt";
 const NEW_SUFFIX: &str = ".txt";
@@ -144,18 +160,23 @@ fn is_ours(target: &str) -> bool {
     target.starts_with("obs_") || target.starts_with("openbible")
 }
 
-/// The log line for `record`, at `when` (seconds since 1970). The app's own messages and
-/// those of [`VETTED_TARGETS`] are written as they are. Another library's message could
-/// quote what the user typed (egui-winit logs a whole text-input event when it ignores its
-/// range), so only where it was logged from is written: the source file in that library and
-/// the line.
+/// The log line for `record`, at `when` (seconds since 1970). The app's own messages, those
+/// of [`VETTED_TARGETS`] and the warnings and errors of [`VETTED_WARNING_TARGETS`] are
+/// written as they are. Another library's message could quote what the user typed
+/// (egui-winit logs a whole text-input event when it ignores its range), so only where it
+/// was logged from is written: the source file in that library and the line.
 pub fn log_line(record: &log::Record<'_>, when: u64) -> String {
     let target = record.target();
     let vetted = VETTED_TARGETS.iter().any(|t| {
         target
             .strip_prefix(t)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['_', ':']))
-    });
+    }) || (record.level() <= log::Level::Warn
+        && VETTED_WARNING_TARGETS.iter().any(|t| {
+            target
+                .strip_prefix(t)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+        }));
     let message = if is_ours(target) || vetted {
         record.args().to_string()
     } else {
@@ -387,6 +408,48 @@ pub fn problem_report(log_lines: &[String], home: Option<&str>) -> String {
     out.push_str(&about_lines(now_secs()));
     push_log_lines(&mut out, log_lines);
     redact_home(&out, home)
+}
+
+/// What the app tells the user when its window did not open: `reason` is the windowing or
+/// graphics library's error (no Vulkan driver on Linux, a DirectX 11 failure on Windows).
+pub fn window_failure_message(reason: &str) -> String {
+    format!(
+        "Open Bible Software could not open its window: {reason}. It draws with the \
+         computer's graphics hardware: on Linux it needs a Vulkan driver, on Windows DirectX \
+         11, on macOS Metal. Updating the graphics driver usually fixes this."
+    )
+}
+
+/// The text of a Crash report for a launch whose window did not open: no panic, so no
+/// backtrace; [`window_failure_message`] with the app version, the OS and the recent log
+/// lines, the home folder written as `~`.
+pub fn window_failure_report_text(
+    reason: &str,
+    when: u64,
+    log_lines: &[String],
+    home: Option<&str>,
+) -> String {
+    let mut out = String::from("Open Bible Software crash report\n");
+    out.push_str(&about_lines(when));
+    out.push_str("Problem: the window did not open\n");
+    out.push_str(&format!("\n{}\n", window_failure_message(reason)));
+    push_log_lines(&mut out, log_lines);
+    redact_home(&out, home)
+}
+
+/// The window did not open: log why, and write a Crash report into the Log folder `dir`
+/// (Help → Report a problem… offers it at the next launch that opens a window). Returns its
+/// path.
+pub fn report_window_failure(dir: &Path, reason: &str) -> std::io::Result<PathBuf> {
+    log::error!(target: "openbible", "the window did not open: {reason}");
+    let when = now_secs();
+    let text = window_failure_report_text(
+        reason,
+        when,
+        &recent_log_lines(REPORT_LOG_LINES),
+        home_dir().as_deref(),
+    );
+    write_crash_report(dir, when, &text)
 }
 
 fn about_lines(when: u64) -> String {
@@ -1355,6 +1418,98 @@ mod tests {
         assert!(ours("egui_wgpu::renderer").ends_with(": job Import failed"));
         assert!(ours("wgpuish").ends_with("(message withheld; logged at ?)"));
         assert_eq!(call_site(Some(r"C:\src\other\lib.rs"), Some(3)), "lib.rs:3");
+    }
+
+    #[test]
+    fn gpui_and_its_renderers_warnings_are_written_and_their_other_messages_withheld() {
+        let line = |level: log::Level, target: &str| {
+            log_line(
+                &log::Record::builder()
+                    .level(level)
+                    .target(target)
+                    .file(Some(
+                        "/r/registry/src/index/gpui-pre-wgpu-0.3.12/src/wgpu_renderer.rs",
+                    ))
+                    .line(Some(1174))
+                    .args(format_args!("GPU error during frame (failure 1 of 10)"))
+                    .build(),
+                0,
+            )
+        };
+        let written = ": GPU error during frame (failure 1 of 10)";
+        for target in [
+            "gpui",
+            "gpui::window",
+            "gpui_wgpu::wgpu_renderer",
+            "gpui_windows::directx_renderer",
+            "gpui_windows::platform",
+        ] {
+            for level in [log::Level::Error, log::Level::Warn] {
+                assert!(line(level, target).ends_with(written), "{target} {level}");
+            }
+            // Below Warn (the Detailed level) they are withheld.
+            assert!(
+                line(log::Level::Info, target).contains("(message withheld; logged at"),
+                "{target}"
+            );
+        }
+        // GPUI's platform modules can quote typed keys, file paths and addresses.
+        for target in [
+            "gpui_linux::linux::x11::client",
+            "gpui_windows::keyboard",
+            "gpui_windows::events",
+            "gpui_macos::platform",
+            "gpuiish",
+        ] {
+            assert!(
+                line(log::Level::Error, target).contains(
+                    "(message withheld; logged at gpui-pre-wgpu-0.3.12/src/wgpu_renderer.rs:1174)"
+                ),
+                "{target}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_that_did_not_open_is_logged_and_writes_a_crash_report() {
+        let reason = "no Vulkan adapter was found in /home/reader/.local";
+        let text = window_failure_report_text(
+            reason,
+            1_700_000_000,
+            &["2023-11-14 22:13:20 INFO  openbible: started".to_string()],
+            Some("/home/reader"),
+        );
+        assert!(
+            text.starts_with("Open Bible Software crash report\n"),
+            "{text}"
+        );
+        assert!(text.contains(&format!("Version: {}\n", crate::updates::APP_VERSION)));
+        assert!(
+            text.contains("Problem: the window did not open\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("could not open its window: no Vulkan adapter was found in ~/.local."),
+            "{text}"
+        );
+        assert!(text.contains("on Linux it needs a Vulkan driver"), "{text}");
+        assert!(text.contains("Recent log lines:\n2023-11-14 22:13:20 INFO  openbible: started"));
+        assert!(!text.contains("/home/reader"), "{text}");
+
+        let dir = folder("window-failure");
+        let path = report_window_failure(&dir, "no Vulkan adapter").unwrap();
+        let reports = crash_reports(&dir);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_eq!(reports[0].path, path);
+        assert!(reports[0].is_new);
+        assert!(
+            reports[0]
+                .text
+                .contains("could not open its window: no Vulkan adapter."),
+            "{}",
+            reports[0].text
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

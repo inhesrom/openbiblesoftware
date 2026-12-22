@@ -68,9 +68,11 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod frame_record;
 mod prompts;
 
 pub use a11y::A11ySubtreeBuilder;
+pub use frame_record::{FrameRecord, RecordedElement, RecordedText};
 
 use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
@@ -1307,6 +1309,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+    /// What the last drawn frame showed, while recorded (`frame_record.rs`).
+    pub(crate) frame_record: Option<FrameRecord>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2432,6 +2436,7 @@ impl Window {
                 accessibility_force_disabled,
                 initial_window_title,
             ),
+            frame_record: None,
         })
     }
 
@@ -3904,6 +3909,7 @@ impl Window {
     fn draw_roots(&mut self, cx: &mut App) {
         self.invalidator.set_phase(DrawPhase::Prepaint);
         self.tooltip_bounds.take();
+        self.begin_frame_record();
 
         self.a11y.sync_active_flag();
         if self.a11y.is_active() {

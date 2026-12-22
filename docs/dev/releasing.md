@@ -104,6 +104,13 @@ GPUI release candidate is a dry run asked for by hand:
   --features gpui` (on Linux with GPUI's build dependencies), the archives are named
   `openbible-dev-<sha7>-gpui-<target>`, and the Linux archive's `release-smoke` launch runs
   under Xvfb with Vulkan (Mesa's lavapipe). Nothing is published.
+- **Its own version:** the `version` job gives every build `OBS_BUILD_VERSION=<workspace
+  version>-gpui.<run number>` (`0.2.0-gpui.17`), and `release-smoke --version` checks the Linux
+  archive reports it. Help → About, `openbible --version`, the log's "started" line and Crash
+  reports name it, so a candidate is never mistaken for the egui release of the same number.
+  A candidate's Update check offers only a newer candidate, never a release
+  (`obs_engine::updates::GPUI_CANDIDATE`): `0.2.0-gpui.17` sorts before `0.2.0`, and an egui
+  release published during the trial would otherwise replace the candidate with the egui app.
 - **`macos_sign: true`** (`-f macos_sign=true`) signs the macOS executable with a Developer ID
   (hardened runtime, timestamp) and notarizes it with `notarytool` before it is packed. It needs
   six repository secrets, and fails without them: `APPLE_CERTIFICATE_P12_BASE64` (the
@@ -157,14 +164,17 @@ GPUI release candidate is a dry run asked for by hand:
       floating window open and launch again the same way: the floating window opens where it
       was. This writes the Last session, which the egui app opens next.
    6. **Keyboard and screen reader:** Tab moves through the controls; with VoiceOver (macOS),
-      Narrator (Windows) or Orca (Linux) the focused control's name is read (#398 has the
-      audit).
+      NVDA and Narrator (Windows) or Orca (Linux) the focused control's name is read (#398 has
+      the audit). On Windows, NVDA and Narrator reach the window's content only once focus has
+      left it and come back (Alt+Tab away and back; an upstream bug,
+      [accessibility.md](accessibility.md)): record whether it works after that.
    7. **Crash reports and logs:** Help → Open log folder shows `openbible.log` with this
       launch's "started on" line; Help → Report a problem… shows the report and Save report as
       zip… saves a zip with the log; Help → Save diagnostics as zip… works.
-   8. **Update check:** Help → Check for updates… answers without an error. It cannot update
-      this release candidate: no older GPUI archive exists to update from, and the candidate
-      is no older than the latest published release, so it finds no update. Update now on
+   8. **Update check:** Help → Check for updates… answers without an error and finds no
+      update: a candidate is offered only a newer candidate, and none is published, so it
+      never offers the published egui release (nor one tagged during the trial). Nor is it
+      offered the cutover release: install that by hand at the end of the trial. Update now on
       GPUI (download, swap, restart, data kept) is checked by CI's `update e2e (<os>, gpui)`
       jobs on the three systems, from vN to vN+1 served by a mock release source: record
       their run on the candidate's sha.

@@ -7,11 +7,13 @@
 //! text and the crates under it), sorts it, and writes [`OUTPUT`], which the engine embeds.
 //!
 //! The `licenses` gate regenerates the listing and fails when the committed file differs, so it
-//! cannot go stale when a dependency changes. The listing is the default build's, the app that
-//! ships. While the GPUI UI is built beside egui (ADR 0025), the gate also runs cargo-about over
-//! the GPUI build ([`GPUI_BUILD`]), so a crate under a licence `about.toml` does not accept
-//! fails the gate before that build ships; at the cutover (#401) it becomes the default build
-//! and so the listing's. cargo-about runs with `--frozen` after
+//! cannot go stale when a dependency changes. While the GPUI UI is built beside egui (ADR 0025)
+//! both builds ship (egui releases, GPUI release candidates) and embed the one listing, so it
+//! is made over the app built with both UIs ([`BOTH_UIS`]): Cargo features only add, so its
+//! graph holds every crate of the egui build and every crate of the GPUI build, and each
+//! build's Credits name every crate it is built with (and the other UI's too). A crate under a
+//! licence `about.toml` does not accept fails the gate whichever build brings it. Once egui is
+//! removed (#401) the listing is the one UI's again. cargo-about runs with `--frozen` after
 //! `cargo fetch`: it reads only the licence files packaged in each crate and never the network,
 //! so every host produces the same bytes.
 
@@ -27,9 +29,9 @@ pub const OUTPUT: &str = "crates/engine/data/third-party-licenses.json";
 const CONFIG: &str = "about.toml";
 /// The app whose dependency graph is listed (`obs-cli`'s is a subset of it).
 const APP_MANIFEST: &str = "apps/openbible/Cargo.toml";
-/// The app built with the GPUI UI and without egui (ADR 0025, rule 2): its licences must be
-/// accepted too.
-const GPUI_BUILD: &[&str] = &["--no-default-features", "--features", "gpui"];
+/// The app built with both UIs: the default (egui) build's features plus the GPUI build's
+/// (ADR 0025, rule 2, with its `automation` feature, #400).
+const BOTH_UIS: &[&str] = &["--features", "gpui"];
 /// Output can change between cargo-about releases, so the gate insists on this one.
 pub const CARGO_ABOUT_VERSION: &str = "0.9.3";
 
@@ -159,11 +161,6 @@ fn check(root: &Path, required: bool) -> Result<()> {
         listing.crates.len(),
         listing.licenses.len()
     );
-    let gpui = listing_of(root, GPUI_BUILD, "cargo-about-gpui.json")?;
-    eprintln!(
-        "licenses: the GPUI build's {} crate(s) are all under accepted licences",
-        gpui.crates.len()
-    );
     Ok(())
 }
 
@@ -183,13 +180,13 @@ fn cargo_bin() -> String {
 
 /// Run cargo-about and return the listing as committed (pretty JSON, LF, trailing newline).
 fn generate(root: &Path) -> Result<String> {
-    let listing = listing_of(root, &[], "cargo-about.json")?;
+    let listing = listing_of(root, BOTH_UIS, "cargo-about.json")?;
     let mut json = serde_json::to_string_pretty(&listing)?;
     json.push('\n');
     Ok(json)
 }
 
-/// Run cargo-about over the app built with `features` (none: the default build), writing its
+/// Run cargo-about over the app built with `features`, writing its
 /// output to `target/xtask-licenses/<file>`. cargo-about fails when a crate's licence is not
 /// accepted by `about.toml`.
 fn listing_of(root: &Path, features: &[&str], file: &str) -> Result<Listing> {
@@ -286,8 +283,9 @@ fn listing(about: About) -> Listing {
     licenses.sort_by(|a, b| (&a.id, &a.used_by, &a.text).cmp(&(&b.id, &b.used_by, &b.text)));
     Listing {
         generator: format!(
-            "cargo-about {CARGO_ABOUT_VERSION} with {CONFIG} over {APP_MANIFEST}; \
-             regenerate with `cargo xtask licenses`"
+            "cargo-about {CARGO_ABOUT_VERSION} with {CONFIG} over {APP_MANIFEST} {}; \
+             regenerate with `cargo xtask licenses`",
+            BOTH_UIS.join(" ")
         ),
         crates,
         licenses,
@@ -422,14 +420,26 @@ mod tests {
         assert!(d.contains("- b 1.0.0"), "{d}");
     }
 
-    /// The committed listing parses, lists real crates and gives each a licence text.
+    /// The committed listing parses, lists real crates of both UIs' builds and gives each a
+    /// licence text.
     #[test]
     fn the_committed_listing_is_complete() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let text = std::fs::read_to_string(root.join(OUTPUT)).unwrap();
         let listing: Listing = serde_json::from_str(&text).unwrap();
         assert!(listing.crates.len() > 100, "{}", listing.crates.len());
-        for name in ["egui", "eframe", "rusqlite", "serde", "harfrust"] {
+        // The egui build's, the GPUI build's (its MPL-2.0 `option-ext` too), and both's.
+        for name in [
+            "egui",
+            "eframe",
+            "gpui-pre",
+            "gpui-kit",
+            "gpui-pre-wgpu",
+            "option-ext",
+            "rusqlite",
+            "serde",
+            "harfrust",
+        ] {
             assert!(
                 listing.crates.iter().any(|c| c.name == name),
                 "{name} missing"

@@ -22,6 +22,11 @@
 //!    About; then it is stopped, and the installed copy must be vN+1, a Before-update backup
 //!    taken, and the User database and the Library as they were.
 //!
+//! With `--egui-to-gpui`, vN is the egui app and vN+1 the GPUI app: the update every user
+//! takes at the cutover (#401), from the last egui release to the first GPUI one: the GPUI app
+//! starts on the User database and Library egui wrote, and they are kept (the restored
+//! Workspace itself is not compared).
+//!
 //! With `--real-release X.Y.Z`: one build, as 0.0.9, updates itself from this repository's
 //! real published release X.Y.Z on GitHub (`OBS_UPDATE_URL` unset; no release key is
 //! compiled in): the asset for this platform, its line in the real `SHA256SUMS`, the swap and
@@ -47,7 +52,7 @@ use serde_json::json;
 
 use crate::release::{self, ArchiveSpec, Format};
 
-const USAGE: &str = "usage: cargo xtask update-e2e [--gpui] [--real-release X.Y.Z]
+const USAGE: &str = "usage: cargo xtask update-e2e [--gpui | --egui-to-gpui] [--real-release X.Y.Z]
 
 Builds the app as this version and as the next patch version, installs the first from a
 Release archive, serves the second from a mock release source on localhost, clicks Update
@@ -58,6 +63,9 @@ same folder with the user's data intact. Screenshots go to target/update-e2e/sho
                       real published release X.Y.Z on GitHub (network; on demand only).
 --gpui                build the GPUI app (`--no-default-features --features gpui`, ADR 0025)
                       instead of the egui app (#400).
+--egui-to-gpui        build this version as the egui app and the next as the GPUI app: the
+                      cutover's update (#401). Not with --real-release, which updates an egui
+                      build unless --gpui is given.
 
 Needs a display (CI: xvfb-run).";
 
@@ -96,7 +104,9 @@ impl Ui {
     /// `cargo build`'s feature arguments for this UI.
     pub(crate) fn features(self) -> &'static [&'static str] {
         match self {
-            Ui::Egui => &[],
+            // Named explicitly, not left to the default features, so the run still builds the
+            // egui app after the cutover makes GPUI the default (#401).
+            Ui::Egui => &["--no-default-features", "--features", "egui"],
             Ui::Gpui => &["--no-default-features", "--features", "gpui"],
         }
     }
@@ -107,20 +117,41 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
-    let ui = if args.iter().any(|a| a == "--gpui") {
-        Ui::Gpui
-    } else {
-        Ui::Egui
-    };
-    let args: Vec<&String> = args.iter().filter(|a| *a != "--gpui").collect();
+    let (from, to, args) = uis(args)?;
     match args.as_slice() {
-        [] => mock_release(root, ui),
+        [] => mock_release(root, from, to),
         [flag, version] if *flag == "--real-release" => {
+            ensure!(
+                from == to,
+                "--egui-to-gpui updates from a mock release; --real-release updates an egui \
+                 build (or a GPUI one with --gpui) from the published release\n\n{USAGE}"
+            );
             let to = Version::parse(version).context("--real-release takes a version, X.Y.Z")?;
-            real_release(root, &to, ui)
+            real_release(root, &to, from)
         }
         [other, ..] => bail!("unknown option `{other}`\n\n{USAGE}"),
     }
+}
+
+/// The UIs of the old and the new build (`--gpui`: both GPUI; `--egui-to-gpui`: egui, then
+/// GPUI; neither: both egui), and the other arguments.
+fn uis(args: &[String]) -> Result<(Ui, Ui, Vec<&String>)> {
+    let gpui = args.iter().any(|a| a == "--gpui");
+    let egui_to_gpui = args.iter().any(|a| a == "--egui-to-gpui");
+    ensure!(
+        !(gpui && egui_to_gpui),
+        "--gpui and --egui-to-gpui cannot be given together\n\n{USAGE}"
+    );
+    let (from, to) = match (gpui, egui_to_gpui) {
+        (true, _) => (Ui::Gpui, Ui::Gpui),
+        (_, true) => (Ui::Egui, Ui::Gpui),
+        _ => (Ui::Egui, Ui::Egui),
+    };
+    let rest = args
+        .iter()
+        .filter(|a| *a != "--gpui" && *a != "--egui-to-gpui")
+        .collect();
+    Ok((from, to, rest))
 }
 
 /// The run's folders under `target/update-e2e/`, emptied.
@@ -270,7 +301,7 @@ fn update_steps(work: &Work, to: &Version, prefix: &str) -> String {
     .to_string()
 }
 
-fn mock_release(root: &Path, ui: Ui) -> Result<()> {
+fn mock_release(root: &Path, from: Ui, to: Ui) -> Result<()> {
     platform_target().context("no Release archive is published for this platform")?;
     let old = Version::parse(APP_VERSION).context("this build's version is not semver")?;
     let new = Version {
@@ -281,8 +312,13 @@ fn mock_release(root: &Path, ui: Ui) -> Result<()> {
     let work = Work::new(root)?;
 
     // 1. Two builds of the app.
-    let old_bin = build(root, ui, Some(&old.to_string()), &work.dir.join("bin-old"))?;
-    let new_bin = build(root, ui, Some(&new.to_string()), &work.dir.join("bin-new"))?;
+    let old_bin = build(
+        root,
+        from,
+        Some(&old.to_string()),
+        &work.dir.join("bin-old"),
+    )?;
+    let new_bin = build(root, to, Some(&new.to_string()), &work.dir.join("bin-new"))?;
 
     // 2. Release archives, and vN installed from one.
     let starter = work.dir.join("starter");
@@ -919,6 +955,27 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn egui_to_gpui_builds_the_old_app_with_egui_and_the_new_with_gpui() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let parsed = |list: &[&str]| {
+            let list = args(list);
+            uis(&list)
+                .map(|(from, to, rest)| (from, to, rest.into_iter().cloned().collect::<Vec<_>>()))
+        };
+        assert_eq!(parsed(&[]).unwrap(), (Ui::Egui, Ui::Egui, vec![]));
+        assert_eq!(parsed(&["--gpui"]).unwrap(), (Ui::Gpui, Ui::Gpui, vec![]));
+        assert_eq!(
+            parsed(&["--egui-to-gpui"]).unwrap(),
+            (Ui::Egui, Ui::Gpui, vec![])
+        );
+        assert_eq!(
+            parsed(&["--real-release", "0.2.0"]).unwrap(),
+            (Ui::Egui, Ui::Egui, args(&["--real-release", "0.2.0"]))
+        );
+        assert!(parsed(&["--gpui", "--egui-to-gpui"]).is_err());
+    }
 
     #[test]
     fn crc32_matches_the_png_specs_check_value() {
