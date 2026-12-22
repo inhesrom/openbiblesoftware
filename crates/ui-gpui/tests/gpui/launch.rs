@@ -228,7 +228,9 @@ fn without_a_bundle_the_starter_library_offer_opens_beside_home_not_over_it(
                 .collect()
         })
         .unwrap();
-    for t in ["Today's reading", "Quick start", "Starter library"] {
+    // Home beside the offer is a narrow Panel: one column, as egui's (#528), so later cards
+    // such as Quick start are below the fold.
+    for t in ["Today's reading", "Starter library"] {
         assert!(
             shown.iter().any(|s| s.contains(t)),
             "{t:?} missing: {shown:?}"
