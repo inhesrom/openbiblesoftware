@@ -1471,12 +1471,13 @@ fn the_tab_strip_has_named_tabs_the_keyboard_reaches(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
-/// The Last session: the GPUI app does not write it unless allowed (while egui ships, it
-/// must not overwrite the egui app's); allowed, it is written and a new Shell restores it.
+/// The Last session is written as the Workspace changes once the launch has restored it
+/// (`Shell::restore_at_launch`), as egui writes it from its first frame, and a new Shell
+/// restores it. Never before: the window's first frame is drawn before the restore, and a save
+/// then would write an empty Workspace over the Last session about to be restored.
 #[gpui_kit::test]
-fn the_last_session_is_written_only_when_allowed(cx: &mut TestAppContext) {
+fn the_last_session_is_written_once_the_launch_has_restored_it(cx: &mut TestAppContext) {
     let (handle, shell, lab) = open(cx, "ws-session");
-    run(cx, &shell, "resource.open", json!({ "id": "bsb" }));
     settle(cx, handle);
     let saved = |cx: &mut TestAppContext| {
         cx.update(|cx| {
@@ -1490,13 +1491,14 @@ fn the_last_session_is_written_only_when_allowed(cx: &mut TestAppContext) {
                 .unwrap()
         })
     };
-    assert_eq!(saved(cx), None, "not written by default");
+    assert_eq!(saved(cx), None, "not before the launch's Workspace");
     cx.update(|cx| {
         shell.update(cx, |s, cx| {
-            s.set_save_session(true);
+            s.restore_at_launch();
             cx.notify();
         })
     });
+    settle(cx, handle);
     run(
         cx,
         &shell,
@@ -1504,8 +1506,339 @@ fn the_last_session_is_written_only_when_allowed(cx: &mut TestAppContext) {
         json!({ "id": "kjv-strongs", "split": true }),
     );
     settle(cx, handle);
-    let json = saved(cx).expect("written once allowed");
-    assert!(json.contains("bsb"));
+    let json = saved(cx).expect("written as the Workspace changes");
+    assert!(json.contains("kjv-strongs"), "{json}");
+    let mut again = support::reopen(&lab);
+    assert!(again.restore_last_session());
+    assert!(
+        (again.workspace.tabs()).any(|t| t.kind == TabKind::Resource("kjv-strongs".into())),
+        "a new Shell restores it"
+    );
+    drop(again);
+    close(cx, handle, shell, lab);
+}
+
+/// Ports the per-frame half of `report_problem_tests.rs::the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`
+/// (the egui Shell saves at the end of every frame, at most once a second): a Tab that moved
+/// with nothing else done (no Panel or Tab changed) is in the Last session within a second, so
+/// a crash keeps where it was.
+#[gpui_kit::test]
+fn a_tab_moved_with_nothing_else_done_is_saved_within_a_second(cx: &mut TestAppContext) {
+    use obs_scripture::{Book, Verse};
+    let (handle, shell, lab) = open(cx, "ws-moved-save");
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.restore_at_launch();
+            s.run("tour.skip", &json!({}));
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    let pane = cx
+        .update_window(handle, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.open_reading("bsb", Some("Gen 1:1"), window, cx).unwrap()
+            })
+        })
+        .unwrap();
+    settle(cx, handle);
+    let tab = tab_of(cx, &shell, TabKind::Resource("bsb".into()));
+    let to = Verse::new(Book::Genesis, 1, 3);
+    cx.update(|cx| pane.update(cx, |p, _| assert!(p.jump_to_now(to))));
+    settle(cx, handle);
+    let here = cx.update(|cx| {
+        (shell.read(cx).session().workspace.tab(tab)).and_then(|t| t.history.current())
+    });
+    assert_eq!(here, Some(to), "the Tab is where its pane moved");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    // The app stops without quitting (a crash): what is saved is what was written as it ran.
+    let mut saved = support::reopen(&lab);
+    assert!(saved.restore_last_session());
+    let at = (saved.workspace.tabs())
+        .find(|t| t.kind == TabKind::Resource("bsb".into()))
+        .and_then(|t| t.history.current());
+    assert_eq!(at, Some(to));
+    drop(saved);
+    drop(pane);
+    cx.update(|cx| shell.update(cx, |s, _| s.set_save_session(false)));
+    close(cx, handle, shell, lab);
+}
+
+/// ADR 0025 (frames only while the app is busy): once the save a change queued is made, the
+/// idle app asks for nothing more: its timer neither notifies the Shell nor asks for a frame,
+/// so the save does not wake the next one, and no timer is left armed. New (#527 review); the
+/// egui test's "nothing left to save" (`repaint_delay` back to `MAX`) is
+/// `report_problem_tests.rs::the_last_session_is_saved_within_a_second_of_a_change_so_a_crash_keeps_it`.
+#[gpui_kit::test]
+fn once_the_last_session_is_saved_the_idle_app_draws_no_frames_and_arms_no_timers(
+    cx: &mut TestAppContext,
+) {
+    use obs_scripture::{Book, Verse};
+    // Reduce motion: the jump's flash fades on the executor's clock, which stands still here
+    // between the seconds the test moves it on; reduced, it holds, then its timer ends it.
+    let (mut session, lab) = support::session("ws-idle-save");
+    session.appearance.reduce_motion = true;
+    let (handle, shell) = open_with(cx, session);
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.restore_at_launch();
+            s.run("tour.skip", &json!({}));
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    let pane = cx
+        .update_window(handle, |_, window, cx| {
+            shell.update(cx, |s, cx| {
+                s.open_reading("bsb", Some("Gen 1:1"), window, cx).unwrap()
+            })
+        })
+        .unwrap();
+    settle(cx, handle);
+    let to = Verse::new(Book::Genesis, 1, 3);
+    cx.update(|cx| pane.update(cx, |p, _| assert!(p.jump_to_now(to))));
+    settle(cx, handle);
+    // The save the move queued is made when its second is up; what else the move started
+    // (the frames GPUI's controls ask for, the jump's flash) is let finish.
+    for _ in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        scheduled_frames(cx, handle);
+    }
+    let mut saved = support::reopen(&lab);
+    assert!(saved.restore_last_session());
+    let at = (saved.workspace.tabs())
+        .find(|t| t.kind == TabKind::Resource("bsb".into()))
+        .and_then(|t| t.history.current());
+    assert_eq!(at, Some(to), "the move is saved");
+    drop(saved);
+    // From here the app idles: no notify (which draws a frame), no frame asked for, and no
+    // timer armed, however long it waits.
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = notified.clone();
+    let _watch = cx.update(|cx| cx.observe(&shell, move |_, _| counter.set(counter.get() + 1)));
+    for _ in 0..5 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let asked = cx
+            .update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        assert_eq!(asked, 0, "a frame was asked for while idle");
+    }
+    assert_eq!(notified.get(), 0, "the Shell was notified while idle");
+    let dispatcher = cx.executor().dispatcher().clone();
+    let test = dispatcher.as_test().expect("the test dispatcher");
+    assert!(
+        !test.advance_clock_to_next_timer(),
+        "a timer is left armed while idle"
+    );
+    drop(pane);
+    cx.update(|cx| shell.update(cx, |s, _| s.set_save_session(false)));
+    close(cx, handle, shell, lab);
+}
+
+/// Only the frames GPUI itself schedules (no forced redraw, unlike [`settle`]): those the
+/// window asked for, one at a time, until it asks for none. Animations that run on the wall
+/// clock get time to end between frames.
+fn scheduled_frames(cx: &mut TestAppContext, handle: AnyWindowHandle) {
+    for _ in 0..400 {
+        cx.run_until_parked();
+        let asked = cx
+            .update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        if asked == 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the window kept asking for frames");
+}
+
+/// A Workspace's arrangement with each Panel as its Tabs' kinds: the same in both UIs, whose
+/// Panel and Tab ids are their own.
+#[derive(Debug, PartialEq)]
+enum Shape {
+    Panel(Vec<TabKind>),
+    Row(Vec<Shape>),
+    Column(Vec<Shape>),
+}
+
+fn shape_of(ws: &obs_engine::Workspace) -> Shape {
+    fn node(n: &LayoutNode, ws: &obs_engine::Workspace) -> Shape {
+        let kids =
+            |children: &Vec<(LayoutNode, f32)>| children.iter().map(|(c, _)| node(c, ws)).collect();
+        match n {
+            LayoutNode::Panel { tabs, .. } => Shape::Panel(
+                tabs.iter()
+                    .map(|t| {
+                        ws.tab(TabId(*t))
+                            .expect("a Tab of the Workspace")
+                            .kind
+                            .clone()
+                    })
+                    .collect(),
+            ),
+            LayoutNode::Row { children } => Shape::Row(kids(children)),
+            LayoutNode::Column { children } => Shape::Column(kids(children)),
+        }
+    }
+    node(ws.arrangement.as_ref().expect("an arrangement"), ws)
+}
+
+/// The shares of the arrangement's top row (or column), as fractions of its whole.
+fn top_shares(ws: &obs_engine::Workspace) -> Vec<f32> {
+    match ws.arrangement.as_ref() {
+        Some(LayoutNode::Row { children } | LayoutNode::Column { children }) => {
+            let total: f32 = children.iter().map(|(_, w)| w).sum();
+            children.iter().map(|(_, w)| w / total).collect()
+        }
+        _ => vec![1.0],
+    }
+}
+
+/// `n` frames of the egui Shell in a 1400 × 900 window, as the egui app draws them.
+fn egui_frames(shell: &mut obs_ui_egui::Shell, ctx: &egui::Context, n: usize) {
+    for i in 0..n {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            )),
+            time: Some(i as f64 / 60.0),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| shell.ui(ui));
+        out.textures_delta.clear();
+    }
+}
+
+fn egui_context() -> egui::Context {
+    let ctx = egui::Context::default();
+    obs_ui_egui::theme::install(&ctx);
+    ctx
+}
+
+fn close_shares(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.02)
+}
+
+/// New (#401 RC trial: falling back to egui reads what GPUI wrote): the Last session and a
+/// Layout the GPUI app writes restore in the egui Shell with the same Panels, the same Tabs in
+/// each, the same rows and columns and their shares, and egui keeps them as it draws them.
+#[gpui_kit::test]
+fn a_last_session_and_a_layout_written_by_gpui_restore_in_the_egui_shell(cx: &mut TestAppContext) {
+    let (session, lab) = support::session("ws-gpui-to-egui");
+    let (handle, shell) = open_with(cx, session);
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.restore_at_launch();
+            s.run("tour.skip", &json!({}));
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    run(
+        cx,
+        &shell,
+        "resource.open",
+        json!({ "id": "kjv-strongs", "split": true }),
+    );
+    settle(cx, handle);
+    run(cx, &shell, "layout.save", json!({ "name": "From GPUI" }));
+    settle(cx, handle);
+    let (gpui_shape, gpui_shares) = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        (shape_of(ws), top_shares(ws))
+    });
+    assert!(
+        matches!(&gpui_shape, Shape::Row(c) if c.len() == 3),
+        "{gpui_shape:?}"
+    );
+    // Quitting writes it.
+    drop(shell);
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    let mut egui_shell = obs_ui_egui::Shell::new(support::reopen(&lab));
+    assert!(
+        egui_shell.restore_or_default(),
+        "egui restores the Last session"
+    );
+    let ctx = egui_context();
+    egui_frames(&mut egui_shell, &ctx, 4);
+    let ws = &egui_shell.session().workspace;
+    assert_eq!(shape_of(ws), gpui_shape, "the Last session in egui");
+    assert!(
+        close_shares(&top_shares(ws), &gpui_shares),
+        "{:?} in egui, {gpui_shares:?} in GPUI",
+        top_shares(ws)
+    );
+    // The Layout too, after egui has changed the Workspace.
+    egui_shell.run("layout.reset", &json!({}));
+    egui_frames(&mut egui_shell, &ctx, 2);
+    assert_ne!(shape_of(&egui_shell.session().workspace), gpui_shape);
+    egui_shell
+        .run("layout.restore", &json!({ "name": "From GPUI" }))
+        .expect("the Layout GPUI saved");
+    egui_frames(&mut egui_shell, &ctx, 4);
+    let ws = &egui_shell.session().workspace;
+    assert_eq!(shape_of(ws), gpui_shape, "the Layout in egui");
+    assert!(close_shares(&top_shares(ws), &gpui_shares));
+    drop(egui_shell);
+    drop(lab);
+}
+
+/// New, the other way (`a_layout_saved_by_the_egui_shell_restores_in_gpui` builds egui's
+/// arrangement by hand): the Last session the egui Shell writes, from its own tiles, restores in
+/// GPUI with the same Panels, Tabs, rows and shares.
+#[gpui_kit::test]
+fn a_last_session_written_by_the_egui_shell_restores_in_gpui(cx: &mut TestAppContext) {
+    let (session, lab) = support::session("ws-egui-to-gpui");
+    let mut egui_shell = obs_ui_egui::Shell::new(session);
+    egui_shell.restore_at_launch();
+    egui_shell.run("tour.skip", &json!({}));
+    let ctx = egui_context();
+    egui_frames(&mut egui_shell, &ctx, 3);
+    egui_shell.run(
+        "resource.open",
+        &json!({ "id": "kjv-strongs", "split": true }),
+    );
+    egui_frames(&mut egui_shell, &ctx, 4);
+    egui_shell.save_session(true);
+    let (egui_shape, egui_shares) = {
+        let ws = &egui_shell.session().workspace;
+        (shape_of(ws), top_shares(ws))
+    };
+    assert!(
+        matches!(&egui_shape, Shape::Row(c) if c.len() == 3),
+        "{egui_shape:?}"
+    );
+    drop(egui_shell);
+
+    let (handle, shell) = open_with(cx, support::reopen(&lab));
+    cx.update(|cx| {
+        shell.update(cx, |s, cx| {
+            s.restore_at_launch();
+            cx.notify();
+        })
+    });
+    settle(cx, handle);
+    let (shape, shares) = cx.update(|cx| {
+        let ws = &shell.read(cx).session().workspace;
+        (shape_of(ws), top_shares(ws))
+    });
+    assert_eq!(shape, egui_shape);
+    assert!(
+        close_shares(&shares, &egui_shares),
+        "{shares:?} versus {egui_shares:?}"
+    );
+    assert_eq!(sorted(dock_groups(cx, &shell)), engine_groups(cx, &shell));
     close(cx, handle, shell, lab);
 }
 

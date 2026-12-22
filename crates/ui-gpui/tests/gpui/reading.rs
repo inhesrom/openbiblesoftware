@@ -56,10 +56,14 @@ fn note_margin_reserves_room_at_line_end_and_falls_back_in_narrow_panes(cx: &mut
             json!({"tab": o.tab.0, "column": "narrow"}),
         );
         pane::settle(cx, &o);
-        assert_eq!(
-            geometry(cx),
-            (None, normal_left, normal_width),
-            "the margin override must not alter Icons mode"
+        // The Tab's own column is its text's (egui's `session.reading_layout(tab)`, #209); it
+        // brings no margin in Icons mode.
+        let (icons_margin, narrow_left, narrow_width) = geometry(cx);
+        assert!(icons_margin.is_none(), "Icons mode has no margin");
+        assert!(
+            narrow_width < normal_width && narrow_left > normal_left,
+            "the Tab's narrow column: text {narrow_width} at {narrow_left}, versus \
+             {normal_width} at {normal_left}"
         );
         pane::run(
             cx,
@@ -751,5 +755,67 @@ fn a_thumb_drag_let_go_outside_the_pane_ends(cx: &mut TestAppContext) {
         dragged,
         "the drag ended when the button came up"
     );
+    close(cx, o);
+}
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, the reading pane's
+/// text, margins and scroll bar with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger the pane lays its text out at the Text size times the zoom, its
+/// Reading column is that much wider, an arrow key's step that much longer, and the Current
+/// location is kept; a Text size key then changes the text, not the zoom; Default puts it back.
+#[gpui_kit::test]
+fn the_interface_size_scales_the_reading_text_and_keeps_the_current_location(
+    cx: &mut TestAppContext,
+) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let o = open(cx, "interface-size", "long-psalm", "Ps 119:40", true);
+    settle(cx, &o);
+    wheel(cx, &o, points(45.0), Modifiers::default());
+    settle(cx, &o);
+    let before = location(cx, &o);
+    let measure = |cx: &mut TestAppContext| {
+        o.pane.read_with(cx, |p, _| {
+            let v = p.view();
+            (
+                v.settings().size,
+                v.width(),
+                v.text_origin[0] - f32::from(p.bounds().origin.x),
+            )
+        })
+    };
+    let text = |cx: &mut TestAppContext| o.shell.read_with(cx, |s, _| s.session().text.size);
+    let (size, width, left) = measure(cx);
+    assert_eq!(size, text(cx));
+    let run = |cx: &mut TestAppContext, id: &str, params: serde_json::Value| {
+        o.shell.update(cx, |s, cx| {
+            assert!(s.run(id, &params).is_some(), "{id}");
+            cx.notify();
+        });
+        settle(cx, &o);
+    };
+    run(cx, "view.interface_size", json!({ "value": "larger" }));
+    let (size_l, width_l, left_l) = measure(cx);
+    support::near_scaled(size_l, size * zoom, "the Text size");
+    support::near_scaled(width_l, width * zoom, "the Reading column");
+    assert!(
+        left_l < left,
+        "a wider column starts further left: {left_l} vs {left}"
+    );
+    assert_eq!(location(cx, &o), before, "at the Interface size");
+    // An arrow key's step is points too.
+    let from = position(cx, &o);
+    press(cx, &o, "down");
+    let step = (position(cx, &o) - from) as f32;
+    support::near_scaled(step, ARROW_STEP * zoom, "an arrow key's step");
+    press(cx, &o, "up");
+    // Text size keys change the text at the Interface size, never the zoom.
+    run(cx, "view.text_larger", json!({}));
+    let (size_t, _, _) = measure(cx);
+    support::near_scaled(size_t, text(cx) * zoom, "a larger Text size");
+    assert!(text(cx) > size, "the Text size changed");
+    run(cx, "view.text_reset", json!({}));
+    run(cx, "view.interface_size", json!({ "value": "default" }));
+    assert_eq!(measure(cx), (size, width, left));
+    assert_eq!(location(cx, &o), before);
     close(cx, o);
 }

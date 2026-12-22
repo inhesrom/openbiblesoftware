@@ -55,9 +55,8 @@ fn loading(look: &Look) -> impl IntoElement {
 }
 
 /// Each Resource's Contents, by resource id, with the content it was built from: a new
-/// revision (another content hash) is built again. Every reading pane reads its own copy of
-/// the Resource (the GPUI build has no document cache yet), so a Contents is kept, and shared,
-/// while any pane of that content is open.
+/// revision (another content hash) is built again. A Contents is kept, and shared, while any
+/// pane of that content is open.
 #[derive(Default)]
 pub struct ContentsCache {
     jobs: Option<JobQueue>,

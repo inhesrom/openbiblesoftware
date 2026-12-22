@@ -265,6 +265,10 @@ pub struct ReadingPane {
     view: ReadingView,
     palette: TonePalette,
     scroll_speed: f32,
+    /// The Interface size's zoom (#137): the text, the pane's margins, its scroll bar and a
+    /// wheel line's and an arrow key's step are that much larger, as egui's `zoom_factor` draws
+    /// its points.
+    zoom: f32,
     reduce_motion: bool,
     focus: FocusHandle,
     started: Instant,
@@ -300,7 +304,9 @@ pub struct ReadingPane {
     /// What the left press carries out of the pane when dragged (#216): it went down on a
     /// Scripture reference or inside the selection. The selection stays as it is.
     carry: Option<DragOut>,
-    /// The Tab whose text this is: what is dragged out of it comes from it (#216).
+    /// The Tab whose text this is: what is dragged out of it comes from it (#216), and the
+    /// text is laid out in its Reading layout (#209). None (a pane of no Tab, About's
+    /// attribution): the Reading layout in Settings.
     tab: Option<obs_engine::TabId>,
     /// When that press went down, on the executor's clock.
     pressed_at: Option<Instant>,
@@ -413,6 +419,7 @@ impl ReadingPane {
             view: ReadingView::new(doc, settings),
             palette: TonePalette::for_theme(obs_engine::PageTone::Paper, false),
             scroll_speed: 1.0,
+            zoom: 1.0,
             reduce_motion: true,
             // Tab reaches the pane, so the keyboard can scroll it without a click.
             focus: cx.focus_handle().tab_stop(true),
@@ -904,7 +911,8 @@ impl ReadingPane {
             .then_some(DragOut::Selection)
     }
 
-    /// Make this pane Tab `tab`'s text: what is dragged out of it comes from that Tab.
+    /// Make this pane Tab `tab`'s text: what is dragged out of it comes from that Tab, and
+    /// [`Self::sync`] lays it out in that Tab's Reading layout.
     pub fn set_tab(&mut self, tab: obs_engine::TabId) {
         self.tab = Some(tab);
     }
@@ -1239,16 +1247,33 @@ impl ReadingPane {
     }
 
     /// The Session's state the pane draws with, each frame: the Resource's Text settings (the
-    /// Text size and its own Resource text size, the Reading layout), the Page tone's palette,
-    /// the Scroll speed and whether motion is reduced. New settings lay the text out again with
-    /// the Current location kept ([`ReadingView::set_settings`]).
-    pub fn sync(&mut self, session: &Session, palette: TonePalette, reduce_motion: bool) {
+    /// Text size and its own Resource text size) at the Interface size's `zoom`, its Tab's
+    /// Reading layout (the egui Shell's `session.reading_layout(tab)`, #209), the Page tone's
+    /// palette, the Scroll speed and whether motion is reduced. New settings lay the text out
+    /// again with the Current location kept ([`ReadingView::set_settings`]).
+    pub fn sync(
+        &mut self,
+        session: &Session,
+        palette: TonePalette,
+        reduce_motion: bool,
+        zoom: f32,
+    ) {
         let mut settings = session.text_settings_of(&self.resource);
+        settings.size *= zoom;
+        if let Some(tab) = self.tab {
+            settings.layout = session.reading_layout(tab);
+        }
+        self.zoom = zoom;
         settings.footnote_markers = self.footnote_markers;
         self.view.set_settings(settings);
         self.palette = palette;
         self.scroll_speed = session.appearance.scroll_speed;
         self.reduce_motion = reduce_motion;
+    }
+
+    /// The scroll bar's width at the Interface size.
+    fn scroll_bar_width(&self) -> f32 {
+        SCROLLBAR * self.zoom
     }
 
     /// Set the Scroll speed and motion directly (a pane drawn without a Session).
@@ -1407,7 +1432,8 @@ impl ReadingPane {
         }
         let dy = match ev.delta {
             ScrollDelta::Pixels(d) => -f32::from(d.y),
-            ScrollDelta::Lines(d) => -d.y * LINE_STEP,
+            // A wheel line is points, drawn at the Interface size as egui's are.
+            ScrollDelta::Lines(d) => -d.y * LINE_STEP * self.zoom,
         };
         Some(dy * self.scroll_speed)
     }
@@ -1434,7 +1460,7 @@ impl ReadingPane {
     /// [`Self::key_with`], with no modifier held.
     pub fn key(&mut self, key: &str) -> bool {
         let page = self.height * PAGE_SHARE;
-        let arrow = ARROW_STEP * self.scroll_speed;
+        let arrow = ARROW_STEP * self.zoom * self.scroll_speed;
         let dy = match key {
             "pagedown" | "space" => page,
             "pageup" => -page,
@@ -1455,10 +1481,11 @@ impl ReadingPane {
             return None;
         }
         let share = (height64 / total).clamp(0.0, 1.0) as f32;
-        let h = (height * share).max(THUMB_MIN).min(height);
+        let h = (height * share).max(THUMB_MIN * self.zoom).min(height);
         let travel = (height - h).max(0.0);
         let at = (pos / (total - height64).max(1.0)).clamp(0.0, 1.0) as f32;
-        Some(([width - SCROLLBAR, travel * at, SCROLLBAR, h], total))
+        let bar = self.scroll_bar_width();
+        Some(([width - bar, travel * at, bar, h], total))
     }
 
     /// Drag the thumb to window point `y`: the position the track's fraction asks for.
@@ -1596,7 +1623,7 @@ impl ReadingPane {
                 origin: [ox, oy],
                 height,
                 pane_left: f32::from(b.origin.x),
-                track_left: f32::from(b.origin.x + b.size.width) - SCROLLBAR,
+                track_left: f32::from(b.origin.x + b.size.width) - self.scroll_bar_width(),
             },
         );
         out.marks = self.mark_layer.clone();
@@ -1944,7 +1971,7 @@ impl Render for ReadingPane {
                     }
                     window.focus(&pane.focus, cx);
                     let b = pane.bounds;
-                    let track = f32::from(b.origin.x + b.size.width) - SCROLLBAR;
+                    let track = f32::from(b.origin.x + b.size.width) - pane.scroll_bar_width();
                     let in_track = f32::from(ev.position.x) >= track - space::XS;
                     pane.dragging = in_track;
                     if in_track {
@@ -2139,35 +2166,44 @@ impl Element for PaneElement {
                 let now = pane.now();
                 pane.advance_view_clock(now);
                 // The Reading column (#209), centred in wide panes, as the egui pane does.
-                let room = (width - 2.0 * MARGIN - SCROLLBAR)
-                    .max(obs_reading::reading_tokens::size::TEXT_MIN);
+                let margin = MARGIN * pane.zoom;
+                let room = (width - 2.0 * margin - pane.scroll_bar_width())
+                    .max(obs_reading::reading_tokens::size::TEXT_MIN * pane.zoom);
                 let settings = *pane.view.settings();
                 let split = if pane.note_display == NoteDisplay::Margin {
+                    // Split in points, then drawn at the Interface size, as egui's zoom does.
+                    let z = pane.zoom;
                     obs_reading::note_margin::split(
-                        room,
-                        settings.size,
+                        room / z,
+                        settings.size / z,
                         pane.margin_context
                             .as_ref()
                             .map_or(settings.layout.column, |margin| margin.column),
                         pane.view.doc.direction() == obs_model::Direction::Rtl,
                     )
+                    .map(|s| obs_reading::note_margin::MarginSplit {
+                        text_left: s.text_left * z,
+                        measure: s.measure * z,
+                        margin_left: s.margin_left * z,
+                        margin: s.margin * z,
+                    })
                 } else {
                     None
                 };
                 let (left, measure) = if let Some(s) = split {
-                    (MARGIN + s.text_left, s.measure)
+                    (margin + s.text_left, s.measure)
                 } else {
                     let measure = settings
                         .layout
                         .column
                         .ems()
                         .map_or(room, |ems| room.min(settings.size * ems));
-                    (MARGIN + ((room - measure) / 2.0).floor(), measure)
+                    (margin + ((room - measure) / 2.0).floor(), measure)
                 };
                 pane.note_margin = split.map(|s| {
                     Bounds::new(
                         point(
-                            bounds.origin.x + px(MARGIN + s.margin_left),
+                            bounds.origin.x + px(margin + s.margin_left),
                             bounds.origin.y,
                         ),
                         size(px(s.margin), bounds.size.height),
@@ -2472,7 +2508,7 @@ impl Element for PaneElement {
                 el.paint(window, cx);
             }
             if let (Some(thumb), Some(color)) = (pp.thumb, pp.thumb_color) {
-                window.paint_quad(fill(thumb, color).corner_radii(px(SCROLLBAR / 2.0)));
+                window.paint_quad(fill(thumb, color).corner_radii(thumb.size.width / 2.0));
             }
         });
         if let Some(hitbox) = &pp.hitbox

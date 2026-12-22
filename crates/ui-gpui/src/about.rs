@@ -855,7 +855,7 @@ impl Shell {
             .collect();
         for pane in panes {
             let session = self.session();
-            pane.update(cx, |p, _| p.sync(session, palette, reduce));
+            pane.update(cx, |p, _| p.sync(session, palette, reduce, look.zoom));
         }
     }
 

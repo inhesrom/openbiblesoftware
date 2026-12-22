@@ -1205,3 +1205,20 @@ pub fn add_to_library(session: &mut Session, resources: &[obs_model::Resource]) 
         session.library.add_file(&path).unwrap();
     }
 }
+
+/// The height of the shortest snippet of Resource text the last frame painted (a Guide's,
+/// the Notes Tool's, the User guide's lines): one line of its text, which the Text size and
+/// the Interface size set.
+pub fn shortest_snippet() -> f32 {
+    obs_ui_gpui::reading::observed::snippet_bounds()
+        .iter()
+        .map(|b| f32::from(b.size.height))
+        .filter(|h| *h > 0.5)
+        .fold(f32::MAX, f32::min)
+}
+
+/// `a` is `b` within half a point and 4 %: a measurement at the Interface size and the same
+/// one scaled.
+pub fn near_scaled(a: f32, b: f32, what: &str) {
+    assert!((a - b).abs() <= 0.5 + b.abs() * 0.04, "{what}: {a} vs {b}");
+}

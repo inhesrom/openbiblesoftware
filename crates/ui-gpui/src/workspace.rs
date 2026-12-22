@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::dock::{
     DockArea, DockAreaRenderer, DockLayout, DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef,
@@ -52,6 +52,10 @@ use crate::reading::{self, ReadingPane};
 use crate::theme::{self, Look};
 use crate::tokens::{self, rgba, size, space, stroke, text};
 use crate::tour::Spot;
+
+/// The Last session is written at most this often while the app runs (the egui Shell's
+/// `save_session`).
+const SESSION_SAVED_EVERY: Duration = Duration::from_secs(1);
 
 /// The dock id written into its own state (not used for persistence: the engine's
 /// [`LayoutNode`] is what Layouts and the Last session keep).
@@ -649,8 +653,7 @@ struct PanePointer {
 }
 
 /// The content of a Tab under its header strip: the hook the reading pane (#380) and the
-/// Tools (#389–#397) plug into, one `match` arm each. A Tool shows a placeholder naming it
-/// until its ticket.
+/// Tools (#389–#397) plug into, one `match` arm each.
 pub fn tab_content(
     shell: &Shell,
     this: &WeakEntity<Shell>,
@@ -3308,9 +3311,54 @@ impl Shell {
     /// The Workspace at launch, as the egui Shell's `restore_at_launch`: the Last session,
     /// else the default arrangement, with Home on top when there was none or when "Open Home
     /// at launch" is on (#178), and the First-run tour at the first launch (#218). The dock is
-    /// built from it by the first frame.
+    /// built from it by the first frame. From then on the Last session is written as the
+    /// Workspace changes and at quit, as egui writes it ([`Shell::set_save_session`]).
     pub fn restore_at_launch(&mut self) {
         self.restore_workspace_at_launch();
+    }
+
+    /// The Workspace at launch ([`Self::restore_at_launch`]) and what the launch shows over it,
+    /// as the egui `App::with_file` and its first frame do: a Crash report from the last run
+    /// is offered (#219), the launch Update check is armed (#276; it waits for the first frame,
+    /// then a few seconds), the Resource of a file given on the command line shows on top
+    /// ([`Self::show_startup_resource`]), the first of the `problems` the launch met (a file or
+    /// User database that could not be read) is shown as a message, and with `offer_starter`
+    /// (no Starter library bundle here, never added) Library → Starter library opens to offer
+    /// its download (#131). Returns whether a Last session was restored.
+    pub fn show_launch(
+        &mut self,
+        problems: &[String],
+        offer_starter: bool,
+        startup_resource: Option<&str>,
+    ) -> bool {
+        let restored = self.restore_workspace_at_launch();
+        self.offer_crash_report();
+        self.arm_launch_update_check();
+        if let Some(id) = startup_resource {
+            self.show_startup_resource(id);
+        }
+        if let Some(p) = problems.first() {
+            (self.session.workspace).push_effect(obs_engine::Effect::Message(p.clone()));
+        }
+        // After the transport is set (`openbible` sets it before the run), so the Starter
+        // library's list comes through it.
+        if offer_starter {
+            self.run("library.starter", &json!({}));
+        }
+        restored
+    }
+
+    /// Show the Resource `id` given at startup (a file on the command line) on top of what
+    /// [`Self::restore_at_launch`] opened, Home included: its most recently active Tab is
+    /// focused, else it opens (the egui Shell's `show_startup_resource`).
+    pub fn show_startup_resource(&mut self, id: &str) {
+        let kind = TabKind::Resource(id.to_string());
+        match self.session.workspace.most_recent(|t| t.kind == kind) {
+            Some(tab) => self.session.workspace.focus(tab),
+            None => {
+                self.run("resource.open", &json!({ "id": id }));
+            }
+        }
     }
 
     /// Whether startup restored a Last session rather than constructing a fresh Workspace.
@@ -3327,6 +3375,9 @@ impl Shell {
         }
         // The First-run tour (#218), over Home, at the first launch with this User database.
         self.session.start_tour_at_first_launch();
+        // From here the Workspace is the user's: it is saved as it changes and at quit (see
+        // `save_session`).
+        self.save_session = true;
         restored
     }
 
@@ -3632,8 +3683,19 @@ impl Shell {
             return;
         };
         self.retire_pane(tab, cx);
+        // At the Resource's Text settings and the Interface size, in the Tab's own Reading
+        // layout (#209), as the pane draws it ([`ReadingPane::sync`]).
+        let zoom = theme::look(cx).zoom;
         let (doc, settings) = match self.resource_doc(&id) {
-            Ok(doc) => (doc, self.session.text_settings_of(&id)),
+            Ok(doc) => {
+                let own = self.session.text_settings_of(&id);
+                let settings = obs_layout::TextSettings {
+                    layout: self.session.reading_layout(tab),
+                    size: own.size * zoom,
+                    ..own
+                };
+                (doc, settings)
+            }
             Err(error) => {
                 self.panes.insert(
                     tab,
@@ -3816,7 +3878,7 @@ impl Shell {
                 .is_none_or(|t| t.footnote_markers);
             let report = pane.update(cx, |p, _| {
                 p.set_footnote_markers(markers);
-                p.sync(session, palette, reduce);
+                p.sync(session, palette, reduce, look.zoom);
                 pointer.push(PanePointer {
                     tab: *tab,
                     pane: pane.clone(),
@@ -3969,6 +4031,22 @@ impl Shell {
             Some(ResourcePane::Reading(p)) => Some(p),
             _ => None,
         }
+    }
+
+    /// `OBS_GPUI_READ`'s launch (a developer's hook, which egui has not): Resource `resource`
+    /// opened over the restored Workspace as [`Self::open_reading`] opens it, and the Last
+    /// session no longer written as the Workspace changes or at quit, so the hook's Tab is not
+    /// saved over the user's own Last session.
+    pub fn read_at_launch(
+        &mut self,
+        resource: &str,
+        reference: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.save_session = false;
+        self.open_reading(resource, reference, window, cx)
+            .map(|_| ())
     }
 
     /// Open Resource `resource` in a Resource Tab, at `reference` (a Bible reference in its own
@@ -4275,6 +4353,36 @@ impl Shell {
         {
             self.show_toast(format!("Could not save the session: {e}"), cx);
         }
+    }
+
+    /// Write the Last session now, or, when it was written less than a second ago, when the
+    /// second is up: the egui Shell's `save_session(false)`, which saves at most once a second
+    /// and asks for the frame that makes a skipped save, so a change is saved within a second
+    /// even when the app then idles (and survives a crash, #219). Here the skipped save waits
+    /// on a timer, not a frame.
+    pub(crate) fn save_last_session_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.save_session || self.session_save_queued {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let wait = self.session_saved_at.map_or(Duration::ZERO, |at| {
+            SESSION_SAVED_EVERY.saturating_sub(now.saturating_duration_since(at))
+        });
+        if wait.is_zero() {
+            self.session_saved_at = Some(now);
+            self.save_last_session(cx);
+            return;
+        }
+        self.session_save_queued = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |s, cx| {
+                s.session_save_queued = false;
+                s.session_saved_at = Some(cx.background_executor().now());
+                s.save_last_session(cx);
+            });
+        })
+        .detach();
     }
 
     /// The engine Panel of dock group `node` in window `window` (none: the main one), and the
