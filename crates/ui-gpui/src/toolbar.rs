@@ -136,6 +136,8 @@ pub struct Toolbar {
     pub menu_at: Option<MenuAt>,
     /// The grip is pressed (and maybe dragged).
     pub grip: Option<GripDrag>,
+    /// The pointer is on the grip.
+    grip_hovered: bool,
     /// An Auto-hide toolbar is shown because the pointer is at its edge or on it.
     pointed_at: bool,
     /// Where the Auto-hide toolbar was last drawn, for keeping it while the pointer is on it.
@@ -704,12 +706,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let dragging = self.toolbar.grip.and_then(|g| g.target);
-        // egui's dots: the accent while dragged, else muted.
-        let dots = if dragging.is_some() {
+        // egui's dots (`toolbar_look::grip`): the accent while hovered or dragged, else muted.
+        let dots = if self.toolbar.grip_hovered || dragging.is_some() {
             look.chrome.lapis
         } else {
             look.chrome.muted
         };
+        #[cfg(feature = "test-support")]
+        observed::note_grip_dots(rgba(dots));
         let grip = menus::trigger("toolbar-grip", GRIP_LABEL, look)
             .w(px(look.pt(size::CONTROL)))
             .px(px(0.0))
@@ -718,6 +722,12 @@ impl Shell {
                 "Drag to another edge of the window to move the toolbar; right-click for more",
             )
             .child(Icon::Grip.element(look.pt(size::ICON), rgba(dots)))
+            .on_hover(cx.listener(|s, hovered: &bool, _, cx| {
+                if s.toolbar.grip_hovered != *hovered {
+                    s.toolbar.grip_hovered = *hovered;
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, _, cx| {
@@ -1450,5 +1460,26 @@ fn run_weak(shell: &WeakEntity<Shell>, id: &'static str, params: serde_json::Val
         shell.update(cx, |s, cx| {
             s.run_in(cx, id, &params);
         });
+    }
+}
+
+/// Tests: the colour the last frame drew the grip's dots in.
+#[cfg(feature = "test-support")]
+pub mod observed {
+    use std::cell::Cell;
+
+    use gpui_kit::Rgba;
+
+    thread_local! {
+        static GRIP_DOTS: Cell<Option<Rgba>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn note_grip_dots(color: Rgba) {
+        GRIP_DOTS.with(|c| c.set(Some(color)));
+    }
+
+    /// The grip's dots as the last frame drew them (none: no grip drawn yet).
+    pub fn grip_dots() -> Option<Rgba> {
+        GRIP_DOTS.with(Cell::get)
     }
 }

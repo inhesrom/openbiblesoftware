@@ -83,7 +83,7 @@ impl Shell {
         };
         let width = self.page_width(tab);
         let measured = std::rc::Rc::clone(&self.tab_page(tab).width);
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let strongs = word.strongs();
         // People and places this Strong's number names (#149): a Factbook link.
         let named = self.session.factbook_entities_for(strongs);

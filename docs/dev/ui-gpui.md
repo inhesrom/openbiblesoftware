@@ -1439,9 +1439,12 @@ reading core (`obs_reading::marks`, `obs_reading::palette`, `obs_reading::interl
 
 ## Footnotes, the Note margin, the Contents pane, the jump flash and a Resource Tab's states (#383)
 
-**Not yet:** the Interface size does not scale the Resource text of Footnote popovers and
-reference previews; the surfaces it does not scale yet are listed under [Word Info and the Word
-Study Guide](#word-info-and-the-word-study-guide-390), "Not yet".
+**The Interface size (#137):** a Footnote popover's note and a reference preview's text (a
+reference in a Resource's text or in a Footnote, a Guide's or the Cross-references Tool's
+target, Home's Verse of the day) are laid out at the Text size times the zoom, as egui's
+`zoom_factor` draws them, at the popover's width in points times the zoom
+(`footnotes::the_interface_size_scales_a_footnotes_text` and
+`cross_references::the_interface_size_scales_the_tools_previews_and_a_targets_popover`, new).
 
 The reading pane's in-text extras, as the egui Shell's `footnotes.rs`, `contents_pane.rs` and
 its pane's flash:
@@ -1700,8 +1703,10 @@ data.
     toolbar: the window edge under the menu bar nearest the pointer is marked (a lapis-tinted
     band as thick as the toolbar will be there, Expanded's width at a side), and letting go
     moves the toolbar there (`view.toolbar_position`, egui's `grip_target`); a click does
-    nothing. Its tooltip is egui's. Tested by `chrome.rs`
-    `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge` (egui's, by its name).
+    nothing. Its tooltip is egui's. Its dots are lapis while the pointer is on it or it drags
+    the toolbar, muted otherwise (egui's `toolbar_look::grip`). Tested by `chrome.rs`
+    `right_click_moves_the_toolbar_and_the_grip_drags_it_to_an_edge` (egui's, by its name) and
+    `the_toolbar_grips_dots_turn_lapis_under_the_pointer` (#528 review; egui has no test).
   - **The Library Launcher's badge:** with updates to install, the Library Launcher carries
     their count (egui's `launcher_button`): a Gilt pill `size::BADGE` tall after its label
     (`space::XS` from it, and in the Launcher's length, so the » fits it), on the button's top
@@ -2167,11 +2172,11 @@ engine data. Both Tabs draw with the Session at hand: the Tab's view asks the Sh
   headword, the chooser's Lemmas and the occurrences' previews) is laid out at the Text size
   times the zoom, as egui's `zoom_factor` draws it, and the chooser's Lemma column is points
   times the zoom (`word_study::the_interface_size_scales_the_word_study_text`, new).
-- **Not yet:** the Interface size does not scale the Resource text of Word Info and the
-  Passage, Exegetical and Topic Guides, the Factbook, the Cross-references Tool, Footnote
-  popovers and reference previews: they lay it out at the Text size, where egui's zoom draws it
-  larger (their chrome is scaled). The Factbook's sections came with #392, the Passage, Exegetical and
-  Topic Guides with #391 (below).
+- **The Interface size over Word Info's Resource text (#137):** the word and the Lemma cards'
+  Lemmas are laid out at the Text size times the zoom, as egui's `zoom_factor` draws them
+  (`word_info_tab::the_interface_size_scales_word_infos_resource_text`, new). The Guides, the
+  Factbook, the Cross-references Tool, Footnote popovers and reference previews are scaled too
+  (each in its own section below).
 
 ### egui's scroll bar on the scrolled pages (#504)
 
@@ -2232,9 +2237,15 @@ the other GPUI pages still have none (#504 asked for these).
 
 ## The Passage, Exegetical and Topic Guides (#391)
 
-**Not yet:** the Interface size does not scale the Guides' Resource text; the surfaces it does
-not scale yet are listed under [Word Info and the Word Study
-Guide](#word-info-and-the-word-study-guide-390), "Not yet".
+**The Interface size (#137):** a Guide's Resource text (`Shell::guide_snippet`: Commentary
+rows, Key words, Word by word, Lexicon summaries, Dictionary articles; and the one-line
+previews of `one_line_preview`) is laid out at the Text size times the zoom, as egui's
+`zoom_factor` draws it, and so are the rows it sets: Key words' and Word by word's row heights
+and their Lemma and word columns (`size::LABEL_COLUMN_WIDE`, points times the zoom). A long
+topic's subtopic rows are measured again at a new zoom (`RowPlaces`). Tests (new):
+`guides::the_interface_size_scales_a_passage_guides_resource_text`,
+`the_interface_size_scales_word_by_word`, `the_interface_size_scales_the_topic_guides_resource_text`
+and `a_larger_interface_size_remeasures_topic_rows_out_of_view`.
 
 The egui app's `shell/guide_tab.rs` (`passage_keyed_guide_body`, the Commentary rows, the
 Collection chooser), `guide_words.rs`, `guide_parallels.rs`, `exegetical_guide.rs`,
@@ -2452,9 +2463,9 @@ engine data on #390's Guide page (`guide.rs`): `passage_guide.rs`, `exegetical_g
 
 ## The Factbook, the Atlas and the Timeline (#392)
 
-**Not yet:** the Interface size does not scale the Factbook's Resource text; the surfaces it
-does not scale yet are listed under [Word Info and the Word Study
-Guide](#word-info-and-the-word-study-guide-390), "Not yet".
+**The Interface size (#137):** the Factbook's Resource text (its Dictionary articles) is laid
+out at the Text size times the zoom, as egui's `zoom_factor` draws it
+(`guides::the_interface_size_scales_the_factbooks_resource_text`, new).
 
 The egui app's `shell/factbook_tab.rs`, `shell/atlas_tab.rs` and `shell/timeline_tab.rs`,
 drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `timeline`):
@@ -2706,9 +2717,10 @@ drawn from the same engine data (`obs_engine::factbook`, `atlas`, `base_map`, `t
 
 ## The Cross-references Tool (#468)
 
-**Not yet:** the Interface size does not scale the Cross-references Tool's Resource text; the
-surfaces it does not scale yet are listed under [Word Info and the Word Study
-Guide](#word-info-and-the-word-study-guide-390), "Not yet".
+**The Interface size (#137):** the Tool's one-line previews and a target's popover (the
+reference preview, `Shell::preview_popover`) are laid out at the Text size times the zoom, as
+egui's `zoom_factor` draws them
+(`cross_references::the_interface_size_scales_the_tools_previews_and_a_targets_popover`, new).
 
 The egui app's `references.rs` (`cross_references_body`, sharing `reference_groups` and
 `preview` with the Passage Guide), drawn from the same engine data

@@ -293,7 +293,7 @@ impl crate::Shell {
         use crate::tokens::{self, size, space, text};
         let ch = look.chrome;
         let palette = crate::reading::palette_for(&self.session, look);
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let width = look.pt(size::POPOVER) - 2.0 * look.pt(space::M);
         // Each part's text shows in whole lines up to a popover's height, as egui's does.
         let max_height = look.pt(size::POPOVER);
@@ -401,8 +401,8 @@ impl crate::Shell {
         use crate::guide::placeholder_line;
         use crate::tokens::{self, size, space, text};
         let ch = look.chrome;
-        let settings = self.session.text;
-        let room = width.max(size::TEXT_MIN);
+        let settings = look.text(self.session.text);
+        let room = width.max(look.pt(size::TEXT_MIN));
         let column = div().flex().flex_col().gap(px(look.pt(space::XS)));
         let got = (width > 0.0)
             .then(|| {
