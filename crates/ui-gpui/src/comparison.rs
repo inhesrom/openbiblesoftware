@@ -156,6 +156,9 @@ pub struct ComparisonView {
     settings: TextSettings,
     /// The Bibles with their own Text size (#292): each row is drawn at its Bible's.
     own_sizes: ResourceTextSizes,
+    /// The Interface size's zoom (#137): the rows' text and the view's points are that much
+    /// larger, as egui's `zoom_factor` draws them.
+    zoom: f32,
     /// The top of the view: a block, and how far into it.
     anchor: (usize, f32),
     /// The location last taken from or reported to the engine.
@@ -181,6 +184,7 @@ impl ComparisonView {
             viewport_height: 400.0,
             settings,
             own_sizes: ResourceTextSizes::default(),
+            zoom: 1.0,
             anchor: (0, 0.0),
             synced: None,
             snippets: SnippetCache::default(),
@@ -250,6 +254,22 @@ impl ComparisonView {
         true
     }
 
+    /// The Interface size's zoom (#137): a change lays the rows out again at the new size, on
+    /// the same Verse block.
+    pub fn set_zoom(&mut self, zoom: f32) -> bool {
+        if (zoom - self.zoom).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.zoom = zoom;
+        self.text_size_changed();
+        true
+    }
+
+    /// `v` points at the Interface size.
+    fn pt(&self, v: f32) -> f32 {
+        v * self.zoom
+    }
+
     fn text_size_changed(&mut self) {
         // Rows queued for layout at the old settings are not wanted any more (#299).
         self.snippets.forget_pending();
@@ -261,11 +281,12 @@ impl ComparisonView {
         &self.settings
     }
 
-    /// The Text settings row `row` is drawn with: its Bible's own size, else the global one.
+    /// The Text settings row `row` is drawn with: its Bible's own size, else the global one,
+    /// at the Interface size.
     pub fn row_settings(&self, row: usize) -> TextSettings {
         let own = (self.docs.get(row)).and_then(|d| self.own_sizes.get(&d.id));
         TextSettings {
-            size: own.unwrap_or(self.settings.size),
+            size: self.pt(own.unwrap_or(self.settings.size)),
             ..self.settings
         }
     }
@@ -296,7 +317,7 @@ impl ComparisonView {
     }
 
     fn text_width(&self) -> f32 {
-        (self.width - LABEL_WIDTH).max(size::TEXT_MIN)
+        (self.width - self.pt(LABEL_WIDTH)).max(self.pt(size::TEXT_MIN))
     }
 
     fn estimate(&self, i: usize) -> f32 {
@@ -311,10 +332,10 @@ impl ComparisonView {
                     Cell::Text { text, .. } => (text.chars().count() as f32 / per_line).ceil(),
                     _ => 1.0,
                 };
-                lines.max(1.0) * self.line_height(row) + ROW_GAP
+                lines.max(1.0) * self.line_height(row) + self.pt(ROW_GAP)
             })
             .sum();
-        BLOCK_HEAD + rows + BLOCK_GAP
+        self.pt(BLOCK_HEAD) + rows + self.pt(BLOCK_GAP)
     }
 
     /// Move so `verse`'s block is at the top (or the nearest block before it).
@@ -399,7 +420,9 @@ impl ComparisonView {
         let to = match at {
             Some((_, top, bottom)) if top >= 0.0 && bottom <= self.viewport_height => None,
             // Its line at the top, below a block heading's worth of context.
-            Some((block_top, top, _)) => Some((block, (top - block_top - BLOCK_HEAD).max(0.0))),
+            Some((block_top, top, _)) => {
+                Some((block, (top - block_top - self.pt(BLOCK_HEAD)).max(0.0)))
+            }
             // Not laid out yet: try again next frame.
             None if pending => return false,
             None => Some((block, 0.0)),
@@ -692,8 +715,8 @@ impl ComparisonPane {
         self.menu_request.take()
     }
 
-    /// What it compares this frame (the egui `comparison_body` before it draws). True when
-    /// anything it shows changed.
+    /// What it compares this frame (the egui `comparison_body` before it draws), at the
+    /// Interface size's `zoom`. True when anything it shows changed.
     #[allow(clippy::too_many_arguments)]
     fn sync(
         &mut self,
@@ -704,6 +727,7 @@ impl ComparisonPane {
         location: Option<Verse>,
         session: &obs_engine::Session,
         palette: TonePalette,
+        zoom: f32,
     ) -> bool {
         let mut changed = false;
         let error_state = error_state_of(&docs);
@@ -728,6 +752,7 @@ impl ComparisonPane {
         let differences = self.chips.differences;
         changed |= self.view.set_settings(session.text);
         changed |= self.view.set_own_sizes(session.resource_text_sizes());
+        changed |= self.view.set_zoom(zoom);
         changed |= self.view.set(docs, base, differences, extent);
         if location != self.view.synced {
             if let Some(v) = location {
@@ -1126,9 +1151,10 @@ impl ComparisonPane {
     /// The scroll bar's track, in window points.
     fn track(&self) -> Bounds<Pixels> {
         let b = self.bounds;
+        let bar = self.view.pt(SCROLLBAR);
         Bounds {
-            origin: point(b.origin.x + b.size.width - px(SCROLLBAR), b.origin.y),
-            size: size(px(SCROLLBAR), b.size.height),
+            origin: point(b.origin.x + b.size.width - px(bar), b.origin.y),
+            size: size(px(bar), b.size.height),
         }
     }
 
@@ -1463,7 +1489,10 @@ impl Element for BlocksElement {
                 return out;
             }
             p.view.viewport_height = height;
-            p.view.set_width(width - 2.0 * MARGIN - SCROLLBAR);
+            // The view's points at the Interface size (#137).
+            let z = p.view.zoom;
+            let pt = |v: f32| v * z;
+            p.view.set_width(width - 2.0 * pt(MARGIN) - pt(SCROLLBAR));
             // The Find bar finds (on its worker) and steps before the blocks are drawn, so a
             // match it scrolls to is drawn in this frame. The Tab drew the bar's count before
             // this pane: when it changes, another frame shows it.
@@ -1521,8 +1550,8 @@ impl Element for BlocksElement {
             // layout.
             let mut revealed: Option<(f32, f32, f32)> = None;
             let mut reveal_pending = false;
-            let left = MARGIN;
-            let text_left = left + LABEL_WIDTH;
+            let left = pt(MARGIN);
+            let text_left = left + pt(LABEL_WIDTH);
             let text_width = p.view.text_width();
             let (first, offset) = p.view.anchor;
             let mut y = -offset;
@@ -1532,7 +1561,7 @@ impl Element for BlocksElement {
             let star = look.pt(size::ICON_SMALL);
             while i < p.view.blocks.len() && y < height {
                 let block = p.view.blocks[i].clone();
-                let mut row_y = y + BLOCK_HEAD;
+                let mut row_y = y + pt(BLOCK_HEAD);
                 let reference =
                     format_passage(Passage::verse(block.verse), &Standard, RefStyle::Long);
                 let (el, _) = place(
@@ -1542,7 +1571,7 @@ impl Element for BlocksElement {
                         hsla(palette.verse_number),
                         &look,
                     ),
-                    at(left, y + space::XS),
+                    at(left, y + pt(space::XS)),
                     None,
                     window,
                     cx,
@@ -1561,7 +1590,7 @@ impl Element for BlocksElement {
                     // number where it differs, and "not compared".
                     let (el, s) = place(
                         label(abbreviation.clone(), text::LABEL, hsla(palette.ink), &look),
-                        at(left, row_y + space::XXS),
+                        at(left, row_y + pt(space::XXS)),
                         None,
                         window,
                         cx,
@@ -1570,8 +1599,8 @@ impl Element for BlocksElement {
                     let is_base = p.view.key.as_ref().is_some_and(|k| k.base == Some(row));
                     if is_base {
                         name.push_str(" — base Bible");
-                        let cx_ = left + f32::from(s.width) + space::L;
-                        let cy = row_y + space::XXS + f32::from(s.height) / 2.0;
+                        let cx_ = left + f32::from(s.width) + pt(space::L);
+                        let cy = row_y + pt(space::XXS) + f32::from(s.height) / 2.0;
                         let mut icon = div()
                             .child(Icon::StarFilled.element(star, hsla(palette.verse_number)))
                             .into_any_element();
@@ -1586,7 +1615,7 @@ impl Element for BlocksElement {
                         );
                         out.children.push(icon);
                     }
-                    let mut label_h = text::LABEL_LINE;
+                    let mut label_h = pt(text::LABEL_LINE);
                     let notes = [
                         c.cell.native_label(block.verse),
                         (c.marks == Marks::NotCompared).then(|| NOT_COMPARED.to_string()),
@@ -1595,13 +1624,13 @@ impl Element for BlocksElement {
                         name.push_str(&format!(" — {note}"));
                         let (el, _) = place(
                             label(note, text::SMALL, hsla(palette.verse_number), &look),
-                            at(left, row_y + label_h + space::PX),
+                            at(left, row_y + label_h + pt(space::PX)),
                             None,
                             window,
                             cx,
                         );
                         out.children.push(el);
-                        label_h += text::CAPTION_LINE;
+                        label_h += pt(text::CAPTION_LINE);
                     }
                     let mut body: Option<AnyElement> = None;
                     let error = p.view.docs.get(row).and_then(|d| d.doc.as_ref().err());
@@ -1622,7 +1651,7 @@ impl Element for BlocksElement {
                             .into_any_element();
                         let (el, s) = place(
                             el,
-                            at(text_left, row_y + space::XS),
+                            at(text_left, row_y + pt(space::XS)),
                             Some(text_width),
                             window,
                             cx,
@@ -1736,13 +1765,13 @@ impl Element for BlocksElement {
                                         &look,
                                         text_width,
                                     ),
-                                    at(text_left, row_y + space::XS),
+                                    at(text_left, row_y + pt(space::XS)),
                                     Some(text_width),
                                     window,
                                     cx,
                                 );
                                 // Drawn XS below the row's top: the row holds all of it.
-                                row_height = row_height.max(f32::from(s.height) + space::XS);
+                                row_height = row_height.max(f32::from(s.height) + pt(space::XS));
                                 body = Some(el);
                                 value = merged;
                             }
@@ -1754,13 +1783,13 @@ impl Element for BlocksElement {
                                         &look,
                                         text_width,
                                     ),
-                                    at(text_left, row_y + space::XS),
+                                    at(text_left, row_y + pt(space::XS)),
                                     Some(text_width),
                                     window,
                                     cx,
                                 );
                                 // Drawn XS below the row's top: the row holds all of it.
-                                row_height = row_height.max(f32::from(s.height) + space::XS);
+                                row_height = row_height.max(f32::from(s.height) + pt(space::XS));
                                 body = Some(el);
                                 value = ABSENT.to_string();
                             }
@@ -1794,10 +1823,10 @@ impl Element for BlocksElement {
                         );
                         out.children.push(node);
                     }
-                    rows.push((row, row_y, row_y + row_height + ROW_GAP));
-                    row_y += row_height + ROW_GAP;
+                    rows.push((row, row_y, row_y + row_height + pt(ROW_GAP)));
+                    row_y += row_height + pt(ROW_GAP);
                 }
-                let block_height = row_y - y + BLOCK_GAP;
+                let block_height = row_y - y + pt(BLOCK_GAP);
                 if measured {
                     p.view.heights.set(i, block_height);
                 }
@@ -1807,11 +1836,11 @@ impl Element for BlocksElement {
                     bottom: y + block_height,
                     rows,
                 });
-                let rule_y = y + block_height - BLOCK_GAP / 2.0;
+                let rule_y = y + block_height - pt(BLOCK_GAP) / 2.0;
                 out.rules.push(rect(
                     left,
                     rule_y - stroke::HAIR / 2.0,
-                    width - MARGIN - SCROLLBAR,
+                    width - pt(MARGIN) - pt(SCROLLBAR),
                     rule_y + stroke::HAIR / 2.0,
                 ));
                 y += block_height;
@@ -1831,12 +1860,12 @@ impl Element for BlocksElement {
                 let max = p.view.max_scroll().max(1.0);
                 let frac = (pos / max) as f32;
                 let share = (height / total as f32).clamp(0.0, 1.0);
-                let h = (height * share).max(size::THUMB_MIN).min(height);
+                let h = (height * share).max(pt(size::THUMB_MIN)).min(height);
                 let travel = (height - h).max(0.0);
                 out.thumb = Some(rect(
-                    width - SCROLLBAR + 2.0,
+                    width - pt(SCROLLBAR) + pt(2.0),
                     travel * frac,
-                    width - 2.0,
+                    width - pt(2.0),
                     travel * frac + h,
                 ));
             }
@@ -1930,8 +1959,7 @@ impl Element for BlocksElement {
                 }
             }
             if let Some(t) = pp.thumb {
-                window
-                    .paint_quad(fill(t, pp.thumb_color).corner_radii(px((SCROLLBAR - 4.0) / 2.0)));
+                window.paint_quad(fill(t, pp.thumb_color).corner_radii(t.size.width / 2.0));
             }
         });
         #[cfg(feature = "test-support")]
@@ -2093,7 +2121,9 @@ impl Shell {
             };
             let session = &self.session;
             pane.update(cx, |p, cx| {
-                if p.sync(docs, errors, chips, extent, location, session, palette) {
+                if p.sync(
+                    docs, errors, chips, extent, location, session, palette, look.zoom,
+                ) {
                     cx.notify();
                 }
             });

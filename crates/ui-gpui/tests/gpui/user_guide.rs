@@ -537,3 +537,22 @@ fn a_bible_reference_in_a_page_shows_its_reference_preview(cx: &mut TestAppConte
     assert!(preview(cx).is_none());
     close(cx, t);
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, the User guide's
+/// lines with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger the page's lines are laid out at the Text size times the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_the_user_guides_lines(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let t = launch_guide(cx, "guide-interface-size");
+    run_ok(cx, &t, "help.user_guide", json!({}));
+    let line = |cx: &mut TestAppContext| {
+        settle_guide(cx, &t);
+        support::shortest_snippet()
+    };
+    let before = line(cx);
+    assert!(before < 100.0, "a line of the page: {before}");
+    run_ok(cx, &t, "view.interface_size", json!({ "value": "larger" }));
+    support::near_scaled(line(cx), before * zoom, "a line of the page");
+    close(cx, t);
+}

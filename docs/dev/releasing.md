@@ -146,9 +146,11 @@ GPUI release candidate is a dry run asked for by hand:
         can reject a bare executable that is notarized.
       - Windows: SmartScreen warns (unsigned): More info → Run anyway.
    2. **First launch:** it opens within a few seconds, at the window's default size, with the
-      menu bar, the toolbar and the Workspace the egui app left (the Last session); nothing is
-      written over it unless `OBS_GPUI_SAVE_SESSION=1`. Help → About names the version. Change
-      the Workspace, quit and launch again: it opens as the egui app left it, not as changed.
+      menu bar, the toolbar and the Workspace the egui app left (the Last session). Help →
+      About names the version. Change the Workspace (open a Tab, scroll a Bible), quit and
+      launch again: it opens as changed, as the egui app does. The candidate writes the Last
+      session as egui does (within a second of a change, and at quit), so the egui app opens
+      the same Workspace next.
    3. **Every surface once:** open each Tab kind, Guide and Tool from the Tools menu and the
       toolbar, the View windows (Theme editor, Fonts, Highlight styles, Visual filters,
       Customize toolbar…), Settings, Keyboard shortcuts, Copy verses, Back up & restore, the
@@ -158,11 +160,8 @@ GPUI release candidate is a dry run asked for by hand:
    4. **Reading:** scroll a Bible fast (wheel, Page Down, the thumb) and drag a selection;
       text is crisp at the display's scale (Retina, Windows 150 %), Hebrew runs right to left.
    5. **Windows:** float a Tab (Window → Float in new window), move it to a second display if
-      there is one, dock it back. Then launch it with `OBS_GPUI_SAVE_SESSION=1` (macOS, Linux:
-      `OBS_GPUI_SAVE_SESSION=1 <folder>/openbible`; Windows PowerShell:
-      `$env:OBS_GPUI_SAVE_SESSION=1; <folder>\openbible.exe`), float a Tab, quit with the
-      floating window open and launch again the same way: the floating window opens where it
-      was. This writes the Last session, which the egui app opens next.
+      there is one, dock it back. Float a Tab again, move it, quit with the floating window
+      open and launch again: the floating window opens where it was.
    6. **Keyboard and screen reader:** Tab moves through the controls; with VoiceOver (macOS),
       NVDA and Narrator (Windows) or Orca (Linux) the focused control's name is read (#398 has
       the audit). On Windows, NVDA and Narrator reach the window's content only once focus has
@@ -178,9 +177,10 @@ GPUI release candidate is a dry run asked for by hand:
       GPUI (download, swap, restart, data kept) is checked by CI's `update e2e (<os>, gpui)`
       jobs on the three systems, from vN to vN+1 served by a mock release source: record
       their run on the candidate's sha.
-   9. **Quit** with Cmd+Q / Alt+F4 / the window's close button, each launched with
-      `OBS_GPUI_SAVE_SESSION=1` as in step 5; launch again the same way: the app opens as it
-      was left.
+   9. **Quit** with Cmd+Q / Alt+F4 / the window's close button; launch again: the app opens as
+      it was left. Then scroll a Bible to another chapter and, within a few seconds, end the
+      app without quitting (`kill -9`, Task Manager → End task): launched again, it opens at
+      that chapter (the Last session is written within a second of a change, as egui's).
 3. **Record** the run's link, the sha, each system's version, and any bug (filed as an issue
    with the `ui-review` label) in the cutover comment on #400; the cutover (#401) waits for
    all three systems to pass and the two weeks of everyday use (ADR 0025, rule 9).

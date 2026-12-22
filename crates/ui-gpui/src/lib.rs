@@ -246,10 +246,16 @@ pub struct Shell {
     page_tone_hint: page_tone::PageToneHint,
     /// When the Shell first drew, on the executor's clock: the Search preview's clock.
     pub(crate) started: Option<Instant>,
-    /// Write the Last session as the Workspace changes. Off in the app unless
-    /// `OBS_GPUI_SAVE_SESSION=1`: while egui ships, the GPUI app reads the egui app's Last
-    /// session but does not overwrite it (docs/dev/ui-gpui.md).
+    /// Write the Last session as the Workspace changes, at most once a second, and at quit
+    /// (the egui Shell's `save_session`). On from [`Self::restore_at_launch`]: the window's
+    /// first frame is drawn before the Workspace is restored, and a save then would write an
+    /// empty Workspace over the Last session it is about to restore.
     pub(crate) save_session: bool,
+    /// When the Last session was last written by [`Self::save_last_session_soon`], on the
+    /// executor's clock.
+    session_saved_at: Option<Instant>,
+    /// A save of the Last session waits for its second to be up.
+    session_save_queued: bool,
     /// The Tagged word the pointer rests on, for Word Info's dwell (#381).
     dwell: Option<word_info::Dwell>,
     /// The right-click menu, while it is open (#381).
@@ -362,7 +368,9 @@ impl Shell {
             notices: notices::Notices::default(),
             page_tone_hint: page_tone::PageToneHint::default(),
             started: None,
-            save_session: std::env::var("OBS_GPUI_SAVE_SESSION").as_deref() == Ok("1"),
+            save_session: false,
+            session_saved_at: None,
+            session_save_queued: false,
             dwell: None,
             context_menu: None,
             reference_preview: None,
@@ -770,6 +778,10 @@ impl Render for Shell {
             // is covered (#395).
             self.notes_after_frame(cx);
             self.release_hidden_card_editor(window, cx);
+            // Each frame, as the egui Shell's `ui` ends with `save_session`: where the Tabs
+            // are scrolled and History's Visits are written within a second, and History's day
+            // headings and Reading plans' today move on after midnight.
+            self.save_last_session_soon(cx);
         }
         // F6's Toolbar stop is drawn again this frame (not at all while Auto-hidden).
         self.areas.toolbar_drawn = false;
@@ -1029,7 +1041,8 @@ fn catalogue_look() -> Option<theme::Look> {
 }
 
 /// `OBS_GPUI_READ=<resource id>[@<reference>]`: open that Resource in a Resource Tab at launch
-/// (#380), at the reference when given (`kjv@Gen 1:1`).
+/// (#380), at the reference when given (`kjv@Gen 1:1`); that run does not save the Last
+/// session ([`Shell::read_at_launch`]).
 fn reading_asked() -> Option<(String, Option<String>)> {
     let asked = std::env::var("OBS_GPUI_READ").ok()?;
     let (resource, reference) = match asked.split_once('@') {
@@ -1070,7 +1083,13 @@ fn run_observing(
     let mut opened = Some(opened);
     let outcome: Rc<Cell<Option<Outcome>>> = Rc::new(Cell::new(None));
     let result = outcome.clone();
-    let mut session = Some(launch.session);
+    let Launch {
+        session,
+        problems,
+        offer_starter,
+        startup_resource,
+    } = launch;
+    let mut session = Some(session);
     let SystemServices {
         fonts: mut system_fonts,
         mut rich_clipboard,
@@ -1102,15 +1121,11 @@ fn run_observing(
             if let Some(clipboard) = rich_clipboard.take() {
                 shell.update(cx, |s, _| s.set_rich_clipboard(clipboard));
             }
-            // The Workspace comes back as it was: the Last session, else the default one.
-            // The launch Update check (#276) waits for the first frame, then a few seconds.
+            // The Workspace comes back as it was: the Last session, else the default one,
+            // with what the launch shows over it (`Shell::show_launch`).
             let restored = !catalogue
                 && shell.update(cx, |s, _| {
-                    let restored = s.restore_workspace_at_launch();
-                    // A Crash report from the last run is offered over the Workspace (#219).
-                    s.offer_crash_report();
-                    s.arm_launch_update_check();
-                    restored
+                    s.show_launch(&problems, offer_starter, startup_resource.as_deref())
                 });
             // Smoke checks and screenshots (#400), as the egui app's.
             if !catalogue && let Some(automation) = automation::Automation::from_env() {
@@ -1121,8 +1136,7 @@ fn run_observing(
             if let Some((resource, reference)) = reading_asked() {
                 let opened = cx.update_window(handle, |_, window, cx| {
                     shell.update(cx, |s, cx| {
-                        s.open_reading(&resource, reference.as_deref(), window, cx)
-                            .map(|_| ())
+                        s.read_at_launch(&resource, reference.as_deref(), window, cx)
                     })
                 });
                 if let Ok(Err(e)) | Err(e) = opened.map_err(|e| e.to_string()) {

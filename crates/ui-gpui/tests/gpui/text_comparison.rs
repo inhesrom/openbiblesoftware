@@ -2078,3 +2078,42 @@ fn chip_symbols_are_in_the_chrome_fonts() {
     obs_fonts::unload_user_face(id);
     assert!(missing.is_empty(), "{missing:?}");
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, the comparison's
+/// Resource text with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger, each row's text is laid out at the Text size times the zoom,
+/// and the rows start past the margin and the Bible label column at the zoom times their
+/// default width.
+#[gpui_kit::test]
+fn the_interface_size_scales_the_comparison_rows(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let (t, tb, cmp) = harness(cx, "interface-size");
+    go(cx, &t, tb, "Gen 31:1");
+    let measure = |cx: &mut TestAppContext| {
+        let size = with_pane(cx, &t, cmp, |p| p.view().row_settings(0).size);
+        let first = paragraphs(cx, &t)
+            .into_iter()
+            .find(|(name, _, _)| name.starts_with("TB — "))
+            .expect("TB's row")
+            .2;
+        let pane = obs_ui_gpui::comparison::observed::comparisons()
+            .into_iter()
+            .find(|c| c.pane.contains(&first.origin))
+            .expect("the comparison's pane")
+            .pane;
+        (size, f32::from(first.left() - pane.left()))
+    };
+    let (size, left) = measure(cx);
+    let text = cx.update(|cx| t.shell.read(cx).session().text.size);
+    assert_eq!(size, text);
+    run_ok(cx, &t, "view.interface_size", json!({ "value": "larger" }));
+    settle_all(cx, &t);
+    let (size_l, left_l) = measure(cx);
+    support::near_scaled(size_l, text * zoom, "the rows' Text size");
+    support::near_scaled(left_l, left * zoom, "the margin and the label column");
+    // Back at the default, as before.
+    run_ok(cx, &t, "view.interface_size", json!({ "value": "default" }));
+    settle_all(cx, &t);
+    assert_eq!(measure(cx), (size, left));
+    close(cx, t);
+}

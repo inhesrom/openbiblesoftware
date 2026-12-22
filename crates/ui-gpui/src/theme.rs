@@ -94,6 +94,15 @@ impl Look {
         v * self.zoom
     }
 
+    /// Resource text's `settings` at the Interface size: its Text size times the zoom, as
+    /// egui's `zoom_factor` draws the points it lays Resource text out in (#137).
+    pub fn text(&self, settings: obs_layout::TextSettings) -> obs_layout::TextSettings {
+        obs_layout::TextSettings {
+            size: self.pt(settings.size),
+            ..settings
+        }
+    }
+
     /// The keyboard focus ring's width: heavy in a High contrast theme (#224).
     pub fn focus_width(&self) -> f32 {
         if self.chrome.high_contrast {

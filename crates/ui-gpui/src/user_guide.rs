@@ -380,7 +380,7 @@ impl GuideView {
         };
         let (settings, palette) = {
             let s = shell.read(cx);
-            (s.session().text, palette_for(s.session(), look))
+            (look.text(s.session().text), palette_for(s.session(), look))
         };
         let parsed = self.blocks(page);
         let (blocks, links) = &*parsed;
