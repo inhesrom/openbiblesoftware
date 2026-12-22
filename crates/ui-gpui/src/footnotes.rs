@@ -709,7 +709,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let settings = self.session.text;
+        let look = crate::theme::look(cx);
+        let settings = look.text(self.session.text);
         let Some(f) = self.footnotes.tabs.get_mut(&tab) else {
             return;
         };
@@ -734,7 +735,7 @@ impl Shell {
         let Some(body) = f.body().cloned() else {
             return;
         };
-        let width = crate::theme::look(cx).pt(size::POPOVER_TEXT);
+        let width = look.pt(size::POPOVER_TEXT);
         let laid = self
             .footnotes
             .snippets
@@ -956,7 +957,7 @@ impl Shell {
         );
         let ch = look.chrome;
         let palette = crate::reading::palette_for(&self.session, look);
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let width = look.pt(size::POPOVER_TEXT);
         let room = f32::from(window.viewport_size().height);
         let max_body = (room - look.pt(size::POPOVER_ROOM))
@@ -1059,7 +1060,7 @@ impl Shell {
                                     .absolute()
                                     .left_0()
                                     .right_0()
-                                    .bottom(px(space::XXS))
+                                    .bottom(px(look.pt(space::XXS)))
                                     .h(px(stroke::HAIR))
                                     .bg(link_color),
                             )

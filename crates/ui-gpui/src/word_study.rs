@@ -799,7 +799,7 @@ impl Shell {
                 None => {
                     window.request_animation_frame();
                     Some(placeholder_line(
-                        inner.max(size::TEXT_MIN),
+                        inner.max(look.pt(size::TEXT_MIN)),
                         &look.text(self.session.text),
                         look,
                     ))

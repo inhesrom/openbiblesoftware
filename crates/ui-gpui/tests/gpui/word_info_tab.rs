@@ -805,3 +805,27 @@ fn the_word_info_page_has_eguis_scroll_bar(cx: &mut TestAppContext) {
     support::scroll_bar::behaves_as_eguis(cx, o.handle, &format!("\"word-info-bar\", {}", info.0));
     pane::close(cx, o);
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, Word Info's word and
+/// Lemma with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger the word and its Lemma are laid out at the Text size times the
+/// zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_word_infos_resource_text(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let (o, _) = hebrew(cx, "wi-interface-size", &[hebrew_lexicon()]);
+    rest_on(cx, &o, "בָּרָ֣א");
+    let written = |cx: &mut TestAppContext| {
+        settle_snippets(cx, &o);
+        let word = support::snippet_height("בָּרָ֣א").expect("the word drawn");
+        let lemma = support::snippet_height("בָּרָא").expect("the Lemma drawn");
+        (word, lemma)
+    };
+    let (word, lemma) = written(cx);
+    pane::run(cx, &o, "view.interface_size", json!({ "value": "larger" }));
+    let (word_larger, lemma_larger) = written(cx);
+    assert_eq!(shown(cx, &o).main.strongs.to_string(), "H1254A");
+    support::near_scaled(word_larger, word * zoom, "the word");
+    support::near_scaled(lemma_larger, lemma * zoom, "the Lemma");
+    pane::close(cx, o);
+}

@@ -2065,3 +2065,29 @@ fn a_shortened_reference_preview_says_so_once(cx: &mut TestAppContext) {
     );
     pane::close(cx, o);
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, a Footnote's popover
+/// and its text with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger a Footnote's text is laid out at the Text size times the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_a_footnotes_text(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let o = bsb(cx, "interface-size", "Jn 1:1");
+    let note = |cx: &mut TestAppContext| {
+        settle_pane(cx, &o, &o.pane);
+        let (_, at) = marker(cx, &o.pane, "Or comprehended");
+        pane::pointer_move(cx, &o, at);
+        dwell(cx, &o);
+        laid_out(cx, &o);
+        let height = support::snippet_height("Or comprehended").expect("the note drawn");
+        pane::pointer_move(cx, &o, point(at.x, at.y + px(300.0)));
+        pane::frames(cx, o.handle, 2);
+        assert!(shown_text(cx, &o).is_none());
+        height
+    };
+    let before = note(cx);
+    assert!(before < 100.0, "the note's one line: {before}");
+    pane::run(cx, &o, "view.interface_size", json!({ "value": "larger" }));
+    support::near_scaled(note(cx), before * zoom, "the note's line");
+    pane::close(cx, o);
+}

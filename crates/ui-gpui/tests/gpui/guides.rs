@@ -3930,3 +3930,156 @@ fn a_guides_page_has_eguis_scroll_bar(cx: &mut TestAppContext) {
     support::scroll_bar::behaves_as_eguis(cx, o.handle, &format!("\"guide-bar\", {}", guide.0));
     close(cx, o);
 }
+
+/// Resource text on the Guides' pages at the Default and then the Larger Interface size, once
+/// everything has settled: the snippet whose text starts with `starts`, or with none the
+/// shortest (a line).
+fn snippet_at_both_sizes(cx: &mut TestAppContext, o: &Open, starts: Option<&str>) -> (f32, f32) {
+    use obs_ui_gpui::reading::observed;
+    let height = |cx: &mut TestAppContext| {
+        settle(cx, o);
+        match starts {
+            None => support::shortest_snippet(),
+            Some(starts) => (observed::snippets().iter())
+                .zip(observed::snippet_bounds())
+                .find(|(t, _)| t.starts_with(starts))
+                .map(|(_, b)| f32::from(b.size.height))
+                .unwrap_or_else(|| panic!("no snippet {starts:?}: {:?}", observed::snippets())),
+        }
+    };
+    let before = height(cx);
+    assert!(before > 0.5, "Resource text drawn: {before}");
+    run(cx, o, "view.interface_size", json!({ "value": "larger" }));
+    (before, height(cx))
+}
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, a Guide's Resource
+/// text with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger a Passage Guide's Commentary rows and the Cross-references'
+/// one-line previews are laid out at the Text size times the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_a_passage_guides_resource_text(cx: &mut TestAppContext) {
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let (o, _bible) = setup(cx, "pg-interface-size", true, JobMode::Inline);
+    let guide = open_guide(cx, &o);
+    until(cx, &o, "the Commentaries and Cross-references", |s| {
+        find(s, "Alpha Commentary").is_some() && find(s, "John 11:25-26").is_some()
+    });
+    let (before, after) = snippet_at_both_sizes(cx, &o, None);
+    support::near_scaled(after, before * zoom, "a line of the Guide's text");
+    assert!(find_in(cx, &o, guide, "Alpha Commentary").is_some());
+    close(cx, o);
+}
+
+/// New (#137, as above): at Larger the Exegetical Guide's Word by word draws each word and its
+/// Lemma at the Text size times the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_word_by_word(cx: &mut TestAppContext) {
+    use obs_engine::testing::{greek_lexicon, kjv_john, tagnt_john_3_16};
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let (o, _bible, guide) = setup_exegetical(
+        cx,
+        "eg-interface-size",
+        &[kjv_john(), tagnt_john_3_16(), greek_lexicon()],
+        "Jn 3:16",
+    );
+    until(cx, &o, "the Word by word rows", |s| {
+        find(s, "egapesen").is_some()
+    });
+    let (before, after) = snippet_at_both_sizes(cx, &o, None);
+    support::near_scaled(after, before * zoom, "a word of Word by word");
+    assert!(find_in(cx, &o, guide, "egapesen").is_some());
+    close(cx, o);
+}
+
+/// New (#137, as above): at Larger the Topic Guide's Dictionary articles are laid out at the
+/// Text size times the zoom (in their whole lines: as tall again times the zoom).
+#[gpui_kit::test]
+fn the_interface_size_scales_the_topic_guides_resource_text(cx: &mut TestAppContext) {
+    use obs_engine::testing::bibles::{bible, v};
+    use obs_engine::testing::{easton_topics, topical_index};
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let kjv = bible(
+        "kjv",
+        "KJV",
+        &[(
+            v(Book::Genesis, 33, 4),
+            "And Esau ran to meet him, and embraced him, and fell on his neck, and kissed him: \
+             and they wept.",
+        )],
+        None,
+        &[],
+    );
+    let set = [kjv, topical_index("nave"), easton_topics()];
+    let o = setup_with(cx, "topic-interface-size", &set, JobMode::Inline);
+    bible_in_layout(cx, &o, "kjv", "Gen 33:4");
+    let out = run(
+        cx,
+        &o,
+        "guide.topic_guide",
+        json!({ "topic": "Forgiveness", "split": true }),
+    );
+    let topic = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "Nave's subtopics", |s| {
+        find(s, "Esau forgives Jacob").is_some()
+    });
+    let (before, after) = snippet_at_both_sizes(cx, &o, Some("One of the constituent parts"));
+    support::near_scaled(after, before * zoom, "a Dictionary article's lines");
+    assert!(find_in(cx, &o, topic, "Esau forgives Jacob").is_some());
+    close(cx, o);
+}
+
+/// New (#137, as above): at Larger the Factbook's Dictionary articles are laid out at the Text
+/// size times the zoom (in their whole lines: as tall again times the zoom).
+#[gpui_kit::test]
+fn the_interface_size_scales_the_factbooks_resource_text(cx: &mut TestAppContext) {
+    use obs_engine::testing::{dictionary, kjv_genesis_12, tipnr};
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let set = [kjv_genesis_12(), tipnr(), dictionary("easton")];
+    let o = setup_with(cx, "factbook-interface-size", &set, JobMode::Inline);
+    let out = run(
+        cx,
+        &o,
+        "guide.factbook",
+        json!({ "entity": "Abraham@Gen.11.26-1Pe", "split": true }),
+    );
+    let factbook = TabId(out["tab"].as_u64().unwrap());
+    until(cx, &o, "the Dictionary articles", |s| {
+        find(s, "Easton: Abraham").is_some()
+    });
+    let (before, after) = snippet_at_both_sizes(cx, &o, Some("Father of a multitude"));
+    support::near_scaled(after, before * zoom, "a Dictionary article's lines");
+    assert_eq!(
+        kind_of(cx, &o, factbook),
+        Some(TabKind::Guide(Guide::Factbook))
+    );
+    close(cx, o);
+}
+
+/// #137 with #499: a larger Interface size makes every subtopic row taller (its Passage links
+/// and their previews are drawn at the zoom), so the rows measured at the last size are
+/// forgotten, and the first frame at the new one builds each row, in view or out, to measure
+/// it, as a High contrast theme does.
+#[gpui_kit::test]
+fn a_larger_interface_size_remeasures_topic_rows_out_of_view(cx: &mut TestAppContext) {
+    let (o, _, _) = long_topic_in_full(cx, "topic-interface-size");
+    let rows = subtopic_rows(cx, &o, true, false);
+    assert!(rows.len() < 60, "{rows:?}");
+    cx.update(|cx| {
+        let look = obs_ui_gpui::theme::look(cx);
+        obs_ui_gpui::theme::set_look(
+            obs_ui_gpui::theme::Look {
+                zoom: obs_engine::InterfaceSize::Larger.zoom(),
+                ..look
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        subtopic_rows(cx, &o, false, false),
+        (0..60).collect::<Vec<_>>()
+    );
+    settle(cx, &o);
+    assert!(subtopic_rows(cx, &o, true, false).len() < 60);
+    close(cx, o);
+}

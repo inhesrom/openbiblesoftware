@@ -256,7 +256,7 @@ impl Shell {
         self.snippet(
             SnippetAsk {
                 role,
-                settings: self.session.text,
+                settings: look.text(self.session.text),
                 lines: Some(lines),
                 ..SnippetAsk::page(id, text_, rtl, width)
             },
@@ -281,7 +281,7 @@ impl Shell {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let page = self.tab_page(tab);
         let handle = page.scroll.handle.clone();
         let view = handle.bounds();
@@ -294,7 +294,7 @@ impl Shell {
         let shown = if near {
             self.one_line_preview_read(id.clone(), passage, width, look, window, cx)
         } else {
-            placeholder_line(width.max(size::TEXT_MIN), &settings, look)
+            placeholder_line(width.max(look.pt(size::TEXT_MIN)), &settings, look)
         };
         // Where it is drawn, for the next frame; a frame more when it moved, or when the
         // viewport it was decided by is not this frame's (a Panel below closed: the page is
@@ -336,14 +336,14 @@ impl Shell {
     ) -> AnyElement {
         let ch = look.chrome;
         let threaded = self.session.jobs().is_threaded();
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let got = self
             .passage_previews
             .get(&self.session.library, passage, threaded);
         let preview = match got {
             None => {
                 window.request_animation_frame();
-                return placeholder_line(width.max(size::TEXT_MIN), &settings, look);
+                return placeholder_line(width.max(look.pt(size::TEXT_MIN)), &settings, look);
             }
             Some(Err(e)) => {
                 // A row of a list: the plain message, the error itself on hover (#223).
@@ -717,10 +717,10 @@ impl Shell {
         } else {
             k.words.len().min(ROWS_SHOWN)
         };
-        let settings: TextSettings = self.session.text;
+        let settings: TextSettings = look.text(self.session.text);
         let row_h = (settings.size * settings.line_spacing).max(look.pt(size::CONTROL_COMPACT))
             + look.pt(space::XS);
-        let lemma_w = LEMMA_W.min(width * share::LABEL);
+        let lemma_w = look.pt(LEMMA_W).min(width * share::LABEL);
         let ring = rgba(ch.lapis);
         let mut out = div().flex().flex_col();
         for w in &k.words[..shown] {

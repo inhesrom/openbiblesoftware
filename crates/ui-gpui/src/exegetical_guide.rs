@@ -47,12 +47,12 @@ impl Shell {
         let page = self.tab_page(tab);
         let scroll = page.scroll.clone();
         let tops = Rc::clone(&page.word_rows);
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let row_h = (settings.size * settings.line_spacing).max(look.pt(size::CONTROL_COMPACT))
             + look.pt(space::XXS);
         // A row: two lines inside its focus ring's room.
         let row_total = 2.0 * row_h + 2.0 * look.focus_width();
-        let column = WORD_W.min(width * share::LABEL);
+        let column = look.pt(WORD_W).min(width * share::LABEL);
         let lemma_w = (column - look.pt(space::XL)).max(look.pt(space::XXL));
         let ring = rgba(ch.lapis);
         // A chapter has over a thousand words: only the rows near the viewport are drawn, the
@@ -306,10 +306,10 @@ impl Shell {
         } else {
             rows.len().min(ROWS_SHOWN)
         };
-        let settings = self.session.text;
+        let settings = look.text(self.session.text);
         let row_h = (settings.size * settings.line_spacing).max(look.pt(size::CONTROL_COMPACT))
             + look.pt(space::XXS);
-        let column = WORD_W.min(width * share::LABEL);
+        let column = look.pt(WORD_W).min(width * share::LABEL);
         let indent = look.pt(space::XL);
         let mut out = div().flex().flex_col().gap(px(look.pt(space::S)));
         for (r, row) in rows[..shown].iter().enumerate() {

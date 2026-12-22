@@ -1217,6 +1217,18 @@ pub fn shortest_snippet() -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
+/// The height of the snippet of Resource text `text` the last frame painted (the first, when
+/// it painted more), or `None` when it painted none.
+pub fn snippet_height(text: &str) -> Option<f32> {
+    let texts = obs_ui_gpui::reading::observed::snippets();
+    let bounds = obs_ui_gpui::reading::observed::snippet_bounds();
+    texts
+        .iter()
+        .zip(bounds)
+        .find(|(t, _)| *t == text)
+        .map(|(_, b)| f32::from(b.size.height))
+}
+
 /// `a` is `b` within half a point and 4 %: a measurement at the Interface size and the same
 /// one scaled.
 pub fn near_scaled(a: f32, b: f32, what: &str) {

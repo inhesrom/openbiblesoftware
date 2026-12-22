@@ -1988,3 +1988,44 @@ fn the_cross_references_groups_have_eguis_scroll_bar(cx: &mut TestAppContext) {
     assert_eq!(find_in(cx, &o, tool, "John 11:25-26"), Some(first));
     close(cx, o);
 }
+
+/// New (#137: egui's `zoom_factor` draws the whole window's points larger, the Tool's previews
+/// and a target's popover with them; `text_size_tests::interface_size_scales_the_chrome_survives_a_restart_and_text_keys_never_change_it`
+/// checks the zoom): at Larger the Tool's one-line previews and a target's popover (a reference
+/// preview) are laid out at the Text size times the zoom.
+#[gpui_kit::test]
+fn the_interface_size_scales_the_tools_previews_and_a_targets_popover(cx: &mut TestAppContext) {
+    use obs_ui_gpui::reading::observed;
+    let zoom = obs_engine::InterfaceSize::Larger.zoom();
+    let (o, _bible, tool) = setup(cx, "xrefs-interface-size", true, JobMode::Inline);
+    // The shortest snippet (a row's one line), then the tallest once the pointer is on John
+    // 11:25-26 (its popover's two Verses).
+    let measure = |cx: &mut TestAppContext| {
+        still(cx, &o);
+        let line = support::shortest_snippet();
+        let at = find_in(cx, &o, tool, "John 11:25-26").unwrap().center();
+        cx.update_window(o.handle, |_, window, cx| window.pointer_move(at, cx))
+            .unwrap();
+        until(cx, &o, "the popover", |cx, o| {
+            texts(cx, o)
+                .iter()
+                .any(|t| t.starts_with("OpenBible.info · ") && t.ends_with(" votes"))
+        });
+        still(cx, &o);
+        let popover = (observed::snippet_bounds().iter())
+            .map(|b| f32::from(b.size.height))
+            .fold(0.0, f32::max);
+        cx.update_window(o.handle, |_, window, cx| {
+            window.pointer_move(gpui_kit::point(px(1.0), px(1.0)), cx)
+        })
+        .unwrap();
+        (line, popover)
+    };
+    let (line, popover) = measure(cx);
+    assert!(line < 100.0 && popover > line, "{line} {popover}");
+    run(cx, &o, "view.interface_size", json!({ "value": "larger" }));
+    let (line_larger, popover_larger) = measure(cx);
+    support::near_scaled(line_larger, line * zoom, "a row's preview");
+    support::near_scaled(popover_larger, popover * zoom, "the popover's text");
+    close(cx, o);
+}

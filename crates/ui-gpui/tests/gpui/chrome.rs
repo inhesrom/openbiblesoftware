@@ -3311,6 +3311,31 @@ fn a_menus_trigger_says_whether_its_menu_is_open(cx: &mut TestAppContext) {
     close(cx, handle, shell, lab);
 }
 
+/// #528 review: egui's grip (`toolbar_look::grip`) draws its dots in the accent while the
+/// pointer is on it or it is dragged, else muted; the pointer coming onto the grip turns
+/// them lapis, and leaving it turns them back.
+#[gpui_kit::test]
+fn the_toolbar_grips_dots_turn_lapis_under_the_pointer(cx: &mut TestAppContext) {
+    use obs_ui_gpui::tokens::rgba;
+    use obs_ui_gpui::toolbar::{GRIP_LABEL, observed::grip_dots};
+    let (handle, shell, lab) = open(cx, "chrome-grip-hover");
+    let ch = cx.update(|cx| obs_ui_gpui::theme::look(cx).chrome);
+    let grip = with_window(cx, handle, |w, _| {
+        labelled_in(w, GRIP_LABEL, "toolbar-grip").bounds()
+    });
+    let away = point(grip.right() + px(200.0), grip.bottom() + px(200.0));
+    with_window(cx, handle, |w, cx| w.pointer_move(away, cx));
+    settle(cx, handle);
+    assert_eq!(grip_dots(), Some(rgba(ch.muted)), "away from the grip");
+    with_window(cx, handle, |w, cx| w.pointer_move(grip.center(), cx));
+    settle(cx, handle);
+    assert_eq!(grip_dots(), Some(rgba(ch.lapis)), "the pointer on the grip");
+    with_window(cx, handle, |w, cx| w.pointer_move(away, cx));
+    settle(cx, handle);
+    assert_eq!(grip_dots(), Some(rgba(ch.muted)), "the pointer gone again");
+    close(cx, handle, shell, lab);
+}
+
 /// #387 review N3 (the egui menus' `on_disabled_hover_text`): a menu item that cannot run says
 /// why when the pointer rests on it, as its description says to a screen reader.
 #[gpui_kit::test]

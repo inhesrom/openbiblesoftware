@@ -1042,7 +1042,7 @@ impl Shell {
         cx: &App,
     ) -> AnyElement {
         let settings = ask.settings;
-        let width = ask.width.max(size::TEXT_MIN);
+        let width = ask.width.max(look.pt(size::TEXT_MIN));
         let laid = (ask.width > 0.0)
             .then(|| {
                 self.snippets
