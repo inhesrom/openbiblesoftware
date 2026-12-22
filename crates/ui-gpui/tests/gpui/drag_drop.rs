@@ -225,17 +225,22 @@ fn pane_of(cx: &mut TestAppContext, o: &Open, tab: TabId) -> Entity<ReadingPane>
         .expect("the Tab's pane")
 }
 
-/// Frames until every pane's layouts are done (the egui tests' `settle_all`).
+/// Frames until every shown pane's layouts are done (the egui tests' `settle_all`). A pane
+/// not shown (its Tab behind another in its Panel) is not waited for: it draws nothing, so its
+/// layouts wait until it shows.
 fn settle_all(cx: &mut TestAppContext, o: &Open) {
     for _ in 0..400 {
         cx.run_until_parked();
         pane::frames(cx, o.handle, 1);
         let busy = o.shell.read_with(cx, |s, cx| {
-            s.session().workspace.tabs().any(|t| {
-                s.pane(t.id).is_some_and(|p| {
-                    let v = p.read(cx).view();
-                    v.has_pending() || v.is_following() || v.is_gliding()
-                })
+            let ws = &s.session().workspace;
+            ws.tabs().any(|t| {
+                let shown = ws.panel_of(t.id).and_then(|p| ws.active_in(p)) == Some(t.id);
+                shown
+                    && s.pane(t.id).is_some_and(|p| {
+                        let v = p.read(cx).view();
+                        v.has_pending() || v.is_following() || v.is_gliding()
+                    })
             })
         });
         if !busy {

@@ -1609,10 +1609,28 @@ fn library_menu_has(cx: &mut TestAppContext, o: &Open, label: &str) -> bool {
     found
 }
 
+/// The count drawn on the Library Launcher's button, if any (the egui tests' `library_badge`):
+/// text inside the button other than its label.
+fn library_badge(cx: &mut TestAppContext, o: &Open) -> Option<String> {
+    with_window(cx, o.handle, |w, _| {
+        let button = w
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.label() == Some("Library")
+                    && format!("{:?}", e.path()).contains("launcher-library")
+            })
+            .expect("no Library Launcher")
+            .bounds();
+        texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() != "Library" && button.contains(&t.bounds().center()))
+            .map(|t| t.text().to_string())
+    })
+}
+
 /// Port of shell_tests
-/// `an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_open_tabs`
-/// (its Get Resources and Library menu parts; the Library Launcher's badge is not on GPUI
-/// yet).
+/// `an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_open_tabs`.
 #[gpui_kit::test]
 fn an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_open_tabs(
     cx: &mut TestAppContext,
@@ -1658,6 +1676,8 @@ fn an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_ope
     assert!(!says_up_to_date(cx, &o), "{:?}", shown(cx, &o));
     assert!(labelled(cx, &o, &format!("Update {GBF}")));
     assert!(labelled(cx, &o, &format!("Open {GBF}")));
+    // The Library launcher counts it, and so does Get Resources… in its pane.
+    assert_eq!(library_badge(cx, &o), Some("1".to_string()));
     assert!(
         library_menu_has(cx, &o, "Get Resources… (1 update)"),
         "{:?}",
@@ -1685,6 +1705,7 @@ fn an_update_shows_on_its_row_and_in_the_library_menu_and_update_all_reloads_ope
         &o,
         "Your downloaded Resources are up to date (checked just now)."
     ));
+    assert_eq!(library_badge(cx, &o), None);
     assert!(!library_menu_has(cx, &o, "Get Resources… (1 update)"));
     assert!(library_menu_has(cx, &o, "Get Resources…"));
     close(cx, o);

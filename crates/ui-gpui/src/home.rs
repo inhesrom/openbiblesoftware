@@ -1,13 +1,16 @@
 //! Home (#178): a card each for Today's reading, Continue where you left off, History and
-//! Favorites, the Verse of the day, Quick start and the library summary, in two columns (the
-//! egui app's `shell/home_tab.rs`). Each card's header moves it up or down or hides it; the
+//! Favorites, the Verse of the day, Quick start and the library summary, in two columns when
+//! there is room (the egui app's `shell/home_tab.rs`). Each card's header moves it up or down or hides it; the
 //! line under the title turns "Open Home at launch" on or off, resets the cards, and shows
 //! hidden cards again. Every row opens its place with one click (Ctrl/Cmd-click: in a new
 //! split) through the same commands as the Tools it comes from.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::base::{Button, TestTextExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, WeakEntity, div, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, px};
 use obs_engine::{HomeCard, PlanDate, QUICK_STARTS, Session, TabId, day_heading};
 use serde_json::{Value, json};
 
@@ -140,8 +143,52 @@ fn muted(t: impl Into<SharedString>, look: &Look) -> impl IntoElement {
         .test_text(t)
 }
 
-/// Home's page in its Tab.
-pub fn content(shell: &Shell, this: &WeakEntity<Shell>, tab: TabId, look: &Look) -> AnyElement {
+impl Shell {
+    /// Home's page in its Tab: two columns of cards when the page is `size::TWO_COLUMNS`
+    /// wide or more, else one (as wide as the page was laid out in the last frame), and the
+    /// Verse of the day's preview laid out as wide as its card was.
+    pub(crate) fn home_content(
+        &mut self,
+        tab: TabId,
+        look: &Look,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let page = self.tab_page(tab);
+        let widths = Widths {
+            page: Rc::clone(&page.width),
+            verse_of_the_day: Rc::clone(&page.verse_of_the_day_width),
+        };
+        let votd = self.session.verse_of_the_day();
+        let preview = votd.bible.is_some().then(|| {
+            self.passage_preview(
+                "home-votd-preview",
+                votd.passage,
+                widths.verse_of_the_day.get(),
+                look,
+                window,
+                cx,
+            )
+        });
+        content(self, &cx.weak_entity(), tab, look, widths, preview)
+    }
+}
+
+/// Where Home's page and its Verse of the day card were laid out in the last frame: how wide.
+struct Widths {
+    page: Rc<Cell<f32>>,
+    verse_of_the_day: Rc<Cell<f32>>,
+}
+
+/// Home's page in its Tab; `preview`, the Verse of the day's text.
+fn content(
+    shell: &Shell,
+    this: &WeakEntity<Shell>,
+    tab: TabId,
+    look: &Look,
+    widths: Widths,
+    preview: Option<AnyElement>,
+) -> AnyElement {
     let s = shell.session();
     let settings = s.home_settings().clone();
     let visible: Vec<HomeCard> = settings.visible().collect();
@@ -192,7 +239,9 @@ pub fn content(shell: &Shell, this: &WeakEntity<Shell>, tab: TabId, look: &Look)
             ));
         }
     }
-    // Each column takes half the page, however long its lines: they wrap.
+    // Each column takes half the page, however long its lines: they wrap. Narrower than
+    // `size::TWO_COLUMNS` (egui's `TWO_COLUMNS`), the cards stack in one column; before the
+    // page's first layout, two.
     let column_of = || {
         div()
             .flex()
@@ -201,10 +250,27 @@ pub fn content(shell: &Shell, this: &WeakEntity<Shell>, tab: TabId, look: &Look)
             .min_w(px(0.0))
             .gap(px(look.pt(space::L)))
     };
+    let page_width = widths.page.get();
+    let across = if page_width > 0.0 && page_width < look.pt(size::TWO_COLUMNS) {
+        1
+    } else {
+        2
+    };
     let mut columns = [column_of(), column_of()];
+    let mut preview = preview;
     for (i, card) in visible.iter().enumerate() {
-        let c = std::mem::replace(&mut columns[i % 2], div());
-        columns[i % 2] = c.child(card_frame(shell, *card, &visible, tab, this, look));
+        let c = std::mem::replace(&mut columns[i % across], div());
+        let frame = card_frame(
+            shell,
+            *card,
+            &visible,
+            tab,
+            this,
+            look,
+            &widths.verse_of_the_day,
+            &mut preview,
+        );
+        columns[i % across] = c.child(frame);
     }
     let [left, right] = columns;
     components::page(look)
@@ -225,18 +291,22 @@ pub fn content(shell: &Shell, this: &WeakEntity<Shell>, tab: TabId, look: &Look)
         })
         .child(
             div()
+                .relative()
                 .w_full()
                 .flex()
                 .flex_row()
                 .items_start()
                 .gap(px(look.pt(space::L)))
+                .child(crate::guide::measure(widths.page))
                 .child(left)
-                .child(right),
+                .when(across == 2, |d| d.child(right)),
         )
         .into_any_element()
 }
 
-/// One card: its header (title, move up and down, hide) and its body.
+/// One card: its header (title, move up and down, hide) and its body; the Verse of the day's
+/// takes `preview` and notes its width in `votd_width`.
+#[allow(clippy::too_many_arguments)]
 fn card_frame(
     shell: &Shell,
     card: HomeCard,
@@ -244,6 +314,8 @@ fn card_frame(
     tab: TabId,
     this: &WeakEntity<Shell>,
     look: &Look,
+    votd_width: &Rc<Cell<f32>>,
+    preview: &mut Option<AnyElement>,
 ) -> AnyElement {
     let all = shell.session().home_settings();
     let place = visible.iter().position(|c| *c == card).unwrap_or(0);
@@ -297,7 +369,10 @@ fn card_frame(
         HomeCard::TodaysReading => todays_reading(shell.session(), tab, this, look),
         HomeCard::ContinueReading => continue_reading(shell.session(), tab, this, look),
         HomeCard::HistoryAndFavorites => history_favorites(shell.session(), tab, this, look),
-        HomeCard::VerseOfTheDay => verse_of_the_day(shell.session(), tab, this, look),
+        HomeCard::VerseOfTheDay => verse_of_the_day(shell.session(), tab, this, look)
+            .relative()
+            .child(crate::guide::measure(Rc::clone(votd_width)))
+            .children(preview.take()),
         HomeCard::QuickStart => quick_start(shell.session(), tab, this, look),
         HomeCard::LibrarySummary => library_summary(shell.session(), tab, this, look),
     };
@@ -510,6 +585,7 @@ fn verse_of_the_day(
         "Read it in the first Bible of your Preferred order (Ctrl/Cmd-click: in a new split)",
     ));
     if votd.bible.is_some() {
+        // Its text follows (`passage_preview`, the egui `preview`).
         out
     } else {
         out.child(muted("Add a Bible to your library to read it here.", look))

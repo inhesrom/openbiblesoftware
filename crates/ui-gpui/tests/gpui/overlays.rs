@@ -354,8 +354,12 @@ fn every_overlay() -> Vec<Overlay> {
         },
         Overlay {
             name: "Toolbar menu",
-            open: |cx, o| click(cx, o, "Move the toolbar"),
+            open: |cx, o| {
+                let at = spot(cx, o, "Move the toolbar", None);
+                click_at(cx, o, at, MouseButton::Right);
+            },
             shown: a_menu,
+            // The press gave the grip the keyboard, as a press does any control's.
             back: Back::To("Move the toolbar"),
         },
         Overlay {

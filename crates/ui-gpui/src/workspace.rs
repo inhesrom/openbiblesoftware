@@ -724,7 +724,6 @@ pub fn tab_content(
                 .map_or_else(|| id.clone(), |e| e.manifest.abbreviation.clone());
             could_not_open(&name, error, *details, tab, this, look)
         }
-        (TabKind::Home, _) => return crate::home::content(shell, this, tab, look),
         // Get Resources and the Starter library (#389).
         (TabKind::GetBibles, _) => {
             if let Some(view) = shell.get_resources() {

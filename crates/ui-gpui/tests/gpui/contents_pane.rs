@@ -75,18 +75,23 @@ fn frame(cx: &mut TestAppContext, handle: AnyWindowHandle) {
     cx.run_until_parked();
 }
 
-/// Frames until every pane's workers, and every Contents build, are done.
+/// Frames until every shown pane's workers, and every Contents build, are done. A pane not
+/// shown (its Tab behind another in its Panel) is not waited for: it draws nothing, so its
+/// layouts wait until it shows.
 fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, shell: &Entity<Shell>) {
     for _ in 0..400 {
         frame(cx, handle);
         let busy = cx.update(|cx| {
             let s = shell.read(cx);
+            let ws = &s.session().workspace;
             s.contents_panes().cache.is_building()
-                || s.session().workspace.tabs().any(|t| {
-                    s.pane(t.id).is_some_and(|p| {
-                        let v = p.read(cx).view();
-                        v.has_pending() || v.is_following() || v.is_gliding()
-                    })
+                || ws.tabs().any(|t| {
+                    let shown = ws.panel_of(t.id).and_then(|p| ws.active_in(p)) == Some(t.id);
+                    shown
+                        && s.pane(t.id).is_some_and(|p| {
+                            let v = p.read(cx).view();
+                            v.has_pending() || v.is_following() || v.is_gliding()
+                        })
                 })
         });
         if !busy {

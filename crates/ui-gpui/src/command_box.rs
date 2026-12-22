@@ -7,7 +7,9 @@
 //! selected; ↑/↓, Page Up/Down and Home/End move the highlight through the rows that can be
 //! picked; Enter runs it, Alt+Enter in a new Tab; Escape leaves the box and the keyboard goes
 //! back where it was. An empty box lists the recent entries; `>` lists every command it can
-//! run (Help → All commands, #226). A click on a row runs it.
+//! run (Help → All commands, #226). A click on a row runs it. When its rows do not all fit, a
+//! scroll bar shows and the bottom edge fades with "N more"; a label cut with "…" shows whole
+//! in its tooltip.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +28,7 @@ use obs_reading::TonePalette;
 use serde_json::json;
 
 use crate::Shell;
-use crate::components;
+use crate::components::{self, WithTip as _};
 use crate::menus::{key_style, with_key};
 use crate::reading::SnippetElement;
 use crate::theme::Look;
@@ -126,6 +128,21 @@ fn preview_rows(search: usize, preview: &SearchPreview, out: &mut Vec<Row>) {
     }
 }
 
+/// [`CommandBox::overflow`] of the list scrolled by `scroll` showing `rows`.
+fn overflow(scroll: &ScrollHandle, rows: &[Row]) -> Option<usize> {
+    if scroll.max_offset().y <= px(0.0) {
+        return None;
+    }
+    let bottom = scroll.bounds().bottom();
+    let down = scroll.offset().y;
+    let below = (rows.iter().enumerate())
+        .filter(|(_, r)| r.is_pickable())
+        .filter_map(|(n, _)| scroll.bounds_for_item(n))
+        .filter(|b| b.center().y + down > bottom)
+        .count();
+    Some(below)
+}
+
 /// "Show all 12 results in Search".
 pub fn show_all_label(total: usize) -> String {
     let results = if total == 1 { "result" } else { "results" };
@@ -163,6 +180,11 @@ pub struct CommandBox {
     /// How many Search preview Verses the last dropdown drew with their text laid out (the
     /// rest were faint bars waiting for the layout workers; tests).
     pub verses_drawn: usize,
+    /// Pickable rows below the list's bottom edge in the last dropdown ("N more"); `None` when
+    /// every row fitted and there is no scroll bar (the egui `more`).
+    more: Option<usize>,
+    /// The list's scroll bar between frames.
+    bar: std::rc::Rc<std::cell::RefCell<crate::scroll_bar::BarState>>,
 }
 
 impl CommandBox {
@@ -219,6 +241,19 @@ impl CommandBox {
             .filter(|b| b.top() + down >= view.top() && b.bottom() + down <= view.bottom())
             .count();
         fitted.max(1)
+    }
+
+    /// Pickable rows below the list's bottom edge in the last dropdown, `None` when every row
+    /// fitted (tests: the egui `more`).
+    pub fn more(&self) -> Option<usize> {
+        self.more
+    }
+
+    /// The list's overflow as laid out in the last frame and scrolled now: `None` when every
+    /// row fits, else how many pickable rows have their middle below its bottom edge (the
+    /// egui dropdown's `below`).
+    fn overflow(&self) -> Option<usize> {
+        overflow(&self.scroll, &self.rows)
     }
 
     /// The text the Search preview previews: the Search suggestion's.
@@ -523,6 +558,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.command_box.rows.is_empty() || !self.command_box_focused(window, cx) {
+            self.command_box.more = None;
             return None;
         }
         let ch = look.chrome;
@@ -544,7 +580,16 @@ impl Shell {
         let height = window.viewport_size().height.as_f32() * 0.6;
         let selected = self.command_box.selected;
         let picks = self.command_box.picks().len();
+        // Rows that do not fit: a solid scroll bar beside them and "N more" at the bottom edge
+        // (as laid out in the last frame; a frame more when this frame's layout differs).
+        let more = self.command_box.overflow();
+        let bar_room = if more.is_some() {
+            look.pt(crate::scroll_bar::SOLID_ROOM)
+        } else {
+            0.0
+        };
         let cb = &mut self.command_box;
+        cb.more = more;
         // Made again, it forgets where it was scrolled to.
         if std::mem::take(&mut cb.from_the_top) {
             cb.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -564,7 +609,8 @@ impl Shell {
             .flex()
             .flex_col()
             .overflow_y_scroll()
-            .max_h(px(height));
+            .max_h(px(height))
+            .pr(px(bar_room));
         let mut pick = 0;
         // The Search preview's Verses: Resource text, laid out by the layout workers in the
         // Reading fonts at the chrome's Body size, in a palette that reads on the dropdown
@@ -577,9 +623,13 @@ impl Shell {
             },
             palette: hit_palette(&ch),
             rtl,
-            // The row's text room: the dropdown's border and its and the row's insets off its
-            // width.
-            width: width - 2.0 * stroke::HAIR - 2.0 * look.pt(space::XS) - 2.0 * look.pt(space::M),
+            // The row's text room: the dropdown's border, its and the row's insets and the
+            // scroll bar's room off its width.
+            width: width
+                - 2.0 * stroke::HAIR
+                - 2.0 * look.pt(space::XS)
+                - 2.0 * look.pt(space::M)
+                - bar_room,
         };
         let mut verses_drawn = 0;
         for (n, row) in self.command_box.rows.clone().into_iter().enumerate() {
@@ -633,12 +683,51 @@ impl Shell {
                         Row::Heading { .. } | Row::Note(_) | Row::Hit(_) => unreachable_row(),
                     };
                     let name = format!("{label}, {pick} of {picks}");
-                    self.dropdown_row(n, row.clone(), &label, &name, detail, here, look, cx)
+                    // Cut with "…" where it would come within `space::XXL` of its detail
+                    // (egui's `paint_line`): its tooltip shows it whole.
+                    let detail_width = detail.as_deref().map_or(0.0, |d| {
+                        look.pt(crate::library::text_width(window, look, d, text::SMALL))
+                            + look.pt(space::XXL)
+                    });
+                    let room = verses.width - detail_width;
+                    let cut = look.pt(crate::library::text_width(window, look, &label, text::BODY))
+                        > room;
+                    self.dropdown_row(n, row.clone(), &label, &name, detail, here, cut, look, cx)
                 }
             };
             list = list.child(element);
         }
         self.command_box.verses_drawn = verses_drawn;
+        let list = list.child(crate::scroll_bar::ScrollBar::solid(
+            "command-box-scroll-bar",
+            &self.command_box.scroll,
+            &self.command_box.bar,
+            look,
+        ));
+        // This frame's layout: another frame when it does not overflow as the last one did.
+        let check = {
+            let (scroll, rows) = (
+                self.command_box.scroll.clone(),
+                self.command_box.rows.clone(),
+            );
+            canvas(
+                move |_, window, _| {
+                    if overflow(&scroll, &rows) != more {
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .size(px(0.0))
+        };
+        let list = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(list.test_support())
+            .children(more.filter(|n| *n > 0).map(|n| more_cue(n, bar_room, look)))
+            .child(check);
         Some(
             div()
                 .id("command-box-dropdown")
@@ -656,7 +745,7 @@ impl Shell {
                     crate::tokens::elevation::POPUP,
                     ch.dark,
                 ))
-                .child(list.test_support())
+                .child(list)
                 .into_any_element(),
         )
     }
@@ -821,6 +910,7 @@ impl Shell {
         name: &str,
         detail: Option<String>,
         here: bool,
+        cut: bool,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -837,7 +927,7 @@ impl Shell {
             .flex()
             .when(hit, |d| d.flex_col().items_start())
             .when(!hit, |d| d.flex_row().items_center().justify_between())
-            .gap(px(look.pt(space::M)))
+            .gap(px(look.pt(space::XXL)))
             .min_h(px(look.pt(size::ROW)))
             .px(px(look.pt(space::M)))
             .py(px(look.pt(space::XXS)))
@@ -867,11 +957,13 @@ impl Shell {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .child(label_s.clone())
-                    .test_text(label_s),
+                    .test_text(label_s.clone()),
             )
             .children(detail.map(|t| {
                 let t: SharedString = t.into();
+                // Whole, as egui's: the label is cut instead.
                 div()
+                    .flex_none()
                     .text_size(px(look.pt(text::SMALL)))
                     .text_color(rgba(ch.muted))
                     .overflow_hidden()
@@ -880,6 +972,8 @@ impl Shell {
                     .child(t.clone())
                     .test_text(t)
             }))
+            // A cut label, whole (the egui `paint_line`'s `on_hover_text`).
+            .when(cut, |d| d.with_tip(label_s.clone()))
             .test_support()
             .on_click(cx.listener(move |s, e: &gpui_kit::ClickEvent, window, cx| {
                 if s.row_still_shown(&row) {
@@ -889,6 +983,51 @@ impl Shell {
             }))
             .into_any_element()
     }
+}
+
+/// The list's bottom edge when `n` pickable rows follow below it (the egui `paint_more`): a
+/// band a row tall fading into the dropdown's fill, and over it at the right a "N more" pill
+/// with a chevron down; drawn over the rows, taking no pointer. `bar_room`: the scroll bar's,
+/// at the list's right.
+fn more_cue(n: usize, bar_room: f32, look: &Look) -> impl IntoElement {
+    let ch = look.chrome;
+    let fill = rgba(ch.surface);
+    let clear = gpui_kit::Rgba { a: 0.0, ..fill };
+    let label: SharedString = format!("{n} more").into();
+    div()
+        .absolute()
+        .left_0()
+        .right(px(bar_room))
+        .bottom_0()
+        .h(px(look.pt(size::ROW)))
+        .bg(gpui_kit::linear_gradient(
+            180.0,
+            gpui_kit::linear_color_stop(clear, 0.0),
+            gpui_kit::linear_color_stop(fill, 1.0),
+        ))
+        .flex()
+        .items_center()
+        .justify_end()
+        .pr(px(look.pt(space::XS)))
+        .child(
+            div()
+                .h(px(look.pt(size::CHIP)))
+                .px(px(look.pt(space::M)))
+                .flex()
+                .items_center()
+                .gap(px(look.pt(space::XS)))
+                .rounded(px(look.pt(crate::tokens::radius::PILL)))
+                .border(px(stroke::HAIR))
+                .border_color(rgba(ch.rule))
+                .bg(rgba(ch.field))
+                .text_size(px(look.pt(text::SMALL)))
+                .text_color(rgba(ch.ink))
+                .child(div().child(label.clone()).test_text(label))
+                .child(
+                    crate::icons::Icon::ChevronDown
+                        .element(look.pt(size::ICON_SMALL), rgba(ch.ink)),
+                ),
+        )
 }
 
 impl Shell {

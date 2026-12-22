@@ -1263,6 +1263,35 @@ pub fn loading_state(
         }))
 }
 
+/// The skeleton under a [`loading_state`] (the egui `loading_state`'s): one faint bar per
+/// `share::SKELETON` share of the room (at most `size::PROSE`), each across the x-height of a
+/// label line (the egui `text_placeholder`), each bar `loading-skeleton` by its index.
+pub fn loading_skeleton(look: &Look) -> Div {
+    let line = look.pt(text::LABEL_LINE);
+    let color = rgba(look.chrome.rule);
+    let mut bars = div()
+        .w_full()
+        .max_w(px(look.pt(size::PROSE)))
+        .flex()
+        .flex_col()
+        .gap(px(look.pt(space::S)));
+    for (i, share) in tokens::share::SKELETON.into_iter().enumerate() {
+        bars = bars.child(
+            div().w_full().h(px(line)).child(
+                div()
+                    .id(("loading-skeleton", i))
+                    .mt(px(line * tokens::scale::PLACEHOLDER_TOP))
+                    .w(gpui_kit::relative(share))
+                    .h(px(line * tokens::scale::PLACEHOLDER_HEIGHT))
+                    .rounded(px(look.pt(radius::XS)))
+                    .bg(color)
+                    .test_support(),
+            ),
+        );
+    }
+    bars
+}
+
 /// The error state (#223): what went wrong in plain words, with the details after it.
 pub fn error_state(
     message: impl Into<SharedString>,

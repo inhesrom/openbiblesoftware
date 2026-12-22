@@ -205,6 +205,34 @@ fn preview_passages(targets: &[PassageList]) -> (impl Iterator<Item = Passage> +
     (passages().take(PREVIEW_TARGETS), shortened)
 }
 
+/// The ★ Bible's name over a full preview, its tooltip saying why it is that one (the egui
+/// `preview_body`'s `icons::label`).
+fn preferred_bible(
+    id: gpui_kit::ElementId,
+    abbreviation: String,
+    look: &crate::theme::Look,
+) -> impl gpui_kit::IntoElement {
+    use gpui_kit::base::{TestSupportExt, TestTextExt};
+    use gpui_kit::prelude::*;
+    use gpui_kit::{div, px};
+
+    use crate::components::WithTip;
+    use crate::icons::Icon;
+    use crate::tokens::{self, size, space};
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(look.pt(space::XS)))
+        .child(
+            Icon::StarFilled
+                .element_with_alt(look.pt(size::ICON_SMALL), tokens::rgba(look.chrome.gilt)),
+        )
+        .child(div().test_text(abbreviation.clone()).child(abbreviation))
+        .with_tip("The first Bible in your Preferred order")
+        .test_support()
+}
+
 /// The first Verse a reference points at in the Standard versification, with its label.
 pub fn first_target(doc: &ReadingDoc, unit: usize, span: usize) -> Option<(Passage, String)> {
     let targets = reference_targets(doc, unit, span);
@@ -262,8 +290,6 @@ impl crate::Shell {
         use gpui_kit::{div, px};
         use obs_layout::ColorRole;
 
-        use crate::components::WithTip;
-        use crate::icons::Icon;
         use crate::tokens::{self, size, space, text};
         let ch = look.chrome;
         let palette = crate::reading::palette_for(&self.session, look);
@@ -305,22 +331,11 @@ impl crate::Shell {
                 Ok(preview) => {
                     // egui's `preview_body` names the ★ Bible on a row of its own above the
                     // text, in every full preview.
-                    let abbr = preview.abbreviation.clone();
-                    body =
-                        body.child(
-                            div()
-                                .id(("preview-preferred-bible", i))
-                                .flex()
-                                .items_center()
-                                .gap(px(look.pt(space::XS)))
-                                .child(Icon::StarFilled.element_with_alt(
-                                    look.pt(size::ICON_SMALL),
-                                    tokens::rgba(ch.gilt),
-                                ))
-                                .child(div().test_text(abbr.clone()).child(abbr))
-                                .with_tip("The first Bible in your Preferred order")
-                                .test_support(),
-                        );
+                    body = body.child(preferred_bible(
+                        ("preview-preferred-bible", i).into(),
+                        preview.abbreviation.clone(),
+                        look,
+                    ));
                     let rtl = preview.direction == obs_model::Direction::Rtl;
                     match self
                         .snippets
@@ -361,6 +376,101 @@ impl crate::Shell {
             );
         }
         body.into_any_element()
+    }
+
+    /// A Passage's full preview on a page (the egui `preview(ui, passage, false)`, Home's Verse
+    /// of the day): the ★ Bible's name on a row of its own, then its text, `width` wide, in
+    /// whole lines up to a popover's height, on the Page tone, and [`PREVIEW_SHORTENED`] under
+    /// it when text is left out. Read on a worker ([`PassagePreviews`]) and laid out by the
+    /// layout workers, so no frame reads a Resource: a faint bar, and another frame asked for,
+    /// until it is.
+    pub(crate) fn passage_preview(
+        &mut self,
+        id: &'static str,
+        passage: Passage,
+        width: f32,
+        look: &crate::theme::Look,
+        window: &mut gpui_kit::Window,
+        cx: &gpui_kit::App,
+    ) -> gpui_kit::AnyElement {
+        use gpui_kit::base::{TestSupportExt, TestTextExt};
+        use gpui_kit::prelude::*;
+        use gpui_kit::{SharedString, div, px};
+        use obs_layout::ColorRole;
+
+        use crate::guide::placeholder_line;
+        use crate::tokens::{self, size, space, text};
+        let ch = look.chrome;
+        let settings = self.session.text;
+        let room = width.max(size::TEXT_MIN);
+        let column = div().flex().flex_col().gap(px(look.pt(space::XS)));
+        let got = (width > 0.0)
+            .then(|| {
+                self.passage_previews.get(
+                    &self.session.library,
+                    passage,
+                    self.session.jobs().is_threaded(),
+                )
+            })
+            .flatten();
+        let preview = match got {
+            None => {
+                window.request_animation_frame();
+                return column
+                    .child(placeholder_line(room, &settings, look))
+                    .into_any_element();
+            }
+            Some(Err(e)) => {
+                return column
+                    .child(self.preview_failed(0, &e, look))
+                    .into_any_element();
+            }
+            Some(Ok(preview)) => preview,
+        };
+        let column = column.child(preferred_bible(
+            gpui_kit::ElementId::Name(format!("{id}-bible").into()),
+            preview.abbreviation.clone(),
+            look,
+        ));
+        let rtl = preview.direction == obs_model::Direction::Rtl;
+        let Some(laid) = self
+            .snippets
+            .get(&preview.text, ColorRole::Ink, rtl, room, &settings)
+        else {
+            window.request_animation_frame();
+            return column
+                .child(placeholder_line(room, &settings, look))
+                .into_any_element();
+        };
+        let palette = crate::reading::palette_for(&self.session, look);
+        let snippet = crate::reading::SnippetElement::from_laid(laid, palette, cx)
+            .within(look.pt(size::POPOVER));
+        let shortened = preview.truncated || snippet.is_cut();
+        let text_: SharedString = preview.text.clone().into();
+        column
+            .child(
+                div()
+                    .id(id)
+                    .role(gpui_kit::Role::Label)
+                    .aria_label(text_.clone())
+                    .bg(tokens::rgba(palette.page))
+                    .child(snippet)
+                    .test_support()
+                    .test_text(text_),
+            )
+            .when(shortened, |d| {
+                d.child(
+                    div()
+                        .id("preview-shortened")
+                        .role(gpui_kit::Role::Label)
+                        .aria_label(PREVIEW_SHORTENED)
+                        .test_support()
+                        .text_size(px(look.pt(text::SMALL)))
+                        .text_color(tokens::rgba(ch.muted))
+                        .child(PREVIEW_SHORTENED),
+                )
+            })
+            .into_any_element()
     }
 
     /// A popover's part whose text could not be read, `e` why (the egui `preview_body`'s

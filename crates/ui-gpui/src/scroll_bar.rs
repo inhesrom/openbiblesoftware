@@ -17,6 +17,12 @@
 //!
 //! The bar is drawn by [`ScrollBar`], the last child of the page's scrolled content, from the
 //! page's [`ScrollHandle`]: where the viewport is, how far it is scrolled and how far it can be.
+//!
+//! A **solid** bar ([`ScrollBar::solid`], the Command box's list: egui's `ScrollStyle::solid()`
+//! with its handle always opaque) shows whenever the content does not fit, hovered or not,
+//! `size::SCROLLBAR` wide on its track in the field colour, beside the content rather than over
+//! it (the content keeps [`SOLID_ROOM`] clear at its right): its handle in the muted colour at
+//! half strength, the muted colour under the pointer, the ink while pressed.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -111,6 +117,10 @@ impl Eased {
     }
 }
 
+/// The room a solid bar takes at its content's right: its width and egui's
+/// `bar_inner_margin` (4 points) between it and the content, in points.
+pub const SOLID_ROOM: f32 = tokens::size::SCROLLBAR + 4.0;
+
 /// What a page's bar keeps between frames.
 #[derive(Debug, Default)]
 pub(crate) struct BarState {
@@ -189,6 +199,8 @@ pub struct ScrollBar {
     state: Rc<RefCell<BarState>>,
     zoom: f32,
     chrome: Chrome,
+    /// Drawn solid (the module's docs), not floating.
+    solid: bool,
 }
 
 impl ScrollBar {
@@ -204,6 +216,20 @@ impl ScrollBar {
             state: Rc::clone(state),
             zoom: look.zoom,
             chrome: look.chrome,
+            solid: false,
+        }
+    }
+
+    /// A solid bar (the module's docs): its content keeps [`SOLID_ROOM`] clear at its right.
+    pub(crate) fn solid(
+        id: impl Into<ElementId>,
+        handle: &ScrollHandle,
+        state: &Rc<RefCell<BarState>>,
+        look: &Look,
+    ) -> Self {
+        Self {
+            solid: true,
+            ..Self::new(id, handle, state, look)
         }
     }
 }
@@ -321,6 +347,9 @@ impl Element for ScrollBar {
         st.strip = pp.geometry.map(|g| g.strip(style::BAR_WIDTH * zoom));
         st.scale = window.scale_factor();
         let drawn = pp.geometry.filter(|_| shown > 0.0).map(|g| {
+            if self.solid {
+                return self.solid_drawn(g, pressed, over_handle);
+            }
             let width = shown * lerp(style::FLOATING_WIDTH, style::BAR_WIDTH, wide) * zoom;
             let track = g.strip(width);
             let handle = Bounds {
@@ -408,6 +437,33 @@ struct Drawn {
     handle: Bounds<Pixels>,
     track_color: Hsla,
     handle_color: Hsla,
+}
+
+impl ScrollBar {
+    /// A solid bar as drawn over `g`: its whole width on its track, the handle's colour by
+    /// whether it is pressed or under the pointer (egui's widget visuals: active, hovered,
+    /// inactive, which the Command box sets to the ink, the muted colour and the muted colour
+    /// at half strength).
+    fn solid_drawn(&self, g: Geometry, pressed: bool, over_handle: bool) -> Drawn {
+        let track = g.strip(tokens::size::SCROLLBAR * self.zoom);
+        let handle = Bounds {
+            origin: point(track.origin.x, px(g.top)),
+            size: size(track.size.width, px(g.length)),
+        };
+        let handle_color = if pressed {
+            hsla(self.chrome.ink, 1.0)
+        } else if over_handle {
+            hsla(self.chrome.muted, 1.0)
+        } else {
+            hsla(self.chrome.muted, tokens::alpha::HALF)
+        };
+        Drawn {
+            track,
+            handle,
+            track_color: hsla(self.chrome.field, 1.0),
+            handle_color,
+        }
+    }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
